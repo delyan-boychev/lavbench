@@ -10,6 +10,7 @@ from typing import Any
 
 from config import Config
 from models.base import GUID, db, uuid7
+from services.submission_status import failure_code
 from utils.dates import utcnow
 from utils.score_visibility import can_view_private_scores
 from utils.text import keep_log_tail
@@ -51,6 +52,9 @@ class Submission(db.Model):  # type: ignore[misc, name-defined]
             "task_id",
             "user_id",
             db.text("created_at DESC"),
+        ),
+        db.Index(
+            "ix_submissions_queue_order", "status", "queue_name", "queue_priority", "created_at"
         ),
     )
 
@@ -102,6 +106,11 @@ class Submission(db.Model):  # type: ignore[misc, name-defined]
 
     is_final_selection = db.Column(db.Boolean, default=False)
     celery_task_id = db.Column(db.String(255), nullable=True)
+    # The broker queue and priority at dispatch, for the competitor's queue position
+    queue_name = db.Column(db.String(16), nullable=True)
+    queue_priority = db.Column(db.SmallInteger, nullable=True)
+    # One of FAILURE_CODES on a failed run, for a one-line verdict
+    failure_code = db.Column(db.String(32), nullable=True)
 
     @property
     def code_cells(self) -> str:
@@ -277,6 +286,7 @@ class Submission(db.Model):  # type: ignore[misc, name-defined]
                 self.final_weighted_score_private if show_private_score else None
             ),
             "is_final_selection": self.is_final_selection,
+            "failure_code": failure_code(self.status, self.detailed_status, self.failure_code),
             "is_baseline": self.is_baseline,
             "celery_task_id": self.celery_task_id,
         }

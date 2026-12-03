@@ -47,6 +47,15 @@ class SubmissionResponse(BaseModel):
     final_weighted_score_public: float | None = None
     final_weighted_score_private: float | None = None
     is_final_selection: bool = False
+    failure_code: str | None = Field(
+        None, description="Why a failed run failed (FAILURE_CODES); null otherwise or unknown"
+    )
+    selectable: bool | None = Field(
+        None, description="Own runs only: whether the final-selection switch may choose it"
+    )
+    queue_position: int | None = Field(
+        None, description="Own queued runs only: approximate place in the queue, 1 = next"
+    )
     is_baseline: bool = False
     celery_task_id: str | None = None
 
@@ -69,6 +78,9 @@ class FinalSelectionState(BaseModel):
     )
     counted_submission: SubmissionLightResponse | None = Field(
         None, description="The run that counts now: the selected one, else the best public score"
+    )
+    scored_runs: int = Field(
+        0, description="Selectable runs on the task; the switch matters only from two"
     )
 
     model_config = RESPONSE_CONFIG

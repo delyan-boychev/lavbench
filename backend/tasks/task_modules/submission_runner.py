@@ -476,6 +476,7 @@ def run_eval_submission(
         m_priv: dict[str, Any] | None = None,
         eval_ms: int | None = None,
         hf_ready: bool = False,
+        failure: str | None = None,
     ) -> None:
         if metadata:
             logs_str = None
@@ -494,6 +495,7 @@ def run_eval_submission(
                 gpu_node=submission.gpu_node,
                 evaluation_time_ms=eval_ms,
                 hf_ready=hf_ready,
+                failure_code=failure,
             )
             if not success:
                 if status_val in TERMINAL_STATUSES:
@@ -511,6 +513,7 @@ def run_eval_submission(
                         "metrics_payload_pub": m_pub,
                         "metrics_payload_priv": m_priv,
                         "evaluation_time_ms": eval_ms,
+                        "failure_code": failure,
                     }
                     try:
                         r = get_coordination_client()
@@ -571,6 +574,8 @@ def run_eval_submission(
                     fields["metrics_payload_private"] = m_priv
                 if eval_ms is not None:
                     fields["evaluation_time_ms"] = eval_ms
+                if failure is not None:
+                    fields["failure_code"] = failure
                 # A run killed or timed out meanwhile keeps that end
                 applied = transition(
                     submission_id,
@@ -627,6 +632,7 @@ def run_eval_submission(
             logs.append(f"--- Scoring the submitted file at {utcnow()} ---")
             sub_parquet_path = os.path.join(temp_dir, "submission.parquet")
             process_timeout = False
+            retcode = 0
             time_limit = 0
             if not _fetch_submission_artifact(
                 metadata, getattr(submission, "artifact_path", None), sub_parquet_path, logs
@@ -964,11 +970,14 @@ def run_eval_submission(
         metrics_payload_pub: dict[str, Any] = {}
         metrics_payload_priv: dict[str, Any] = {}
 
+        failure: str | None = None
         if process_timeout:
-            status = FAILED
+            status, failure = FAILED, "timeout"
             logs.append(f"TIMEOUT EXPIRED: Executed code exceeded the {time_limit}s limit.")
         elif not os.path.exists(sub_parquet_path):
             status = FAILED
+            # Docker reports 137 (SIGKILL) when the memory limit stops the sandbox
+            failure = {0: "missing_output", 137: "memory"}.get(retcode, "runtime_error")
             logs.append(
                 "Error: The submission did not generate "
                 "'submission.parquet'. Ensure your code saves predictions to this file."
@@ -1032,7 +1041,7 @@ def run_eval_submission(
                     if not is_valid:
                         status = FAILED
                         logs.append(f"Submission schema validation failed: {err}")
-                        update_status(FAILED, FAILED, logs_list=logs)
+                        update_status(FAILED, FAILED, logs_list=logs, failure="invalid_output")
                         return
 
                     df_labels = read_parquet_bounded(labels_path, **parquet_limits)
@@ -1105,6 +1114,11 @@ def run_eval_submission(
                         "Parquet metric calculation failed for submission %s", submission_id
                     )
                     if isinstance(eval_err, EvaluationError):
+                        failure = (
+                            "metric_missing"
+                            if eval_err.code == "EVALUATION_METRIC_FAILED"
+                            else "invalid_output"
+                        )
                         logs.append(f"Evaluation failed ({eval_err.code}): {eval_err}")
                     else:
                         logs.append(
@@ -1127,6 +1141,7 @@ def run_eval_submission(
             m_pub=metrics_payload_pub,
             m_priv=metrics_payload_priv,
             eval_ms=evaluation_time_ms,
+            failure=failure if status == FAILED and not infra_failure else None,
         )
 
         try:

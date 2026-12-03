@@ -38,6 +38,7 @@ from schemas.responses import (
     RevealResultsResponse,
     StageResponse,
 )
+from schemas.responses.challenge import MyStatusResponse
 from schemas.stage import (
     CreateStageSchema,
     RevealResultsSchema,
@@ -47,7 +48,9 @@ from services import contest_rules, environment_service
 from services.audit_service import challenge_audit_conditions
 from services.file_submission import labels_sha256, prune_label_cache
 from services.file_validation import validate_extension
+from services.submission_service import my_status
 from services.task_data import export_files, remove_unreferenced_hf_zip
+from utils.access import ensure_registered
 from utils.audit import log_audit
 from utils.auth_utils import jury_access_required, login_required, rate_limit, role_required
 from utils.cache import invalidate_entity_cache
@@ -259,8 +262,6 @@ def get_challenge(challenge_id: Any) -> dict[str, Any] | tuple[FlaskResponse, in
     user_role = request.user["role"]
 
     if user_role == "competitor":
-        from utils.access import ensure_registered
-
         if not ensure_registered(user_id, challenge_id):
             return err("ERR_NOT_REGISTERED", 403)
 
@@ -283,6 +284,25 @@ def get_challenge(challenge_id: Any) -> dict[str, Any] | tuple[FlaskResponse, in
         )
 
     return challenge_dict
+
+
+@challenges_bp.route("/<uuid:challenge_id>/my-status", methods=["GET"])
+@login_required
+@rate_limit(max_requests=60, window_seconds=60)
+@api.validate(
+    resp=Response(HTTP_200=MyStatusResponse, HTTP_403=ErrorResponse, HTTP_404=ErrorResponse),
+    tags=["Challenges"],
+    security=[{"cookieAuth": []}],
+)
+def get_my_status(challenge_id: Any) -> dict[str, Any] | tuple[FlaskResponse, int]:
+    """The competitor's runs left per task, active runs and queue places; staff use the queue."""
+    if request.user["role"] != "competitor":
+        return err("ERR_ACCESS_DENIED", 403)
+    user_id = request.user["user_id"]
+    if not ensure_registered(user_id, challenge_id):
+        return err("ERR_NOT_REGISTERED", 403)
+    challenge = db.get_or_404(Challenge, challenge_id)
+    return my_status(user_id, challenge)
 
 
 @challenges_bp.route("", methods=["POST"])

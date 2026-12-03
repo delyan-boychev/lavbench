@@ -19,7 +19,7 @@ from config import Config
 from models import Challenge, Stage, Submission, Task, db
 from models.base import uuid7
 from models.submission import ORIGINS
-from services.contest_rules import CLOSED, FROZEN, NOT_STARTED, window_state
+from services.contest_rules import CLOSED, FROZEN, NOT_STARTED, is_selectable, window_state
 from services.submission_status import (
     ACTIVE_STATUSES,
     FAILED,
@@ -237,15 +237,21 @@ def _killed_runs_still_running(user_id: Any) -> int:
         return 0
 
 
+def active_runs(user_id: Any) -> int:
+    """Runs of a competitor holding an active-run slot, in every competition."""
+    queued_or_running: int = Submission.query.filter(
+        Submission.user_id == user_id,
+        Submission.is_baseline.is_(False),
+        Submission.status.in_(ACTIVE_STATUSES),
+    ).count()
+    return queued_or_running + _killed_runs_still_running(user_id)
+
+
 def _check_active_runs(user_id: Any, user_role: str) -> tuple[Response, int] | None:
     """Each competitor has at most ``MAX_ACTIVE_RUNS_PER_USER`` runs queued or running."""
     if user_role != "competitor":
         return None
-    active = Submission.query.filter(
-        Submission.user_id == user_id,
-        Submission.is_baseline.is_(False),
-        Submission.status.in_(ACTIVE_STATUSES),
-    ).count() + _killed_runs_still_running(user_id)
+    active = active_runs(user_id)
     limit = Config.MAX_ACTIVE_RUNS_PER_USER
     if active >= limit:
         return err(
@@ -453,6 +459,8 @@ def create_submission(
 
     attempt_id = f"submission_{int(utcnow().timestamp() * 1000):016d}_{submission.id}"
     submission.celery_task_id = attempt_id
+    submission.queue_name = queue_name
+    submission.queue_priority = priority
     db.session.commit()
     from tasks import evaluate_submission
     from utils.metadata import hf_prep_seconds
@@ -495,6 +503,129 @@ def create_submission(
         publish_queue_update()
         return err("ERR_QUEUE_UNAVAILABLE", 503, submission_id=submission.id)
     return submission
+
+
+# ── Submit paths ──
+WORKSPACE_PATH = "workspace"
+UPLOAD_PATH = "upload"
+
+
+def submit_paths(task: Task, challenge: Challenge, role: str) -> list[str]:
+    """How the viewer may submit to the task: from the workspace, by upload, or both.
+
+    In a workspace round a competitor submits from the workspace, and uploads only while
+    the organisers allow emergency uploads; file tasks always need one of the two.
+    """
+    from services.environment_service import workspaces_on
+
+    in_workspace = workspaces_on(challenge)
+    if role in ("admin", "jury"):
+        return [WORKSPACE_PATH, UPLOAD_PATH] if in_workspace else [UPLOAD_PATH]
+    if not (in_workspace or task.is_file_mode):
+        return [UPLOAD_PATH]
+    paths = [WORKSPACE_PATH] if in_workspace else []
+    return paths + ([UPLOAD_PATH] if task.emergency_upload_enabled else [])
+
+
+# ── Queue positions ──
+QUEUE_POSITIONS_KEY = "queue_positions"
+QUEUE_POSITIONS_SECONDS = 5
+
+
+def queue_positions() -> dict[str, int]:
+    """Every queued run's place in its queue (1 = next), by submission id.
+
+    One query, cached for a few seconds and computed by one process at a time; it is
+    approximate, since staff runs and prefetching workers can move ahead.
+    """
+    from utils.cache_utils import cache_lock, get_cached, set_cached
+
+    cached = get_cached(QUEUE_POSITIONS_KEY)
+    if isinstance(cached, dict):
+        return cached
+    with cache_lock(f"lock:{QUEUE_POSITIONS_KEY}", ttl=10) as got:
+        if not got:
+            # Another process is counting; a missing position only shows as unknown
+            return {}
+        position = func.row_number().over(
+            partition_by=Submission.queue_name,
+            order_by=(Submission.queue_priority, Submission.created_at, Submission.id),
+        )
+        rows = db.session.query(Submission.id, position).filter(
+            Submission.status == QUEUED, Submission.queue_name.isnot(None)
+        )
+        positions = {str(submission_id): int(place) for submission_id, place in rows}
+        set_cached(QUEUE_POSITIONS_KEY, positions, timeout=QUEUE_POSITIONS_SECONDS)
+        return positions
+
+
+def own_run_fields(
+    submission: Submission, task: Task, challenge: Challenge, positions: dict[str, int]
+) -> dict[str, Any]:
+    """What a competitor's own run adds to its payload: selectable and the queue position."""
+    return {
+        "selectable": is_selectable(submission, task, challenge),
+        "queue_position": positions.get(str(submission.id)),
+    }
+
+
+def my_status(user_id: Any, challenge: Challenge, now: datetime | None = None) -> dict[str, Any]:
+    """A competitor's runs left, active runs and queue places, from the same rules as the gate."""
+    from services.contest_rules import FINAL_SELECTION_WINDOW, grace_period, scored_runs
+    from utils.task_visibility import competitor_visible_tasks
+
+    now = now or utcnow()
+    tasks = competitor_visible_tasks(challenge, now)
+    used = runs_today(user_id, challenge, [task.id for task in tasks], now)
+    scored = scored_runs(user_id, tasks, challenge)
+    resets_at = iso_z(next_local_midnight_utc(challenge.timezone, now))
+    limit = challenge.max_eval_requests
+    rows = []
+    for task in tasks:
+        period = period_use(user_id, task, now)
+        used_today = used[str(task.id)]
+        rows.append(
+            {
+                "task_id": task.id,
+                "runs_used_today": used_today,
+                "daily_limit": limit,
+                "runs_left_today": max(0, limit - used_today),
+                "resets_at": resets_at,
+                "period_limit": task.max_submissions_per_period if period else None,
+                "period_used": period.used if period else None,
+                "period_resets_at": iso_z(period.resets_at) if period else None,
+                "scored_runs": scored[str(task.id)],
+                "submit_paths": submit_paths(task, challenge, "competitor"),
+            }
+        )
+    queued = (
+        db.session.query(Submission.id, Submission.task_id)
+        .filter(
+            Submission.user_id == user_id,
+            Submission.challenge_id == challenge.id,
+            Submission.status == QUEUED,
+            Submission.is_baseline.is_(False),
+        )
+        .order_by(Submission.created_at)
+        .all()
+    )
+    positions = queue_positions() if queued else {}
+    return {
+        "server_time": iso_z(now),
+        "active_runs": active_runs(user_id),
+        "max_active_runs": Config.MAX_ACTIVE_RUNS_PER_USER,
+        "final_selection_window_seconds": int(FINAL_SELECTION_WINDOW.total_seconds()),
+        "grace_seconds": int(grace_period().total_seconds()),
+        "tasks": rows,
+        "queued": [
+            {
+                "submission_id": submission_id,
+                "task_id": task_id,
+                "queue_position": positions.get(str(submission_id)),
+            }
+            for submission_id, task_id in queued
+        ],
+    }
 
 
 def extract_code_from_cells(cells_list: list[Any]) -> list[str]:

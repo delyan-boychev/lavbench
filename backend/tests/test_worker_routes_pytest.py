@@ -216,6 +216,27 @@ class TestWorkerEndpoints:
         )
         assert bad.status_code == 400
 
+    def test_report_stores_a_known_failure_code_on_a_failed_run_only(self):
+        for body in (
+            {"status": "failed", "failure_code": "made_up"},
+            {"status": "completed", "failure_code": "timeout"},
+        ):
+            bad = self.client.post(
+                f"/api/worker/report/{self.submission.id}",
+                json=body,
+                headers=self._worker_headers(),
+            )
+            assert bad.status_code == 400
+        resp = self.client.post(
+            f"/api/worker/report/{self.submission.id}",
+            json={"status": "failed", "detailed_status": "failed", "failure_code": "timeout"},
+            headers=self._worker_headers(),
+        )
+        assert resp.status_code == 200
+        db.session.refresh(self.submission)
+        assert self.submission.failure_code == "timeout"
+        assert self.submission.to_dict()["failure_code"] == "timeout"
+
     def test_report_progress_rejects_nan_score(self):
         resp = self.client.post(
             f"/api/worker/report/{self.submission.id}",

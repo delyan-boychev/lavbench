@@ -149,6 +149,13 @@ class TestPriorityAtDispatch:
             _row(sample_competitor, task, created_at=utcnow() - timedelta(days=2))
         assert self._priority(client, auth_headers(tokens.competitor), task, enqueued) == 1
 
+    def test_dispatch_stores_the_queue_and_priority(
+        self, client, auth_headers, tokens, task, sample_competitor, enqueued, redis_flush
+    ):
+        response = _submit(client, auth_headers(tokens.competitor), task)
+        submission = db.session.get(Submission, response.get_json()["submission_id"])
+        assert (submission.queue_name, submission.queue_priority) == ("cpu_queue", 1)
+
     def test_the_file_path_uses_the_same_priority(self, task, sample_competitor, enqueued):
         from services.submission_service import create_submission
 
@@ -448,3 +455,52 @@ class TestFinaliseWaitsForTheQueue:
         [stage] = body["stages"]
         assert stage["stage_id"] == str(sample_stage.id)
         assert stage["reason"] == "not_ended"
+
+
+class TestQueuePositions:
+    def test_position_orders_by_priority_then_age_within_each_queue(
+        self, task, sample_competitor, sample_admin, redis_flush
+    ):
+        from services.submission_service import queue_positions
+
+        now = utcnow()
+        old = _row(
+            sample_competitor,
+            task,
+            "queued",
+            queue_name="cpu_queue",
+            queue_priority=3,
+            created_at=now - timedelta(minutes=5),
+        )
+        staff = _row(
+            sample_admin, task, "queued", queue_name="cpu_queue", queue_priority=0, created_at=now
+        )
+        newer = _row(
+            sample_competitor,
+            task,
+            "queued",
+            queue_name="cpu_queue",
+            queue_priority=3,
+            created_at=now - timedelta(minutes=1),
+        )
+        gpu = _row(sample_competitor, task, "queued", queue_name="gpu_queue", queue_priority=4)
+        running = _row(sample_competitor, task, "running", queue_name="cpu_queue", queue_priority=1)
+        legacy = _row(sample_competitor, task, "queued")
+
+        positions = queue_positions()
+
+        assert [positions[str(s.id)] for s in (staff, old, newer, gpu)] == [1, 2, 3, 1]
+        assert str(running.id) not in positions
+        assert str(legacy.id) not in positions
+
+    def test_positions_are_computed_once_per_cache_period(
+        self, task, sample_competitor, redis_flush, count_queries
+    ):
+        from services.submission_service import queue_positions
+
+        _row(sample_competitor, task, "queued", queue_name="cpu_queue", queue_priority=1)
+        with count_queries() as statements:
+            first = queue_positions()
+            second = queue_positions()
+        assert first == second
+        assert len(statements) == 1

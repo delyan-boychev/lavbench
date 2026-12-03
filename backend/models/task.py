@@ -108,6 +108,11 @@ class Task(db.Model):  # type: ignore[misc, name-defined]
         challenge = self.challenge
         return task_window(self, challenge).to_dict(view_role) if challenge is not None else None
 
+    def _submit_paths(self, view_role: str) -> list[str]:
+        from services.submission_service import submit_paths
+
+        return submit_paths(self, self.challenge, view_role) if self.challenge else []
+
     def _problems(self) -> tuple[list[str], dict[str, dict[str, Any]]]:
         from services.task_data import problem_codes, problem_fields
 
@@ -151,7 +156,12 @@ class Task(db.Model):  # type: ignore[misc, name-defined]
                     }
                 )
 
-        if self.solution_notebook_path and os.path.exists(self.solution_notebook_path):
+        # The reference solution is staff-only, like the hidden files above
+        if (
+            show_internal
+            and self.solution_notebook_path
+            and os.path.exists(self.solution_notebook_path)
+        ):
             solution_filename = os.path.basename(self.solution_notebook_path)
             if not any(f.get("filename") == solution_filename for f in files_list):
                 files_list.append(
@@ -221,4 +231,5 @@ class Task(db.Model):  # type: ignore[misc, name-defined]
             "stage_id": self.stage_id,
             "submission_deadline": window["closes_at"] if window else None,
             "window": window,
+            "submit_paths": self._submit_paths(view_role),
         }

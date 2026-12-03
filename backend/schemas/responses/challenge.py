@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -118,6 +119,9 @@ class ArchiveResponse(BaseModel):
 class ParseNotebookResponse(BaseModel):
     filename: str
     cells: list[CellResponse]
+    notebook_sha256: str | None = Field(
+        None, description="Workspace notebooks: send it back to submit the reviewed version"
+    )
 
     model_config = RESPONSE_CONFIG
 
@@ -134,3 +138,42 @@ class SubmitResponse(BaseModel):
 
 
 # ── Final selection (model lives in submission.py to avoid circular refs) ──
+
+
+class MyTaskStatus(BaseModel):
+    task_id: UUID
+    runs_used_today: int
+    daily_limit: int
+    runs_left_today: int
+    resets_at: str = Field(..., description="Next local midnight in the competition's timezone")
+    period_limit: int | None = None
+    period_used: int | None = None
+    period_resets_at: str | None = Field(
+        None, description="When the oldest run in the rolling window stops counting"
+    )
+    scored_runs: int
+    submit_paths: list[Literal["workspace", "upload"]]
+
+    model_config = RESPONSE_CONFIG
+
+
+class MyQueuedRun(BaseModel):
+    submission_id: UUID
+    task_id: UUID | None = None
+    queue_position: int | None = Field(None, description="Approximate place in the queue, 1 = next")
+
+    model_config = RESPONSE_CONFIG
+
+
+class MyStatusResponse(BaseModel):
+    """A competitor's own limits and runs in one competition."""
+
+    server_time: str
+    active_runs: int
+    max_active_runs: int
+    final_selection_window_seconds: int
+    grace_seconds: int
+    tasks: list[MyTaskStatus]
+    queued: list[MyQueuedRun]
+
+    model_config = RESPONSE_CONFIG

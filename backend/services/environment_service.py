@@ -157,6 +157,11 @@ def environments_on(challenge: Challenge) -> bool:
     return bool(setting is not None and setting.enabled)
 
 
+def workspaces_on(challenge: Challenge) -> bool:
+    """Students of this competition work in nanoColab workspaces."""
+    return nanocolab_enabled() and environments_on(challenge)
+
+
 def owner_of(env: Environment) -> Owner:
     stage = db.session.get(Stage, env.stage_id) if env.stage_id else None
     if stage is not None:

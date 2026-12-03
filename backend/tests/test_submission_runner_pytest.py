@@ -235,6 +235,45 @@ class TestSubmissionRunnerDocker:
             collect_files
         )
 
+    @pytest.mark.parametrize(
+        ("outcome", "expected"),
+        [
+            ((0, "", "", True), "timeout"),
+            ((137, "", "", False), "memory"),
+            ((1, "", "Traceback", False), "runtime_error"),
+            ((0, "", "", False), "missing_output"),
+        ],
+    )
+    def test_sandbox_outcome_sets_the_failure_code(self, mocker, outcome, expected):
+        from tasks.task_modules.submission_runner import run_eval_submission
+
+        mocker.patch("tasks.task_modules.submission_runner.run_sandbox", return_value=outcome)
+        report = mocker.patch(
+            "tasks.task_modules.submission_runner.report_status_to_server", return_value=True
+        )
+        metadata = {
+            "task_id": 456,
+            "time_limit": 30,
+            "ram_limit": 4096,
+            "gpu_required": False,
+            "base_docker_image": "python:3.10-slim",
+            "metrics_config": {},
+            "user_code": "print('user code')",
+            "submission_id": "sub_fail",
+            "main_server_url": "http://localhost:5000",
+        }
+        run_eval_submission(
+            self_task=None,
+            submission_id="sub_fail",
+            metadata=metadata,
+            app=None,
+            db=None,
+            submission_cls=None,
+            challenge_cls=None,
+        )
+        final = report.call_args_list[-1].kwargs
+        assert (final["status"], final["failure_code"]) == ("failed", expected)
+
     def test_asset_cache_snapshotted_into_sandbox(self, mocker, tmp_path):
         from tasks.task_modules.submission_runner import run_eval_submission
 

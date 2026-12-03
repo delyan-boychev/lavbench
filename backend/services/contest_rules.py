@@ -11,11 +11,11 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func
+from sqlalchemy import and_, func, or_, true
 
 from config import Config
 from models import Challenge, Stage, Submission, Task, User, db
-from services.submission_status import ACTIVE_STATUSES
+from services.submission_status import ACTIVE_STATUSES, COMPLETED
 from utils.dates import iso_z, utcnow
 from utils.score_visibility import private_scores_revealed, scores_final
 
@@ -282,6 +282,40 @@ class SelectionWindow:
     open: bool
     # None while a run sent before the deadline is still waiting or running
     closes_at: datetime | None
+
+
+def is_selectable(submission: Submission, task: Task, challenge: Challenge) -> bool:
+    """A scored, completed, own run sent within the deadline: one the switch can choose."""
+    return (
+        submission.status == COMPLETED
+        and not submission.is_baseline
+        and submission.public_score is not None
+        and is_submission_eligible(submission, task, challenge)
+    )
+
+
+def scored_runs(user_id: Any, tasks: list[Task], challenge: Challenge) -> dict[str, int]:
+    """How many selectable runs a competitor has on each task, in one query."""
+    if not tasks:
+        return {}
+    per_task = []
+    for task in tasks:
+        deadline = submission_deadline(task, challenge)
+        on_time = Submission.created_at <= deadline if deadline is not None else true()
+        per_task.append(and_(Submission.task_id == task.id, on_time))
+    rows = (
+        db.session.query(Submission.task_id, func.count(Submission.id))
+        .filter(
+            Submission.user_id == user_id,
+            Submission.status == COMPLETED,
+            Submission.is_baseline.is_(False),
+            Submission.public_score.isnot(None),
+            or_(*per_task),
+        )
+        .group_by(Submission.task_id)
+    )
+    counts = {str(task_id): int(count) for task_id, count in rows}
+    return {str(task.id): counts.get(str(task.id), 0) for task in tasks}
 
 
 def _window_close(deadline: datetime, last_finished: datetime | None) -> datetime:

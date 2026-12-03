@@ -211,6 +211,13 @@ DEFAULT_ERROR_MESSAGES = {
     "ERR_SUBMISSION_CHECK_BUSY": "Too many files are being checked right now. Please try again in a few seconds.",
     "ERR_BASELINE_SUBMISSION_INVALID": "baseline_submission.parquet cannot be scored: {detail}",
     "ERR_EMERGENCY_UPLOAD_DISABLED": "The emergency upload is turned off for this task.",
+    "ERR_EMERGENCY_NOT_APPLICABLE": (
+        "Emergency uploads apply only to tasks of a workspace round; "
+        "this task takes uploads anyway."
+    ),
+    "ERR_WORKSPACE_NOTEBOOK_CHANGED": (
+        "solution.ipynb changed since you reviewed it; load it again."
+    ),
     # app.py
     "ERR_INTERNAL": "Internal server error.",
     "ERR_INTERNAL_SERVER_ERROR": "An internal server error occurred. Please try again later.",

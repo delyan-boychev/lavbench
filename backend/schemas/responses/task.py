@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -47,6 +47,9 @@ class TaskResponse(BaseModel):
         None, description="RFC 3339 UTC end of submissions, grace included; later runs never count"
     )
     window: WindowState | None = None
+    submit_paths: list[Literal["workspace", "upload"]] = Field(
+        default_factory=list, description="How the viewer may submit: workspace, upload or both"
+    )
     evaluator_script_path: str | None = None
     evaluator_metric_name: str | None = None
     evaluator_options_schema: str | None = None
