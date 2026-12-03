@@ -1,41 +1,64 @@
-"""Service status computed from worker heartbeats, broker queue depths and the database.
+"""Service status computed from worker heartbeats, Redis markers and the database.
 
-One snapshot feeds both ``GET /api/status`` (coarse, public) and
-``GET /api/admin/system-status`` (detail). It never calls Celery ``inspect``.
+One cached snapshot feeds ``GET /api/status`` (coarse, public), the admin system status
+and the jury's projection. It never calls Celery ``inspect`` or nanoColab: every reading
+is a heartbeat, a marker some job wrote, a database count or a local disk.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import os
+import shutil
 import threading
 import time
 from datetime import UTC, datetime, timedelta
-from typing import Any, get_args
+from typing import Any
 
 from sqlalchemy import func
 
 from config import Config
-from models import Submission, db
-from schemas.responses.status import StatusWord
-from services.submission_status import ACTIVE_STATUSES, QUEUED, RUNNING, TERMINAL_STATUSES
+from models import Challenge, Environment, Submission, Task, db
+from services import status_checks as rules
+from services.status_checks import (
+    CPU_QUEUE,
+    EVALUATION_QUEUES,
+    BackupReading,
+    DiskReading,
+    EnvironmentReading,
+    NanoColabReading,
+    Readings,
+    RedisReading,
+    TaskProblemReading,
+    epoch_iso,
+    iso,
+    worst_status,
+)
+from services.submission_status import (
+    ACTIVE_STATUSES,
+    FAILED,
+    INFRA_FAILURE,
+    QUEUED,
+    RUNNING,
+    TERMINAL_STATUSES,
+)
 from utils.cache_utils import (
     EVALUATION_PRIORITY_STEPS,
     cache_lock,
     get_cached,
     get_coordination_client,
     get_queue_depths,
+    get_redis_client,
     redis_time,
     set_cached,
+    worker_problem_key,
 )
 from utils.dates import utcnow
+from utils.version import BUILD_VERSION
 
 logger = logging.getLogger(__name__)
 
-CPU_QUEUE = "cpu_queue"
-# Always listed, even without consumers; every CPU submission goes to cpu_queue
-EVALUATION_QUEUES = (CPU_QUEUE, "gpu_queue")
-STATUS_ORDER: tuple[str, ...] = get_args(StatusWord)
 STATUS_CACHE_KEY = "status:system"
 # The previous snapshot, kept for _STATUS_LAST_PERIODS cache periods, answers requests
 # that miss the cache while another process holds the compute lock
@@ -43,9 +66,13 @@ STATUS_LAST_KEY = "status:system:last"
 _STATUS_LAST_PERIODS = 10
 _STATUS_LOCK_KEY = "lock:status:system"
 _STATUS_LOCK_SECONDS = 30
+# First-seen time of each alert, and the alert itself so it survives one quiet snapshot
+ALERTS_SINCE_KEY = "status:alerts:since"
 
 _WORKER_SPEC_PATTERN = "worker_spec:*"
 _RECENT_WINDOW = timedelta(minutes=15)
+_DEAD_LETTER_WINDOW = timedelta(hours=24)
+_DEAD_LETTER_SCAN = 100
 
 # First-level cache: the last snapshot this process saw, kept for what remains of its
 # STATUS_CACHE_SECONDS, so requests do not recompute while the cache Redis is down
@@ -54,34 +81,42 @@ _local_snapshot: dict[str, Any] | None = None
 _local_expires_at = 0.0
 
 
-def _rfc3339(moment: datetime) -> str:
-    """Format a naive UTC datetime as RFC 3339 with a ``Z`` suffix."""
-    return moment.replace(microsecond=0).isoformat() + "Z"
-
-
-def _epoch_rfc3339(epoch_seconds: float) -> str:
-    return _rfc3339(datetime.fromtimestamp(epoch_seconds, UTC).replace(tzinfo=None))
-
-
-def worst_status(*statuses: str) -> str:
-    """Return the worst status word, ordered as in ``StatusWord``."""
-    return max(statuses, key=STATUS_ORDER.index)
-
-
 def _number(value: Any, cast: type[int] | type[float]) -> Any:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     return cast(value)
 
 
-def _database_ok() -> bool:
+def _text(value: Any) -> str | None:
+    if isinstance(value, bytes):
+        return value.decode("utf-8", "replace")
+    return value if isinstance(value, str) else None
+
+
+def _parse_time(value: Any) -> datetime | None:
+    """Read an ISO time (naive UTC or with an offset) as naive UTC."""
+    text = _text(value)
+    if not text:
+        return None
+    try:
+        moment = datetime.fromisoformat(text.removesuffix("Z"))
+    except ValueError:
+        return None
+    if moment.tzinfo is not None:
+        moment = moment.astimezone(UTC).replace(tzinfo=None)
+    return moment
+
+
+def _database_ms() -> float | None:
+    """Time a ``SELECT 1``; None when the database is unreachable."""
+    started = time.monotonic()
     try:
         db.session.execute(db.text("SELECT 1"))
-        return True
     except Exception as e:
         logger.warning("Status check: database unreachable: %s", e)
         db.session.rollback()
-        return False
+        return None
+    return (time.monotonic() - started) * 1000
 
 
 def _broker_client() -> Any | None:
@@ -95,6 +130,38 @@ def _broker_client() -> Any | None:
         logger.warning("Status check: broker Redis unreachable: %s", e)
         return None
     return client
+
+
+def _redis_reading(client: Any, *, persistence: bool) -> RedisReading:
+    """Memory use and, for the broker, the AOF state; fields stay None if INFO fails."""
+    try:
+        memory = client.info("memory")
+        used, limit = int(memory.get("used_memory", 0)), int(memory.get("maxmemory", 0))
+        percent = round(used * 100 / limit, 1) if limit > 0 else None
+        if not persistence:
+            stats = client.info("stats")
+            return RedisReading(percent, evicted_keys=_number(stats.get("evicted_keys"), int))
+        info = client.info("persistence")
+    except Exception as e:
+        logger.warning("Status check: Redis INFO failed: %s", e)
+        return RedisReading()
+    if int(info.get("aof_enabled", 0)) != 1:
+        aof = "off"
+    else:
+        aof = "ok" if info.get("aof_last_write_status") == "ok" else "failing"
+    return RedisReading(percent, aof, loading=int(info.get("loading", 0)) != 0)
+
+
+def _cache_reading() -> RedisReading | None:
+    client = get_redis_client()
+    if client is None:
+        return None
+    try:
+        client.ping()
+    except Exception as e:
+        logger.warning("Status check: cache Redis unreachable: %s", e)
+        return None
+    return _redis_reading(client, persistence=False)
 
 
 def _read_worker_specs(client: Any) -> list[tuple[str, dict[str, Any]]]:
@@ -116,16 +183,40 @@ def _read_worker_specs(client: Any) -> list[tuple[str, dict[str, Any]]]:
     return specs
 
 
-def _worker_entry(key_name: str, spec: dict[str, Any], now_epoch: float) -> dict[str, Any]:
+def _worker_problems(client: Any, names: list[str]) -> dict[str, dict[str, Any]]:
+    """The last platform failure of each worker, read in one MGET."""
+    if not names:
+        return {}
+    try:
+        values = client.mget([worker_problem_key(name) for name in names])
+    except Exception as e:
+        logger.warning("Status check: reading worker problems failed: %s", e)
+        return {}
+    problems: dict[str, dict[str, Any]] = {}
+    for name, raw in zip(names, values, strict=True):
+        try:
+            problem = json.loads(raw) if raw else None
+        except (TypeError, ValueError):
+            continue
+        if isinstance(problem, dict) and problem.get("code"):
+            at = _number(problem.get("at"), float)
+            problems[name] = {"code": str(problem["code"]), "at": epoch_iso(at)}
+    return problems
+
+
+def _worker_entry(
+    key_name: str, spec: dict[str, Any], now_epoch: float, problem: dict[str, Any] | None
+) -> dict[str, Any]:
     last_seen = _number(spec.get("last_seen"), float)
     online = last_seen is not None and now_epoch - last_seen < Config.WORKER_HEARTBEAT_STALE_SECONDS
     gpu_type = spec.get("gpu_type")
+    version = spec.get("version") if isinstance(spec.get("version"), str) else None
     return {
         "name": str(spec.get("name") or key_name),
         "type": "gpu" if str(spec.get("type", "")).upper() == "GPU" else "cpu",
         "queues": sorted(q for q in spec.get("queues") or [] if isinstance(q, str)),
         "online": online,
-        "last_seen": _epoch_rfc3339(last_seen) if last_seen is not None else None,
+        "last_seen": epoch_iso(last_seen),
         "concurrency": _number(spec.get("concurrency"), int),
         "cpu_cores": _number(spec.get("cpu_cores"), int),
         "ram_gb": _number(spec.get("ram_gb"), float),
@@ -133,6 +224,11 @@ def _worker_entry(key_name: str, spec: dict[str, Any], now_epoch: float) -> dict
         "vram_gb": _number(spec.get("vram_gb"), float),
         # A worker on another version (or one too old to report it) misses priority lists
         "priority_steps_match": spec.get("priority_steps") == list(EVALUATION_PRIORITY_STEPS),
+        "version": version,
+        # Warn only: a worker of another build still evaluates
+        "version_match": version == BUILD_VERSION,
+        "disk_free_bytes": _number(spec.get("disk_free_bytes"), int),
+        "last_problem": problem,
     }
 
 
@@ -140,18 +236,21 @@ def _queue_entries(client: Any | None, workers: list[dict[str, Any]]) -> list[di
     """List the evaluation queues plus any queue a live worker reports."""
     live_queues = {q for w in workers if w["online"] for q in w["queues"]}
     names = list(EVALUATION_QUEUES) + sorted(live_queues - set(EVALUATION_QUEUES))
-    depths = get_queue_depths(names) if client is not None else {}
+    # With the broker down the depths are unknown, not zero
+    depths: dict[str, int | None] = (
+        dict(get_queue_depths(names)) if client is not None else dict.fromkeys(names)
+    )
     return [
         {
             "name": name,
             "consumers": sum(1 for w in workers if w["online"] and name in w["queues"]),
-            "queued": depths.get(name, 0),
+            "queued": depths.get(name),
         }
         for name in names
     ]
 
 
-def _submission_counts(now: datetime) -> dict[str, Any]:
+def _submission_counts(now: datetime, slots: int) -> dict[str, Any]:
     active = dict(
         db.session.query(Submission.status, func.count())
         .filter(Submission.status.in_(ACTIVE_STATUSES))
@@ -165,64 +264,277 @@ def _submission_counts(now: datetime) -> dict[str, Any]:
     )
     # A row stored without a finish time counts from its creation
     finished_since = func.coalesce(Submission.finished_at, Submission.created_at)
-    recent = dict(
-        db.session.query(Submission.status, func.count())
+    recent = (
+        db.session.query(Submission.status, Submission.detailed_status, func.count())
         .filter(
             Submission.status.in_(TERMINAL_STATUSES),
             finished_since >= now - _RECENT_WINDOW,
         )
-        .group_by(Submission.status)
+        .group_by(Submission.status, Submission.detailed_status)
         .all()
     )
+
+    def recent_count(status: str, detail: str | None = None) -> int:
+        return sum(int(n) for s, d, n in recent if s == status and detail in (None, d))
+
     return {
         "queued": int(active.get(QUEUED, 0)),
         "running": int(active.get(RUNNING, 0)),
         "oldest_queued_seconds": (
             max(0, int((now - oldest_queued).total_seconds())) if oldest_queued else None
         ),
-        "completed_last_15m": int(recent.get("completed", 0)),
-        "failed_last_15m": int(recent.get("failed", 0)),
+        "completed_last_15m": recent_count("completed"),
+        "failed_last_15m": recent_count(FAILED),
+        "failed_infra_last_15m": recent_count(FAILED, INFRA_FAILURE),
+        "slots": slots,
     }
 
 
-def _empty_submission_counts() -> dict[str, Any]:
+def _empty_submission_counts(slots: int) -> dict[str, Any]:
     return {
         "queued": 0,
         "running": 0,
         "oldest_queued_seconds": None,
         "completed_last_15m": 0,
         "failed_last_15m": 0,
+        "failed_infra_last_15m": 0,
+        "slots": slots,
     }
 
 
-def scoring_status(queues: list[dict[str, Any]], oldest_queued_seconds: int | None) -> str:
-    """Apply the scoring component rules to the queue and submission figures."""
-    by_name = {q["name"]: q for q in queues}
-    if by_name.get(CPU_QUEUE, {}).get("consumers", 0) == 0:
-        return "major_outage"
-    for name in EVALUATION_QUEUES:
-        queue = by_name.get(name)
-        if name != CPU_QUEUE and queue and queue["queued"] > 0 and queue["consumers"] == 0:
-            return "partial_outage"
-    if (
-        oldest_queued_seconds is not None
-        and oldest_queued_seconds > Config.STATUS_QUEUE_DEGRADED_SECONDS
-    ):
-        return "degraded_performance"
-    return "operational"
+def _markers(client: Any) -> dict[str, Any]:
+    """Read the backup, scheduler, nanoColab and dead-letter markers in one round trip."""
+    from services.environment_service import NANOCOLAB_CONTACT_KEY
+    from tasks.task_modules.system import (
+        BACKUP_FAILURE_KEY,
+        LAST_AUTO_BACKUP_KEY,
+        LAST_FULL_BACKUP_KEY,
+        SCHEDULER_TICK_KEY,
+    )
+
+    try:
+        pipe = client.pipeline(transaction=False)
+        pipe.get(LAST_AUTO_BACKUP_KEY)
+        pipe.get(LAST_FULL_BACKUP_KEY)
+        pipe.get(BACKUP_FAILURE_KEY)
+        pipe.get(SCHEDULER_TICK_KEY)
+        pipe.hgetall(NANOCOLAB_CONTACT_KEY)
+        pipe.lrange("dead_letter_queue", 0, _DEAD_LETTER_SCAN - 1)
+        last_auto, last_full, failure, tick, contact, letters = pipe.execute()
+    except Exception as e:
+        logger.warning("Status check: reading the status markers failed: %s", e)
+        return {}
+    try:
+        failure_at = _parse_time(json.loads(failure).get("at")) if failure else None
+    except (TypeError, ValueError, AttributeError):
+        failure_at = None
+    tick_text = _text(tick)
+    try:
+        tick_epoch = float(tick_text) if tick_text else None
+    except ValueError:
+        tick_epoch = None
+    return {
+        "last_auto": _parse_time(last_auto),
+        "last_full": _parse_time(last_full),
+        "failed_at": failure_at,
+        "tick": tick_epoch,
+        "contact": {_text(k): _text(v) for k, v in (contact or {}).items()},
+        "letters": letters or [],
+    }
+
+
+def _dead_letters(letters: list[Any], now: datetime) -> tuple[int, datetime | None]:
+    """Entries of the last 24 h (the list is newest first) and the oldest of them."""
+    count, oldest = 0, None
+    for raw in letters:
+        try:
+            failed_at = _parse_time(json.loads(raw).get("failed_at"))
+        except (TypeError, ValueError, AttributeError):
+            continue
+        if failed_at is None or now - failed_at > _DEAD_LETTER_WINDOW:
+            break
+        count, oldest = count + 1, failed_at
+    return count, oldest
+
+
+def _backup_reading(markers: dict[str, Any], now: datetime) -> BackupReading:
+    from tasks.task_modules.system import (
+        active_competition_count,
+        backup_interval,
+        required_free_bytes,
+    )
+
+    active = active_competition_count(now)
+    free = required = None
+    try:
+        free = shutil.disk_usage(Config.BACKUPS_DIR).free
+        required = max(
+            required_free_bytes(Config.BACKUPS_DIR, db_only=True),
+            required_free_bytes(Config.BACKUPS_DIR, db_only=False),
+        )
+    except OSError:
+        pass
+    return BackupReading(
+        last_auto=markers.get("last_auto"),
+        last_full=markers.get("last_full"),
+        failed_at=markers.get("failed_at"),
+        free_bytes=free,
+        required_bytes=required,
+        interval=backup_interval(active),
+        active=active > 0,
+    )
+
+
+def _disks() -> list[DiskReading]:
+    """Free space of the uploads and logs disks, each disk once."""
+    disks: list[DiskReading] = []
+    seen: set[int] = set()
+    for name, path in (("uploads", Config.UPLOAD_FOLDER), ("logs", Config.LOG_DIR)):
+        try:
+            usage = shutil.disk_usage(path)
+            device = os.stat(path).st_dev
+        except OSError:
+            continue
+        if device not in seen:
+            seen.add(device)
+            disks.append(DiskReading(name, usage.free, usage.total))
+    return disks
+
+
+def _environments(now: datetime) -> list[EnvironmentReading]:
+    """Enabled environments before their end, from the readiness the sync cached."""
+    from services import environment_service as envs
+
+    ids = envs.enabled_environment_ids()
+    if not ids:
+        return []
+    lead = timedelta(hours=Config.NANOCOLAB_AUTO_PUBLISH_LEAD_HOURS)
+    readings: list[EnvironmentReading] = []
+    for env in Environment.query.filter(Environment.id.in_(ids)).all():
+        owner = envs.owner_of(env)
+        status = envs.environment_status(env)
+        readings.append(
+            EnvironmentReading(
+                environment_id=str(env.id),
+                challenge_id=str(owner.challenge.id),
+                challenge_title=str(owner.challenge.title),
+                stage_id=str(owner.stage.id) if owner.stage else None,
+                stage_title=str(owner.stage.title) if owner.stage else None,
+                phase=envs.environment_phase(env, owner),
+                state=str(status["state"]),
+                fetched_at=iso(_parse_time(status.get("fetched_at"))),
+                alert=bool(status["alert"]),
+                in_window=owner.start - lead <= now < owner.ends_at,
+                since=iso(_parse_time(status.get("since"))),
+            )
+        )
+    return sorted(readings, key=lambda e: (e.challenge_title, e.stage_title or ""))
+
+
+def _nanocolab_reading(
+    markers: dict[str, Any], environments: list[EnvironmentReading]
+) -> NanoColabReading | None:
+    if not Config.NANOCOLAB_API_URL:
+        return None
+    contact = markers.get("contact") or {}
+    return NanoColabReading(
+        ok_at=_parse_time(contact.get("ok_at")),
+        unavailable_at=_parse_time(contact.get("unavailable_at")),
+        unavailable_error=contact.get("unavailable_error"),
+        enabled_count=len(environments),
+        open_count=sum(1 for env in environments if env.in_window),
+    )
+
+
+def _task_problems(now: datetime) -> list[TaskProblemReading]:
+    """Tasks with readiness problems in competitions that are running or still ahead."""
+    rows = (
+        db.session.query(Task, Challenge)
+        .join(Challenge, Task.challenge_id == Challenge.id)
+        .filter(Task.problem_codes.isnot(None), ~Challenge.is_archived, Challenge.end_time > now)
+        .all()
+    )
+    problems: list[TaskProblemReading] = []
+    for task, challenge in rows:
+        codes = [str(c) for c in task.problem_codes or [] if c]
+        if codes:
+            problems.append(
+                TaskProblemReading(
+                    task_id=str(task.id),
+                    task_title=str(task.title),
+                    challenge_id=str(challenge.id),
+                    challenge_title=str(challenge.title),
+                    codes=sorted(codes),
+                    active_round=challenge.start_time <= now,
+                )
+            )
+    return problems
+
+
+def _track_alerts(
+    client: Any | None, alerts: list[dict[str, Any]], now: datetime
+) -> list[dict[str, Any]]:
+    """Give each alert its first-seen time and keep a cleared one for one more snapshot.
+
+    The hash is the only alert state: an alert missing from one snapshot is shown once
+    more (Prometheus ``keep_firing_for``), so a brief recovery does not make it flap.
+    """
+    if client is None:
+        return alerts
+    try:
+        stored = {_text(k): v for k, v in client.hgetall(ALERTS_SINCE_KEY).items()}
+    except Exception as e:
+        logger.warning("Status check: reading alert times failed: %s", e)
+        return alerts
+    current = {a["key"] for a in alerts}
+    kept: list[dict[str, Any]] = []
+    writes: dict[str, str] = {}
+    removed: list[str] = []
+    for alert in alerts:
+        try:
+            previous = json.loads(stored.get(alert["key"]) or "null")
+        except (TypeError, ValueError):
+            previous = None
+        if alert["since"] is None:
+            alert["since"] = (previous or {}).get("since") or iso(now)
+        writes[alert["key"]] = json.dumps({"since": alert["since"], "alert": alert, "missed": 0})
+    for key, raw in stored.items():
+        if key is None or key in current:
+            continue
+        try:
+            previous = json.loads(raw)
+        except (TypeError, ValueError):
+            previous = None
+        if isinstance(previous, dict) and not previous.get("missed") and previous.get("alert"):
+            kept.append(previous["alert"])
+            writes[key] = json.dumps({**previous, "missed": 1})
+        else:
+            removed.append(key)
+    try:
+        pipe = client.pipeline(transaction=False)
+        if writes:
+            pipe.hset(ALERTS_SINCE_KEY, mapping=writes)
+        if removed:
+            pipe.hdel(ALERTS_SINCE_KEY, *removed)
+        pipe.execute()
+    except Exception as e:
+        logger.warning("Status check: storing alert times failed: %s", e)
+    return alerts + kept
 
 
 def compute_system_status() -> dict[str, Any]:
     """Compute a fresh snapshot shaped like ``SystemStatusResponse``."""
     now = utcnow()
-    database_ok = _database_ok()
+    database_ms = _database_ms()
+    database_ok = database_ms is not None
     client = _broker_client()
     # Heartbeats carry the broker's clock, so liveness is judged against the same clock
     now_epoch = redis_time(client) if client is not None else time.time()
 
     specs = _read_worker_specs(client) if client is not None else []
+    problems = _worker_problems(client, [name for name, _ in specs]) if client else {}
     workers = sorted(
-        (_worker_entry(name, spec, now_epoch) for name, spec in specs),
+        (_worker_entry(name, spec, now_epoch, problems.get(name)) for name, spec in specs),
         key=lambda w: w["name"],
     )
     for worker in workers:
@@ -231,19 +543,58 @@ def compute_system_status() -> dict[str, Any]:
                 "Worker %s runs other queue priorities than this server; update it", worker["name"]
             )
     queues = _queue_entries(client, workers)
-    submissions = _submission_counts(now) if database_ok else _empty_submission_counts()
+    slots = sum(w["concurrency"] or 0 for w in workers if w["online"] and CPU_QUEUE in w["queues"])
+    submissions = _submission_counts(now, slots) if database_ok else _empty_submission_counts(slots)
+    markers = _markers(client) if client is not None else {}
+    environments = _environments(now) if database_ok else []
+    letters = markers.get("letters")
 
-    components = {
-        "api": "operational" if database_ok and client is not None else "major_outage",
-        "scoring": scoring_status(queues, submissions["oldest_queued_seconds"]),
-    }
+    readings = Readings(
+        now=now,
+        now_epoch=now_epoch,
+        database_ms=database_ms,
+        broker=_redis_reading(client, persistence=True) if client is not None else None,
+        cache=_cache_reading(),
+        workers=workers,
+        queues=queues,
+        submissions=submissions,
+        scheduler_tick=markers.get("tick"),
+        backups=_backup_reading(markers, now) if markers and database_ok else None,
+        disks=_disks(),
+        nanocolab=_nanocolab_reading(markers, environments),
+        environments=environments,
+        task_problems=_task_problems(now) if database_ok else [],
+        dead_letters=_dead_letters(letters, now) if letters is not None else None,
+        server_version=BUILD_VERSION,
+    )
+    evaluation = rules.evaluate(readings)
+    alerts = rules.sort_alerts(_track_alerts(client, evaluation.alerts, now))
+    components = evaluation.components
     return {
-        "status": worst_status(*components.values()),
+        "status": worst_status(*(word for word in components.values() if word)),
         "components": components,
+        "reasons": evaluation.reasons,
+        "checks": evaluation.checks,
+        "alerts": alerts,
         "queues": queues,
         "workers": workers,
         "submissions": submissions,
-        "updated_at": _rfc3339(now),
+        "workspaces": [
+            {
+                "challenge_id": env.challenge_id,
+                "challenge_title": env.challenge_title,
+                "stage_id": env.stage_id,
+                "stage_title": env.stage_title,
+                "phase": env.phase,
+                "state": env.state,
+                "fetched_at": env.fetched_at,
+                "alert": env.alert,
+            }
+            for env in environments
+        ],
+        "gpu_worker_online": any(w["online"] and "gpu_queue" in w["queues"] for w in workers),
+        "server_version": BUILD_VERSION,
+        "updated_at": iso(now),
     }
 
 
@@ -312,11 +663,40 @@ def _shared_status() -> dict[str, Any]:
         return snapshot
 
 
+def server_time() -> str:
+    """The server clock with milliseconds, read per request and never cached."""
+    return utcnow().isoformat(timespec="milliseconds") + "Z"
+
+
 def public_status() -> dict[str, Any]:
-    """Return the public projection: overall word, components and time only."""
+    """Return the public projection: coarse words and times only."""
     snapshot = system_status()
     return {
         "status": snapshot["status"],
         "components": snapshot["components"],
+        "updated_at": snapshot["updated_at"],
+        "server_time": server_time(),
+    }
+
+
+def jury_status(snapshot: dict[str, Any], challenge_ids: set[str]) -> dict[str, Any]:
+    """Symptoms only: no hosts, checks or backups; workspaces of the given competitions."""
+    alerts = [
+        alert
+        for alert in snapshot["alerts"]
+        if alert["code"] in rules.JURY_ALERT_CODES
+        or (
+            alert["code"] in rules.COMPETITION_ALERT_CODES
+            and alert["link"]["challenge_id"] in challenge_ids
+        )
+    ]
+    return {
+        "status": snapshot["status"],
+        "components": snapshot["components"],
+        "reasons": snapshot["reasons"],
+        "alerts": alerts,
+        "submissions": snapshot["submissions"],
+        "workspaces": [w for w in snapshot["workspaces"] if w["challenge_id"] in challenge_ids],
+        "gpu_worker_online": snapshot["gpu_worker_online"],
         "updated_at": snapshot["updated_at"],
     }

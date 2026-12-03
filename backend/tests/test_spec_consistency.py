@@ -27,6 +27,7 @@ REMOVED_PATHS = (
 STATUS_PATHS = (
     "/api/status",
     "/api/admin/system-status",
+    "/api/jury/system-status",
 )
 
 QUEUE_KILL_PATHS = (

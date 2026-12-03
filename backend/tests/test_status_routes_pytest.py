@@ -1,4 +1,4 @@
-"""Tests for GET /api/status and GET /api/admin/system-status (heartbeat-based status)."""
+"""Tests for GET /api/status and the admin and jury system status (heartbeat-based status)."""
 
 from __future__ import annotations
 
@@ -10,31 +10,60 @@ from unittest.mock import patch
 import pytest
 
 from config import Config
-from models import Submission
+from models import Challenge, Submission, Task
 from services import status_service
-from services.status_service import (
-    STATUS_CACHE_KEY,
-    STATUS_LAST_KEY,
-    scoring_status,
-    worst_status,
-)
+from services.status_service import STATUS_CACHE_KEY, STATUS_LAST_KEY
 from utils.auth_utils import generate_token
-from utils.cache_utils import delete_cached, get_coordination_client, get_redis_client
+from utils.cache_utils import (
+    EVALUATION_PRIORITY_STEPS,
+    delete_cached,
+    get_coordination_client,
+    get_redis_client,
+)
 from utils.dates import utcnow
+from utils.version import BUILD_VERSION
+
+
+class _Pipeline:
+    """Queues calls and runs them on the fake broker, as a Redis pipeline does."""
+
+    def __init__(self, broker: FakeBroker) -> None:
+        self.broker = broker
+        self.calls: list[tuple[str, tuple, dict]] = []
+
+    def __getattr__(self, name: str):
+        def queue(*args, **kwargs):
+            self.calls.append((name, args, kwargs))
+            return self
+
+        return queue
+
+    def execute(self) -> list:
+        return [getattr(self.broker, name)(*args, **kwargs) for name, args, kwargs in self.calls]
 
 
 class FakeBroker:
-    """Broker Redis double holding ``worker_spec:*`` heartbeats."""
+    """Broker Redis double: heartbeats, markers, the alert hash and INFO."""
 
     def __init__(
         self,
         specs: dict[str, dict] | None = None,
         healthy: bool = True,
         clock: float | None = None,
+        tick: bool = True,
     ) -> None:
         self.specs = {name: {**spec, "name": name} for name, spec in (specs or {}).items()}
         self.healthy = healthy
         self.clock = clock
+        self.values: dict[str, str] = {}
+        self.hashes: dict[str, dict[str, str]] = {}
+        self.lists: dict[str, list[str]] = {}
+        self.aof = "ok"
+        if tick:
+            self.values["system:scheduler_tick"] = str(self._now())
+
+    def _now(self) -> float:
+        return self.clock if self.clock is not None else time.time()
 
     def ping(self) -> bool:
         if not self.healthy:
@@ -43,23 +72,54 @@ class FakeBroker:
 
     def time(self) -> tuple[int, int]:
         """The broker's clock, as Redis TIME returns it (seconds, microseconds)."""
-        now = self.clock if self.clock is not None else time.time()
+        now = self._now()
         return int(now), int((now % 1) * 1_000_000)
 
+    def info(self, section: str) -> dict:
+        if section == "persistence":
+            return {"aof_enabled": 1, "aof_last_write_status": self.aof, "loading": 0}
+        return {"used_memory": 10, "maxmemory": 100}
+
     def set(self, key: str, value: str, ex: int | None = None) -> bool:
-        self.specs[key.removeprefix("worker_spec:")] = json.loads(value)
+        if key.startswith("worker_spec:"):
+            self.specs[key.removeprefix("worker_spec:")] = json.loads(value)
+        else:
+            self.values[key] = value
         return True
 
     def scan_iter(self, match: str | None = None, count: int | None = None):
         return [f"worker_spec:{name}".encode() for name in self.specs]
 
     def get(self, key):
-        name = key.decode().removeprefix("worker_spec:")
-        spec = self.specs.get(name)
-        return json.dumps(spec) if spec is not None else None
+        key = key.decode() if isinstance(key, bytes) else key
+        if key.startswith("worker_spec:"):
+            spec = self.specs.get(key.removeprefix("worker_spec:"))
+            return json.dumps(spec) if spec is not None else None
+        return self.values.get(key)
+
+    def mget(self, keys):
+        return [self.get(key) for key in keys]
+
+    def hgetall(self, key: str) -> dict:
+        return dict(self.hashes.get(key, {}))
+
+    def hset(self, key: str, mapping: dict) -> int:
+        self.hashes.setdefault(key, {}).update(mapping)
+        return len(mapping)
+
+    def hdel(self, key: str, *fields: str) -> int:
+        for name in fields:
+            self.hashes.get(key, {}).pop(name, None)
+        return len(fields)
+
+    def lrange(self, key: str, start: int, end: int) -> list:
+        return self.lists.get(key, [])[start : end + 1]
+
+    def pipeline(self, transaction: bool = True) -> _Pipeline:
+        return _Pipeline(self)
 
 
-def _spec(queues: list[str], age_seconds: float = 0, kind: str = "CPU") -> dict:
+def _spec(queues: list[str], age_seconds: float = 0, kind: str = "CPU", **extra) -> dict:
     return {
         "type": kind,
         "queues": queues,
@@ -69,7 +129,23 @@ def _spec(queues: list[str], age_seconds: float = 0, kind: str = "CPU") -> dict:
         "ram_gb": 16.0,
         "gpu_type": "N/A",
         "vram_gb": "N/A",
+        "version": BUILD_VERSION,
+        "disk_free_bytes": 50 * 1024**3,
+        "priority_steps": list(EVALUATION_PRIORITY_STEPS),
+        **extra,
     }
+
+
+def _healthy(**specs: dict) -> FakeBroker:
+    """An evaluation worker, both internal workers and a fresh scheduler tick."""
+    return FakeBroker(
+        {
+            "cpu@w1": _spec(["cpu_queue", "host_maintenance"]),
+            "internal@srv": _spec(["celery", "internal"]),
+            "long@srv": _spec(["internal_long"]),
+            **specs,
+        }
+    )
 
 
 @pytest.fixture
@@ -139,98 +215,107 @@ def _queued_submission(db_session, sample_challenge, sample_task, sample_competi
     return sub
 
 
-class TestScoringRules:
-    def test_no_cpu_consumer_is_major_outage(self):
-        queues = [
-            {"name": "cpu_queue", "consumers": 0, "queued": 0},
-            {"name": "gpu_queue", "consumers": 1, "queued": 0},
-        ]
-        assert scoring_status(queues, None) == "major_outage"
+def _jury_token(create_user, challenges=()):
+    jury = create_user(username="status_jury", role="jury", jury_challenges=list(challenges))
+    return generate_token(jury.id, "jury")
 
-    def test_other_queue_with_backlog_and_no_consumer_is_partial_outage(self):
-        queues = [
-            {"name": "cpu_queue", "consumers": 1, "queued": 0},
-            {"name": "gpu_queue", "consumers": 0, "queued": 3},
-        ]
-        assert scoring_status(queues, None) == "partial_outage"
 
-    def test_other_queue_without_backlog_is_fine(self):
-        queues = [
-            {"name": "cpu_queue", "consumers": 1, "queued": 0},
-            {"name": "gpu_queue", "consumers": 0, "queued": 0},
-        ]
-        assert scoring_status(queues, None) == "operational"
-
-    def test_old_queued_submission_is_degraded(self):
-        queues = [
-            {"name": "cpu_queue", "consumers": 1, "queued": 4},
-            {"name": "gpu_queue", "consumers": 0, "queued": 0},
-        ]
-        too_old = Config.STATUS_QUEUE_DEGRADED_SECONDS + 1
-        assert scoring_status(queues, too_old) == "degraded_performance"
-        assert scoring_status(queues, Config.STATUS_QUEUE_DEGRADED_SECONDS) == "operational"
-
-    def test_worst_status_follows_statusword_order(self):
-        assert worst_status("operational", "degraded_performance") == "degraded_performance"
-        assert worst_status("partial_outage", "major_outage") == "major_outage"
-        assert worst_status("operational", "operational") == "operational"
+def _codes(body: dict) -> set[str]:
+    return {alert["code"] for alert in body["alerts"]}
 
 
 class TestPublicStatus:
-    def test_needs_no_auth_and_reports_operational(self, client, status_env):
-        status_env["broker"] = FakeBroker({"cpu@w1": _spec(["cpu_queue"])})
+    def test_needs_no_auth_and_reports_coarse_words_only(self, client, status_env):
+        status_env["broker"] = _healthy()
         res = client.get("/api/status")
         assert res.status_code == 200
         body = res.get_json()
         assert body["status"] == "operational"
-        assert body["components"] == {"api": "operational", "scoring": "operational"}
+        assert body["components"] == {
+            "api": "operational",
+            "scoring": "operational",
+            "workspaces": None,
+        }
         assert body["updated_at"].endswith("Z")
-        assert set(body) == {"status", "components", "updated_at"}
+        assert set(body) == {"status", "components", "updated_at", "server_time"}
+        assert res.headers["Cache-Control"] == "no-store"
+
+    def test_server_time_is_read_per_request_within_one_snapshot(self, client, status_env):
+        status_env["broker"] = _healthy()
+        first_now = utcnow()
+        with patch.object(status_service, "utcnow", return_value=first_now):
+            first = client.get("/api/status").get_json()
+        later = first_now + timedelta(seconds=3, milliseconds=250)
+        with patch.object(status_service, "utcnow", return_value=later):
+            second = client.get("/api/status").get_json()
+        assert second["updated_at"] == first["updated_at"]
+        assert second["server_time"] != first["server_time"]
+        assert second["server_time"] == later.isoformat(timespec="milliseconds") + "Z"
 
     def test_stale_heartbeat_means_no_consumer(self, client, status_env):
         stale = Config.WORKER_HEARTBEAT_STALE_SECONDS + 5
-        status_env["broker"] = FakeBroker({"cpu@w1": _spec(["cpu_queue"], age_seconds=stale)})
+        status_env["broker"] = _healthy(**{"cpu@w1": _spec(["cpu_queue"], age_seconds=stale)})
         body = client.get("/api/status").get_json()
         assert body["components"]["scoring"] == "major_outage"
         assert body["status"] == "major_outage"
 
     def test_broker_down_is_major_outage_for_api_and_scoring(self, client, status_env):
-        status_env["broker"] = FakeBroker({"cpu@w1": _spec(["cpu_queue"])}, healthy=False)
+        status_env["broker"] = _healthy()
+        status_env["broker"].healthy = False
         body = client.get("/api/status").get_json()
-        assert body["components"] == {"api": "major_outage", "scoring": "major_outage"}
+        assert body["components"]["api"] == "major_outage"
+        assert body["components"]["scoring"] == "major_outage"
 
     def test_database_down_is_api_major_outage(self, client, status_env):
-        status_env["broker"] = FakeBroker({"cpu@w1": _spec(["cpu_queue"])})
-        with patch.object(status_service, "_database_ok", return_value=False):
+        status_env["broker"] = _healthy()
+        with patch.object(status_service, "_database_ms", return_value=None):
             body = client.get("/api/status").get_json()
         assert body["components"]["api"] == "major_outage"
         assert body["components"]["scoring"] == "operational"
         assert body["status"] == "major_outage"
 
     def test_gpu_backlog_without_consumer_is_partial_outage(self, client, status_env):
-        status_env["broker"] = FakeBroker({"cpu@w1": _spec(["cpu_queue"])})
+        status_env["broker"] = _healthy()
         status_env["depths"] = {"gpu_queue": 2}
         body = client.get("/api/status").get_json()
         assert body["components"]["scoring"] == "partial_outage"
         assert body["status"] == "partial_outage"
 
+    def test_empty_gpu_queue_without_consumer_is_operational(self, client, status_env):
+        status_env["broker"] = _healthy()
+        status_env["depths"] = {"gpu_queue": 0}
+        assert client.get("/api/status").get_json()["components"]["scoring"] == "operational"
+
     def test_old_queued_submission_is_degraded(
         self, client, status_env, db_session, sample_challenge, sample_task, sample_competitor
     ):
-        status_env["broker"] = FakeBroker({"cpu@w1": _spec(["cpu_queue"])})
+        status_env["broker"] = _healthy()
         age = timedelta(seconds=Config.STATUS_QUEUE_DEGRADED_SECONDS + 60)
         _queued_submission(db_session, sample_challenge, sample_task, sample_competitor, age)
+        # A finished run in the window: the queue is busy, not stuck
+        db_session.add(
+            Submission(
+                user_id=sample_competitor.id,
+                challenge_id=sample_challenge.id,
+                task_id=sample_task.id,
+                status="completed",
+                created_at=utcnow() - timedelta(minutes=1),
+            )
+        )
+        db_session.commit()
         body = client.get("/api/status").get_json()
         assert body["components"]["scoring"] == "degraded_performance"
         assert body["status"] == "degraded_performance"
 
     def test_result_is_cached_for_status_cache_seconds(self, client, status_env):
-        status_env["broker"] = FakeBroker({"cpu@w1": _spec(["cpu_queue"])})
+        status_env["broker"] = _healthy()
         first = client.get("/api/status").get_json()
         assert first["status"] == "operational"
 
         status_env["broker"] = FakeBroker({})
-        assert client.get("/api/status").get_json() == first
+        again = client.get("/api/status").get_json()
+        assert again["updated_at"] == first["updated_at"]
+        assert again["status"] == "operational"
 
         _forget_snapshots()
         assert client.get("/api/status").get_json()["status"] == "major_outage"
@@ -247,7 +332,7 @@ class TestStatusSingleFlight:
     """Only one process computes a snapshot; the others never stampede the database."""
 
     def test_lock_miss_serves_the_previous_snapshot(self, client, status_env):
-        status_env["broker"] = FakeBroker({"cpu@w1": _spec(["cpu_queue"])})
+        status_env["broker"] = _healthy()
         previous = client.get("/api/status").get_json()
         assert previous["status"] == "operational"
 
@@ -258,10 +343,12 @@ class TestStatusSingleFlight:
         with patch.object(
             status_service, "compute_system_status", side_effect=AssertionError("computed")
         ):
-            assert client.get("/api/status").get_json() == previous
+            again = client.get("/api/status").get_json()
+        assert again["updated_at"] == previous["updated_at"]
+        assert again["status"] == previous["status"]
 
     def test_lock_miss_without_a_previous_snapshot_computes_anyway(self, client, status_env):
-        status_env["broker"] = FakeBroker({"cpu@w1": _spec(["cpu_queue"])})
+        status_env["broker"] = _healthy()
         _hold_status_lock()
         res = client.get("/api/status")
         assert res.status_code == 200
@@ -281,7 +368,7 @@ class TestStatusSingleFlight:
     def test_admin_system_status_shares_the_single_flight(
         self, client, status_env, tokens, auth_headers
     ):
-        status_env["broker"] = FakeBroker({"cpu@w1": _spec(["cpu_queue"])})
+        status_env["broker"] = _healthy()
         first = client.get("/api/admin/system-status", headers=auth_headers(tokens.admin))
         _forget_snapshots()
         _hold_status_lock()
@@ -296,7 +383,7 @@ class TestProcessLocalSnapshot:
     """The first-level copy in each process answers even while the cache Redis is down."""
 
     def test_cache_redis_down_computes_once_per_window(self, status_env):
-        status_env["broker"] = FakeBroker({"cpu@w1": _spec(["cpu_queue"])})
+        status_env["broker"] = _healthy()
         with (
             patch("utils.cache_utils.get_redis_client", return_value=None),
             patch.object(
@@ -314,8 +401,16 @@ class TestProcessLocalSnapshot:
             status_service.system_status()
             assert compute.call_count == 2
 
+    def test_cache_redis_down_is_a_cache_warning(self, status_env):
+        status_env["broker"] = _healthy()
+        with patch.object(status_service, "get_redis_client", return_value=None):
+            snapshot = status_service.compute_system_status()
+        assert snapshot["checks"]["cache_redis"]["status"] == "warning"
+        assert snapshot["components"]["api"] == "degraded_performance"
+        assert "CACHE_REDIS_DOWN" in _codes(snapshot)
+
     def test_local_copy_lives_only_for_the_rest_of_the_snapshot_window(self, status_env):
-        recent = {"updated_at": status_service._rfc3339(utcnow() - timedelta(seconds=25))}
+        recent = {"updated_at": status_service.iso(utcnow() - timedelta(seconds=25))}
         status_service._local_put(recent)
         remaining = status_service._local_expires_at - time.monotonic()
         assert 0 < remaining <= Config.STATUS_CACHE_SECONDS - 24
@@ -323,7 +418,7 @@ class TestProcessLocalSnapshot:
 
     def test_previous_snapshot_served_to_lock_losers_is_not_kept_locally(self, status_env):
         _forget_local_snapshot()
-        stale = {"updated_at": status_service._rfc3339(utcnow() - timedelta(minutes=3))}
+        stale = {"updated_at": status_service.iso(utcnow() - timedelta(minutes=3))}
         status_service._local_put(stale)
         assert status_service._local_get() is None
 
@@ -336,7 +431,8 @@ class TestBrokerClock:
     ):
         from tasks.task_modules import submission_runner as sr
 
-        broker = FakeBroker(clock=time.time())
+        broker = _healthy()
+        broker.clock = time.time()
         # The worker's own clock runs 5 min behind when it writes its heartbeat
         with patch.object(sr.time, "time", return_value=broker.clock - 300):
             sr._write_worker_spec(broker, "cpu@w1", {"type": "CPU", "queues": ["cpu_queue"]})
@@ -359,18 +455,19 @@ class TestBrokerClock:
 class TestSystemStatus:
     def test_requires_login(self, client, status_env):
         assert client.get("/api/admin/system-status").status_code == 401
+        assert client.get("/api/jury/system-status").status_code == 401
 
     def test_competitor_is_forbidden(self, client, status_env, tokens, auth_headers):
-        res = client.get("/api/admin/system-status", headers=auth_headers(tokens.competitor))
+        headers = auth_headers(tokens.competitor)
+        assert client.get("/api/admin/system-status", headers=headers).status_code == 403
+        assert client.get("/api/jury/system-status", headers=headers).status_code == 403
+
+    def test_jury_cannot_read_the_admin_status(self, client, status_env, create_user, auth_headers):
+        token = _jury_token(create_user)
+        res = client.get("/api/admin/system-status", headers=auth_headers(token))
         assert res.status_code == 403
 
-    def test_jury_is_allowed(self, client, status_env, create_user, auth_headers):
-        jury = create_user(username="status_jury", role="jury")
-        token = generate_token(jury.id, "jury")
-        res = client.get("/api/admin/system-status", headers=auth_headers(token))
-        assert res.status_code == 200
-
-    def test_admin_gets_queues_workers_and_counts(
+    def test_admin_gets_queues_workers_checks_and_counts(
         self,
         client,
         status_env,
@@ -382,24 +479,24 @@ class TestSystemStatus:
         sample_competitor,
     ):
         stale = Config.WORKER_HEARTBEAT_STALE_SECONDS + 30
-        status_env["broker"] = FakeBroker(
-            {
-                "cpu@w1": _spec(["cpu_queue"]),
-                "cpu@w2": _spec(["cpu_queue"], age_seconds=stale),
-                "internal@srv": _spec(["celery", "internal"]),
-            }
-        )
+        status_env["broker"] = _healthy(**{"cpu@w2": _spec(["cpu_queue"], age_seconds=stale)})
         status_env["depths"] = {"cpu_queue": 5}
         _queued_submission(
             db_session, sample_challenge, sample_task, sample_competitor, timedelta(seconds=90)
         )
-        for status in ("running", "completed", "failed", "failed"):
+        for status, detail in (
+            ("running", None),
+            ("completed", None),
+            ("failed", "failed"),
+            ("failed", "failed_infra"),
+        ):
             db_session.add(
                 Submission(
                     user_id=sample_competitor.id,
                     challenge_id=sample_challenge.id,
                     task_id=sample_task.id,
                     status=status,
+                    detailed_status=detail,
                     created_at=utcnow() - timedelta(minutes=2),
                 )
             )
@@ -423,16 +520,18 @@ class TestSystemStatus:
         assert [q["name"] for q in body["queues"]][:2] == ["cpu_queue", "gpu_queue"]
         assert queues["cpu_queue"] == {"name": "cpu_queue", "consumers": 1, "queued": 5}
         assert queues["gpu_queue"]["consumers"] == 0
-        assert {"celery", "internal"} <= set(queues)
+        assert {"celery", "internal", "internal_long", "host_maintenance"} <= set(queues)
 
         workers = {w["name"]: w for w in body["workers"]}
-        assert set(workers) == {"cpu@w1", "cpu@w2", "internal@srv"}
+        assert set(workers) == {"cpu@w1", "cpu@w2", "internal@srv", "long@srv"}
         assert workers["cpu@w1"]["online"] is True
         assert workers["cpu@w2"]["online"] is False
         assert workers["cpu@w1"]["type"] == "cpu"
         assert workers["cpu@w1"]["last_seen"].endswith("Z")
         assert workers["cpu@w1"]["gpu_type"] is None
-        assert workers["cpu@w1"]["vram_gb"] is None
+        assert workers["cpu@w1"]["version"] == BUILD_VERSION
+        assert workers["cpu@w1"]["version_match"] is True
+        assert workers["cpu@w1"]["disk_free_bytes"] == 50 * 1024**3
 
         counts = body["submissions"]
         assert counts["queued"] == 1
@@ -440,23 +539,209 @@ class TestSystemStatus:
         assert 80 <= counts["oldest_queued_seconds"] <= 200
         assert counts["completed_last_15m"] == 1
         assert counts["failed_last_15m"] == 2
+        assert counts["failed_infra_last_15m"] == 1
+        assert counts["slots"] == 2
+
+        assert body["checks"]["scheduler"]["status"] == "ok"
+        assert body["checks"]["workers"]["status"] == "warning"
+        assert "WORKER_LOST" in _codes(body)
+        lost = next(a for a in body["alerts"] if a["code"] == "WORKER_LOST")
+        assert lost["params"] == {"worker": "cpu@w2"}
+        assert lost["link"] == {"section": "system-status", "challenge_id": None, "task_id": None}
+        assert body["gpu_worker_online"] is False
+        assert body["server_version"] == BUILD_VERSION
         assert body["updated_at"].endswith("Z")
 
-    def test_never_calls_celery_inspect(self, client, status_env, tokens, auth_headers):
-        with patch("tasks.celery.control.inspect") as inspect:
-            client.get("/api/admin/system-status", headers=auth_headers(tokens.admin))
+    def test_broker_down_reports_queues_as_unknown(self, client, status_env, tokens, auth_headers):
+        status_env["broker"] = FakeBroker({}, healthy=False)
+        body = client.get("/api/admin/system-status", headers=auth_headers(tokens.admin)).get_json()
+        assert {q["queued"] for q in body["queues"]} == {None}
+        assert body["checks"]["broker_redis"]["status"] == "error"
+        assert body["checks"]["scheduler"]["status"] == "unknown"
+        assert body["checks"]["backups"]["status"] == "unknown"
+
+    def test_gpu_worker_online_follows_the_heartbeats(
+        self, client, status_env, tokens, auth_headers
+    ):
+        status_env["broker"] = _healthy(**{"gpu@w1": _spec(["gpu_queue"], kind="GPU")})
+        body = client.get("/api/admin/system-status", headers=auth_headers(tokens.admin)).get_json()
+        assert body["gpu_worker_online"] is True
+
+
+class TestNoLiveCalls:
+    """The snapshot reads only stored evidence; nothing reaches Celery or nanoColab."""
+
+    def test_status_never_calls_celery_control_or_nanocolab(
+        self, client, status_env, tokens, auth_headers, create_user, monkeypatch
+    ):
+        from services import nanocolab_client
+
+        monkeypatch.setattr(Config, "NANOCOLAB_API_URL", "https://nanocolab.invalid")
+        status_env["broker"] = _healthy()
+
+        def refuse(*_args, **_kwargs):
+            raise AssertionError("live call")
+
+        with (
+            patch("tasks.celery.control.inspect", side_effect=refuse) as inspect,
+            patch("tasks.celery.control.broadcast", side_effect=refuse),
+            patch("tasks.celery.control.ping", side_effect=refuse),
+            patch.object(nanocolab_client.NanoColabClient, "from_config", side_effect=refuse),
+            patch.object(nanocolab_client.NanoColabClient, "__init__", side_effect=refuse),
+        ):
+            assert client.get("/api/status").status_code == 200
+            _forget_snapshots()
+            res = client.get("/api/admin/system-status", headers=auth_headers(tokens.admin))
+            assert res.status_code == 200
+            assert res.get_json()["checks"]["nanocolab"]["status"] == "ok"
+            _forget_snapshots()
+            jury = auth_headers(_jury_token(create_user))
+            assert client.get("/api/jury/system-status", headers=jury).status_code == 200
         inspect.assert_not_called()
+
+
+class TestJuryProjection:
+    @staticmethod
+    def _task_problems(db_session, sample_challenge):
+        other = Challenge(
+            title="Other competition",
+            description="x",
+            max_eval_requests=5,
+            start_time=utcnow() - timedelta(hours=1),
+            end_time=utcnow() + timedelta(hours=1),
+        )
+        db_session.add(other)
+        db_session.flush()
+        for challenge, title in ((sample_challenge, "Mine"), (other, "Theirs")):
+            db_session.add(
+                Task(challenge_id=challenge.id, title=title, problem_codes=["ERR_X_MISSING"])
+            )
+        db_session.commit()
+        return other
+
+    def test_jury_sees_symptoms_and_only_its_competitions(
+        self, client, status_env, create_user, auth_headers, db_session, sample_challenge
+    ):
+        other = self._task_problems(db_session, sample_challenge)
+        stale = Config.WORKER_HEARTBEAT_STALE_SECONDS + 30
+        status_env["broker"] = _healthy(**{"cpu@lost": _spec(["cpu_queue"], age_seconds=stale)})
+        token = _jury_token(create_user, [sample_challenge])
+
+        res = client.get("/api/jury/system-status", headers=auth_headers(token))
+        assert res.status_code == 200
+        body = res.get_json()
+        assert set(body) == {
+            "status",
+            "components",
+            "reasons",
+            "alerts",
+            "submissions",
+            "workspaces",
+            "gpu_worker_online",
+            "updated_at",
+        }
+        alerts = {(a["code"], a["link"]["challenge_id"]) for a in body["alerts"]}
+        assert alerts == {("TASK_PROBLEM", str(sample_challenge.id))}
+        assert str(other.id) not in json.dumps(body)
+        assert "cpu@lost" not in json.dumps(body)
+
+    def test_admin_sees_every_alert(
+        self, client, status_env, tokens, auth_headers, db_session, sample_challenge
+    ):
+        other = self._task_problems(db_session, sample_challenge)
+        status_env["broker"] = _healthy()
+        body = client.get("/api/admin/system-status", headers=auth_headers(tokens.admin)).get_json()
+        challenges = {
+            a["link"]["challenge_id"] for a in body["alerts"] if a["code"] == "TASK_PROBLEM"
+        }
+        assert challenges == {str(sample_challenge.id), str(other.id)}
+
+    def test_jury_sees_scoring_alerts_but_not_infrastructure(
+        self, client, status_env, create_user, auth_headers
+    ):
+        status_env["broker"] = FakeBroker({"internal@srv": _spec(["internal"])})
+        token = _jury_token(create_user)
+        body = client.get("/api/jury/system-status", headers=auth_headers(token)).get_json()
+        assert "SCORING_NO_CPU_WORKER" in _codes(body)
+        assert "LONG_WORKER_DOWN" not in _codes(body)
+
+
+class TestAlertTracking:
+    def test_since_is_kept_across_snapshots(self, status_env):
+        status_env["broker"] = _healthy(**{"cpu@w1": _spec(["cpu_queue"], disk_free_bytes=0)})
+        first = status_service.compute_system_status()
+        alert = next(a for a in first["alerts"] if a["code"] == "WORKER_DISK_LOW")
+        later = utcnow() + timedelta(minutes=5)
+        with patch.object(status_service, "utcnow", return_value=later):
+            second = status_service.compute_system_status()
+        again = next(a for a in second["alerts"] if a["code"] == "WORKER_DISK_LOW")
+        assert again["since"] == alert["since"]
+
+    def test_a_cleared_alert_shows_once_more_then_goes(self, status_env):
+        broker = _healthy(**{"cpu@w1": _spec(["cpu_queue"], disk_free_bytes=0)})
+        status_env["broker"] = broker
+        assert "WORKER_DISK_LOW" in _codes(status_service.compute_system_status())
+        broker.specs["cpu@w1"]["disk_free_bytes"] = 50 * 1024**3
+        assert "WORKER_DISK_LOW" in _codes(status_service.compute_system_status())
+        assert "WORKER_DISK_LOW" not in _codes(status_service.compute_system_status())
+        assert not any(
+            key.startswith("WORKER_DISK_LOW")
+            for key in broker.hgetall(status_service.ALERTS_SINCE_KEY)
+        )
+
+
+class TestMarkers:
+    def test_leaderboard_beat_stamps_the_scheduler_tick(self, app, db_session, redis_flush):
+        import tasks
+
+        r = get_coordination_client()
+        if r is None:
+            pytest.skip("Redis unavailable")
+        r.delete("system:scheduler_tick")
+        tasks.app = app
+        with patch.object(tasks, "RUNS_INTERNAL", True):
+            tasks.recalculate_dirty_leaderboards()
+        assert float(r.get("system:scheduler_tick")) > 0
+        assert 0 < r.ttl("system:scheduler_tick") <= 3600
+
+    def test_backup_failure_and_stale_tick_reach_the_checks(
+        self, client, status_env, tokens, auth_headers
+    ):
+        broker = _healthy()
+        broker.values["backup:last_failure"] = json.dumps(
+            {"at": utcnow().isoformat(), "kind": "full", "error": "disk"}
+        )
+        broker.values["system:scheduler_tick"] = str(time.time() - 11 * 60)
+        status_env["broker"] = broker
+        body = client.get("/api/admin/system-status", headers=auth_headers(tokens.admin)).get_json()
+        assert body["checks"]["backups"]["status"] == "error"
+        assert body["checks"]["scheduler"]["status"] == "error"
+        alerts = {a["code"]: a for a in body["alerts"]}
+        assert alerts["BACKUP_FAILED"]["severity"] == "error"
+        assert alerts["SCHEDULER_STALE"]["severity"] == "error"
+        assert body["components"]["scoring"] == "degraded_performance"
+
+    def test_worker_problem_marker_reaches_the_worker_row(
+        self, client, status_env, tokens, auth_headers
+    ):
+        broker = _healthy()
+        broker.values["worker_problem:cpu@w1"] = json.dumps({"code": "hf_cache", "at": time.time()})
+        status_env["broker"] = broker
+        body = client.get("/api/admin/system-status", headers=auth_headers(tokens.admin)).get_json()
+        worker = next(w for w in body["workers"] if w["name"] == "cpu@w1")
+        assert worker["last_problem"]["code"] == "hf_cache"
+        assert worker["last_problem"]["at"].endswith("Z")
+        assert "WORKER_PROBLEM" in _codes(body)
 
 
 def test_workers_on_other_queue_priorities_are_flagged(client, status_env, auth_headers, tokens):
     """A worker of another version consumes only the priority lists of its own steps."""
-    from utils.cache_utils import EVALUATION_PRIORITY_STEPS
-
-    current = {**_spec(["cpu_queue"]), "priority_steps": list(EVALUATION_PRIORITY_STEPS)}
+    older = _spec(["cpu_queue"])
+    del older["priority_steps"]
     status_env["broker"].specs = {
-        "cpu@new": current,
-        "cpu@old": {**_spec(["cpu_queue"]), "priority_steps": [0, 3, 6, 9]},
-        "cpu@older": _spec(["cpu_queue"]),
+        "cpu@new": _spec(["cpu_queue"]),
+        "cpu@old": _spec(["cpu_queue"], priority_steps=[0, 3, 6, 9]),
+        "cpu@older": older,
     }
     body = client.get("/api/admin/system-status", headers=auth_headers(tokens.admin)).get_json()
     flags = {w["name"]: w["priority_steps_match"] for w in body["workers"]}
