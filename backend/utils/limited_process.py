@@ -7,7 +7,6 @@ import json
 import os
 import signal
 import subprocess
-import sys
 from dataclasses import dataclass
 
 _OUTPUT_TAIL_BYTES = 4000
@@ -39,10 +38,10 @@ class LimitedResult:
     output_tail: str
 
 
-def child_env(workdir: str) -> dict[str, str]:
+def child_env(workdir: str, python: str) -> dict[str, str]:
     """Build the child environment from scratch so no secret of the parent is inherited."""
     return {
-        "PATH": f"{os.path.dirname(sys.executable)}:/usr/local/bin:/usr/bin:/bin",
+        "PATH": f"{os.path.dirname(python)}:/usr/local/bin:/usr/bin:/bin",
         "LANG": "C.UTF-8",
         "LC_ALL": "C.UTF-8",
         "HOME": workdir,
@@ -90,11 +89,14 @@ def run_limited(
     args: list[str],
     workdir: str,
     *,
+    python: str,
     memory_mb: int,
     time_limit: int,
     max_file_bytes: int,
 ) -> LimitedResult:
-    """Run *script* in *workdir* under the limits; its whole process group dies at the end.
+    """Run *script* with the *python* interpreter in *workdir* under the limits.
+
+    The whole process group dies at the end.
 
     Raises ``OSError`` when the child cannot start.
     """
@@ -106,7 +108,7 @@ def run_limited(
     with open(target, "w", encoding="utf-8") as f:
         f.write(script)
     command = [
-        sys.executable,
+        python,
         "-I",
         "-B",
         launcher,
@@ -119,7 +121,7 @@ def run_limited(
         proc = subprocess.Popen(  # noqa: S603 - fixed interpreter and trusted script
             command,
             cwd=workdir,
-            env=child_env(workdir),
+            env=child_env(workdir, python),
             stdin=subprocess.DEVNULL,
             stdout=log_file,
             stderr=subprocess.STDOUT,

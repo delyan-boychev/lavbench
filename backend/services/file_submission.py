@@ -8,6 +8,7 @@ import logging
 import math
 import os
 import shutil
+import sys
 import tempfile
 import threading
 from dataclasses import dataclass, field
@@ -244,6 +245,8 @@ def _run_child(config: dict[str, Any], memory_mb: int, max_file_bytes: int) -> d
             script,
             [config_path],
             workdir,
+            # Our own trusted check, so it runs with the server's interpreter and packages
+            python=sys.executable,
             memory_mb=memory_mb,
             time_limit=Config.SUBMISSION_CHECK_TIME_LIMIT_SECONDS,
             max_file_bytes=max_file_bytes,

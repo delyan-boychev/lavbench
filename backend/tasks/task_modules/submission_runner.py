@@ -485,6 +485,7 @@ def run_eval_submission(
         eval_ms: int | None = None,
         hf_ready: bool = False,
         failure: str | None = None,
+        evaluator_env: str | None = None,
     ) -> None:
         if status_val in TERMINAL_STATUSES:
             _record_run_outcome(
@@ -509,6 +510,7 @@ def run_eval_submission(
                 evaluation_time_ms=eval_ms,
                 hf_ready=hf_ready,
                 failure_code=failure,
+                evaluator_env_sha256=evaluator_env,
             )
             if not success:
                 if status_val in TERMINAL_STATUSES:
@@ -527,6 +529,7 @@ def run_eval_submission(
                         "metrics_payload_priv": m_priv,
                         "evaluation_time_ms": eval_ms,
                         "failure_code": failure,
+                        "evaluator_env_sha256": evaluator_env,
                     }
                     try:
                         r = get_coordination_client()
@@ -589,6 +592,8 @@ def run_eval_submission(
                     fields["evaluation_time_ms"] = eval_ms
                 if failure is not None:
                     fields["failure_code"] = failure
+                if evaluator_env is not None:
+                    fields["evaluator_env_sha256"] = evaluator_env
                 # A run killed or timed out meanwhile keeps that end
                 applied = transition(
                     submission_id,
@@ -982,6 +987,7 @@ def run_eval_submission(
         execution_time_ms: int = 0
         metrics_payload_pub: dict[str, Any] = {}
         metrics_payload_priv: dict[str, Any] = {}
+        evaluator_env: str | None = None
 
         failure: str | None = None
         if process_timeout:
@@ -1037,6 +1043,7 @@ def run_eval_submission(
                         EvaluationError,
                         derive_task_split_key,
                         evaluate_splits,
+                        evaluator_env_sha256,
                         read_parquet_bounded,
                         split_evaluation_frames,
                         validate_parquet_schema,
@@ -1094,11 +1101,12 @@ def run_eval_submission(
                     ]
                     scored = [index for index, s in enumerate(splits) if len(s[1]) > 0]
                     scoring_start = time.monotonic()
+                    custom_eval_code = getattr(task, "custom_eval_code", None) or None
                     results = evaluate_splits(
-                        [splits[index] for index in scored],
-                        metrics_cfg,
-                        getattr(task, "custom_eval_code", None) or None,
+                        [splits[index] for index in scored], metrics_cfg, custom_eval_code
                     )
+                    # Which fixed environment a custom evaluator scored in
+                    evaluator_env = evaluator_env_sha256() if custom_eval_code else None
                     evaluation_time_ms = int((time.monotonic() - scoring_start) * 1000)
                     by_split = dict(zip(scored, results, strict=True))
                     m_pub = by_split.get(0, {})
@@ -1126,7 +1134,17 @@ def run_eval_submission(
                     logger.exception(
                         "Parquet metric calculation failed for submission %s", submission_id
                     )
-                    if isinstance(eval_err, EvaluationError):
+                    if (
+                        isinstance(eval_err, EvaluationError)
+                        and eval_err.code == "EVALUATOR_ENV_MISSING"
+                    ):
+                        infra_failure = True
+                        logs.append(
+                            "Error: The scoring environment is missing on this worker, so this "
+                            "run was not scored. This is a platform problem and does not count "
+                            "toward your submission limit."
+                        )
+                    elif isinstance(eval_err, EvaluationError):
                         failure = (
                             "metric_missing"
                             if eval_err.code == "EVALUATION_METRIC_FAILED"
@@ -1155,6 +1173,7 @@ def run_eval_submission(
             m_priv=metrics_payload_priv,
             eval_ms=evaluation_time_ms,
             failure=failure if status == FAILED and not infra_failure else None,
+            evaluator_env=evaluator_env,
         )
 
         try:

@@ -28,6 +28,13 @@ class SubmissionResponse(BaseModel):
     evaluation_time_ms: int | None = Field(
         default=None, description="Time the scoring step took; admin and jury only."
     )
+    evaluator_env_sha256: str | None = Field(
+        default=None,
+        description=(
+            "sha256 of the evaluator-requirements.txt a custom evaluator scored with; "
+            "admin and jury only."
+        ),
+    )
     artifact_size: int | None = None
     has_notebook: bool = False
     artifact_sha256: str | None = None

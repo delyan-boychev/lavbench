@@ -20,9 +20,11 @@ from kombu.common import Broadcast
 
 from config import Config
 from config.log_config import RemoteShipHandler, setup_logging
+from services.hf_zip import SHA256_RE
 from services.submission_status import (
     ACTIVE_STATUSES,
     FAILED,
+    FAILURE_CODES,
     FAILURE_DETAILS,
     INFRA_FAILURE,
     QUEUED,
@@ -731,6 +733,11 @@ def _apply_fallback(submission_id: Any, fb: dict[str, Any]) -> bool:
             fields["metrics_payload_public"] = fb["metrics_payload_pub"]
         if fb.get("metrics_payload_priv"):
             fields["metrics_payload_private"] = fb["metrics_payload_priv"]
+        if status == FAILED and fb.get("failure_code") in FAILURE_CODES:
+            fields["failure_code"] = fb["failure_code"]
+        env_hash = fb.get("evaluator_env_sha256")
+        if isinstance(env_hash, str) and SHA256_RE.fullmatch(env_hash):
+            fields["evaluator_env_sha256"] = env_hash
         applied = transition(
             submission_id,
             status,

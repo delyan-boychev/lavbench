@@ -6,6 +6,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
+# Custom evaluators run in this fixed environment, never with the worker's own packages
+COPY evaluator-requirements.txt scripts/build-evaluator-env.sh /tmp/evaluator/
+RUN sh /tmp/evaluator/build-evaluator-env.sh /opt/evaluator /tmp/evaluator/evaluator-requirements.txt \
+    && rm -rf /tmp/evaluator
+
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 

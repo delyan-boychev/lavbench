@@ -219,6 +219,14 @@ deploy_local() {
   echo "  ✔ Dependencies up to date"
   echo ""
 
+  # ── Custom evaluator environment (as in Dockerfile.worker) ──────
+  EVALUATOR_PREFIX="${XDG_DATA_HOME:-$HOME/.local/share}/lavbench/evaluator"
+  echo "  → Building the custom evaluator environment..."
+  PYTHON=python sh backend/scripts/build-evaluator-env.sh "$EVALUATOR_PREFIX" backend/evaluator-requirements.txt
+  export CUSTOM_EVALUATOR_PYTHON="$EVALUATOR_PREFIX/bin/python"
+  echo "  ✔ Evaluator environment at $EVALUATOR_PREFIX"
+  echo ""
+
   # ── Start Celery ────────────────────────────────────────────────
   LAVBENCH_BUILD="$(git rev-parse --short HEAD 2>/dev/null || true)"
   export LAVBENCH_BUILD

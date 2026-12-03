@@ -324,6 +324,8 @@ class Config:
         os.environ.get("CUSTOM_EVALUATOR_TIME_LIMIT_SECONDS", 300)
     )
     CUSTOM_EVALUATOR_MEMORY_MB = int(os.environ.get("CUSTOM_EVALUATOR_MEMORY_MB", 1024))
+    # Interpreter of the fixed evaluator environment built into the worker image
+    CUSTOM_EVALUATOR_PYTHON = os.environ.get("CUSTOM_EVALUATOR_PYTHON", "/opt/evaluator/bin/python")
     # Mandatory --storage-opt size cap for sandbox containers
     WORKER_SANDBOX_STORAGE_OPT = os.environ.get("WORKER_SANDBOX_STORAGE_OPT", "8g")
 

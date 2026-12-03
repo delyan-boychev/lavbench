@@ -1808,6 +1808,11 @@ def report_worker_progress(
         if data["failure_code"] not in FAILURE_CODES or status_val != FAILED:
             return err("ERR_INVALID_REQUEST_BODY", 400)
         values["failure_code"] = data["failure_code"]
+    if "evaluator_env_sha256" in data:
+        env_hash = data["evaluator_env_sha256"]
+        if not isinstance(env_hash, str) or not hf_zip.SHA256_RE.fullmatch(env_hash):
+            return err("ERR_INVALID_REQUEST_BODY", 400)
+        values["evaluator_env_sha256"] = env_hash
     if "gpu_node" in data:
         gpu_node = data["gpu_node"]
         if gpu_node is not None and (not isinstance(gpu_node, str) or len(gpu_node) > 255):

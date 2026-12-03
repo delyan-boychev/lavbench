@@ -123,6 +123,7 @@ jobs:
       # METEOR, and chrF, not the affected model-artifact file APIs.
       # Remove this exception when NLTK publishes a confirmed fix.
       - run: pip-audit -r backend/requirements.txt --ignore-vuln PYSEC-2026-3740
+      - run: pip-audit -r backend/evaluator-requirements.txt
       - run: npm ci
         working-directory: frontend
       - run: npm run audit:security
