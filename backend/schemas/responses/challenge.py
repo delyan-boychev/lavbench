@@ -7,7 +7,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 from schemas.responses._base import RESPONSE_CONFIG
-from schemas.responses.common import CellResponse
+from schemas.responses.common import CellResponse, WindowState
 from schemas.responses.environment import WorkspaceSettingResponse
 from schemas.responses.task import TaskResponse
 
@@ -24,6 +24,7 @@ class StageResponse(BaseModel):
     is_finalized: bool | None = None
     reveal_results: bool | None = None
     is_test: bool | None = None
+    window: WindowState | None = None
 
     model_config = RESPONSE_CONFIG
 
@@ -55,6 +56,7 @@ class ChallengeResponse(BaseModel):
     deadline_grace_period_seconds: int = 180
     workspace: WorkspaceSettingResponse | None = None
     workspaces_enabled: bool = False
+    window: WindowState | None = None
 
     model_config = RESPONSE_CONFIG
 

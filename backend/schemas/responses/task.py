@@ -8,7 +8,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 from schemas.responses._base import RESPONSE_CONFIG
-from schemas.responses.common import FileInfo
+from schemas.responses.common import FileInfo, WindowState
 
 
 class TaskResponse(BaseModel):
@@ -46,6 +46,7 @@ class TaskResponse(BaseModel):
     submission_deadline: str | None = Field(
         None, description="RFC 3339 UTC end of submissions, grace included; later runs never count"
     )
+    window: WindowState | None = None
     evaluator_script_path: str | None = None
     evaluator_metric_name: str | None = None
     evaluator_options_schema: str | None = None

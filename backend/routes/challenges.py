@@ -277,6 +277,10 @@ def get_challenge(challenge_id: Any) -> dict[str, Any] | tuple[FlaskResponse, in
             lambda: db.get_or_404(Challenge, challenge_id).to_dict(view_role=user_role),
             timeout=600,
         )
+        # Windows follow the clock, so a cached copy gets fresh ones
+        contest_rules.attach_windows(
+            challenge_dict, db.get_or_404(Challenge, challenge_id), user_role
+        )
 
     return challenge_dict
 

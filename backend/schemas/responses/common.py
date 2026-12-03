@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 from schemas.responses._base import RESPONSE_CONFIG
@@ -70,5 +72,25 @@ class DeleteResponse(BaseModel):
 
 class TokenResponse(BaseModel):
     csrf_token: str
+
+    model_config = RESPONSE_CONFIG
+
+
+class WindowState(BaseModel):
+    """Where a competition, stage or task stands for submissions, computed by the server."""
+
+    state: Literal["not_started", "open", "grace", "frozen", "closed"]
+    opens_at: str | None = None
+    ends_at: str | None = Field(None, description="The published end, without the grace")
+    closes_at: str | None = Field(
+        None, description="ends_at plus the grace; submissions are accepted until then"
+    )
+    grace_seconds: int
+    results: Literal["pending", "final", "published"] = Field(
+        ..., description="Competitors get pending or published only"
+    )
+    changes_at: str | None = Field(
+        None, description="The next time the state changes; clients refetch then"
+    )
 
     model_config = RESPONSE_CONFIG

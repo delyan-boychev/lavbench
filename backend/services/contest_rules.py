@@ -1,4 +1,4 @@
-"""Rules that decide results: deadlines, the counted run, final selection and finalising.
+"""Rules that decide results: windows, deadlines, the counted run, ranking and finalising.
 
 Every route, query and service that needs one of these rules calls this module; score
 visibility stays in ``utils.score_visibility``.
@@ -16,7 +16,8 @@ from sqlalchemy import func
 from config import Config
 from models import Challenge, Stage, Submission, Task, User, db
 from services.submission_status import ACTIVE_STATUSES
-from utils.dates import utcnow
+from utils.dates import iso_z, utcnow
+from utils.score_visibility import private_scores_revealed, scores_final
 
 # A competitor may change the final selection until this long after the deadline, or after
 # their last run sent before it finished (when its result was first shown), whichever is later
@@ -32,6 +33,133 @@ def _task_stage(task: Task) -> Stage | None:
     if stage is None and task.stage_id:
         stage = db.session.get(Stage, task.stage_id)
     return stage
+
+
+# ── The submission window ──
+NOT_STARTED = "not_started"
+OPEN = "open"
+GRACE = "grace"
+FROZEN = "frozen"
+CLOSED = "closed"
+RESULTS_PENDING = "pending"
+RESULTS_FINAL = "final"
+RESULTS_PUBLISHED = "published"
+
+
+@dataclass(frozen=True)
+class WindowState:
+    """Where a competition or stage stands for submissions, and when that next changes."""
+
+    state: str
+    opens_at: datetime | None
+    # The published end; submissions are accepted until ``closes_at`` (end plus grace)
+    ends_at: datetime | None
+    closes_at: datetime | None
+    grace_seconds: int
+    results: str
+    changes_at: datetime | None
+
+    def to_dict(self, view_role: str) -> dict[str, Any]:
+        # Finalised but not revealed is staff information
+        results = self.results
+        if view_role == "competitor" and results == RESULTS_FINAL:
+            results = RESULTS_PENDING
+        return {
+            "state": self.state,
+            "opens_at": iso_z(self.opens_at),
+            "ends_at": iso_z(self.ends_at),
+            "closes_at": iso_z(self.closes_at),
+            "grace_seconds": self.grace_seconds,
+            "results": results,
+            "changes_at": iso_z(self.changes_at),
+        }
+
+
+def _results(challenge: Challenge, stage: Stage | None) -> str:
+    if not scores_final(challenge, stage):
+        return RESULTS_PENDING
+    return RESULTS_PUBLISHED if private_scores_revealed(challenge, stage) else RESULTS_FINAL
+
+
+def window_state(
+    challenge: Challenge, stage: Stage | None = None, now: datetime | None = None
+) -> WindowState:
+    """The one window rule: a stage's own times, else the competition's.
+
+    An inactive or archived competition is closed; a frozen one is frozen until it is
+    unfrozen; finalised scores close the window; otherwise the times decide.
+    """
+    now = now or utcnow()
+    grace = grace_period()
+    opens_at = stage.start_time if stage is not None else challenge.start_time
+    ends_at = stage.end_time if stage is not None else challenge.end_time
+    closes_at = ends_at + grace if ends_at is not None else None
+    changes_at: datetime | None = None
+    if not challenge.is_active or challenge.is_archived:
+        state = CLOSED
+    elif challenge.is_frozen:
+        state = FROZEN
+    elif scores_final(challenge, stage):
+        state = CLOSED
+    elif opens_at is not None and now < opens_at:
+        state, changes_at = NOT_STARTED, opens_at
+    elif ends_at is None or now <= ends_at:
+        state, changes_at = OPEN, ends_at
+    elif closes_at is not None and now <= closes_at:
+        state, changes_at = GRACE, closes_at
+    else:
+        state = CLOSED
+    return WindowState(
+        state=state,
+        opens_at=opens_at,
+        ends_at=ends_at,
+        closes_at=closes_at,
+        grace_seconds=int(grace.total_seconds()),
+        results=_results(challenge, stage),
+        changes_at=changes_at,
+    )
+
+
+def task_window(task: Task, challenge: Challenge, now: datetime | None = None) -> WindowState:
+    """The window of the task's stage, else of the competition."""
+    return window_state(challenge, _task_stage(task), now)
+
+
+def competitor_window_stage(challenge: Challenge, now: datetime | None = None) -> Stage | None:
+    """The stage a competitor's countdown follows: the current, else the next, else the last
+    regular stage; None when the competition has no regular stage."""
+    now = now or utcnow()
+    stages: list[Stage] = list(challenge.stages)
+    regular = sorted((s for s in stages if not s.is_test), key=lambda s: s.start_time)
+    if not regular:
+        return None
+    grace = grace_period()
+    for stage in regular:
+        if stage.start_time <= now <= stage.end_time + grace:
+            return stage
+    upcoming = [s for s in regular if s.start_time > now]
+    return upcoming[0] if upcoming else regular[-1]
+
+
+def attach_windows(
+    payload: dict[str, Any], challenge: Challenge, view_role: str, now: datetime | None = None
+) -> dict[str, Any]:
+    """Set ``window`` on a challenge payload, its stages and its tasks, all at one ``now``."""
+    now = now or utcnow()
+    stages: list[Stage] = list(challenge.stages)
+    stage_windows = {str(s.id): window_state(challenge, s, now).to_dict(view_role) for s in stages}
+    own = window_state(challenge, None, now).to_dict(view_role)
+    if view_role == "competitor":
+        followed = competitor_window_stage(challenge, now)
+        payload["window"] = stage_windows[str(followed.id)] if followed is not None else own
+    else:
+        payload["window"] = own
+    for stage in payload.get("stages") or []:
+        stage["window"] = stage_windows.get(str(stage["id"]), own)
+    for task in payload.get("tasks") or []:
+        stage_id = task.get("stage_id")
+        task["window"] = stage_windows.get(str(stage_id), own) if stage_id else own
+    return payload
 
 
 def submission_deadline(task: Task, challenge: Challenge) -> datetime | None:

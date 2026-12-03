@@ -15,10 +15,6 @@ STAFF_ROLES = frozenset({"admin", "jury"})
 EVALUATION_MODES = ("notebook", "file")
 
 
-def _iso(moment: Any) -> str | None:
-    return moment.isoformat() + "Z" if moment else None
-
-
 def _default_folder_name(context: Any) -> str:
     return task_folder_name(context.get_current_parameters().get("title") or "")
 
@@ -106,11 +102,11 @@ class Task(db.Model):  # type: ignore[misc, name-defined]
 
         return self.challenge is not None and environments_on(self.challenge)
 
-    def _submission_deadline(self) -> Any:
-        from services.contest_rules import submission_deadline
+    def _window(self, view_role: str) -> dict[str, Any] | None:
+        from services.contest_rules import task_window
 
         challenge = self.challenge
-        return submission_deadline(self, challenge) if challenge is not None else None
+        return task_window(self, challenge).to_dict(view_role) if challenge is not None else None
 
     def _problems(self) -> tuple[list[str], dict[str, dict[str, Any]]]:
         from services.task_data import problem_codes, problem_fields
@@ -170,6 +166,7 @@ class Task(db.Model):  # type: ignore[misc, name-defined]
                     }
                 )
 
+        window = self._window(view_role)
         metrics_cfg_val = None
         if self.metrics_config:
             try:
@@ -222,5 +219,6 @@ class Task(db.Model):  # type: ignore[misc, name-defined]
             "problem_codes": codes,
             "problem_fields": fields,
             "stage_id": self.stage_id,
-            "submission_deadline": _iso(self._submission_deadline()),
+            "submission_deadline": window["closes_at"] if window else None,
+            "window": window,
         }

@@ -19,7 +19,7 @@ from config import Config
 from models import Challenge, Stage, Submission, Task, db
 from models.base import uuid7
 from models.submission import ORIGINS
-from services.contest_rules import submission_deadline
+from services.contest_rules import CLOSED, FROZEN, NOT_STARTED, window_state
 from services.submission_status import (
     ACTIVE_STATUSES,
     FAILED,
@@ -38,6 +38,7 @@ from utils.error_utils import (
     service_busy,
     with_retry_after,
 )
+from utils.task_visibility import competitor_task_access
 
 logger = logging.getLogger(__name__)
 
@@ -60,34 +61,31 @@ def validate_submission_allowed(
         return err("ERR_CHALLENGE_INACTIVE", 400)
     if challenge.is_archived:
         return err("ERR_CHALLENGE_ARCHIVED", 400)
-    if challenge.is_frozen:
+    stage = db.session.get(Stage, task.stage_id) if task and task.stage_id else None
+    window = window_state(challenge, stage)
+    if window.state == FROZEN:
         return err("ERR_COMPETITION_FROZEN", 403)
 
     if user_role == "competitor":
         if challenge.scores_finalized:
             return err("ERR_COMPETITION_FINALIZED", 403)
-
-        now = utcnow()
-        deadline = submission_deadline(task, challenge) if task else None
-        if task and task.stage_id:
-            stage = db.session.get(Stage, task.stage_id)
-            if stage:
-                if now < stage.start_time:
-                    return err(
-                        "ERR_STAGE_NOT_STARTED",
-                        400,
-                        message=f"The stage '{stage.title}' has not started yet.",
-                    )
-                if deadline is not None and now > deadline:
-                    return err(
-                        "ERR_STAGE_DEADLINE_PASSED",
-                        400,
-                        message=f"The deadline for the stage '{stage.title}' has passed.",
-                    )
+        if stage is not None:
+            if window.state == NOT_STARTED:
+                return err(
+                    "ERR_STAGE_NOT_STARTED",
+                    400,
+                    message=f"The stage '{stage.title}' has not started yet.",
+                )
+            if window.state == CLOSED:
+                return err(
+                    "ERR_STAGE_DEADLINE_PASSED",
+                    400,
+                    message=f"The deadline for the stage '{stage.title}' has passed.",
+                )
         else:
-            if challenge.start_time and now < challenge.start_time:
+            if window.state == NOT_STARTED:
                 return err("ERR_COMPETITION_NOT_STARTED", 400)
-            if deadline is not None and now > deadline:
+            if window.state == CLOSED:
                 return err("ERR_COMPETITION_ENDED", 400)
 
     codes = readiness_problems(task) if task else []
@@ -115,7 +113,10 @@ def submission_gate(
     """Registration, window and readiness: checked again before a workspace export starts."""
     if user_role == "competitor" and ensure_registered(user_id, challenge.id) is None:
         return err("ERR_NOT_REGISTERED", 403)
-    return validate_submission_allowed(user_id, user_role, task, challenge)
+    blocked = validate_submission_allowed(user_id, user_role, task, challenge)
+    if blocked is None and user_role == "competitor" and not competitor_task_access(user_id, task):
+        return err("ERR_NOT_AVAILABLE", 403)
+    return blocked
 
 
 def file_precheck(

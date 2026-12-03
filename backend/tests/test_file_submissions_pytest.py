@@ -446,7 +446,7 @@ def test_export_routes_are_rate_limited(
 # ── Quotas and routing ──
 
 
-def test_quota_is_shared_across_routes_and_skips_baselines_and_platform_failures(
+def test_quota_is_per_task_shared_across_routes_and_skips_baselines_and_platform_failures(
     client,
     tokens,
     csrf_headers,
@@ -458,7 +458,7 @@ def test_quota_is_shared_across_routes_and_skips_baselines_and_platform_failures
     sample_challenge,
     sample_competitor,
 ):
-    sample_challenge.max_eval_requests = 2
+    sample_challenge.max_eval_requests = 1
     file_task.emergency_upload_enabled = True
     notebook_task = Task(
         challenge_id=sample_challenge.id, title="Notebook", folder_name="nb", files=LABELLED

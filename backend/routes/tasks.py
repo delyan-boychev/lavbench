@@ -91,7 +91,7 @@ from services.submission_status import (
 )
 from services.task_data import owner_lock, remove_unreferenced_hf_zip
 from services.task_locks import mode_locked
-from utils.access import competitor_submissions_locked, ensure_registered
+from utils.access import competitor_submissions_locked
 from utils.audit import log_audit
 from utils.auth_utils import (
     jury_access_required,
@@ -120,6 +120,7 @@ from utils.request_helpers import release_db_before_body
 from utils.spec import api
 from utils.sse_utils import publish_queue_update
 from utils.streaming import stream_file_response
+from utils.task_visibility import competitor_task_access
 from utils.text import task_folder_name
 from utils.uploads import busy, store_lock
 from utils.worker_auth import (
@@ -234,24 +235,9 @@ def _task_capability(operation: str, task_id: Any) -> dict[str, Any] | None:
 MAX_LOG_SIZE = 100 * 1024
 
 
-def check_competitor_access(user_id: Any, challenge_id: Any) -> bool:
-    return ensure_registered(user_id, challenge_id) is not None
-
-
 def check_task_started(task: Any, user_role: str, user_id: Any) -> bool:
-    if user_role == "competitor":
-        if not check_competitor_access(user_id, task.challenge_id):
-            return False
-        challenge = task.challenge
-        if challenge and not challenge.is_started:
-            return False
-        if task.stage_id:
-            from models import Stage
-
-            stage = db.session.get(Stage, task.stage_id)
-            if stage and utcnow() < stage.start_time:
-                return False
-    return True
+    """Staff see every task; a competitor only one ``competitor_task_access`` allows."""
+    return user_role != "competitor" or competitor_task_access(user_id, task)
 
 
 # ── TASK CRUD ──
