@@ -1273,17 +1273,19 @@ def _consumer_queue_names(consumer: Any) -> list[str]:
     """Return the queues this worker actually consumes, as Celery resolved them.
 
     ``task_consumer.queues`` follows ``-Q`` and later add/cancel-consumer control
-    commands; ``amqp.queues.consume_from`` is the startup selection.
+    commands; ``amqp.queues.consume_from`` is the startup selection. A broadcast queue
+    is reported by its alias, as its own name is unique to each worker.
     """
     names: set[str] = set()
     task_consumer = getattr(consumer, "task_consumer", None)
-    for queue in getattr(task_consumer, "queues", None) or []:
-        name = getattr(queue, "name", None)
+    queues = list(getattr(task_consumer, "queues", None) or [])
+    if not queues:
+        with contextlib.suppress(Exception):
+            queues = list(consumer.app.amqp.queues.consume_from.values())
+    for queue in queues:
+        name = getattr(queue, "alias", None) or getattr(queue, "name", None)
         if isinstance(name, str) and name:
             names.add(name)
-    if not names:
-        with contextlib.suppress(Exception):
-            names.update(str(name) for name in consumer.app.amqp.queues.consume_from)
     return sorted(names)
 
 

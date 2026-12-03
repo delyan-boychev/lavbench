@@ -120,6 +120,17 @@ class TestRefreshWorkerSpec:
 
         assert json.loads(mock_r.set.call_args.args[1])["queues"] == ["cpu_queue"]
 
+    def test_broadcast_queue_is_reported_by_its_alias(self):
+        from kombu import Queue
+        from kombu.common import Broadcast
+
+        consumer = SimpleNamespace(
+            task_consumer=SimpleNamespace(
+                queues=[Queue("cpu_queue"), Broadcast("host_maintenance")]
+            )
+        )
+        assert sr._consumer_queue_names(consumer) == ["cpu_queue", "host_maintenance"]
+
     def test_no_cached_spec_is_noop(self, mocker):
         mock_r = mocker.MagicMock()
         mocker.patch.object(sr, "get_coordination_client", return_value=mock_r)

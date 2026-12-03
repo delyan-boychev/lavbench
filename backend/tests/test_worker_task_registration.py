@@ -102,17 +102,56 @@ def test_register_worker_specs_removed():
     assert not hasattr(tasks, "register_worker_specs")
 
 
-def test_beat_schedule_prune_and_sweep_on_evaluation_queues():
+def test_no_beat_entry_targets_an_evaluation_queue():
     import tasks
 
+    # Evaluation queues carry only evaluations, so a waiting message there is always a run
+    for name, entry in tasks.celery.conf.beat_schedule.items():
+        options = entry["options"]
+        assert options.get("queue") not in tasks.EVALUATION_QUEUES, name
+        assert options.get("routing_key") not in tasks.EVALUATION_QUEUES, name
+
+
+def test_host_maintenance_goes_to_the_broadcast_queue():
+    import tasks
+
+    queue = tasks.celery.amqp.queues[tasks.HOST_MAINTENANCE_QUEUE]
+    assert queue.exchange.type == "fanout"
     schedule = tasks.celery.conf.beat_schedule
-    # Prune/sweep are host-side Docker ops that must run on evaluation worker
-    # nodes (they own the Docker socket). Emit on both cpu_queue and gpu_queue
-    # since either may be the deployed worker pool
-    assert schedule["docker-prune-weekly-cpu"]["options"]["queue"] == "cpu_queue"
-    assert schedule["docker-prune-weekly-gpu"]["options"]["queue"] == "gpu_queue"
-    assert schedule["task-dir-sweep-daily-cpu"]["options"]["queue"] == "cpu_queue"
-    assert schedule["task-dir-sweep-daily-gpu"]["options"]["queue"] == "gpu_queue"
+    for entry_name, task_name in (
+        ("docker-prune-weekly", "tasks.prune_docker_images"),
+        ("task-dir-sweep-daily", "tasks.sweep_stale_task_dirs"),
+    ):
+        entry = schedule[entry_name]
+        assert entry["task"] == task_name
+        assert entry["options"]["exchange"] == tasks.HOST_MAINTENANCE_QUEUE
+        route = tasks.celery.amqp.router.route({}, task_name)
+        assert route["queue"].exchange.name == tasks.HOST_MAINTENANCE_QUEUE
+        assert route["queue"].exchange.type == "fanout"
+    tasks_on_schedule = [entry["task"] for entry in schedule.values()]
+    assert tasks_on_schedule.count("tasks.prune_docker_images") == 1
+    assert tasks_on_schedule.count("tasks.sweep_stale_task_dirs") == 1
+
+
+def test_declared_queues_keep_every_existing_name():
+    import tasks
+
+    names = {queue.alias or queue.name for queue in tasks.celery.conf.task_queues}
+    assert names == {"celery", "internal", "internal_long", "cpu_queue", "gpu_queue"} | {
+        tasks.HOST_MAINTENANCE_QUEUE
+    }
+    options = tasks.celery.conf.broker_transport_options
+    assert options["fanout_prefix"] is True
+    assert options["fanout_patterns"] is True
+
+
+def test_cpu_worker_scripts_consume_the_broadcast_queue():
+    root = os.path.join(os.path.dirname(__file__), "..", "..")
+    for path in ("backend/worker-entrypoint.sh", "scripts/deploy-worker.sh"):
+        with open(os.path.join(root, path)) as f:
+            text = f.read()
+        assert "-Q cpu_queue,host_maintenance" in text, path
+        assert "-Q gpu_queue,host_maintenance" not in text, path
 
 
 def test_every_beat_entry_expires_before_its_next_run():

@@ -15,6 +15,8 @@ from celery import Task as CeleryTask
 from celery.exceptions import Retry, SoftTimeLimitExceeded
 from celery.signals import celeryd_init, worker_process_init, worker_ready
 from flask import current_app, has_app_context
+from kombu import Queue
+from kombu.common import Broadcast
 
 from config import Config
 from config.log_config import RemoteShipHandler, setup_logging
@@ -136,6 +138,16 @@ configure_celery_ssl(celery)
 
 # Jobs that can run for most of an hour, kept off "internal" so the leaderboard never waits
 INTERNAL_LONG_QUEUE = "internal_long"
+EVALUATION_QUEUES = ("cpu_queue", "gpu_queue")
+# Per-host upkeep reaches every evaluation host through a fanout exchange, so the
+# evaluation queues carry only evaluations (Celery "Routing Tasks > Broadcast")
+HOST_MAINTENANCE_QUEUE = "host_maintenance"
+HOST_MAINTENANCE_TASKS = ("tasks.prune_docker_images", "tasks.sweep_stale_task_dirs")
+_BROADCAST_ROUTE = {
+    "queue": HOST_MAINTENANCE_QUEUE,
+    "exchange": HOST_MAINTENANCE_QUEUE,
+    "routing_key": HOST_MAINTENANCE_QUEUE,
+}
 LONG_INTERNAL_TASKS = (
     "tasks.run_backup",
     "tasks.sync_environment",
@@ -150,7 +162,17 @@ celery.conf.update(
     worker_prefetch_multiplier=1,  # Never hoard long-running evals per worker
     # Results travel over HTTP and the DB, never through Celery, so no result backend
     task_ignore_result=True,
-    task_routes={name: {"queue": INTERNAL_LONG_QUEUE} for name in LONG_INTERNAL_TASKS},
+    task_queues=(
+        Queue("celery"),
+        Queue("internal"),
+        Queue(INTERNAL_LONG_QUEUE),
+        *(Queue(name) for name in EVALUATION_QUEUES),
+        Broadcast(HOST_MAINTENANCE_QUEUE),
+    ),
+    task_routes={
+        **{name: {"queue": INTERNAL_LONG_QUEUE} for name in LONG_INTERNAL_TASKS},
+        **dict.fromkeys(HOST_MAINTENANCE_TASKS, _BROADCAST_ROUTE),
+    },
     broker_transport_options={
         "socket_timeout": Config.CELERY_BROKER_TRANSPORT_OPTIONS["socket_timeout"],
         "socket_connect_timeout": Config.CELERY_BROKER_TRANSPORT_OPTIONS["socket_connect_timeout"],
@@ -158,6 +180,10 @@ celery.conf.update(
         # One list per evaluation priority; kombu's default steps put 0 and 1 in one list
         "priority_steps": list(EVALUATION_PRIORITY_STEPS),
         "queue_order_strategy": "priority",
+        # Kombu's recommended Redis fanout settings: broadcasts stay within this database
+        # and routing key
+        "fanout_prefix": True,
+        "fanout_patterns": True,
     },
 )
 
@@ -998,10 +1024,11 @@ def _beat_entry(task: str, every_seconds: float, queue: str) -> dict[str, Any]:
     Runs that wait behind slow work (or on a queue with no consumer) are dropped
     instead of piling up and executing back to back.
     """
+    route = _BROADCAST_ROUTE if queue == HOST_MAINTENANCE_QUEUE else {"queue": queue}
     return {
         "task": task,
         "schedule": every_seconds,
-        "options": {"queue": queue, "expires": every_seconds * 0.75},
+        "options": {**route, "expires": every_seconds * 0.75},
     }
 
 
@@ -1017,10 +1044,12 @@ celery.conf.beat_schedule = {
     "nanocolab-reconcile": _beat_entry(
         "tasks.reconcile_nanocolab_events", NANOCOLAB_RECONCILE_SECONDS, INTERNAL_LONG_QUEUE
     ),
-    "docker-prune-weekly-cpu": _beat_entry("tasks.prune_docker_images", 604800.0, "cpu_queue"),
-    "docker-prune-weekly-gpu": _beat_entry("tasks.prune_docker_images", 604800.0, "gpu_queue"),
-    "task-dir-sweep-daily-cpu": _beat_entry("tasks.sweep_stale_task_dirs", 86400.0, "cpu_queue"),
-    "task-dir-sweep-daily-gpu": _beat_entry("tasks.sweep_stale_task_dirs", 86400.0, "gpu_queue"),
+    "docker-prune-weekly": _beat_entry(
+        "tasks.prune_docker_images", 604800.0, HOST_MAINTENANCE_QUEUE
+    ),
+    "task-dir-sweep-daily": _beat_entry(
+        "tasks.sweep_stale_task_dirs", 86400.0, HOST_MAINTENANCE_QUEUE
+    ),
     "upload-store-sweep-daily": _beat_entry(
         "tasks.sweep_upload_store", 86400.0, INTERNAL_LONG_QUEUE
     ),

@@ -26,6 +26,10 @@ COPY --from=builder /usr/local /usr/local
 
 COPY --chown=nobody:nogroup . .
 
+# The git commit this image was built from; heartbeats and the status page compare it
+ARG LAVBENCH_BUILD=""
+ENV LAVBENCH_BUILD=$LAVBENCH_BUILD
+
 # Pre-own the runtime dirs so reduced-capability containers (cap_drop: ALL)
 # that cannot chown at boot still have nobody-writable storage.
 RUN mkdir -p /app/uploads /app/hf_cache /app/backups /backups /app/logs /app/run /app/.gunicorn \
