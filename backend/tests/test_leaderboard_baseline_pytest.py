@@ -169,9 +169,8 @@ class TestLeaderboardBaselineAndPrivacy:
 
         assert set(self._row(leaderboard, self.bob)["user"]) == COMPETITOR_FIELDS
         assert self._row(leaderboard, self.bob)["user"]["alias_id"] == "Beta-BL"
-        own = self._row(leaderboard, self.alice)["user"]
-        assert set(own) == COMPETITOR_FIELDS | NAME_FIELDS
-        assert own["name"] == "Alice"
+        # The shared bytes carry no viewer-specific data: the own name comes from /auth/me
+        assert set(self._row(leaderboard, self.alice)["user"]) == COMPETITOR_FIELDS
 
     def test_anonymous_competitor_is_shown_by_alias_only(self, client):
         self.bob.is_anonymous = True

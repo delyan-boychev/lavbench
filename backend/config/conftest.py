@@ -112,6 +112,27 @@ def baseline_now():
         yield delayed
 
 
+@pytest.fixture
+def count_queries(app):
+    """Return a context manager that collects the SQL statements run inside it."""
+    from sqlalchemy import event
+
+    @contextlib.contextmanager
+    def _count():
+        statements: list[str] = []
+
+        def record(_conn, _cursor, statement, *_args):
+            statements.append(statement)
+
+        event.listen(db.engine, "before_cursor_execute", record)
+        try:
+            yield statements
+        finally:
+            event.remove(db.engine, "before_cursor_execute", record)
+
+    return _count
+
+
 @pytest.fixture(scope="function")
 def redis_flush():
     """Flush Redis data before a test. Safe to call when Redis is down.

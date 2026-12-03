@@ -2,26 +2,47 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import time
 import uuid
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
 from sqlalchemy import and_, or_
 from sqlalchemy.orm import joinedload
 
-from models import Challenge, Stage, Submission, Task, User, db
+from models import Challenge, Stage, Submission, Task, User, db, is_metric_lower_better
+from schemas.responses import LeaderboardResponse, TaskResponse
+from schemas.responses.leaderboard import CompetitorLeaderboardEntry, StaffLeaderboardEntry
 from services.contest_rules import (
     assign_overall_ranks,
+    attach_windows,
     counted_run,
     counted_run_order,
+    holds_rank,
     ranking_key,
     submission_deadline,
+    task_window,
+    window_state,
 )
 from services.submission_status import COMPLETED
-from utils.cache_utils import cache_lock, get_cached, leaderboard_cache_key, set_cached
+from services.task_locks import task_locks
+from utils.cache_utils import (
+    bump_leaderboard_version,
+    cache_lock,
+    get_cached,
+    get_redis_client,
+    leaderboard_cache_key,
+    set_cached,
+)
+from utils.dates import utcnow
+from utils.identity import NAMES, identity_view, is_blind, jury_sees_alias, shows_alias
+from utils.json_utils import safe_json_loads
+from utils.score_visibility import can_view_private_scores, private_scores_revealed
+from utils.task_visibility import competitor_visible_tasks
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +92,7 @@ def rebuild_leaderboard(challenge_id: uuid.UUID | str) -> bool:
         entries = _compute_leaderboard_entries(challenge_id)
         if entries is not None:
             set_cached(cache_key, entries, timeout=LEADERBOARD_CACHE_SECONDS)
+            bump_leaderboard_version(challenge_id)
         return True
 
 
@@ -251,7 +273,6 @@ def _compute_leaderboard_entries(challenge_id: uuid.UUID | str) -> list[dict[str
         entry_dict = {
             "user": comp.to_dict(
                 view_role="admin",
-                scores_finalized=False,
                 current_user_id=None,
                 challenge_cache=challenge_cache,
             ),
@@ -325,3 +346,333 @@ def _entry_sort_name(entry: dict[str, Any]) -> str:
     user = entry.get("user") or {}
     full_name = f"{user.get('name') or ''} {user.get('surname') or ''}".strip()
     return str(full_name or user.get("alias_id") or entry.get("label") or "")
+
+
+# ── Per-audience bytes ──
+# Every viewer gets the bytes of their audience: the inputs of every visibility rule they
+# fall under. Viewers with equal inputs share one variant, so no variant holds data that
+# belongs to one student, and the request path does no JSON work
+
+VARIANT_SECONDS = 300
+_VARIANT_WAIT_SECONDS = 2.0
+_VARIANT_POLL_SECONDS = 0.1
+
+
+@dataclass(frozen=True)
+class Audience:
+    """Everything a leaderboard variant depends on besides the leaderboard data itself."""
+
+    role: str
+    task_ids: tuple[str, ...]
+    private_task_ids: tuple[str, ...]
+    points_task_ids: tuple[str, ...]
+    by_points: bool
+    blind: bool
+    jury_alias: bool
+    show_alias: bool
+    windows: str
+
+    @property
+    def key(self) -> str:
+        digest = hashlib.sha256(repr(self).encode()).hexdigest()[:16]
+        return f"{self.role}-{digest}"
+
+
+def _role_class(role: str) -> str:
+    return role if role in ("admin", "jury") else "competitor"
+
+
+def leaderboard_audience(
+    viewer_role: str, challenge: Challenge, now: datetime | None = None
+) -> Audience:
+    """The audience of one viewer, built only from the visibility rules."""
+    now = now or utcnow()
+    role = _role_class(viewer_role)
+    tasks = Task.query.filter_by(challenge_id=challenge.id).order_by(Task.id.asc()).all()
+    stage_list: list[Stage] = list(challenge.stages)
+    stages = {s.id: s for s in stage_list}
+    if role == "competitor":
+        visible = {t.id for t in competitor_visible_tasks(challenge, now)}
+        tasks = [t for t in tasks if t.id in visible]
+
+    def stage_of(task: Task) -> Stage | None:
+        return stages.get(task.stage_id) if task.stage_id else None
+
+    windows = {"": window_state(challenge, None, now).to_dict(role)}
+    windows.update({str(t.id): task_window(t, challenge, now).to_dict(role) for t in tasks})
+    if role == "competitor":
+        windows[""] = attach_windows({}, challenge, role, now)["window"]
+        points = tuple(str(t.id) for t in tasks if private_scores_revealed(challenge, stage_of(t)))
+    else:
+        points = tuple(str(t.id) for t in tasks)
+    by_points = bool(challenge.scores_finalized) and (
+        role != "competitor" or bool(challenge.reveal_results)
+    )
+    return Audience(
+        role=role,
+        task_ids=tuple(str(t.id) for t in tasks),
+        private_task_ids=tuple(
+            str(t.id) for t in tasks if can_view_private_scores(role, challenge, stage_of(t))
+        ),
+        points_task_ids=points,
+        by_points=by_points,
+        blind=is_blind(challenge),
+        jury_alias=role == "jury" and jury_sees_alias(challenge, now),
+        show_alias=shows_alias(role, challenge, now),
+        windows=json.dumps(windows, sort_keys=True),
+    )
+
+
+def _variant_key(challenge_id: Any, version: int, audience: Audience) -> str:
+    return f"leaderboard:{challenge_id}:{version}:{audience.key}"
+
+
+def _get_bytes(key: str) -> bytes | None:
+    r = get_redis_client()
+    if r is None:
+        return None
+    try:
+        data = r.get(key)
+    except Exception:
+        logger.exception("Cache get error for %s", key)
+        return None
+    return data if isinstance(data, bytes) else None
+
+
+def _set_bytes(key: str, body: bytes) -> None:
+    r = get_redis_client()
+    if r is None:
+        return
+    try:
+        r.set(key, body, ex=VARIANT_SECONDS)
+    except Exception:
+        logger.exception("Cache set error for %s", key)
+
+
+def leaderboard_bytes(challenge: Challenge, version: int, audience: Audience) -> bytes:
+    """The variant's JSON, built once per version and audience (single flight)."""
+    key = _variant_key(challenge.id, version, audience)
+    cached = _get_bytes(key)
+    if cached is not None:
+        return cached
+    with cache_lock(f"lock:{key}", ttl=_REBUILD_LOCK_SECONDS) as got_lock:
+        if not got_lock:
+            # Another process builds it; past the wait this one builds too (fail open)
+            deadline = time.monotonic() + _VARIANT_WAIT_SECONDS
+            while time.monotonic() < deadline:
+                time.sleep(_VARIANT_POLL_SECONDS)
+                cached = _get_bytes(key)
+                if cached is not None:
+                    return cached
+        # Unset fields stay out, so a row carries only what its audience may see
+        variant = build_variant(challenge, version, audience)
+        body = variant.model_dump_json(exclude_unset=True).encode()
+        _set_bytes(key, body)
+        return body
+
+
+def _task_score(entry: dict[str, Any], tid: str) -> float | None:
+    """A row's public score on one task; None without a scored run."""
+    score = entry.get("task_scores", {}).get(tid, {}).get("public_score")
+    return None if score is None else float(score)
+
+
+def _task_points(entry: dict[str, Any], tid: str) -> float:
+    """The manual points a row's user holds on one task."""
+    manual_points = (entry.get("user") or {}).get("manual_points") or {}
+    return float(manual_points.get(tid) or 0)
+
+
+def _compute_task_ranks(
+    entries: list[dict[str, Any]], task_ids: list[str], by_points: bool
+) -> None:
+    """Rank each task tab and place its Baseline row; stored scores are higher-is-better."""
+    baselines = [e for e in entries if e.get("is_baseline_entry")]
+    for baseline in baselines:
+        baseline.setdefault("task_rows_before", {})
+    for tid in task_ids:
+        ranked: list[tuple[dict[str, Any], float]] = []
+        for e in entries:
+            score = _task_score(e, tid)
+            points = _task_points(e, tid) if by_points else 0.0
+            value = points if by_points else score
+            if value is not None and holds_rank(e, score is not None, points):
+                ranked.append((e, value))
+        ranked.sort(key=lambda item: item[1], reverse=True)
+        rank = 0
+        for idx, (e, value) in enumerate(ranked):
+            if idx == 0 or value != ranked[idx - 1][1]:
+                rank = idx + 1
+            e.setdefault("task_ranks", {})[tid] = rank
+        for e in entries:
+            e.setdefault("task_ranks", {}).setdefault(tid, None)
+        # Points and scores do not compare, so a tab ranked by points has no Baseline row
+        if by_points:
+            continue
+        for baseline in baselines:
+            baseline_score = _task_score(baseline, tid)
+            if baseline_score is not None:
+                # A competitor tied with the baseline is listed before it
+                baseline["task_rows_before"][tid] = sum(
+                    1 for _, row_score in ranked if row_score >= baseline_score
+                )
+
+
+def _compute_stage_ranks(entries: list[dict[str, Any]], tasks: list[Task]) -> None:
+    """Rank each stage tab by the sum of its tasks' public scores."""
+    stage_tasks: dict[Any, list[str]] = {}
+    for t in tasks:
+        if t.stage_id:
+            stage_tasks.setdefault(t.stage_id, []).append(str(t.id))
+    for stage_id, tids in stage_tasks.items():
+        sid = str(stage_id)
+        scorable = []
+        for e in entries:
+            scores = [s for s in (_task_score(e, tid) for tid in tids) if s is not None]
+            if holds_rank(e, bool(scores)):
+                scorable.append((e, sum(scores)))
+        # Normalized scores are higher-is-better on every task, so their sum is too
+        scorable.sort(key=lambda x: x[1], reverse=True)
+        rank = 0
+        for idx, (e, total) in enumerate(scorable):
+            if idx == 0 or total != scorable[idx - 1][1]:
+                rank = idx + 1
+            e.setdefault("stage_ranks", {})[sid] = rank
+        for e in entries:
+            e.setdefault("stage_ranks", {}).setdefault(sid, None)
+
+
+_COMPETITOR_USER_FIELDS = ("id", "alias_id", "is_anonymous")
+_NAME_FIELDS = ("name", "surname")
+
+
+def _project_user(
+    user: dict[str, Any], audience: Audience, challenge: Challenge, points: dict[str, Any]
+) -> dict[str, Any]:
+    """The part of a competitor's record this audience may see; never one student's own view."""
+    if audience.role == "admin":
+        return {**user, "manual_points": points}
+    if audience.role == "jury":
+        if audience.jury_alias:
+            return {
+                "alias_id": user.get("alias_id"),
+                "is_anonymous": bool(user.get("is_anonymous")),
+                "role": user.get("role"),
+                "challenge_id": user.get("challenge_id"),
+                "manual_points": points,
+            }
+        projected = {**user, "manual_points": points}
+        if not audience.show_alias:
+            projected["alias_id"] = None
+        return projected
+    view = {field: user.get(field) for field in _COMPETITOR_USER_FIELDS}
+    view["is_anonymous"] = bool(view["is_anonymous"])
+    if identity_view("competitor", None, view, challenge) == NAMES:
+        view.update({field: user.get(field) for field in _NAME_FIELDS})
+    view["manual_points"] = points
+    return view
+
+
+def _shown_name(entry: dict[str, Any]) -> str:
+    user = entry.get("user") or {}
+    full_name = f"{user.get('name') or ''} {user.get('surname') or ''}".strip()
+    return str(full_name or user.get("alias_id") or entry.get("label") or "")
+
+
+def _audience_rows(
+    raw: list[dict[str, Any]], audience: Audience, challenge: Challenge
+) -> list[dict[str, Any]]:
+    """The raw rows re-summed over the audience's tasks, with what it may not see removed."""
+    task_ids = list(audience.task_ids)
+    private = set(audience.private_task_ids)
+    shown_points = set(audience.points_task_ids)
+    rows = []
+    for entry in raw:
+        is_baseline = bool(entry.get("is_baseline_entry"))
+        user = entry.get("user") or {}
+        manual_points = safe_json_loads(user.get("manual_points"), {}) or {}
+        scores: dict[str, Any] = {}
+        public: list[float] = []
+        hidden: list[float] = []
+        for tid in task_ids:
+            score = dict(entry.get("task_scores", {}).get(tid) or {})
+            if tid not in private:
+                score["private_score"] = None
+            if score.get("public_score") is not None:
+                public.append(score["public_score"])
+            if score.get("private_score") is not None:
+                hidden.append(score["private_score"])
+            scores[tid] = score
+        if is_baseline and not public:
+            # A baseline for a task this audience cannot see has nothing to show
+            continue
+        points = {
+            tid: manual_points[tid]
+            for tid in task_ids
+            if tid in shown_points and tid in manual_points
+        }
+        row = {
+            **entry,
+            "task_scores": scores,
+            "public_score": sum(public) if public else None,
+            "private_score": sum(hidden) if hidden else None,
+            "total_points": round(sum(points.values()), 2),
+            "has_submitted": bool(public),
+            "user": None if is_baseline else _project_user(user, audience, challenge, points),
+        }
+        rows.append(row)
+    return rows
+
+
+def _metric(tasks: list[Task]) -> tuple[str, bool]:
+    """The first task's metric name and whether it is normalised (lower is better)."""
+    for task in tasks:
+        cfg = safe_json_loads(task.metrics_config, {}) if task.metrics_config else {}
+        keys = [k for k in cfg or {} if not k.startswith("_")]
+        if keys:
+            return keys[0].replace("_", " ").title(), is_metric_lower_better(keys[0])
+    return "Score", False
+
+
+def build_variant(challenge: Challenge, version: int, audience: Audience) -> LeaderboardResponse:
+    """One audience's leaderboard as a response model, serialised once by the caller."""
+    raw = build_and_cache_leaderboard(challenge.id) or []
+    all_tasks = Task.query.filter_by(challenge_id=challenge.id).order_by(Task.id.asc()).all()
+    by_id = {str(t.id): t for t in all_tasks}
+    tasks = [by_id[tid] for tid in audience.task_ids if tid in by_id]
+    rows = _audience_rows(raw, audience, challenge)
+    rows.sort(key=lambda e: ranking_key(e, audience.by_points, _shown_name(e)))
+    assign_overall_ranks(rows, by_points=audience.by_points)
+    # Task tabs rank by points only once the points are shown to everyone
+    _compute_task_ranks(
+        rows,
+        list(audience.task_ids),
+        bool(challenge.scores_finalized and challenge.reveal_results),
+    )
+    _compute_stage_ranks(rows, tasks)
+    locks = task_locks(tasks, audience.role)
+    entry_model = (
+        CompetitorLeaderboardEntry if audience.role == "competitor" else StaffLeaderboardEntry
+    )
+    metric_name, is_normalized = _metric(all_tasks)
+    windows = json.loads(audience.windows)
+    return LeaderboardResponse(
+        challenge_id=challenge.id,
+        challenge_title=challenge.title,
+        metric_name=metric_name,
+        is_normalized=is_normalized,
+        is_finalized=bool(challenge.scores_finalized),
+        reveal_results=bool(challenge.reveal_results),
+        version=version,
+        window=windows[""],
+        tasks=[
+            TaskResponse.model_validate(
+                {
+                    **t.to_dict(view_role=audience.role, locks=locks[str(t.id)]),
+                    "window": windows[str(t.id)],
+                }
+            )
+            for t in tasks
+        ],
+        leaderboard=[entry_model.model_validate(row) for row in rows],
+    )

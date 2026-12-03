@@ -428,29 +428,18 @@ class TestSubmissionQueue:
         assert data["page"] == 1
         assert data["pages"] == 2
 
-    def test_queue_listing_query_count_does_not_grow_with_rows(self, app):
-        from sqlalchemy import event
-
-        def count_queries() -> int:
-            statements: list[str] = []
-
-            def record(conn, cursor, statement, *args):
-                statements.append(statement)
-
-            engine = db.engine
-            event.listen(engine, "before_cursor_execute", record)
-            try:
-                db.session.expire_all()
+    def test_queue_listing_query_count_does_not_grow_with_rows(self, count_queries):
+        def queue_queries() -> int:
+            db.session.expire_all()
+            with count_queries() as statements:
                 resp = self.client.get(
                     "/api/admin/submissions/queue?page=1&per_page=50",
                     headers=self._auth(self.admin_token),
                 )
-                assert resp.status_code == 200
-            finally:
-                event.remove(engine, "before_cursor_execute", record)
+            assert resp.status_code == 200
             return len(statements)
 
-        baseline = count_queries()
+        baseline = queue_queries()
         for i in range(5):
             user = User(
                 username=f"qcomp-extra-{i}",
@@ -471,7 +460,7 @@ class TestSubmissionQueue:
             )
         db.session.commit()
 
-        assert count_queries() == baseline
+        assert queue_queries() == baseline
 
     def test_queue_only_queued_and_running(self):
         resp = self.client.get(

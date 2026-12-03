@@ -395,39 +395,23 @@ def test_files_locked_flag_matches_the_refusals(
 
 
 def test_task_lists_load_the_flags_in_a_fixed_number_of_queries(
-    client, tokens, csrf_headers, sample_challenge, db_session, uploads_in_config
+    client, tokens, csrf_headers, sample_challenge, db_session, uploads_in_config, count_queries
 ):
-    from sqlalchemy import event
-
-    from models import db
-
     for index in range(5):
         db_session.add(
             Task(challenge_id=sample_challenge.id, title=f"T{index}", folder_name=f"t-{index}")
         )
     db_session.commit()
-    counted = []
-
-    def count(*_args, **_kwargs):
-        counted.append(1)
-
     from services.task_locks import task_locks
 
     tasks = Task.query.filter_by(challenge_id=sample_challenge.id).all()
-    event.listen(db.engine, "before_cursor_execute", count)
-    try:
+    with count_queries() as counted:
         locks = task_locks(tasks)
-    finally:
-        event.remove(db.engine, "before_cursor_execute", count)
     assert len(locks) == 5
     assert len(counted) == 2
 
-    counted.clear()
-    event.listen(db.engine, "before_cursor_execute", count)
-    try:
+    with count_queries() as counted:
         competitor_locks = task_locks(tasks, "competitor")
-    finally:
-        event.remove(db.engine, "before_cursor_execute", count)
     assert counted == []
     assert all(
         lock == {"mode_locked": False, "files_locked": False} for lock in competitor_locks.values()

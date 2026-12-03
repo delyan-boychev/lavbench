@@ -2,6 +2,7 @@
 
 import os
 import sys
+import uuid
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -97,7 +98,7 @@ class TestDoubleBlindAndLeaderboardRules:
     def _auth(self, token):
         return {"Authorization": f"Bearer {token}"}
 
-    @patch("routes.leaderboard.build_and_cache_leaderboard")
+    @patch("services.leaderboard_service.build_and_cache_leaderboard")
     def test_jury_cannot_see_names_during_active_double_blind(self, mock_build, client, db_session):
         # Mock leaderboard data
         entry_comp = {
@@ -143,7 +144,7 @@ class TestDoubleBlindAndLeaderboardRules:
         assert "name" in user_info_admin
         assert user_info_admin["name"] == "Alice"
 
-    @patch("routes.leaderboard.build_and_cache_leaderboard")
+    @patch("services.leaderboard_service.build_and_cache_leaderboard")
     def test_points_visibility_rules(self, mock_build, client, db_session):
         # Mock manual points inside entry["user"]
         entry_comp = {
@@ -161,7 +162,7 @@ class TestDoubleBlindAndLeaderboardRules:
                 str(self.task.id): {
                     "public_score": 0.9,
                     "private_score": 0.85,
-                    "submission_id": 1,
+                    "submission_id": str(uuid.uuid4()),
                 }
             },
             "public_score": 0.9,

@@ -181,7 +181,7 @@ class TestLeaderboardResponse:
         body = response.get_json()
         assert set(body) >= {"challenge_id", "tasks", "leaderboard", "metric_name"}
         assert body["tasks"][0]["id"] == str(sample_task.id)
-        assert response.headers["Cache-Control"].startswith("no-store")
+        assert response.headers["Cache-Control"] == "private, no-cache"
 
 
 class TestServerAndProxySettings:
