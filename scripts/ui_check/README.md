@@ -101,7 +101,7 @@ Scenarios live in `capture.py` `scenarios()`, per phase, as
 `(role, name, path, steps, options)`:
 
 - `role`: `anonymous`, `competitor` (or `competitor2`, `competitor3`), `empty_competitor`,
-  `jury` or `admin`;
+  `limit_competitor` and `tied_competitor` (the two-runs-a-day drill), `jury` or `admin`;
 - `path`: where the browser starts;
 - `options`: `{"variants": ONE}` for steps that change data, so they run once. These run
   one at a time, in the listed order, after the phase's other scenarios. `{"element":
@@ -124,6 +124,8 @@ Steps:
 | `("form_submit", index)` | Submit the n-th form on the page; reported as failed when a field is left invalid |
 | `("press", key, times)` | Press a key, for example `Tab` for focus states |
 | `("login_fail",)` / `("login_as", seed_key)` | Use the login form |
+| `("login_lockout",)` | Fail the login until the name is locked out |
+| `("session_ends_in", seconds)` | Rewrite the session end in `/api/auth/me` and reload, for the expiry warning |
 | `("api_submit", task_id)` | Submit a correct solution through the API as the scenario's user |
 | `("wait", ms)` | Wait a fixed time, for example for a log to stream (other steps wait for the network) |
 

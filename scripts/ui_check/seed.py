@@ -5,6 +5,8 @@ Creates one challenge with a stage, a scorable task with files, a long-running "
 task, two file-mode tasks (one with Hugging Face data, one with the emergency upload on and a
 file submission through it), three competitors (a 1.0 score, a lower score, a traceback), a
 platform-failure submission, a jury member, and an empty challenge with its own competitor.
+A small competition with a daily limit of two runs holds a competitor who used both and a
+second competitor tied with her, for the runs-left, final-choice and tie screens.
 When the stack has nanoColab on, it also seeds two competitions with workspace environments.
 Writes seed.json plus the upload fixtures (an oversized notebook, a competitor CSV, a Hugging
 Face ZIP) to --out.
@@ -56,6 +58,11 @@ WORKSPACE_TASKS = {
     "next": "Text classification",
 }
 WORKSPACE_PRACTICE_TASK = "Practice workspace task"
+# A notebook task of the live stage with the emergency upload on
+WORKSPACE_EMERGENCY_TASK = "Notebook outage drill"
+LIMIT_TITLE = "Limits and ties drill"
+LIMIT_TASK_TITLE = "Two-run task"
+LIMIT_RUNS_PER_DAY = 2
 WORKSPACE_WAIT_SEC = 600
 # The multipart task request takes only these; data files stream one by one after it
 FORM_FILE_FIELDS = {"baseline_notebook", "evaluator_script"}
@@ -298,6 +305,15 @@ def seed_workspaces(api: smoke.Api, base: str, cid: str, task_files: dict) -> di
         key: create_task(api, wid, stages[key], title, "Work in your workspace.", 60, task_files)
         for key, title in WORKSPACE_TASKS.items()
     }
+    emergency_task = create_task(
+        api,
+        wid,
+        stages["live"],
+        WORKSPACE_EMERGENCY_TASK,
+        "Work in your workspace.",
+        60,
+        task_files,
+    )
     # Published with the environment below, so its task form shows the HF data locked
     hf_live = upload_hf_zip(api, tasks["live"], hf_zip())
     bid = create(WORKSPACE_PRACTICE_TITLE, 1, 48)
@@ -326,6 +342,13 @@ def seed_workspaces(api: smoke.Api, base: str, cid: str, task_files: dict) -> di
         code, data = api.send("PUT", f"/api/challenges/{challenge_id}", body)
         if code != 200:
             raise SystemExit(f"workspace setting {key} save failed: HTTP {code} {data}")
+    code, data = api.send(
+        "PUT",
+        f"/api/tasks/{emergency_task}/emergency-upload",
+        {"enabled": True, "reason": "UI check: nanoColab outage drill"},
+    )
+    if code != 200:
+        raise SystemExit(f"workspace emergency switch failed: HTTP {code} {data}")
 
     def status(key: str):
         _, data = api.send("GET", f"/api/challenges/{wid}/environments")
@@ -359,12 +382,49 @@ def seed_workspaces(api: smoke.Api, base: str, cid: str, task_files: dict) -> di
         "stages": {key: title for key, (title, _, _) in WORKSPACE_STAGES.items()},
         "tasks": WORKSPACE_TASKS,
         "practice_task": WORKSPACE_PRACTICE_TASK,
+        "emergency_task": WORKSPACE_EMERGENCY_TASK,
         "published": published,
         "launched": launched,
         "hf_task": WORKSPACE_TASKS["live"] if hf_live else None,
         "competitor": student,
         "practice_competitor": practice_student,
         "jury": jury,
+    }
+
+
+def seed_limits(api: smoke.Api, base: str, task_files: dict, source: str) -> dict:
+    """Two runs a day: one competitor uses both, a second ties with her best score."""
+    code, ch = api.send(
+        "POST",
+        "/api/challenges",
+        {
+            "title": LIMIT_TITLE,
+            "description": "Every task allows two runs a day.",
+            "start_time": iso(-dt.timedelta(hours=1)),
+            "end_time": iso(dt.timedelta(days=2)),
+            "timezone": "Europe/Sofia",
+            "gpu_required": False,
+            "max_eval_requests": LIMIT_RUNS_PER_DAY,
+        },
+    )
+    if code != 201:
+        raise SystemExit(f"limits challenge create failed: HTTP {code} {ch}")
+    tid = create_task(api, ch["id"], None, LIMIT_TASK_TITLE, "Two runs a day.", 60, task_files)
+    used = register(api, ch["id"], "Daria", "Angelova", "Sofia High School of Mathematics")
+    tied = register(api, ch["id"], "Boyan", "Marinov", "Plovdiv English Language School")
+    wait_for_baseline(api, tid)
+    subs = []
+    for comp in (used, used, tied):
+        capi = login(base, comp["user"], comp["password"])
+        ok, sub = smoke.submit_and_poll(capi, api, ch["id"], tid, source, poll_timeout=600)
+        print(comp["user"], ok, sub.get("status"), sub.get("public_score"), flush=True)  # noqa: T201
+        subs.append(sub.get("id"))
+    return {
+        "cid": ch["id"],
+        "task_title": LIMIT_TASK_TITLE,
+        "submissions": subs[:2],
+        "competitor": used,
+        "tied_competitor": tied,
     }
 
 
@@ -628,6 +688,7 @@ def main() -> None:
         "file1": ("train.csv", train_csv.encode()),
     }
     workspaces = seed_workspaces(api, args.base, cid, workspace_files)
+    limits = seed_limits(api, args.base, workspace_files, sources[0])
 
     seed = {
         "base": args.base,
@@ -655,6 +716,10 @@ def main() -> None:
         "empty_cid": empty["id"],
         "empty_competitor": empty_comp,
         "workspaces": workspaces,
+        "limits": limits,
+        # The capture logs these roles in by their seed keys
+        "limit_competitor": limits["competitor"],
+        "tied_competitor": limits["tied_competitor"],
     }
     if workspaces:
         # The capture logs these roles in by their seed keys
