@@ -49,6 +49,7 @@ from utils.cache_utils import (
 )
 from utils.dates import utcnow
 from utils.error_utils import err, format_size
+from utils.identity import ALIAS, identity_view, resolve_competitor, shows_alias
 from utils.ipynb import (
     cells_to_ipynb_json,
     notebook_cells,
@@ -188,7 +189,7 @@ def get_submissions(challenge_id: Any) -> dict[str, Any] | tuple[FlaskResponse, 
 
 
 @submissions_bp.route(
-    "/challenges/<uuid:challenge_id>/users/<uuid:user_id>/best-submissions", methods=["GET"]
+    "/challenges/<uuid:challenge_id>/users/<competitor_key>/best-submissions", methods=["GET"]
 )
 @role_required(["admin", "jury"])
 @jury_access_required
@@ -202,15 +203,15 @@ def get_submissions(challenge_id: Any) -> dict[str, Any] | tuple[FlaskResponse, 
     security=[{"cookieAuth": []}],
 )
 def get_user_best_submissions(
-    challenge_id: Any, user_id: Any
+    challenge_id: Any, competitor_key: str
 ) -> BestSubmissionsResponse | tuple[FlaskResponse, int]:
-    """Get the canonical best submission for each challenge task."""
+    """The counted run of one competitor per task; the key is the id or alias the viewer sees."""
     challenge = db.session.get(Challenge, challenge_id)
     if not challenge:
         return err("ERR_CHALLENGE_NOT_FOUND", 404)
 
-    competitor = db.session.get(User, user_id)
-    if not competitor or competitor.role != "competitor" or competitor.challenge_id != challenge.id:
+    competitor = resolve_competitor(request.user["role"], challenge, competitor_key)
+    if competitor is None:
         return err("ERR_USER_NOT_FOUND", 404)
 
     submissions = (
@@ -517,12 +518,13 @@ def stream_submission_logs(
 
 
 def _owner_label(user: User, challenge: Challenge, view_role: str) -> str:
-    """The name in a download's file name: the alias while the jury judges double-blind."""
-    if challenge.double_blind and view_role != "admin" and not challenge.scores_finalized:
+    """The name in a download's file name, as ``utils.identity`` lets this viewer see it."""
+    if identity_view(view_role, None, user, challenge) == ALIAS:
         return sanitize_filename_part(str(user.alias_id))
-    name = decrypt_field(user.name) or ""
-    surname = decrypt_field(user.surname) or ""
-    return sanitize_filename_part(f"{name}_{surname}_{user.alias_id}")
+    parts = [decrypt_field(user.name) or "", decrypt_field(user.surname) or ""]
+    if shows_alias(view_role, challenge):
+        parts.append(str(user.alias_id))
+    return sanitize_filename_part("_".join(parts))
 
 
 SUBMISSION_FILE_KINDS = {
@@ -561,7 +563,7 @@ def download_submission_file(
 
 
 @submissions_bp.route(
-    "/challenges/<uuid:challenge_id>/tasks/<uuid:task_id>/users/<uuid:user_id>/download",
+    "/challenges/<uuid:challenge_id>/tasks/<uuid:task_id>/users/<competitor_key>/download",
     methods=["GET"],
 )
 @role_required(["admin", "jury"])
@@ -572,30 +574,24 @@ def download_submission_file(
     security=[{"cookieAuth": []}],
 )
 def download_competitor_submission(
-    challenge_id: Any, task_id: Any, user_id: Any
+    challenge_id: Any, task_id: Any, competitor_key: str
 ) -> (
     tuple[bytes, int, dict[str, str]]
     | tuple[Generator[bytes, None, None], int, dict[str, str]]
     | tuple[FlaskResponse, int]
 ):
-    """Download a competitor's final selection or highest-scoring submission."""
-    user = db.session.get(User, user_id)
+    """Download a competitor's counted run; the key is the id or alias the viewer sees."""
     task = db.session.get(Task, task_id)
     challenge = db.session.get(Challenge, challenge_id)
+    user = resolve_competitor(request.user["role"], challenge, competitor_key)
 
-    if (
-        user is None
-        or task is None
-        or challenge is None
-        or str(user.challenge_id) != str(challenge_id)
-        or str(task.challenge_id) != str(challenge_id)
-    ):
+    if user is None or task is None or str(task.challenge_id) != str(challenge_id):
         return err("ERR_NOT_FOUND", 404)
 
     subs = Submission.query.filter_by(
         challenge_id=challenge_id,
         task_id=task_id,
-        user_id=user_id,
+        user_id=user.id,
         status=COMPLETED,
     ).all()
 

@@ -13,7 +13,8 @@ from schemas.responses._base import RESPONSE_CONFIG
 
 
 class UserMinimalResponse(BaseModel):
-    id: UUID
+    # Null in the jury's alias views, where the id would link the alias to the names
+    id: UUID | None = None
     alias_id: str | None = None
     role: str
     challenge_id: UUID | None = None
@@ -24,7 +25,7 @@ class UserMinimalResponse(BaseModel):
 
 
 class UserResponse(BaseModel):
-    id: UUID
+    id: UUID | None = None
     username: str | None = None
     email: str | None = None
     name: str | None = None

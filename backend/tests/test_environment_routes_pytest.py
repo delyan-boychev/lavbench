@@ -1248,6 +1248,8 @@ def test_jury_sees_aliases_while_double_blind(
         headers=auth_headers(jury_token),
     ).get_json()["workspaces"]
     assert rows and all(row["username"] is None for row in rows)
+    # An id would link the alias the jury judges to the student's account
+    assert all(row["user_id"] is None for row in rows)
     assert sample_competitor.alias_id in {row["alias"] for row in rows}
 
 

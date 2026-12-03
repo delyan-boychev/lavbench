@@ -49,6 +49,7 @@ from services.nanocolab_client import (
 from utils.cache_utils import cache_lock, get_cached, set_cached
 from utils.dates import to_tz_iso, utcnow
 from utils.error_utils import err, format_size, with_retry_after
+from utils.identity import jury_sees_alias, shows_alias
 from utils.sse_utils import publish_environment_update
 from utils.text import numbered_folder_name
 
@@ -1234,9 +1235,11 @@ def _latest_submissions(task_ids: list[Any]) -> dict[str, Any]:
     return {str(row.user_id): row for row in rows}
 
 
-def workspace_rows(env: Environment, owner: Owner, show_identity: bool) -> list[dict[str, Any]]:
+def workspace_rows(env: Environment, owner: Owner, viewer_role: str) -> list[dict[str, Any]]:
     """Every registered student with their workspace and latest submission in this owner."""
     timezone = owner.challenge.timezone or "UTC"
+    by_alias = viewer_role == "jury" and jury_sees_alias(owner.challenge)
+    show_alias = shows_alias(viewer_role, owner.challenge)
     students = (
         User.query.filter_by(role="competitor", challenge_id=owner.challenge.id)
         .order_by(User.alias_id)
@@ -1250,9 +1253,9 @@ def workspace_rows(env: Environment, owner: Owner, show_identity: bool) -> list[
         sub = latest.get(str(user.id))
         rows.append(
             {
-                "user_id": user.id,
-                "alias": user.alias_id,
-                "username": user.username if show_identity else None,
+                "user_id": None if by_alias else user.id,
+                "alias": user.alias_id if show_alias else None,
+                "username": None if by_alias else user.username,
                 "opened": workspace is not None,
                 "created_at": to_tz_iso(workspace.created_at, timezone) if workspace else None,
                 "last_launched_at": to_tz_iso(workspace.last_launched_at, timezone)

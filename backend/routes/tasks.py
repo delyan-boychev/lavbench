@@ -114,6 +114,7 @@ from utils.files import (
     task_file_visibility,
     unique_saved_name,
 )
+from utils.identity import resolve_competitor
 from utils.ipynb import notebook_cells, sanitize_filename_part
 from utils.json_utils import safe_json_loads
 from utils.request_helpers import release_db_before_body
@@ -1402,7 +1403,8 @@ def _get_task_submissions_data(
             query = Submission.query.filter_by(task_id=task_id, is_baseline=False)
 
     if filter_user_id and user_role in ("admin", "jury") and not baseline:
-        query = query.filter_by(user_id=filter_user_id)
+        target = resolve_competitor(user_role, task.challenge, filter_user_id)
+        query = query.filter_by(user_id=target.id if target else None)
 
     from sqlalchemy.orm import joinedload
 

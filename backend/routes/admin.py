@@ -82,6 +82,7 @@ from utils.cache_utils import get_coordination_client, invalidate_leaderboard_ca
 from utils.competitor import check_duplicate_demographics, demographics_tuple
 from utils.dates import to_tz_iso, utcnow
 from utils.error_utils import err, format_size
+from utils.identity import ALIAS, identity_view, jury_sees_alias, shows_alias
 from utils.ipynb import cells_to_ipynb_json, sanitize_filename_part, wrap_raw_code_cells
 from utils.pagination import extract_pagination, paginated_response
 from utils.request_helpers import release_db_before_body
@@ -300,17 +301,12 @@ def get_users() -> dict[str, Any] | tuple[FlaskResponse, int]:
     if not candidates:
         candidates = query.limit(Config.USER_SEARCH_LIMIT).all()
 
-    # Fetch challenges lazily only when needed for search results
     filtered_items = []
-    if candidates:
-        started_challenge_ids = {c.id for c in challenge_cache.values() if c.is_started}
-    else:
-        started_challenge_ids = set()
     for u in candidates:
-        comp_started = u.challenge_id in started_challenge_ids if u.challenge_id else False
-        alias_match = term in (u.alias_id or "").lower()
-
-        if user_role == "jury" and comp_started:
+        challenge = challenge_cache.get(u.challenge_id) if u.challenge_id else None
+        # Search only by what this viewer is shown, so a hit never links alias and name
+        alias_match = shows_alias(user_role, challenge) and term in (u.alias_id or "").lower()
+        if identity_view(user_role, requester_id, u, challenge) == ALIAS:
             match = alias_match
         else:
             dec_name = decrypt_field(u.name) or ""
@@ -1398,7 +1394,12 @@ def get_submission_queue() -> dict[str, Any] | tuple[FlaskResponse, int]:
         Submission.query.filter(Submission.status.in_(ACTIVE_STATUSES))
         .outerjoin(Task, Submission.task_id == Task.id)
         .outerjoin(User, Submission.user_id == User.id)
-        .options(contains_eager(Submission.task), contains_eager(Submission.user))
+        .outerjoin(Challenge, Submission.challenge_id == Challenge.id)
+        .options(
+            contains_eager(Submission.task),
+            contains_eager(Submission.user),
+            contains_eager(Submission.challenge),
+        )
         .order_by(Submission.created_at.asc())
     )
     if request.user["role"] == "jury":
@@ -1407,18 +1408,20 @@ def get_submission_queue() -> dict[str, Any] | tuple[FlaskResponse, int]:
 
     pagination = query.paginate(page=page, per_page=per_page, error_out=False)
 
+    role = request.user["role"]
     items = []
     for sub in pagination.items:
         task_title = sub.task.title if sub.task else None
-        user_alias = sub.user.alias_id if sub.user else None
+        by_alias = role == "jury" and jury_sees_alias(sub.challenge)
+        show_alias = sub.user is not None and shows_alias(role, sub.challenge)
 
         items.append(
             QueueItemResponse(
                 id=sub.id,
                 status=sub.status,
                 detailed_status=sub.detailed_status,
-                user_id=sub.user_id,
-                user_alias=user_alias,
+                user_id=None if by_alias else sub.user_id,
+                user_alias=sub.user.alias_id if show_alias else None,
                 task_id=sub.task_id,
                 task_title=task_title,
                 challenge_id=sub.challenge_id,

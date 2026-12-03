@@ -173,7 +173,10 @@ def test_bulk_reset_stays_admin_only(client, world, csrf_headers):
 def test_user_list_says_which_resets_the_viewer_may_run(client, world, csrf_headers, db_session):
     def flags(token):
         res = client.get("/api/admin/users?per_page=100", headers=csrf_headers(token))
-        return {row["id"]: row["can_reset_password"] for row in res.get_json()["items"]}
+        return {
+            row["id"] or row["alias_id"]: row["can_reset_password"]
+            for row in res.get_json()["items"]
+        }
 
     admin_view = flags(world.admin_token)
     assert admin_view[str(world.admin.id)] is False
@@ -182,7 +185,8 @@ def test_user_list_says_which_resets_the_viewer_may_run(client, world, csrf_head
     assert flags(world.jury_token) == {str(world.comp_a.id): True}
     world.a.start_time = utcnow() - timedelta(minutes=1)
     db_session.commit()
-    assert flags(world.jury_token) == {str(world.comp_a.id): False}
+    # Judging by alias, the jury gets no ids
+    assert flags(world.jury_token) == {world.comp_a.alias_id: False}
 
 
 def test_jury_cannot_adopt_a_competitor_without_competition(client, world, csrf_headers):
@@ -228,7 +232,9 @@ def test_object_from_another_competition_is_refused(client, world, csrf_headers)
         f"/api/challenges/{world.a.id}/users/{world.comp_b.id}/best-submissions",
         headers=csrf_headers(world.jury_token),
     )
-    assert res.status_code == 403
+    # The competitor key is looked up only inside the URL's competition
+    assert res.status_code == 404
+    assert res.get_json()["code"] == "ERR_USER_NOT_FOUND"
 
 
 def _jury_routes(app):
@@ -258,6 +264,7 @@ def test_unassigned_jury_is_refused_on_every_jury_scoped_route(
         "stage_id": world.stage_b.id,
         "submission_id": world.sub_b.id,
         "user_id": world.comp_b.id,
+        "competitor_key": world.comp_b.id,
         "filename": "data.csv",
         "kind": "notebook",
         "environment_id": uuid.uuid4(),

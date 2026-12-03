@@ -769,18 +769,25 @@ def test_jury_downloads_by_alias_while_double_blind(
     assert competitor.status_code == 403
     own = client.get(
         f"/api/challenges/{sample_challenge.id}/tasks/{file_task.id}/users/"
-        f"{sample_competitor.id}/download",
+        f"{sample_competitor.alias_id}/download",
         headers=jury_headers,
     )
     assert own.status_code == 404
     db_session.get(Submission, submission_id).status = "completed"
     db_session.commit()
-    best = client.get(
+    by_id = client.get(
         f"/api/challenges/{sample_challenge.id}/tasks/{file_task.id}/users/"
         f"{sample_competitor.id}/download",
         headers=jury_headers,
     )
-    assert best.status_code == 200
+    # The jury judging by alias cannot name a competitor by id
+    assert by_id.status_code == 404
+    best = client.get(
+        f"/api/challenges/{sample_challenge.id}/tasks/{file_task.id}/users/"
+        f"{sample_competitor.alias_id}/download",
+        headers=jury_headers,
+    )
+    assert best.status_code == 200, best.get_json()
     assert best.data == NOTEBOOK
     assert "Jane" not in best.headers["Content-Disposition"]
 

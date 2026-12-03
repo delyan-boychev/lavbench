@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from schemas.responses._base import RESPONSE_CONFIG
 
@@ -111,8 +111,8 @@ class WorkspaceImagesResponse(BaseModel):
 
 
 class WorkspaceRowResponse(BaseModel):
-    user_id: UUID
-    alias: str
+    user_id: UUID | None = Field(None, description="Null in the jury's alias views")
+    alias: str | None = Field(None, description="Null for the jury before a blind start")
     username: str | None = None
     opened: bool
     created_at: str | None = None

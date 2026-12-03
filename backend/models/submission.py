@@ -212,31 +212,12 @@ class Submission(db.Model):  # type: ignore[misc, name-defined]
         current_user_id: Any = None,
         include_large_fields: bool = True,
     ) -> dict[str, Any]:
-        finalized = self.challenge.scores_finalized if self.challenge else False
-        double_blind = self.challenge.double_blind if self.challenge else True
-
-        show_owner = (
-            (not double_blind)
-            or (view_role == "admin")
-            or finalized
-            or (current_user_id == self.user_id)
-        )
+        # The owner's identity follows utils.identity, applied by User.to_dict
         owner_info = (
-            self.user.to_dict(
-                view_role=view_role,
-                scores_finalized=finalized,
-                current_user_id=current_user_id,
-            )
+            self.user.to_dict(view_role=view_role, current_user_id=current_user_id)
             if self.user
             else None
         )
-
-        if not show_owner and owner_info:
-            owner_info = {
-                "id": owner_info.get("id"),
-                "alias_id": owner_info.get("alias_id"),
-                "role": owner_info.get("role"),
-            }
 
         staff = view_role in ("admin", "jury")
         stage = self.task.stage if self.task is not None and self.task.stage_id else None
