@@ -64,6 +64,10 @@ describe('Badge Component', () => {
     ['under_maintenance', 'Under maintenance'],
     ['online', 'Online'],
     ['stale', 'Stale'],
+    ['check_ok', 'OK'],
+    ['check_warning', 'Warning'],
+    ['check_error', 'Error'],
+    ['check_unknown', 'Unknown'],
   ])('renders the %s status as text with an icon', (status, label) => {
     const { container } = render(<Badge status={status} />);
     expect(screen.getByText(label)).toBeInTheDocument();
