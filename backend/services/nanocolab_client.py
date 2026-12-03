@@ -230,6 +230,24 @@ class NanoColabClient:
         """A short-lived registry credential to pull one READY image by its digest."""
         return self._request("POST", f"/v1/images/{image_id}/pull-grant", retry=True)
 
+    def resolve_hf_asset(self, kind: str, repo_id: str) -> dict[str, Any]:
+        """Pin a public Hugging Face model or dataset to its current commit."""
+        return self._request(
+            "POST", "/v1/hf-assets/resolve", body={"kind": kind, "repo_id": repo_id}, retry=True
+        )
+
+    def create_hf_set(self, assets: list[dict[str, Any]], actor: str) -> dict[str, Any]:
+        """Register pinned assets; the same assets always give the same set and endpoint."""
+        return self._request(
+            "POST", "/v1/hf-sets", body={"assets": assets, "actor": actor}, retry=True
+        )
+
+    def get_hf_set(self, set_id: str) -> dict[str, Any]:
+        return self._request("GET", f"/v1/hf-sets/{set_id}", retry=True)
+
+    def prefetch_hf_set(self, set_id: str) -> dict[str, Any]:
+        return self._request("POST", f"/v1/hf-sets/{set_id}/prefetch", retry=True)
+
     def start_asset_upload(self, version: str, size_bytes: int, sha256: str) -> dict[str, Any]:
         return self._request(
             "POST",

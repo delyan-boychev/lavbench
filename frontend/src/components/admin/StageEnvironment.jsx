@@ -6,6 +6,7 @@ import EnvironmentEditor, {
   EnvironmentStatus,
   InstalledLibraries,
 } from './EnvironmentEditor';
+import HfAssets from './HfAssets';
 import { useEnvironments } from './environmentState';
 import { useApiError } from '../../hooks/useApiError';
 import EnvironmentService from '../../services/EnvironmentService';
@@ -161,6 +162,15 @@ export default function StageEnvironment({
         packages={installedPackages(effective, base)}
         title={t('admin.environment.installed')}
       />
+      {own && (
+        <HfAssets
+          challengeId={challengeId}
+          stageId={stage.id}
+          build={own}
+          locked={locked}
+          onChanged={refresh}
+        />
+      )}
       {!locked && (
         <div className="flex flex-wrap gap-2">
           <Button variant="secondary" onClick={() => setEditing(true)}>

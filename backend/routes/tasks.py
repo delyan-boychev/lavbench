@@ -45,7 +45,7 @@ from schemas.responses import (
 )
 from schemas.submission import SelectedCellsSchema
 from schemas.task import CreateTaskMetaSchema, EmergencyUploadSchema, UpdateTaskMetaSchema
-from services import contest_rules, environment_service, hf_zip
+from services import contest_rules, environment_service
 from services.audit_service import log_action
 from services.baseline_service import apply_baseline_outcome, schedule_baseline, set_problems
 from services.environment_package import (
@@ -90,7 +90,7 @@ from services.submission_status import (
     is_allowed,
     transition,
 )
-from services.task_data import owner_lock, remove_unreferenced_hf_zip
+from services.task_data import owner_lock
 from services.task_locks import mode_locked
 from utils.access import competitor_submissions_locked, ensure_registered
 from utils.audit import log_audit
@@ -570,7 +570,7 @@ def _environment_change_blocked(
 
 
 def _projected_after_move(task: Task, target_stage: Any) -> tuple[FlaskResponse, int] | None:
-    """The target owner's package caps and HF conflicts with the task moved in; the caller
+    """The target owner's package caps with the task moved in; the caller
     holds the target owner's lock until the move commits."""
     stage = db.session.get(Stage, target_stage) if target_stage else None
     owner = environment_service.Owner(challenge=task.challenge, stage=stage)
@@ -578,7 +578,7 @@ def _projected_after_move(task: Task, target_stage: Any) -> tuple[FlaskResponse,
     try:
         check_projected(tasks, task)
     except PackageError as exc:
-        if exc.code in ("ERR_ENVIRONMENT_PACKAGE_TOO_LARGE", "ERR_HF_FOLDER_CONFLICT"):
+        if exc.code == "ERR_ENVIRONMENT_PACKAGE_TOO_LARGE":
             return environment_service.package_error(exc)
     return None
 
@@ -971,7 +971,6 @@ def delete_task(task_id: Any) -> MessageResponse | tuple[FlaskResponse, int]:
     paths = [(s.code_storage_path, s.log_storage_path) for s in subs]
     sub_ids = [s.id for s in subs]
     task_files = task.files
-    hf_sha256 = task.hf_zip_sha256
     Submission.query.filter_by(task_id=task_id).delete(synchronize_session=False)
     db.session.delete(task)
     db.session.commit()
@@ -992,8 +991,6 @@ def delete_task(task_id: Any) -> MessageResponse | tuple[FlaskResponse, int]:
     for sub_id in sub_ids:
         remove_submission_files(sub_id)
     prune_label_cache(labels_sha256(task_files))
-    if hf_sha256:
-        remove_unreferenced_hf_zip(hf_sha256)
 
     log_audit(
         request.user["user_id"],
@@ -1554,8 +1551,6 @@ def claim_worker_capabilities(
         "submission_id": submission.id,
         "task_id": submission.task_id,
         "attempt_id": attempt_id,
-        # The ZIP recorded at dispatch (notebook runs only), even if the task replaced it
-        "hf_zip_sha256": submission.hf_zip_sha256,
         "environment_digest": _grading_digest(submission),
     }
     capabilities = build_submission_capabilities(metadata, worker_id)
@@ -1573,14 +1568,9 @@ def _grading_digest(submission: Submission) -> str | None:
 
 
 def _clear_hf_data_failure(submission: Submission) -> None:
-    """A run prepared the task's current HF data, so a recorded HF data failure is over."""
+    """A run prepared the task's HF files, so a recorded HF data failure is over."""
     task = submission.task
-    if (
-        task is not None
-        and submission.hf_zip_sha256
-        and task.hf_zip_sha256 == submission.hf_zip_sha256
-        and "ERR_HF_DATA_SYNC_FAILED" in (task.problem_codes or [])
-    ):
+    if task is not None and "ERR_HF_DATA_SYNC_FAILED" in (task.problem_codes or []):
         set_problems(task, problem_codes=["ERR_HF_DATA_SYNC_FAILED"], present=False)
 
 
@@ -1837,34 +1827,6 @@ def worker_download_task_file(
 def get_active_tasks() -> tuple[WorkerActiveTasksResponse, int] | tuple[FlaskResponse, int]:
     """Reject the retired fleet-wide task enumeration contract."""
     return err("ERR_UNAUTHORIZED", 401)
-
-
-@tasks_bp.route("/worker/hf-zip/<string:sha256>", methods=["GET"])
-@rate_limit(max_requests=120, window_seconds=60, per_user=False, identity=_worker_token_identity)
-@api.validate(
-    resp=Response(HTTP_200=None, HTTP_401=ErrorResponse, HTTP_404=ErrorResponse),
-    tags=["Tasks"],
-)
-def worker_download_hf_zip(
-    sha256: str,
-) -> tuple[Generator[bytes, None, None], int, dict[str, str]] | tuple[FlaskResponse, int]:
-    """Stream a task's Hugging Face ZIP to a worker running a submission of that task."""
-    if not hf_zip.SHA256_RE.fullmatch(sha256):
-        return err("ERR_FILE_NOT_FOUND", 404)
-    claims = _worker_capability("hf_zip", "hf_zip", sha256)
-    if not claims:
-        return err("ERR_UNAUTHORIZED", 401)
-    submission = Submission.query.filter_by(celery_task_id=claims.get("attempt_id")).first()
-    if (
-        submission is None
-        or submission.status not in ACTIVE_STATUSES
-        or submission.hf_zip_sha256 != sha256
-    ):
-        return err("ERR_UNAUTHORIZED", 401)
-    path = hf_zip.hf_zip_path(sha256)
-    if not os.path.isfile(path):
-        return err("ERR_FILE_NOT_FOUND", 404)
-    return stream_file_response(path, "application/zip", f"{sha256}.zip", sha256=sha256)
 
 
 @tasks_bp.route("/worker/tasks/<uuid:task_id>/environment-grant", methods=["GET"])

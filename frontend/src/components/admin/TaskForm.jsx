@@ -8,9 +8,7 @@ import FileUploader from '../ui/FileUploader';
 import FileDropZone from '../ui/FileDropZone';
 import TabScrollContainer from '../ui/TabScrollContainer';
 import Notice from '../ui/Notice';
-import HfDataSection from './HfDataSection';
 import UploadList from '../ui/UploadList';
-import { isActive } from '../../hooks/useUploadQueue';
 import { useSystemStatusQuery } from '../../hooks/useSystemStatusQuery';
 import { useTaskProblemText } from '../../hooks/useApiError';
 import {
@@ -56,10 +54,10 @@ const FIELD_TABS = {
   baseline: 'files',
   reason: 'files',
 };
-// File tasks run no code, so they have no sandbox tab; their environment tab holds only HF data
+// File tasks run no code, so they have no sandbox or image tabs
 const MODE_TABS = {
   notebook: ['general', 'evaluation', 'sandbox', 'environment', 'files'],
-  file: ['general', 'evaluation', 'environment', 'files'],
+  file: ['general', 'evaluation', 'files'],
 };
 const PUBLIC_ACCEPT = '.parquet,.csv,.py,.txt,.json,.jsonl,.tsv,.pkl,.ipynb';
 const HIDDEN_ACCEPT = '.parquet,.csv,.txt,.json,.jsonl,.tsv,.pkl';
@@ -218,10 +216,6 @@ export default function TaskForm({
   needsReason = false,
   onToggleEmergency = (/** @type {boolean} */ _enabled) => {},
   emergencyBusy = false,
-  hfZipFile = /** @type {File | null} */ (null),
-  setHfZipFile = (/** @type {File | null} */ _file) => {},
-  hfZipDeleted = false,
-  onToggleHfZipDeleted = () => {},
   uploadItems = /** @type {import('../../hooks/useUploadQueue').UploadItem[]} */ ([]),
   onCancelUpload = (/** @type {number} */ _id) => {},
   onRetryUpload = (/** @type {number} */ _id) => {},
@@ -1284,55 +1278,41 @@ export default function TaskForm({
         {/* TAB: ENVIRONMENT */}
         {shownTab === 'environment' && (
           <div className="animate-fadein flex flex-col gap-8">
-            {!fileMode && (
-              <div className="flex flex-col gap-4 bg-slate-900/30 p-6 rounded-2xl border border-white/5">
-                <div className="flex items-center gap-3 mb-2">
-                  <div className="bg-blue-500/20 p-2 rounded-lg">
-                    <Package className="w-5 h-5 text-blue-400" />
-                  </div>
-                  <h3 className="text-sm font-bold text-slate-200 uppercase tracking-wider">
-                    {t('admin.tasks.docker_sandbox')}
-                  </h3>
+            <div className="flex flex-col gap-4 bg-slate-900/30 p-6 rounded-2xl border border-white/5">
+              <div className="flex items-center gap-3 mb-2">
+                <div className="bg-blue-500/20 p-2 rounded-lg">
+                  <Package className="w-5 h-5 text-blue-400" />
                 </div>
-                <p className="text-xs text-slate-400 mb-4">
-                  {t('admin.tasks.docker_sandbox_desc')}
-                </p>
-
-                <InputField
-                  label={t('admin.tasks.base_image')}
-                  value={taskForm.base_docker_image}
-                  onChange={(e) => setTaskForm({ ...taskForm, base_docker_image: e.target.value })}
-                  placeholder={t('admin.tasks.base_image_placeholder')}
-                  error={errors.base_docker_image}
-                />
-                <InputField
-                  label={t('admin.tasks.apt_packages')}
-                  value={taskForm.apt_packages}
-                  onChange={(e) => setTaskForm({ ...taskForm, apt_packages: e.target.value })}
-                  placeholder={t('admin.tasks.apt_packages_placeholder')}
-                  error={errors.apt_packages}
-                />
-                <InputField
-                  multiline
-                  label={t('admin.tasks.pip_requirements')}
-                  value={taskForm.pip_requirements}
-                  onChange={(e) => setTaskForm({ ...taskForm, pip_requirements: e.target.value })}
-                  placeholder={t('admin.tasks.pip_requirements_placeholder')}
-                  error={errors.pip_requirements}
-                  rows={4}
-                />
+                <h3 className="text-sm font-bold text-slate-200 uppercase tracking-wider">
+                  {t('admin.tasks.docker_sandbox')}
+                </h3>
               </div>
-            )}
+              <p className="text-xs text-slate-400 mb-4">{t('admin.tasks.docker_sandbox_desc')}</p>
 
-            <HfDataSection
-              task={editingTask}
-              file={hfZipFile}
-              onFileChange={setHfZipFile}
-              removeMarked={hfZipDeleted}
-              onToggleRemove={onToggleHfZipDeleted}
-              locked={published}
-              busy={uploadItems.some(isActive)}
-            />
+              <InputField
+                label={t('admin.tasks.base_image')}
+                value={taskForm.base_docker_image}
+                onChange={(e) => setTaskForm({ ...taskForm, base_docker_image: e.target.value })}
+                placeholder={t('admin.tasks.base_image_placeholder')}
+                error={errors.base_docker_image}
+              />
+              <InputField
+                label={t('admin.tasks.apt_packages')}
+                value={taskForm.apt_packages}
+                onChange={(e) => setTaskForm({ ...taskForm, apt_packages: e.target.value })}
+                placeholder={t('admin.tasks.apt_packages_placeholder')}
+                error={errors.apt_packages}
+              />
+              <InputField
+                multiline
+                label={t('admin.tasks.pip_requirements')}
+                value={taskForm.pip_requirements}
+                onChange={(e) => setTaskForm({ ...taskForm, pip_requirements: e.target.value })}
+                placeholder={t('admin.tasks.pip_requirements_placeholder')}
+                error={errors.pip_requirements}
+                rows={4}
+              />
+            </div>
           </div>
         )}
 

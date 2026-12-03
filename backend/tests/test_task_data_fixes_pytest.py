@@ -23,10 +23,9 @@ from models import (
     WorkspaceSetting,
     db,
 )
-from services import baseline_service, environment_package, environment_service, hf_zip
+from services import baseline_service, environment_package, environment_service
 from services.submission_status import COMPLETED, RUNNING, transition
-from services.task_data import sweep_hf_store, sweep_task_dirs
-from tests.helpers.hf import CONFIG, hf_zip_bytes
+from services.task_data import sweep_task_dirs
 from utils.auth_utils import generate_token
 from utils.cache_utils import cache_lock
 from utils.metadata import hf_prep_seconds
@@ -67,10 +66,6 @@ def admin(tokens, csrf_headers):
 
 def _raw(headers):
     return {**headers, "Content-Type": "application/octet-stream"}
-
-
-def _put_zip(client, headers, task, data):
-    return client.put(f"/api/tasks/{task.id}/hf-zip", data=data, headers=_raw(headers))
 
 
 def _put_file(client, headers, task, name, data, visibility="public"):
@@ -218,102 +213,40 @@ def test_without_the_broker_the_baseline_queues_at_once(db_session, sample_chall
     assert not baseline_service.baseline_pending(task.id)
 
 
-# ── HF time budget and the ZIP recorded at dispatch ──
+# ── HF time budget ──
 
 
-def test_a_notebook_run_gets_extra_time_for_its_hf_zip(
+def test_a_notebook_run_gets_extra_time_for_its_hf_files(
     db_session, sample_challenge, sample_admin, tmp_path
 ):
     notebook = tmp_path / "baseline.ipynb"
     notebook.write_text(json.dumps(NOTEBOOK))
     task = _task(db_session, sample_challenge)
     task.baseline_notebook_path = str(notebook)
-    task.hf_zip_sha256 = "a" * 64
-    task.hf_zip_size = 3 * 1024**3
     db_session.commit()
-    with patch("tasks.evaluate_submission.apply_async") as enqueued:
-        run = baseline_service.queue_baseline(task, sample_challenge, sample_admin.id)
-    extra = hf_prep_seconds(task.hf_zip_size)
+    pinned = {
+        "endpoint": "https://mirror.test/s/set/token",
+        "assets": [{"kind": "model", "repo_id": "acme/tiny", "revision": "f" * 40}],
+        "bytes": 3 * 1024**3,
+    }
+    with (
+        patch("services.environment_service.grading_hf", return_value=pinned),
+        patch("tasks.evaluate_submission.apply_async") as enqueued,
+    ):
+        baseline_service.queue_baseline(task, sample_challenge, sample_admin.id)
+    extra = hf_prep_seconds(pinned["bytes"])
     # 60 s plus two passes over 3 GiB at 20 MiB/s, rounded up
     assert extra == 60 + 308
     assert (
         enqueued.call_args.kwargs["soft_time_limit"] == Config.CELERY_TASK_SOFT_TIME_LIMIT + extra
     )
     assert enqueued.call_args.kwargs["time_limit"] == Config.CELERY_TASK_TIME_LIMIT + extra
-    assert db.session.get(Submission, run.id).hf_zip_sha256 == "a" * 64
-    assert hf_prep_seconds(None) == 0
-
-
-# ── The HF store ──
-
-
-def test_a_superseded_zip_stays_while_a_run_uses_it(
-    client, admin, db_session, sample_challenge, sample_admin
-):
-    task = _task(db_session, sample_challenge)
-    old = hf_zip_bytes()
-    assert _put_zip(client, admin, task, old).status_code == 200
-    run = Submission(
-        task_id=task.id,
-        challenge_id=sample_challenge.id,
-        user_id=sample_admin.id,
-        status="running",
-        code_cells="[]",
-        hf_zip_sha256=_sha(old),
+    metadata = enqueued.call_args.kwargs["args"][1]
+    assert (metadata["hf_endpoint"], metadata["hf_assets"]) == (
+        pinned["endpoint"],
+        pinned["assets"],
     )
-    db_session.add(run)
-    db_session.commit()
-    new = hf_zip_bytes({"models/acme/tiny/config.json": b"{}"})
-    assert _put_zip(client, admin, task, new).status_code == 200
-    assert os.path.isfile(hf_zip.hf_zip_path(_sha(old)))
-    assert sweep_hf_store() == 0
-    assert transition(run.id, COMPLETED, from_statuses=(RUNNING,))
-    db_session.commit()
-    assert sweep_hf_store() == 1
-    assert not os.path.exists(hf_zip.hf_zip_path(_sha(old)))
-    assert os.path.isfile(hf_zip.hf_zip_path(_sha(new)))
-
-
-def test_an_identical_upload_keeps_the_stored_file(client, admin, db_session, sample_challenge):
-    _environments_on(db_session, sample_challenge)
-    task = _task(db_session, sample_challenge)
-    data = hf_zip_bytes()
-    assert _put_zip(client, admin, task, data).status_code == 200
-    path = hf_zip.hf_zip_path(_sha(data))
-    os.utime(path, (1000, 1000))
-    before = environment_package.fingerprint(environment_package.package_plan([task]))
-    assert _put_zip(client, admin, task, data).status_code == 200
-    assert os.stat(path).st_mtime == 1000
-    task = db.session.get(Task, task.id)
-    after = environment_package.fingerprint(environment_package.package_plan([task]))
-    assert after == before
-    assert not os.listdir(incoming_dir())
-
-
-def test_the_real_entry_count_and_the_file_cap_are_enforced(
-    client, admin, db_session, sample_challenge, monkeypatch
-):
-    task = _task(db_session, sample_challenge)
-    monkeypatch.setattr(hf_zip, "MAX_FILES", 2)
-    many = hf_zip_bytes({f"datasets/acme/d/{i}.txt": b"x" for i in range(3)})
-    response = _put_zip(client, admin, task, many)
-    assert response.status_code == 422
-    assert "more than 2 files" in response.get_json()["detail"]
-
-    monkeypatch.setattr(hf_zip, "MAX_MEMBERS", 2)
-    original = zipfile._EndRecData  # type: ignore[attr-defined]
-
-    def understated(handle):
-        record = original(handle)
-        record[zipfile._ECD_ENTRIES_TOTAL] = 1  # type: ignore[attr-defined]
-        return record
-
-    monkeypatch.setattr(zipfile, "_EndRecData", understated)
-    path = os.path.join(Config.UPLOAD_FOLDER, "many.zip")
-    with open(path, "wb") as handle:
-        handle.write(many)
-    with pytest.raises(hf_zip.HfZipError, match="more than 2 entries"):
-        hf_zip.open_zip(path)
+    assert hf_prep_seconds(None) == 0
 
 
 # ── Leftover files and disk ──
@@ -384,8 +317,7 @@ def test_a_held_owner_lock_answers_busy_with_retry_after(
         assert got
         for response in (
             _put_file(client, admin, task, "train.csv", b"id\n1\n"),
-            _put_zip(client, admin, task, hf_zip_bytes()),
-            client.delete(f"/api/tasks/{task.id}/hf-zip", headers=admin),
+            client.delete(f"/api/tasks/{task.id}/files/train.csv", headers=admin),
         ):
             assert response.status_code == 503
             assert response.get_json()["code"] == "ERR_UPLOAD_STORE_BUSY"
@@ -409,27 +341,26 @@ def _stages(db_session, challenge):
     return stages
 
 
-def test_moving_a_task_checks_the_target_package(client, admin, db_session, sample_challenge):
+def test_moving_a_task_checks_the_target_package(
+    client, admin, db_session, sample_challenge, monkeypatch
+):
     _environments_on(db_session, sample_challenge)
     first_stage, second_stage = _stages(db_session, sample_challenge)
     first = _task(db_session, sample_challenge, stage=first_stage)
     second = _task(db_session, sample_challenge, title="Two", folder="two", stage=second_stage)
-    assert _put_zip(client, admin, first, hf_zip_bytes()).status_code == 200
-    other = hf_zip_bytes({"models/acme/tiny/config.json": b"{}"})
-    assert _put_zip(client, admin, second, other).status_code == 200
+    monkeypatch.setattr(Config, "NANOCOLAB_PACKAGE_MAX_BYTES", 50)
+    data = b"id\n" + b"1\n" * 15
+    assert _put_file(client, admin, first, "train.csv", data).status_code == 200
+    assert _put_file(client, admin, second, "train.csv", data).status_code == 200
     moved = client.put(
         f"/api/tasks/{second.id}",
         headers=admin,
         data={"stage_id": str(first_stage.id)},
         content_type="multipart/form-data",
     )
-    assert moved.status_code == 409
+    assert moved.status_code == 413
     body = moved.get_json()
-    assert (body["code"], body["folder"], body["detail"]) == (
-        "ERR_HF_FOLDER_CONFLICT",
-        "models/acme/tiny",
-        "BERT",
-    )
+    assert (body["code"], body["reason"]) == ("ERR_ENVIRONMENT_PACKAGE_TOO_LARGE", "package_size")
     assert db.session.get(Task, second.id).stage_id == second_stage.id
 
 
@@ -498,7 +429,9 @@ def test_a_jury_member_gets_404_for_a_missing_task_before_the_body(
     db_session.commit()
     headers = {**csrf_headers(generate_token(jury.id, "jury")), "Content-Type": "application/json"}
     response = client.put(
-        "/api/tasks/00000000-0000-7000-8000-000000000000/hf-zip", data=b"{bad json", headers=headers
+        "/api/tasks/00000000-0000-7000-8000-000000000000/files/train.csv",
+        data=b"{bad json",
+        headers=headers,
     )
     assert response.status_code == 404
     assert response.get_json()["code"] == "ERR_TASK_NOT_FOUND"
@@ -516,10 +449,8 @@ def test_an_unassigned_jury_member_cannot_change_task_data(
     responses = [
         _put_file(client, headers, task, "train.csv", b"id\n1\n"),
         client.delete(f"/api/tasks/{task.id}/files/train.csv", headers=headers),
-        _put_zip(client, headers, task, hf_zip_bytes()),
-        client.delete(f"/api/tasks/{task.id}/hf-zip", headers=headers),
     ]
-    assert [r.status_code for r in responses] == [403] * 4
+    assert [r.status_code for r in responses] == [403] * 2
 
 
 # ── Audit, problem codes, fields ──
@@ -546,10 +477,6 @@ def test_missing_files_show_as_problem_codes_for_staff_only(
         "ERR_BASELINE_SUBMISSION_MISSING",
         "ERR_TASK_LABELS_MISSING",
     ]
-    data = hf_zip_bytes()
-    assert _put_zip(client, admin, notebook, data).status_code == 200
-    os.remove(hf_zip.hf_zip_path(_sha(data)))
-    assert "ERR_HF_ZIP_MISSING" in _view(client, admin, notebook)["problem_codes"]
     competitor = _view(client, csrf_headers(tokens.competitor), notebook)
     assert competitor.get("problem_codes") is None
 
@@ -572,46 +499,35 @@ def test_a_run_that_prepared_the_hf_data_clears_a_recorded_hf_failure(
     client, db_session, sample_challenge, sample_competitor
 ):
     task = _task(db_session, sample_challenge)
-    task.hf_zip_sha256 = "a" * 64
     task.problem_codes = ["ERR_BASELINE_FAILED", "ERR_HF_DATA_SYNC_FAILED"]
-    stale = Submission(
+    run = Submission(
         user_id=sample_competitor.id,
         challenge_id=sample_challenge.id,
         task_id=task.id,
         status="queued",
-        hf_zip_sha256="b" * 64,
         celery_task_id="attempt-1",
     )
-    current = Submission(
-        user_id=sample_competitor.id,
-        challenge_id=sample_challenge.id,
-        task_id=task.id,
-        status="queued",
-        hf_zip_sha256="a" * 64,
-        celery_task_id="attempt-2",
-    )
-    db_session.add_all([stale, current])
+    db_session.add(run)
     db_session.commit()
 
-    def report(submission):
+    def report(hf_ready):
         with (
             patch("routes.tasks.check_worker_auth", return_value={"worker_id": "w"}),
             patch("routes.tasks._worker_capability", return_value=True),
         ):
             return client.post(
-                f"/api/worker/report/{submission.id}",
+                f"/api/worker/report/{run.id}",
                 json={
                     "status": "running",
                     "detailed_status": "running_inference",
-                    "hf_ready": True,
+                    **({"hf_ready": True} if hf_ready else {}),
                 },
                 headers={"X-Worker-Token": "valid-token"},
             )
 
-    # A run that prepared a superseded ZIP proves nothing about the task's current one
-    assert report(stale).status_code == 200
+    assert report(False).status_code == 200
     assert "ERR_HF_DATA_SYNC_FAILED" in db.session.get(Task, task.id).problem_codes
-    assert report(current).status_code == 200
+    assert report(True).status_code == 200
     assert db.session.get(Task, task.id).problem_codes == ["ERR_BASELINE_FAILED"]
 
 
@@ -652,14 +568,9 @@ def test_refusals_send_the_fields_their_texts_use(
     client, admin, db_session, sample_challenge, monkeypatch
 ):
     task = _task(db_session, sample_challenge)
-    invalid = _put_zip(client, admin, task, hf_zip_bytes({"weights/acme/tiny/a.bin": b"x"}))
-    body = invalid.get_json()
-    assert (body["file"], body["detail"]) == ("weights/acme/tiny/a.bin", body["error"])
-    assert body["reason"] == "outside_folders"
-
     _environments_on(db_session, sample_challenge)
     monkeypatch.setattr(Config, "NANOCOLAB_PACKAGE_MAX_BYTES", 10)
-    large = _put_zip(client, admin, task, hf_zip_bytes())
+    large = _put_file(client, admin, task, "train.csv", b"id\n" + b"1\n" * 50)
     body = large.get_json()
     assert body["code"] == "ERR_ENVIRONMENT_PACKAGE_TOO_LARGE"
     assert (body["detail"], body["limit"], body["reason"]) == ("0 MB", "0 MB", "package_size")
@@ -686,44 +597,15 @@ def test_a_failed_package_keeps_its_fields_for_the_status(db_session, sample_cha
     assert status["folder"] is None
 
 
-def test_hf_applies_to_notebook_runs_and_to_file_tasks_with_workspaces(
-    client, admin, tokens, csrf_headers, db_session, sample_challenge
-):
-    notebook = _task(db_session, sample_challenge)
-    file_task = _task(db_session, sample_challenge, title="File", folder="file", mode="file")
-    student = csrf_headers(tokens.competitor)
-    assert _view(client, student, notebook)["hf_applies"] is True
-    assert _view(client, student, file_task)["hf_applies"] is False
-    _environments_on(db_session, sample_challenge)
-    assert _view(client, admin, file_task)["hf_applies"] is True
+# ── The sync does not rebuild an unchanged package ──
 
 
-# ── No ZIP reads on the web host ──
-
-
-def test_the_environment_view_reads_no_zip(client, admin, db_session, sample_challenge):
-    _environments_on(db_session, sample_challenge)
-    task = _task(db_session, sample_challenge)
-    task.baseline_notebook_path = None
-    assert _put_zip(client, admin, task, hf_zip_bytes()).status_code == 200
-    owner = environment_service.owner_of_task(db.session.get(Task, task.id))
-    with (
-        patch("services.hf_zip.inspect_zip", side_effect=AssertionError("read")),
-        patch("services.hf_zip.open_zip", side_effect=AssertionError("read")),
-    ):
-        view = environment_service.environment_dict(None, owner)
-        plan = environment_package.package_plan(owner.tasks())
-        environment_package.check_projected(owner.tasks(), task)
-    assert view["data_gib"] == 1
-    assert plan.hf_bytes == len(CONFIG)
-
-
-def test_an_unchanged_package_is_not_unzipped_by_the_sync(
+def test_an_unchanged_package_is_not_rebuilt_by_the_sync(
     db_session, sample_challenge, client, admin
 ):
     _environments_on(db_session, sample_challenge)
     task = _task(db_session, sample_challenge)
-    assert _put_zip(client, admin, task, hf_zip_bytes()).status_code == 200
+    assert _put_file(client, admin, task, "train.csv", b"id\n1\n").status_code == 200
     owner = environment_service.owner_of_task(db.session.get(Task, task.id))
     env = Environment(challenge_id=sample_challenge.id, enabled=True, image_id="py")
     env.package_fingerprint = environment_package.fingerprint(
@@ -734,7 +616,7 @@ def test_an_unchanged_package_is_not_unzipped_by_the_sync(
     env.workspace_gib = 4
     db_session.add(env)
     db_session.commit()
-    with patch("services.hf_zip.inspect_zip", side_effect=AssertionError("read")):
+    with patch("services.environment_service.build", side_effect=AssertionError("built")):
         environment_service.ensure_package(env, owner, client=None)  # type: ignore[arg-type]
     assert env.package_state == "READY"
 

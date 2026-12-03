@@ -12,24 +12,26 @@ from utils.split_key import derive_task_split_key
 
 # Syncing the labels, reading the predictions and the built-in metrics, in either mode
 SCORING_BASE_SECONDS = 120
-# Fetching and extracting a Hugging Face ZIP: a base plus two passes at a pessimistic rate
+# Downloading pinned Hugging Face files from the mirror: a base plus one pass at a
+# pessimistic rate, plus the disk write
 HF_PREP_BASE_SECONDS = 60
 HF_PREP_BYTES_PER_SECOND = 20 * 1024 * 1024
 
 
-def hf_prep_seconds(zip_size: int | None) -> int:
-    """Extra seconds a run may spend on its HF ZIP: 60 + 2 * size / (20 MiB/s)."""
-    if not zip_size:
+def hf_prep_seconds(size_bytes: int | None) -> int:
+    """Extra seconds a run may spend on its HF files: 60 + 2 * size / (20 MiB/s)."""
+    if not size_bytes:
         return 0
-    return HF_PREP_BASE_SECONDS + math.ceil(2 * int(zip_size) / HF_PREP_BYTES_PER_SECOND)
+    return HF_PREP_BASE_SECONDS + math.ceil(2 * int(size_bytes) / HF_PREP_BYTES_PER_SECOND)
 
 
-def run_hf_zip(task: Any) -> str | None:
-    """The HF ZIP a run of *task* mounts: notebook runs only."""
+def run_hf(task: Any) -> dict[str, Any] | None:
+    """The pinned models and datasets a run of *task* mounts: notebook runs only."""
     if task.is_file_mode:
         return None
-    sha256: str | None = task.hf_zip_sha256
-    return sha256
+    from services.environment_service import grading_hf
+
+    return grading_hf(task)
 
 
 def scoring_time_budget(task: Any) -> int:
@@ -61,8 +63,7 @@ def build_submission_metadata(
     # Persist the dispatch-time limit so the server watchdog and the runner
     # enforce the same limit even if the task config changes mid-run
     submission.time_limit_snapshot = time_limit
-    hf_sha256 = run_hf_zip(task)
-    submission.hf_zip_sha256 = hf_sha256
+    hf = run_hf(task)
     from services.environment_service import grading_image
 
     image = grading_image(task)
@@ -91,9 +92,10 @@ def build_submission_metadata(
         # worker fetches them on demand via a signed request right before
         # execution, keeping Celery messages small
         "metrics_config": task.metrics_config,
-        "hf_zip_sha256": hf_sha256,
-        "hf_zip_size": task.hf_zip_size if hf_sha256 else None,
-        "hf_unpacked_bytes": task.hf_unpacked_bytes if hf_sha256 else None,
+        # The mirror endpoint carries the set's token, so workers need no LavBench capability
+        "hf_endpoint": hf["endpoint"] if hf else None,
+        "hf_assets": hf["assets"] if hf else [],
+        "hf_bytes": hf["bytes"] if hf else 0,
         "public_eval_percentage": (
             task.public_eval_percentage
             if task.public_eval_percentage is not None

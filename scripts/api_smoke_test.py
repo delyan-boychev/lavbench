@@ -40,7 +40,6 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-import zipfile
 
 PASS: list[str] = []
 FAIL: list[str] = []
@@ -1491,70 +1490,6 @@ def main() -> int:
                 for tdel in (cache_tid, mid_tid, hf_tid, to_tid):
                     if tdel:
                         api.send("DELETE", f"/api/tasks/{tdel}")
-
-                # ── 15b-hf. Hugging Face ZIP mounted read-only in the sandbox ──
-                section("15b-hf. Hugging Face ZIP in the sandbox")
-                hf_buf = io.BytesIO()
-                with zipfile.ZipFile(hf_buf, "w", zipfile.ZIP_DEFLATED) as hf_archive:
-                    hf_archive.writestr("models/acme/tiny/config.json", '{"model_type": "bert"}')
-                    hf_archive.writestr("models/acme/tiny/.gitattributes", "*.bin lfs\n")
-                    hf_archive.writestr("datasets/acme/reviews/train.txt", "7")
-                code, data = api.create_task(
-                    pipe_cid,
-                    {"title": "smoke-hf-zip-task", **pipe_fields},
-                    {"baseline_notebook": ("baseline.ipynb", nb_bytes)},
-                    [("labels.parquet", labels_buf.getvalue(), "hidden"),
-                     ("data.txt", b"7", "public")])
-                zip_tid = data.get("id", "") if code == 201 and isinstance(data, dict) else ""
-                check("15b-hf: create notebook task with a public file 201",
-                      code == 201 and bool(zip_tid))
-                code, data = api.put_raw(f"/api/tasks/{zip_tid}/hf-zip", hf_buf.getvalue(),
-                                         "application/zip")
-                check("15b-hf: PUT hf-zip 200 with folders and the skipped hidden file",
-                      code == 200 and isinstance(data, dict)
-                      and data.get("hf_folders") == ["datasets/acme/reviews", "models/acme/tiny"]
-                      and data.get("hf_skipped_count") == 1,
-                      f"status={code} body={str(data)[:200]}")
-                code, data = pipe.send("GET", f"/api/tasks/{zip_tid}")
-                check("15b-hf: competitor sees the HF folders",
-                      code == 200 and isinstance(data, dict)
-                      and data.get("hf_folders") == ["datasets/acme/reviews", "models/acme/tiny"])
-                hf_code = (
-                    "import json, os\n"
-                    "import pandas as pd\n"
-                    "ok = True\n"
-                    "with open('../models/acme/tiny/config.json') as f:\n"
-                    "    ok = ok and json.load(f)['model_type'] == 'bert'\n"
-                    "with open('../datasets/acme/reviews/train.txt') as f:\n"
-                    "    v = int(f.read())\n"
-                    "with open('data.txt') as f:\n"
-                    "    ok = ok and int(f.read()) == v\n"
-                    "ok = ok and os.environ.get('HF_HUB_OFFLINE') == '1'\n"
-                    "ok = ok and os.environ.get('TRANSFORMERS_OFFLINE') == '1'\n"
-                    "ok = ok and not os.path.exists('../models/acme/tiny/.gitattributes')\n"
-                    "try:\n"
-                    "    open('../models/acme/tiny/new.txt', 'w')\n"
-                    "    ok = False\n"
-                    "except OSError:\n"
-                    "    pass\n"
-                    "print('hf-check', ok, sorted(os.listdir('..')))\n"
-                    "pd.DataFrame({'id': [1], 'value': [v if ok else 0]})"
-                    ".to_parquet('submission.parquet')\n"
-                )
-                reached, sub = submit_and_poll(pipe, api, pipe_cid, zip_tid, hf_code,
-                                               poll_timeout=900.0)
-                score = sub.get("public_score") if isinstance(sub, dict) else None
-                check("15b-hf: notebook reads ../models and ../datasets read-only, offline "
-                      "(score 1.0)",
-                      reached and sub.get("status") == "completed"
-                      and isinstance(score, (int, float)) and abs(float(score) - 1.0) < 1e-6,
-                      f"status={sub.get('status')} score={score} "
-                      f"logs={str(sub.get('logs', ''))[-300:] if isinstance(sub, dict) else ''}")
-                code, data = api.send("DELETE", f"/api/tasks/{zip_tid}/hf-zip")
-                check("15b-hf: DELETE hf-zip 200", code == 200
-                      and isinstance(data, dict) and data.get("hf_folders") == [])
-                if zip_tid:
-                    api.send("DELETE", f"/api/tasks/{zip_tid}")
 
                 # ── 15c. Kill semantics (worker-backed) ─────────────────
                 section("15c. Kill semantics (worker-backed)")

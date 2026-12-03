@@ -308,14 +308,4 @@ def build_submission_capabilities(metadata: dict[str, Any], worker_id: str) -> d
             resource_type="task",
             resource_id=task_id,
         )
-    hf_sha256 = metadata.get("hf_zip_sha256")
-    if hf_sha256:
-        capabilities["hf_zip"] = issue_worker_capability(
-            worker_id=worker_id,
-            attempt_id=attempt_id,
-            method="GET",
-            operation="hf_zip",
-            resource_type="hf_zip",
-            resource_id=hf_sha256,
-        )
     return capabilities

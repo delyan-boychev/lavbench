@@ -11,7 +11,6 @@ from services.environment_package import MAX_ENTRIES, PackageError, check_caps
 BACKEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOCALES = os.path.join(BACKEND, "..", "frontend", "public", "locales")
 SOURCES = (
-    "services/hf_zip.py",
     "services/parquet_check_child.py",
     "services/file_submission.py",
     "services/environment_package.py",
@@ -30,7 +29,7 @@ def _reasons():
         for node in ast.walk(tree):
             if isinstance(node, ast.Call):
                 name = getattr(node.func, "id", getattr(node.func, "attr", ""))
-                if name in ("HfZipError", "RefusedError") and len(node.args) > 1:
+                if name == "RefusedError" and len(node.args) > 1:
                     found.add(_text(node.args[1]))
                 found.update(_text(k.value) for k in node.keywords if k.arg == "reason")
             if isinstance(node, ast.Dict):
@@ -45,7 +44,6 @@ def _reasons():
 
 def test_the_sources_send_reasons():
     assert {
-        "outside_folders",
         "ids_mismatch",
         "package_files",
         "no_labels",

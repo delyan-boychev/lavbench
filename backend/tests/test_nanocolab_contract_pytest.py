@@ -73,6 +73,14 @@ def test_full_client_flow_matches_the_spec(fake, client, tmp_path):
     assert client.get_image(custom["image_id"])["digest"] == custom["digest"]
     grant = client.pull_grant(custom["image_id"])
     assert (grant["digest"], grant["password"]) == (custom["digest"], "short-lived-token")
+    pinned = client.resolve_hf_asset("model", "acme/tiny")
+    assert pinned["revision"] == "f" * 40
+    created = client.create_hf_set(
+        [{"kind": "model", "repo_id": "acme/tiny", "revision": pinned["revision"]}], "user-1"
+    )
+    assert created["endpoint"].startswith("https://")
+    assert client.prefetch_hf_set(created["set_id"])["assets"][0]["state"] == "DOWNLOADING"
+    assert client.get_hf_set(created["set_id"])["set_id"] == created["set_id"]
 
     package = tmp_path / "package.zip"
     package.write_bytes(b"PK" + b"\0" * 64)

@@ -558,6 +558,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/challenges/{challenge_id}/environment-builds/competition/hf-assets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set the models and datasets the competition's notebooks and grading can load. */
+        put: operations["put__api_challenges_{challenge_id}_environment-builds_competition_hf-assets"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/challenges/{challenge_id}/environment-builds/competition/hf-download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Download the competition's models and datasets now instead of on first use. */
+        post: operations["post__api_challenges_{challenge_id}_environment-builds_competition_hf-download"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/challenges/{challenge_id}/environment/live": {
         parameters: {
             query?: never;
@@ -835,6 +869,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/challenges/{challenge_id}/stages/{stage_id}/environment-build/hf-assets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set the models and datasets of a stage that has its own environment. */
+        put: operations["put__api_challenges_{challenge_id}_stages_{stage_id}_environment-build_hf-assets"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/challenges/{challenge_id}/stages/{stage_id}/environment-build/hf-download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Download one stage's models and datasets now instead of on first use. */
+        post: operations["post__api_challenges_{challenge_id}_stages_{stage_id}_environment-build_hf-download"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/challenges/{challenge_id}/stages/{stage_id}/finalize": {
         parameters: {
             query?: never;
@@ -980,6 +1048,23 @@ export interface paths {
         };
         /** Get the jury documentation guide. */
         get: operations["get__api_docs_jury"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/environment-builds/hf/{kind}/{repo_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Pin a public Hugging Face model or dataset to its current commit. */
+        get: operations["get__api_environment-builds_hf_{kind}_{repo_id}"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1249,24 +1334,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/tasks/{task_id}/hf-zip": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Stream the task's Hugging Face ZIP (``models/`` and ``datasets/``) as the raw body. */
-        put: operations["put__api_tasks_{task_id}_hf-zip"];
-        post?: never;
-        /** Remove the task's Hugging Face data and clear the not-imported flag. */
-        delete: operations["delete__api_tasks_{task_id}_hf-zip"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/tasks/{task_id}/submissions": {
         parameters: {
             query?: never;
@@ -1380,23 +1447,6 @@ export interface paths {
         put?: never;
         /** Bind a broker-delivered attempt to one registered worker and issue scopes. */
         post: operations["post__api_worker_capabilities_{submission_id}"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/worker/hf-zip/{sha256}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Stream a task's Hugging Face ZIP to a worker running a submission of that task. */
-        get: operations["get__api_worker_hf-zip_{sha256}"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1799,26 +1849,6 @@ export interface components {
              * @default null
              */
             gpu_required: boolean | null;
-            /**
-             * Hf Applies
-             * @default true
-             */
-            hf_applies: boolean;
-            /**
-             * Hf File Count
-             * @default null
-             */
-            hf_file_count: number | null;
-            /**
-             * Hf Folders
-             * @default []
-             */
-            hf_folders: string[];
-            /**
-             * Hf Unpacked Bytes
-             * @default null
-             */
-            hf_unpacked_bytes: number | null;
             /**
              * Id
              * Format: uuid
@@ -2641,26 +2671,6 @@ export interface components {
              */
             gpu_required: boolean | null;
             /**
-             * Hf Applies
-             * @default true
-             */
-            hf_applies: boolean;
-            /**
-             * Hf File Count
-             * @default null
-             */
-            hf_file_count: number | null;
-            /**
-             * Hf Folders
-             * @default []
-             */
-            hf_folders: string[];
-            /**
-             * Hf Unpacked Bytes
-             * @default null
-             */
-            hf_unpacked_bytes: number | null;
-            /**
              * Id
              * Format: uuid
              */
@@ -3205,6 +3215,21 @@ export interface components {
              */
             error_message: string | null;
             /**
+             * Hf Assets
+             * @default []
+             */
+            hf_assets: components["schemas"]["EnvironmentBuildResponse.d6314bf.HfAssetResponse"][];
+            /**
+             * Hf Set Id
+             * @default null
+             */
+            hf_set_id: string | null;
+            /**
+             * Hf Status
+             * @default null
+             */
+            hf_status: components["schemas"]["EnvironmentBuildResponse.d6314bf.HfAssetStatusResponse"][] | null;
+            /**
              * Id
              * Format: uuid
              */
@@ -3242,6 +3267,61 @@ export interface components {
              * @default null
              */
             version: string | null;
+        };
+        /** HfAssetResponse */
+        "EnvironmentBuildResponse.d6314bf.HfAssetResponse": {
+            /**
+             * Files
+             * @default null
+             */
+            files: number | null;
+            /** Kind */
+            kind: string;
+            /** Repo Id */
+            repo_id: string;
+            /** Revision */
+            revision: string;
+            /**
+             * Size Bytes
+             * @default null
+             */
+            size_bytes: number | null;
+        };
+        /** HfAssetStatusResponse */
+        "EnvironmentBuildResponse.d6314bf.HfAssetStatusResponse": {
+            /**
+             * Bytes Done
+             * @default 0
+             */
+            bytes_done: number;
+            /**
+             * Bytes Total
+             * @default null
+             */
+            bytes_total: number | null;
+            /**
+             * Error
+             * @default null
+             */
+            error: string | null;
+            /**
+             * Files Done
+             * @default 0
+             */
+            files_done: number;
+            /**
+             * Files Total
+             * @default null
+             */
+            files_total: number | null;
+            /** Kind */
+            kind: string;
+            /** Repo Id */
+            repo_id: string;
+            /** Revision */
+            revision: string;
+            /** State */
+            state: string;
         };
         /** WorkspacePackageResponse */
         "EnvironmentBuildResponse.d6314bf.WorkspacePackageResponse": {
@@ -3311,6 +3391,21 @@ export interface components {
              */
             error_message: string | null;
             /**
+             * Hf Assets
+             * @default []
+             */
+            hf_assets: components["schemas"]["EnvironmentBuildsResponse.d6314bf.HfAssetResponse"][];
+            /**
+             * Hf Set Id
+             * @default null
+             */
+            hf_set_id: string | null;
+            /**
+             * Hf Status
+             * @default null
+             */
+            hf_status: components["schemas"]["EnvironmentBuildsResponse.d6314bf.HfAssetStatusResponse"][] | null;
+            /**
              * Id
              * Format: uuid
              */
@@ -3348,6 +3443,61 @@ export interface components {
              * @default null
              */
             version: string | null;
+        };
+        /** HfAssetResponse */
+        "EnvironmentBuildsResponse.d6314bf.HfAssetResponse": {
+            /**
+             * Files
+             * @default null
+             */
+            files: number | null;
+            /** Kind */
+            kind: string;
+            /** Repo Id */
+            repo_id: string;
+            /** Revision */
+            revision: string;
+            /**
+             * Size Bytes
+             * @default null
+             */
+            size_bytes: number | null;
+        };
+        /** HfAssetStatusResponse */
+        "EnvironmentBuildsResponse.d6314bf.HfAssetStatusResponse": {
+            /**
+             * Bytes Done
+             * @default 0
+             */
+            bytes_done: number;
+            /**
+             * Bytes Total
+             * @default null
+             */
+            bytes_total: number | null;
+            /**
+             * Error
+             * @default null
+             */
+            error: string | null;
+            /**
+             * Files Done
+             * @default 0
+             */
+            files_done: number;
+            /**
+             * Files Total
+             * @default null
+             */
+            files_total: number | null;
+            /** Kind */
+            kind: string;
+            /** Repo Id */
+            repo_id: string;
+            /** Revision */
+            revision: string;
+            /** State */
+            state: string;
         };
         /** PackageSuggestionResponse */
         "EnvironmentBuildsResponse.d6314bf.PackageSuggestionResponse": {
@@ -4013,26 +4163,6 @@ export interface components {
              */
             gpu_required: boolean | null;
             /**
-             * Hf Applies
-             * @default true
-             */
-            hf_applies: boolean;
-            /**
-             * Hf File Count
-             * @default null
-             */
-            hf_file_count: number | null;
-            /**
-             * Hf Folders
-             * @default []
-             */
-            hf_folders: string[];
-            /**
-             * Hf Unpacked Bytes
-             * @default null
-             */
-            hf_unpacked_bytes: number | null;
-            /**
              * Id
              * Format: uuid
              */
@@ -4195,6 +4325,96 @@ export interface components {
             status: string;
             /** Version */
             version: string;
+        };
+        /** HfAssetResponse */
+        "HfAssetResponse.d6314bf": {
+            /**
+             * Files
+             * @default null
+             */
+            files: number | null;
+            /** Kind */
+            kind: string;
+            /** Repo Id */
+            repo_id: string;
+            /** Revision */
+            revision: string;
+            /**
+             * Size Bytes
+             * @default null
+             */
+            size_bytes: number | null;
+        };
+        /**
+         * HfAssetsSchema
+         * @description The models and datasets an environment's notebooks and grading can load.
+         */
+        "HfAssetsSchema.e5ba620": {
+            /** Assets */
+            assets?: components["schemas"]["HfAssetsSchema.e5ba620.HfAsset"][];
+        };
+        /**
+         * HfAsset
+         * @description A public model or dataset pinned to one commit by the lookup route.
+         */
+        "HfAssetsSchema.e5ba620.HfAsset": {
+            /**
+             * Files
+             * @default null
+             */
+            files: number | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "model" | "dataset";
+            /** Repo Id */
+            repo_id: string;
+            /** Revision */
+            revision: string;
+            /**
+             * Size Bytes
+             * @default null
+             */
+            size_bytes: number | null;
+        };
+        /** HfStatusListResponse */
+        "HfStatusListResponse.d6314bf": components["schemas"]["HfStatusListResponse.d6314bf.HfAssetStatusResponse"][];
+        /** HfAssetStatusResponse */
+        "HfStatusListResponse.d6314bf.HfAssetStatusResponse": {
+            /**
+             * Bytes Done
+             * @default 0
+             */
+            bytes_done: number;
+            /**
+             * Bytes Total
+             * @default null
+             */
+            bytes_total: number | null;
+            /**
+             * Error
+             * @default null
+             */
+            error: string | null;
+            /**
+             * Files Done
+             * @default 0
+             */
+            files_done: number;
+            /**
+             * Files Total
+             * @default null
+             */
+            files_total: number | null;
+            /** Kind */
+            kind: string;
+            /** Repo Id */
+            repo_id: string;
+            /** Revision */
+            revision: string;
+            /** State */
+            state: string;
         };
         /**
          * ImportCompetitorsForm
@@ -4412,26 +4632,6 @@ export interface components {
              * @default null
              */
             gpu_required: boolean | null;
-            /**
-             * Hf Applies
-             * @default true
-             */
-            hf_applies: boolean;
-            /**
-             * Hf File Count
-             * @default null
-             */
-            hf_file_count: number | null;
-            /**
-             * Hf Folders
-             * @default []
-             */
-            hf_folders: string[];
-            /**
-             * Hf Unpacked Bytes
-             * @default null
-             */
-            hf_unpacked_bytes: number | null;
             /**
              * Id
              * Format: uuid
@@ -4932,26 +5132,6 @@ export interface components {
              * @default null
              */
             gpu_required: boolean | null;
-            /**
-             * Hf Applies
-             * @default true
-             */
-            hf_applies: boolean;
-            /**
-             * Hf File Count
-             * @default null
-             */
-            hf_file_count: number | null;
-            /**
-             * Hf Folders
-             * @default []
-             */
-            hf_folders: string[];
-            /**
-             * Hf Unpacked Bytes
-             * @default null
-             */
-            hf_unpacked_bytes: number | null;
             /**
              * Id
              * Format: uuid
@@ -5650,26 +5830,6 @@ export interface components {
              * @default null
              */
             gpu_required: boolean | null;
-            /**
-             * Hf Applies
-             * @default true
-             */
-            hf_applies: boolean;
-            /**
-             * Hf File Count
-             * @default null
-             */
-            hf_file_count: number | null;
-            /**
-             * Hf Folders
-             * @default []
-             */
-            hf_folders: string[];
-            /**
-             * Hf Unpacked Bytes
-             * @default null
-             */
-            hf_unpacked_bytes: number | null;
             /**
              * Id
              * Format: uuid
@@ -6873,46 +7033,6 @@ export interface components {
              * @default null
              */
             gpu_required: boolean | null;
-            /**
-             * Hf Applies
-             * @default true
-             */
-            hf_applies: boolean;
-            /**
-             * Hf File Count
-             * @default null
-             */
-            hf_file_count: number | null;
-            /**
-             * Hf Folders
-             * @default []
-             */
-            hf_folders: string[];
-            /**
-             * Hf Skipped Count
-             * @default null
-             */
-            hf_skipped_count: number | null;
-            /**
-             * Hf Unpacked Bytes
-             * @default null
-             */
-            hf_unpacked_bytes: number | null;
-            /**
-             * Hf Zip Not Imported
-             * @default false
-             */
-            hf_zip_not_imported: boolean;
-            /**
-             * Hf Zip Sha256
-             * @default null
-             */
-            hf_zip_sha256: string | null;
-            /**
-             * Hf Zip Size
-             * @default null
-             */
-            hf_zip_size: number | null;
             /**
              * Id
              * Format: uuid
@@ -9297,6 +9417,117 @@ export interface operations {
             };
         };
     };
+    "put__api_challenges_{challenge_id}_environment-builds_competition_hf-assets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                challenge_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HfAssetsSchema.e5ba620"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvironmentBuildResponse.d6314bf"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+        };
+    };
+    "post__api_challenges_{challenge_id}_environment-builds_competition_hf-download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                challenge_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HfStatusListResponse.d6314bf"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+        };
+    };
     "get__api_challenges_{challenge_id}_environment_live": {
         parameters: {
             query?: never;
@@ -10170,6 +10401,119 @@ export interface operations {
             };
         };
     };
+    "put__api_challenges_{challenge_id}_stages_{stage_id}_environment-build_hf-assets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                challenge_id: string;
+                stage_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HfAssetsSchema.e5ba620"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvironmentBuildResponse.d6314bf"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+        };
+    };
+    "post__api_challenges_{challenge_id}_stages_{stage_id}_environment-build_hf-download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                challenge_id: string;
+                stage_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HfStatusListResponse.d6314bf"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+        };
+    };
     "post__api_challenges_{challenge_id}_stages_{stage_id}_finalize": {
         parameters: {
             query?: never;
@@ -10539,6 +10883,56 @@ export interface operations {
             };
             /** @description Unprocessable Content */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+        };
+    };
+    "get__api_environment-builds_hf_{kind}_{repo_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: string;
+                repo_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HfAssetResponse.d6314bf"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11525,230 +11919,6 @@ export interface operations {
             };
         };
     };
-    "put__api_tasks_{task_id}_hf-zip": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                task_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TaskAdminResponse.c8dc413"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
-                };
-            };
-            /** @description Length Required */
-            411: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
-                };
-            };
-            /** @description Request Entity Too Large */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
-                };
-            };
-            /** @description Unsupported Media Type */
-            415: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
-                };
-            };
-            /** @description Unprocessable Content */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
-                };
-            };
-            /** @description Insufficient Storage */
-            507: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
-                };
-            };
-        };
-    };
-    "delete__api_tasks_{task_id}_hf-zip": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                task_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TaskAdminResponse.c8dc413"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
-                };
-            };
-            /** @description Length Required */
-            411: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
-                };
-            };
-            /** @description Request Entity Too Large */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
-                };
-            };
-            /** @description Unsupported Media Type */
-            415: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
-                };
-            };
-            /** @description Unprocessable Content */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
-                };
-            };
-            /** @description Insufficient Storage */
-            507: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
-                };
-            };
-        };
-    };
     "get__api_tasks_{task_id}_submissions": {
         parameters: {
             query?: never;
@@ -12290,53 +12460,6 @@ export interface operations {
             };
             /** @description Service Unavailable */
             503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
-                };
-            };
-        };
-    };
-    "get__api_worker_hf-zip_{sha256}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                sha256: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
-                };
-            };
-            /** @description Unprocessable Content */
-            422: {
                 headers: {
                     [name: string]: unknown;
                 };

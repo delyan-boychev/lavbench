@@ -192,6 +192,17 @@ def grading_image(task: Task) -> tuple[str, str] | None:
     return str(env.image_id), str(env.image_digest)
 
 
+def grading_hf(task: Task) -> dict[str, Any] | None:
+    """The pinned models and datasets the task's workspaces load, for its notebook runs."""
+    owner = owner_of_task(task)
+    env = owner.environment()
+    if env is None or not env.enabled:
+        return None
+    from services.environment_build_service import grading_hf as build_hf
+
+    return build_hf(owner)
+
+
 def pull_grant(image_id: str) -> dict[str, Any] | None:
     """nanoColab's short-lived credential to pull one image, or None when it cannot answer."""
     client = NanoColabClient.from_config()
@@ -263,6 +274,11 @@ def event_payload(
         "export_paths": export_paths(owner.tasks()),
         "actor": actor,
     }
+    from services.environment_build_service import hf_set_id
+
+    set_id = hf_set_id(owner)
+    if set_id:
+        payload["hf_set_id"] = set_id
     if extension_reason:
         payload["extension_reason"] = extension_reason
     return payload
@@ -881,10 +897,7 @@ def _upload_progress(env: Environment, size: int, challenge_id: Any) -> Any:
 
 
 def ensure_package(env: Environment, owner: Owner, client: NanoColabClient) -> None:
-    """Build and upload the package when the tasks' files changed since the last upload.
-
-    The change check uses the task columns; only a changed package reads the HF ZIPs.
-    """
+    """Build and upload the package when the tasks' files changed since the last upload."""
     tasks = owner.tasks()
     try:
         plan = package_plan(tasks)
@@ -901,7 +914,7 @@ def ensure_package(env: Environment, owner: Owner, client: NanoColabClient) -> N
             _apply_asset(env, client.get_asset(env.asset_version))
             return
     try:
-        entries, duplicates = package_entries(tasks)
+        entries = package_entries(tasks)
     except PackageError as exc:
         _package_failed(env, exc.code, exc.message, exc.fields)
         env.package_fingerprint = current
@@ -930,7 +943,6 @@ def ensure_package(env: Environment, owner: Owner, client: NanoColabClient) -> N
             entries,
             version,
             os.path.join(Config.UPLOAD_FOLDER, "environment_packages"),
-            duplicates,
         )
     except PackageError as exc:
         # The fingerprint stays, so the next sync does not rebuild the same failing package
@@ -1045,8 +1057,6 @@ def package_error(exc: PackageError) -> ErrorResult:
         return err("ERR_ENVIRONMENT_PACKAGE_EMPTY", 422, message=exc.message)
     if exc.code == "ERR_ENVIRONMENT_PACKAGE_TOO_LARGE":
         return err("ERR_ENVIRONMENT_PACKAGE_TOO_LARGE", 413, message=exc.message, **exc.fields)
-    if exc.code == "ERR_HF_FOLDER_CONFLICT":
-        return err("ERR_HF_FOLDER_CONFLICT", 409, message=exc.message, **exc.fields)
     if exc.code == "ERR_ENVIRONMENT_TOO_MANY_TASKS":
         return err("ERR_ENVIRONMENT_TOO_MANY_TASKS", 409, message=exc.message, limit=exc.limit)
     return err("ERR_ENVIRONMENT_PACKAGE_FAILED", 422, message=exc.message)

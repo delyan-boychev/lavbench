@@ -25,6 +25,24 @@ const EnvironmentService = {
     api.delete(`/challenges/${challengeId}/stages/${stageId}/environment-build`),
   lookupPackage: (name, options) =>
     api.get(`/environment-builds/packages/${encodeURIComponent(name)}`, options),
+  lookupHf: (kind, repoId, options) =>
+    api.get(
+      `/environment-builds/hf/${kind}/${repoId.split('/').map(encodeURIComponent).join('/')}`,
+      options,
+    ),
+  putHfAssets: (challengeId, stageId, assets) =>
+    api.put(
+      stageId
+        ? `/challenges/${challengeId}/stages/${stageId}/environment-build/hf-assets`
+        : `/challenges/${challengeId}/environment-builds/competition/hf-assets`,
+      { assets },
+    ),
+  downloadHf: (challengeId, stageId) =>
+    api.post(
+      stageId
+        ? `/challenges/${challengeId}/stages/${stageId}/environment-build/hf-download`
+        : `/challenges/${challengeId}/environment-builds/competition/hf-download`,
+    ),
 };
 
 export default EnvironmentService;

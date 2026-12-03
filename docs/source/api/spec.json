@@ -566,43 +566,6 @@
             "default": null,
             "title": "Gpu Required"
           },
-          "hf_applies": {
-            "default": true,
-            "title": "Hf Applies",
-            "type": "boolean"
-          },
-          "hf_file_count": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Hf File Count"
-          },
-          "hf_folders": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Hf Folders",
-            "type": "array"
-          },
-          "hf_unpacked_bytes": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Hf Unpacked Bytes"
-          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -2431,43 +2394,6 @@
             "default": null,
             "title": "Gpu Required"
           },
-          "hf_applies": {
-            "default": true,
-            "title": "Hf Applies",
-            "type": "boolean"
-          },
-          "hf_file_count": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Hf File Count"
-          },
-          "hf_folders": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Hf Folders",
-            "type": "array"
-          },
-          "hf_unpacked_bytes": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Hf Unpacked Bytes"
-          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -3665,6 +3591,41 @@
             "default": null,
             "title": "Error Message"
           },
+          "hf_assets": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/EnvironmentBuildResponse.d6314bf.HfAssetResponse"
+            },
+            "title": "Hf Assets",
+            "type": "array"
+          },
+          "hf_set_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Hf Set Id"
+          },
+          "hf_status": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/EnvironmentBuildResponse.d6314bf.HfAssetStatusResponse"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Hf Status"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -3760,6 +3721,127 @@
           "name"
         ],
         "title": "EnvironmentPackageResponse",
+        "type": "object"
+      },
+      "EnvironmentBuildResponse.d6314bf.HfAssetResponse": {
+        "properties": {
+          "files": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Files"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "repo_id": {
+            "title": "Repo Id",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Size Bytes"
+          }
+        },
+        "required": [
+          "kind",
+          "repo_id",
+          "revision"
+        ],
+        "title": "HfAssetResponse",
+        "type": "object"
+      },
+      "EnvironmentBuildResponse.d6314bf.HfAssetStatusResponse": {
+        "properties": {
+          "bytes_done": {
+            "default": 0,
+            "title": "Bytes Done",
+            "type": "integer"
+          },
+          "bytes_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Bytes Total"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error"
+          },
+          "files_done": {
+            "default": 0,
+            "title": "Files Done",
+            "type": "integer"
+          },
+          "files_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Files Total"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "repo_id": {
+            "title": "Repo Id",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "repo_id",
+          "revision",
+          "state"
+        ],
+        "title": "HfAssetStatusResponse",
         "type": "object"
       },
       "EnvironmentBuildResponse.d6314bf.WorkspacePackageResponse": {
@@ -3946,6 +4028,41 @@
             "default": null,
             "title": "Error Message"
           },
+          "hf_assets": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/EnvironmentBuildsResponse.d6314bf.HfAssetResponse"
+            },
+            "title": "Hf Assets",
+            "type": "array"
+          },
+          "hf_set_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Hf Set Id"
+          },
+          "hf_status": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/EnvironmentBuildsResponse.d6314bf.HfAssetStatusResponse"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Hf Status"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -4041,6 +4158,127 @@
           "name"
         ],
         "title": "EnvironmentPackageResponse",
+        "type": "object"
+      },
+      "EnvironmentBuildsResponse.d6314bf.HfAssetResponse": {
+        "properties": {
+          "files": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Files"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "repo_id": {
+            "title": "Repo Id",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Size Bytes"
+          }
+        },
+        "required": [
+          "kind",
+          "repo_id",
+          "revision"
+        ],
+        "title": "HfAssetResponse",
+        "type": "object"
+      },
+      "EnvironmentBuildsResponse.d6314bf.HfAssetStatusResponse": {
+        "properties": {
+          "bytes_done": {
+            "default": 0,
+            "title": "Bytes Done",
+            "type": "integer"
+          },
+          "bytes_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Bytes Total"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error"
+          },
+          "files_done": {
+            "default": 0,
+            "title": "Files Done",
+            "type": "integer"
+          },
+          "files_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Files Total"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "repo_id": {
+            "title": "Repo Id",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "repo_id",
+          "revision",
+          "state"
+        ],
+        "title": "HfAssetStatusResponse",
         "type": "object"
       },
       "EnvironmentBuildsResponse.d6314bf.PackageSuggestionResponse": {
@@ -5536,43 +5774,6 @@
             "default": null,
             "title": "Gpu Required"
           },
-          "hf_applies": {
-            "default": true,
-            "title": "Hf Applies",
-            "type": "boolean"
-          },
-          "hf_file_count": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Hf File Count"
-          },
-          "hf_folders": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Hf Folders",
-            "type": "array"
-          },
-          "hf_unpacked_bytes": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Hf Unpacked Bytes"
-          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -5927,6 +6128,206 @@
           "checks"
         ],
         "title": "HealthResponse",
+        "type": "object"
+      },
+      "HfAssetResponse.d6314bf": {
+        "properties": {
+          "files": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Files"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "repo_id": {
+            "title": "Repo Id",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Size Bytes"
+          }
+        },
+        "required": [
+          "kind",
+          "repo_id",
+          "revision"
+        ],
+        "title": "HfAssetResponse",
+        "type": "object"
+      },
+      "HfAssetsSchema.e5ba620": {
+        "additionalProperties": false,
+        "description": "The models and datasets an environment's notebooks and grading can load.",
+        "properties": {
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/HfAssetsSchema.e5ba620.HfAsset"
+            },
+            "maxItems": 20,
+            "title": "Assets",
+            "type": "array"
+          }
+        },
+        "title": "HfAssetsSchema",
+        "type": "object"
+      },
+      "HfAssetsSchema.e5ba620.HfAsset": {
+        "additionalProperties": false,
+        "description": "A public model or dataset pinned to one commit by the lookup route.",
+        "properties": {
+          "files": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Files"
+          },
+          "kind": {
+            "enum": [
+              "model",
+              "dataset"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "repo_id": {
+            "maxLength": 200,
+            "title": "Repo Id",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Size Bytes"
+          }
+        },
+        "required": [
+          "kind",
+          "repo_id",
+          "revision"
+        ],
+        "title": "HfAsset",
+        "type": "object"
+      },
+      "HfStatusListResponse.d6314bf": {
+        "items": {
+          "$ref": "#/components/schemas/HfStatusListResponse.d6314bf.HfAssetStatusResponse"
+        },
+        "title": "HfStatusListResponse",
+        "type": "array"
+      },
+      "HfStatusListResponse.d6314bf.HfAssetStatusResponse": {
+        "properties": {
+          "bytes_done": {
+            "default": 0,
+            "title": "Bytes Done",
+            "type": "integer"
+          },
+          "bytes_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Bytes Total"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error"
+          },
+          "files_done": {
+            "default": 0,
+            "title": "Files Done",
+            "type": "integer"
+          },
+          "files_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Files Total"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "repo_id": {
+            "title": "Repo Id",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "repo_id",
+          "revision",
+          "state"
+        ],
+        "title": "HfAssetStatusResponse",
         "type": "object"
       },
       "ImportCompetitorsForm.e1ac751": {
@@ -6355,43 +6756,6 @@
             ],
             "default": null,
             "title": "Gpu Required"
-          },
-          "hf_applies": {
-            "default": true,
-            "title": "Hf Applies",
-            "type": "boolean"
-          },
-          "hf_file_count": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Hf File Count"
-          },
-          "hf_folders": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Hf Folders",
-            "type": "array"
-          },
-          "hf_unpacked_bytes": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Hf Unpacked Bytes"
           },
           "id": {
             "format": "uuid",
@@ -7497,43 +7861,6 @@
             ],
             "default": null,
             "title": "Gpu Required"
-          },
-          "hf_applies": {
-            "default": true,
-            "title": "Hf Applies",
-            "type": "boolean"
-          },
-          "hf_file_count": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Hf File Count"
-          },
-          "hf_folders": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Hf Folders",
-            "type": "array"
-          },
-          "hf_unpacked_bytes": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Hf Unpacked Bytes"
           },
           "id": {
             "format": "uuid",
@@ -9114,43 +9441,6 @@
             ],
             "default": null,
             "title": "Gpu Required"
-          },
-          "hf_applies": {
-            "default": true,
-            "title": "Hf Applies",
-            "type": "boolean"
-          },
-          "hf_file_count": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Hf File Count"
-          },
-          "hf_folders": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Hf Folders",
-            "type": "array"
-          },
-          "hf_unpacked_bytes": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Hf Unpacked Bytes"
           },
           "id": {
             "format": "uuid",
@@ -11805,84 +12095,6 @@
             ],
             "default": null,
             "title": "Gpu Required"
-          },
-          "hf_applies": {
-            "default": true,
-            "title": "Hf Applies",
-            "type": "boolean"
-          },
-          "hf_file_count": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Hf File Count"
-          },
-          "hf_folders": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Hf Folders",
-            "type": "array"
-          },
-          "hf_skipped_count": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Hf Skipped Count"
-          },
-          "hf_unpacked_bytes": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Hf Unpacked Bytes"
-          },
-          "hf_zip_not_imported": {
-            "default": false,
-            "title": "Hf Zip Not Imported",
-            "type": "boolean"
-          },
-          "hf_zip_sha256": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Hf Zip Sha256"
-          },
-          "hf_zip_size": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Hf Zip Size"
           },
           "id": {
             "format": "uuid",
@@ -16086,6 +16298,164 @@
         ]
       }
     },
+    "/api/challenges/{challenge_id}/environment-builds/competition/hf-assets": {
+      "put": {
+        "description": "",
+        "operationId": "put__api_challenges_{challenge_id}_environment-builds_competition_hf-assets",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "challenge_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HfAssetsSchema.e5ba620"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvironmentBuildResponse.d6314bf"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Set the models and datasets the competition's notebooks and grading can load.",
+        "tags": [
+          "Environment"
+        ]
+      }
+    },
+    "/api/challenges/{challenge_id}/environment-builds/competition/hf-download": {
+      "post": {
+        "description": "",
+        "operationId": "post__api_challenges_{challenge_id}_environment-builds_competition_hf-download",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "challenge_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HfStatusListResponse.d6314bf"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Download the competition's models and datasets now instead of on first use.",
+        "tags": [
+          "Environment"
+        ]
+      }
+    },
     "/api/challenges/{challenge_id}/environment/live": {
       "get": {
         "description": "",
@@ -17391,6 +17761,184 @@
         ]
       }
     },
+    "/api/challenges/{challenge_id}/stages/{stage_id}/environment-build/hf-assets": {
+      "put": {
+        "description": "",
+        "operationId": "put__api_challenges_{challenge_id}_stages_{stage_id}_environment-build_hf-assets",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "challenge_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "stage_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HfAssetsSchema.e5ba620"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvironmentBuildResponse.d6314bf"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Set the models and datasets of a stage that has its own environment.",
+        "tags": [
+          "Environment"
+        ]
+      }
+    },
+    "/api/challenges/{challenge_id}/stages/{stage_id}/environment-build/hf-download": {
+      "post": {
+        "description": "",
+        "operationId": "post__api_challenges_{challenge_id}_stages_{stage_id}_environment-build_hf-download",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "challenge_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "stage_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HfStatusListResponse.d6314bf"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Download one stage's models and datasets now instead of on first use.",
+        "tags": [
+          "Environment"
+        ]
+      }
+    },
     "/api/challenges/{challenge_id}/stages/{stage_id}/finalize": {
       "post": {
         "description": "",
@@ -17969,6 +18517,84 @@
         "summary": "Get the jury documentation guide.",
         "tags": [
           "Docs"
+        ]
+      }
+    },
+    "/api/environment-builds/hf/{kind}/{repo_id}": {
+      "get": {
+        "description": "",
+        "operationId": "get__api_environment-builds_hf_{kind}_{repo_id}",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "repo_id",
+            "required": true,
+            "schema": {
+              "format": "path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HfAssetResponse.d6314bf"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Pin a public Hugging Face model or dataset to its current commit.",
+        "tags": [
+          "Environment"
         ]
       }
     },
@@ -19352,282 +19978,6 @@
         ]
       }
     },
-    "/api/tasks/{task_id}/hf-zip": {
-      "delete": {
-        "description": "",
-        "operationId": "delete__api_tasks_{task_id}_hf-zip",
-        "parameters": [
-          {
-            "description": "",
-            "in": "path",
-            "name": "task_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TaskAdminResponse.c8dc413"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
-          "411": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
-                }
-              }
-            },
-            "description": "Length Required"
-          },
-          "413": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
-                }
-              }
-            },
-            "description": "Request Entity Too Large"
-          },
-          "415": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
-                }
-              }
-            },
-            "description": "Unsupported Media Type"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
-                }
-              }
-            },
-            "description": "Unprocessable Content"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
-                }
-              }
-            },
-            "description": "Service Unavailable"
-          },
-          "507": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
-                }
-              }
-            },
-            "description": "Insufficient Storage"
-          }
-        },
-        "security": [
-          {
-            "cookieAuth": []
-          }
-        ],
-        "summary": "Remove the task's Hugging Face data and clear the not-imported flag.",
-        "tags": [
-          "Tasks"
-        ]
-      },
-      "put": {
-        "description": "",
-        "operationId": "put__api_tasks_{task_id}_hf-zip",
-        "parameters": [
-          {
-            "description": "",
-            "in": "path",
-            "name": "task_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TaskAdminResponse.c8dc413"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
-          "411": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
-                }
-              }
-            },
-            "description": "Length Required"
-          },
-          "413": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
-                }
-              }
-            },
-            "description": "Request Entity Too Large"
-          },
-          "415": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
-                }
-              }
-            },
-            "description": "Unsupported Media Type"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
-                }
-              }
-            },
-            "description": "Unprocessable Content"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
-                }
-              }
-            },
-            "description": "Service Unavailable"
-          },
-          "507": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
-                }
-              }
-            },
-            "description": "Insufficient Storage"
-          }
-        },
-        "security": [
-          {
-            "cookieAuth": []
-          }
-        ],
-        "summary": "Stream the task's Hugging Face ZIP (``models/`` and ``datasets/``) as the raw body.",
-        "tags": [
-          "Tasks"
-        ]
-      }
-    },
     "/api/tasks/{task_id}/submissions": {
       "get": {
         "description": "",
@@ -20318,62 +20668,6 @@
           }
         },
         "summary": "Bind a broker-delivered attempt to one registered worker and issue scopes.",
-        "tags": [
-          "Tasks"
-        ]
-      }
-    },
-    "/api/worker/hf-zip/{sha256}": {
-      "get": {
-        "description": "",
-        "operationId": "get__api_worker_hf-zip_{sha256}",
-        "parameters": [
-          {
-            "description": "",
-            "in": "path",
-            "name": "sha256",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
-                }
-              }
-            },
-            "description": "Unprocessable Content"
-          }
-        },
-        "summary": "Stream a task's Hugging Face ZIP to a worker running a submission of that task.",
         "tags": [
           "Tasks"
         ]

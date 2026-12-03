@@ -84,13 +84,13 @@ describe('uploadWithProgress', () => {
 
   it('sends the raw body with cookies and the CSRF header, and reports progress', async () => {
     const onProgress = vi.fn();
-    const pending = uploadWithProgress('/tasks/t1/hf-zip', zip, {
+    const pending = uploadWithProgress('/tasks/t1/files/data.zip', zip, {
       contentType: 'application/zip',
       onProgress,
     });
     const xhr = await nextXhr();
     expect(xhr.method).toBe('PUT');
-    expect(xhr.url).toBe('/api/tasks/t1/hf-zip');
+    expect(xhr.url).toBe('/api/tasks/t1/files/data.zip');
     expect(xhr.withCredentials).toBe(true);
     expect(xhr.headers['X-CSRF-Token']).toBe('token-1');
     expect(xhr.headers['Content-Type']).toBe('application/zip');
@@ -98,7 +98,7 @@ describe('uploadWithProgress', () => {
 
     xhr.progress(25, 100);
     xhr.progress(100, 100);
-    xhr.respond(200, { id: 't1', hf_folders: ['models/a/b'] });
+    xhr.respond(200, { id: 't1', files: [{ filename: 'data.zip' }] });
 
     const result = await pending;
     expect(onProgress.mock.calls).toEqual([[0.25], [1]]);
@@ -114,11 +114,11 @@ describe('uploadWithProgress', () => {
   });
 
   it('returns a refusal with its code, limit and Retry-After for requireOk', async () => {
-    const pending = uploadWithProgress('/tasks/t1/hf-zip', zip);
+    const pending = uploadWithProgress('/tasks/t1/files/data.zip', zip);
     const xhr = await nextXhr();
     xhr.respond(
       413,
-      { error: 'Too large', code: 'ERR_HF_ZIP_TOO_LARGE', limit: '10 GB' },
+      { error: 'Too large', code: 'ERR_FILE_TOO_LARGE', limit: '10 GB' },
       { 'Retry-After': '7' },
     );
     const result = await pending;
@@ -132,13 +132,13 @@ describe('uploadWithProgress', () => {
       error = e;
     }
     expect(error).toBeInstanceOf(ApiRequestError);
-    expect(error.code).toBe('ERR_HF_ZIP_TOO_LARGE');
+    expect(error.code).toBe('ERR_FILE_TOO_LARGE');
     expect(error.data.limit).toBe('10 GB');
     expect(error.retryAfter).toBe(7);
   });
 
   it('leaves the body empty when a proxy answers with HTML', async () => {
-    const pending = uploadWithProgress('/tasks/t1/hf-zip', zip);
+    const pending = uploadWithProgress('/tasks/t1/files/data.zip', zip);
     const xhr = await nextXhr();
     xhr.respond(413, '<html>413 Request Entity Too Large</html>');
     expect(await pending).toMatchObject({ ok: false, status: 413, data: null });
@@ -146,7 +146,9 @@ describe('uploadWithProgress', () => {
 
   it('rejects with an AbortError and stops the request when the signal aborts', async () => {
     const controller = new AbortController();
-    const pending = uploadWithProgress('/tasks/t1/hf-zip', zip, { signal: controller.signal });
+    const pending = uploadWithProgress('/tasks/t1/files/data.zip', zip, {
+      signal: controller.signal,
+    });
     const xhr = await nextXhr();
     controller.abort();
     await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
@@ -157,20 +159,20 @@ describe('uploadWithProgress', () => {
     const controller = new AbortController();
     controller.abort();
     await expect(
-      uploadWithProgress('/tasks/t1/hf-zip', zip, { signal: controller.signal }),
+      uploadWithProgress('/tasks/t1/files/data.zip', zip, { signal: controller.signal }),
     ).rejects.toMatchObject({ name: 'AbortError' });
     expect(FakeXhr.instances[0]?.body).toBeUndefined();
   });
 
   it('rejects with a TypeError when the network fails', async () => {
-    const pending = uploadWithProgress('/tasks/t1/hf-zip', zip);
+    const pending = uploadWithProgress('/tasks/t1/files/data.zip', zip);
     (await nextXhr()).fail();
     await expect(pending).rejects.toBeInstanceOf(TypeError);
   });
 
   it('refreshes a rejected CSRF token and sends once more', async () => {
     api.csrfToken.mockResolvedValueOnce('stale').mockResolvedValueOnce('fresh');
-    const pending = uploadWithProgress('/tasks/t1/hf-zip', zip);
+    const pending = uploadWithProgress('/tasks/t1/files/data.zip', zip);
     const first = await nextXhr(0);
     expect(first.headers['X-CSRF-Token']).toBe('stale');
     first.respond(403, { code: 'ERR_CSRF_FAILED', error: 'CSRF' });
@@ -185,7 +187,7 @@ describe('uploadWithProgress', () => {
   it('signals a lost session like the other API calls', async () => {
     const listener = vi.fn();
     window.addEventListener('auth:unauthorized', listener);
-    const pending = uploadWithProgress('/tasks/t1/hf-zip', zip);
+    const pending = uploadWithProgress('/tasks/t1/files/data.zip', zip);
     (await nextXhr()).respond(401, { code: 'ERR_UNAUTHORIZED' });
     await pending;
     window.removeEventListener('auth:unauthorized', listener);

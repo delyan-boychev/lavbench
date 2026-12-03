@@ -232,12 +232,12 @@ class Config:
         os.environ.get("CHALLENGE_ARCHIVE_MAX_COMPRESSION_RATIO", 100)
     )
 
-    # Hugging Face data: one ZIP per task, extracted by workers into HF_CACHE_DIR/<sha256>/
+    # Pinned Hugging Face models and datasets, fetched by workers from nanoColab's mirror into
+    # HF_CACHE_DIR/<key>/ as an offline Hub cache
     HF_CACHE_DIR = os.environ.get(
         "HF_CACHE_DIR",
         os.path.join(os.path.abspath(os.path.dirname(__file__)), "hf_cache"),
     )
-    HF_ZIP_MAX_BYTES = int(os.environ.get("HF_ZIP_MAX_BYTES", 10 * 1024 * 1024 * 1024))
     HF_CACHE_UNUSED_DAYS = int(os.environ.get("HF_CACHE_UNUSED_DAYS", 14))
 
     # SQLAlchemy connection pool settings (only for PostgreSQL)

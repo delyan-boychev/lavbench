@@ -61,14 +61,14 @@ def test_layout_folder_per_task_without_hidden_files(db_session, sample_challeng
             ("answers.csv", b"secret", "hidden"),
         ],
     )
-    names = [entry.arcname for entry in package_entries([task])[0]]
+    names = [entry.arcname for entry in package_entries([task])]
     assert names == ["image-classification/solution.ipynb", "image-classification/train.csv"]
     assert export_paths([task]) == ["image-classification/solution.ipynb"]
 
 
 def test_zip_is_stored_with_fixed_times_and_modes(db_session, sample_challenge, uploads):
     task = make_task(db_session, sample_challenge, uploads, "Spam", files=[("b.csv", b"b", None)])
-    entries, _ = package_entries([task])
+    entries = package_entries([task])
     built = build(entries, content_version(entries), str(uploads / "out"))
     with zipfile.ZipFile(built.path) as archive:
         infos = archive.infolist()
@@ -86,12 +86,12 @@ def test_zip_is_stored_with_fixed_times_and_modes(db_session, sample_challenge, 
 
 def test_version_follows_content_only(db_session, sample_challenge, uploads):
     task = make_task(db_session, sample_challenge, uploads, "Spam", files=[("a.csv", b"1", None)])
-    first = content_version(package_entries([task])[0])
+    first = content_version(package_entries([task]))
     path = uploads / f"task_{task.id}" / "0_a.csv"
     path.write_bytes(b"1")
-    assert content_version(package_entries([task])[0]) == first
+    assert content_version(package_entries([task])) == first
     path.write_bytes(b"2")
-    assert content_version(package_entries([task])[0]) != first
+    assert content_version(package_entries([task])) != first
 
 
 def test_empty_package_is_refused(db_session, sample_challenge, uploads):

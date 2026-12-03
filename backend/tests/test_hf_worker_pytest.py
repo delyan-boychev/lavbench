@@ -1,6 +1,7 @@
-"""Tests for the worker side of Hugging Face data: lock budget, fail-closed mounts, run logs."""
+"""Tests for the worker side of Hugging Face data: mirror fetch, lock budget, mounts, run logs."""
 
 import hashlib
+import os
 from unittest.mock import MagicMock
 
 import pytest
@@ -8,11 +9,15 @@ import pytest
 import utils.worker_utils as wu
 from config import Config
 from tasks.task_modules import submission_runner as sr
-from tests.helpers.hf import hf_zip_bytes
 from utils.metadata import hf_prep_seconds
 
 CONTAINER_ID = "c" * 64
 OTHER_ID = "e" * 64
+ENDPOINT = "https://mirror.test/s/lb-hf-0123456789abcdef/token"
+REVISION = "f" * 40
+CONFIG = b'{"model_type": "bert", "hidden_size": 8}'
+WEIGHTS = b"\x00" * 32
+ASSETS = [{"kind": "model", "repo_id": "acme/tiny", "revision": REVISION}]
 
 
 @pytest.fixture
@@ -40,14 +45,112 @@ def _line(mount_point, root):
     return f"36 35 98:0 {root} {mount_point} rw,relatime - ext4 /dev/sda1 rw"
 
 
+# ── Mirror fetch ──
+
+
+class _Response:
+    def __init__(self, status: int, body: bytes = b"", payload: object = None) -> None:
+        self.status_code = status
+        self._body = body
+        self._payload = payload
+
+    def json(self) -> object:
+        return self._payload
+
+    def iter_content(self, chunk_size: int = 1) -> list[bytes]:
+        return [self._body]
+
+    def close(self) -> None:
+        pass
+
+
+@pytest.fixture
+def mirror(monkeypatch):
+    files = {"config.json": CONFIG, "weights/model.bin": WEIGHTS}
+    calls = []
+
+    def fake_get(url, params=None, **kwargs):
+        calls.append(url)
+        if url == f"{ENDPOINT}/api/models/acme/tiny/revision/{REVISION}":
+            siblings = [
+                {"rfilename": "config.json", "size": len(CONFIG)},
+                {
+                    "rfilename": "weights/model.bin",
+                    "size": len(WEIGHTS),
+                    "lfs": {"sha256": hashlib.sha256(WEIGHTS).hexdigest()},
+                },
+            ]
+            return _Response(200, payload={"siblings": siblings})
+        prefix = f"{ENDPOINT}/acme/tiny/resolve/{REVISION}/"
+        if url.startswith(prefix) and url[len(prefix) :] in files:
+            return _Response(200, files[url[len(prefix) :]])
+        return _Response(404)
+
+    monkeypatch.setattr(wu.requests, "get", fake_get)
+    return {"files": files, "calls": calls}
+
+
+def test_pinned_files_land_in_an_offline_hub_cache(cache, mirror):
+    logs = []
+    final = wu.ensure_hf_cache(ASSETS, ENDPOINT, 100, logs)
+    assert os.path.basename(final) == wu.hf_cache_key(ASSETS)
+    repo = os.path.join(final, "hub", "models--acme--tiny")
+    snapshot = os.path.join(repo, "snapshots", REVISION)
+    with open(os.path.join(snapshot, "config.json"), "rb") as handle:
+        assert handle.read() == CONFIG
+    with open(os.path.join(snapshot, "weights", "model.bin"), "rb") as handle:
+        assert handle.read() == WEIGHTS
+    with open(os.path.join(repo, "refs", "main")) as handle:
+        assert handle.read() == REVISION
+    # The second run finds the cache and asks the mirror nothing
+    count = len(mirror["calls"])
+    assert wu.ensure_hf_cache(ASSETS, ENDPOINT, 100, logs) == final
+    assert len(mirror["calls"]) == count
+    assert "cached on this worker" in logs[-1]
+
+
+def test_the_cache_key_ignores_the_endpoint_and_order():
+    other = [{"kind": "dataset", "repo_id": "acme/data", "revision": "e" * 40}]
+    assert wu.hf_cache_key(ASSETS + other) == wu.hf_cache_key(other + ASSETS)
+    assert wu.hf_cache_key(ASSETS) != wu.hf_cache_key(other)
+
+
+def test_a_file_that_does_not_match_its_lfs_hash_is_a_task_problem(cache, mirror):
+    mirror["files"]["weights/model.bin"] = b"tampered"
+    with pytest.raises(wu.HfCacheError) as caught:
+        wu.ensure_hf_cache(ASSETS, ENDPOINT, 100, [])
+    assert caught.value.task_problem is True
+    assert sorted(p.name for p in cache.iterdir()) == [".locks"]
+
+
+def test_an_unsafe_file_name_from_the_mirror_is_refused(cache, monkeypatch):
+    listing = _Response(200, payload={"siblings": [{"rfilename": "../../etc/passwd"}]})
+    monkeypatch.setattr(wu.requests, "get", lambda *args, **kwargs: listing)
+    with pytest.raises(wu.HfCacheError, match="unsafe") as caught:
+        wu.ensure_hf_cache(ASSETS, ENDPOINT, 100, [])
+    assert caught.value.task_problem is True
+
+
+def test_an_asset_without_a_commit_is_a_task_problem(cache):
+    with pytest.raises(wu.HfCacheError) as caught:
+        wu.ensure_hf_cache([{**ASSETS[0], "revision": "main"}], ENDPOINT, None, [])
+    assert caught.value.task_problem is True
+
+
+def test_an_unreachable_mirror_is_a_worker_problem(cache, monkeypatch):
+    def down(*args, **kwargs):
+        raise wu.requests.ConnectionError("refused")
+
+    monkeypatch.setattr(wu.requests, "get", down)
+    with pytest.raises(wu.HfCacheError) as caught:
+        wu.ensure_hf_cache(ASSETS, ENDPOINT, None, [])
+    assert caught.value.task_problem is False
+
+
 # ── Preparation budget ──
 
 
-def test_the_hf_lock_wait_follows_the_zip_size(cache, tmp_path, monkeypatch):
-    data = hf_zip_bytes()
-    sha256 = hashlib.sha256(data).hexdigest()
-    local = tmp_path / "local.zip"
-    local.write_bytes(data)
+def test_the_hf_lock_wait_follows_the_download_size(cache, mirror, monkeypatch):
     waits = []
     real_lock = wu._file_lock
 
@@ -57,26 +160,23 @@ def test_the_hf_lock_wait_follows_the_zip_size(cache, tmp_path, monkeypatch):
 
     monkeypatch.setattr(wu, "_file_lock", spy)
     size = 10 * 1024**3
-    with pytest.raises(wu.HfCacheError):
-        wu.ensure_hf_cache(sha256, size, None, [], local_zip=str(local))
-    wu.ensure_hf_cache(sha256, None, None, [], local_zip=str(local))
-    assert waits == [hf_prep_seconds(size), wu.DOWNLOAD_LOCK_MAX_WAIT]
+    monkeypatch.setattr(wu, "ensure_hf_space", lambda root, needed: None)
+    wu.ensure_hf_cache(ASSETS, ENDPOINT, size, [])
+    wu.ensure_hf_cache(ASSETS, ENDPOINT, None, [])
+    assert [w for w in waits if w is not None][:2] == [
+        hf_prep_seconds(size),
+        wu.DOWNLOAD_LOCK_MAX_WAIT,
+    ]
     assert hf_prep_seconds(size) == 60 + 1024
 
 
 def test_a_held_lock_is_a_worker_problem_not_the_tasks(cache, monkeypatch):
-    sha256 = "a" * 64
     monkeypatch.setattr(wu, "_LOCK_POLL_SECONDS", 0.01)
     monkeypatch.setattr(wu, "hf_prep_seconds", lambda size: 0)
-    with wu._file_lock(wu._hf_lock(sha256)), pytest.raises(wu.HfCacheError) as caught:
-        wu.ensure_hf_cache(sha256, 1, None, [], local_zip="/missing.zip")
+    key = wu.hf_cache_key(ASSETS)
+    with wu._file_lock(wu._hf_lock(key)), pytest.raises(wu.HfCacheError) as caught:
+        wu.ensure_hf_cache(ASSETS, ENDPOINT, 1, [])
     assert caught.value.task_problem is False
-
-
-def test_a_missing_zip_is_a_task_problem(cache):
-    with pytest.raises(wu.HfCacheError) as caught:
-        wu.ensure_hf_cache("a" * 64, None, None, [], local_zip="/missing.zip")
-    assert caught.value.task_problem is True
 
 
 # ── Mounts fail closed ──
@@ -123,9 +223,35 @@ def test_a_container_without_a_cache_mount_fails_closed(cache, monkeypatch):
     other = {"Type": "volume", "Name": "workspace", "Destination": "/var/lib/elsewhere"}
     monkeypatch.setattr(wu, "_own_container_mounts", lambda client: [other])
     directory = cache / ("b" * 64)
-    (directory / "models" / "acme" / "x").mkdir(parents=True)
+    (directory / "hub").mkdir(parents=True)
     with pytest.raises(wu.HfCacheError, match="no mount"):
         wu.hf_sandbox_mounts(MagicMock(), str(directory))
+
+
+def test_a_worker_on_the_host_bind_mounts_the_cache_read_only(cache, monkeypatch):
+    monkeypatch.setattr(wu, "_own_container_mounts", lambda client: None)
+    directory = cache / ("b" * 64)
+    directory.mkdir()
+    [mount] = wu.hf_sandbox_mounts(MagicMock(), str(directory))
+    assert (mount["Target"], mount["Source"], mount["ReadOnly"]) == (
+        wu.HF_SANDBOX_HOME,
+        str(directory),
+        True,
+    )
+
+
+def test_a_worker_in_a_container_mounts_its_volume_with_a_subpath(cache, monkeypatch):
+    volume = {"Type": "volume", "Name": "lavbench_hf_cache", "Destination": str(cache)}
+    monkeypatch.setattr(wu, "_own_container_mounts", lambda client: [volume])
+    directory = cache / ("b" * 64)
+    directory.mkdir()
+    [mount] = wu.hf_sandbox_mounts(MagicMock(), str(directory))
+    assert (mount["Target"], mount["Source"], mount["Type"]) == (
+        wu.HF_SANDBOX_HOME,
+        "lavbench_hf_cache",
+        "volume",
+    )
+    assert mount["VolumeOptions"]["Subpath"] == "b" * 64
 
 
 # ── Runner ──
@@ -145,8 +271,9 @@ def _metadata(**overrides):
         "submission_id": "sub_hf_1",
         "attempt_id": "attempt-hf-1",
         "main_server_url": "http://localhost:5000",
-        "hf_zip_sha256": "d" * 64,
-        "hf_zip_size": 10,
+        "hf_endpoint": ENDPOINT,
+        "hf_assets": ASSETS,
+        "hf_bytes": 10,
     }
     metadata.update(overrides)
     return metadata
@@ -190,7 +317,7 @@ def _failed_logs(report):
 
 def test_a_failed_download_logs_a_generic_line_and_reports_the_task(runner, mocker):
     report, problem = runner
-    secret = "HTTP 404 from http://10.0.0.5/api/worker/hf-zip"
+    secret = f"HTTP 404 from {ENDPOINT}/acme/tiny/resolve/{REVISION}/config.json"
     mocker.patch.object(
         sr, "ensure_hf_cache", side_effect=wu.HfCacheError(secret, task_problem=True)
     )
@@ -226,9 +353,10 @@ def test_a_full_worker_disk_fails_the_run_without_blocking_the_task(runner, mock
 
 def test_a_run_that_prepared_the_hf_data_says_so_in_its_report(runner, mocker):
     report, _problem = runner
-    mocker.patch.object(sr, "ensure_hf_cache", return_value="/cache/abc")
+    ensure = mocker.patch.object(sr, "ensure_hf_cache", return_value="/cache/abc")
     mocker.patch.object(sr, "hf_sandbox_mounts", return_value=[])
     _run(_metadata())
+    ensure.assert_called_once_with(ASSETS, ENDPOINT, 10, mocker.ANY)
     inference = [
         c for c in report.call_args_list if c.kwargs.get("detailed_status") == "running_inference"
     ]
@@ -248,20 +376,17 @@ def test_a_short_cache_disk_is_swept_before_unpacking(cache, mocker):
 
 
 def test_a_cache_disk_still_short_after_the_sweep_fails_before_the_download(
-    cache, tmp_path, mocker, caplog
+    cache, mirror, mocker, caplog
 ):
-    data = hf_zip_bytes()
-    sha256 = hashlib.sha256(data).hexdigest()
-    local = tmp_path / "local.zip"
-    local.write_bytes(data)
     mocker.patch.object(wu.shutil, "disk_usage", side_effect=_usage(10, 20))
     sweep = mocker.patch.object(wu, "run_hf_cache_sweep", return_value=0)
     with pytest.raises(wu.HfCacheError, match="worker disk full") as raised:
-        wu.ensure_hf_cache(sha256, len(data), 1000, [], local_zip=str(local))
+        wu.ensure_hf_cache(ASSETS, ENDPOINT, 1000, [])
     sweep.assert_called_once()
     assert not raised.value.task_problem
     assert "1024 MB needed" in str(raised.value)
     assert "Worker disk full" in caplog.text
+    assert mirror["calls"] == []
     assert sorted(p.name for p in cache.iterdir()) == [".locks"]
 
 
@@ -277,16 +402,6 @@ def test_a_mount_that_fails_closed_is_a_platform_failure(runner, mocker):
     assert "no mount" not in logs
     problem.assert_not_called()
     sr.run_sandbox.assert_not_called()
-
-
-def test_the_local_run_uses_the_zip_recorded_at_dispatch():
-    task = MagicMock(hf_zip_sha256="n" * 64)
-    submission = MagicMock(task=task, hf_zip_sha256="o" * 64)
-    assert sr.same_hf_zip(submission) is False
-    submission.hf_zip_sha256 = "n" * 64
-    assert sr.same_hf_zip(submission) is True
-    submission.hf_zip_sha256 = None
-    assert sr.same_hf_zip(submission) is False
 
 
 # ── Startup sweep ──

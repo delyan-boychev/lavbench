@@ -42,8 +42,6 @@ const TaskService = {
     const query = params.toString();
     return `/tasks/${taskId}/files/${encodeURIComponent(filename)}${query ? `?${query}` : ''}`;
   },
-  /** Where a task's Hugging Face ZIP streams to. */
-  hfZipPath: (taskId) => `/tasks/${taskId}/hf-zip`,
   getDownloadUrl: (taskId, filename) =>
     `/api/tasks/${taskId}/download/${encodeURIComponent(filename)}`,
 };

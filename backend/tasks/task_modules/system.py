@@ -249,7 +249,7 @@ def run_backup(
             "--exclude=*.tar.gz",
             # Rebuilt from the task files on the next sync, and deleted after upload
             f"--exclude={uploads_name}/environment_packages",
-            # Hugging Face ZIPs are large and re-uploadable; the export records their hashes
+            # Hugging Face ZIPs left from before the nanoColab mirror; nothing reads them now
             f"--exclude={uploads_name}/hf",
             # Uploads in progress are incomplete by definition
             f"--exclude={uploads_name}/.incoming",

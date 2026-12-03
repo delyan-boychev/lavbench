@@ -102,6 +102,10 @@ ROUTES = [
     ("POST", "/v1/images"),
     ("GET", "/v1/images/{image_id}"),
     ("POST", "/v1/images/{image_id}/pull-grant"),
+    ("POST", "/v1/hf-assets/resolve"),
+    ("POST", "/v1/hf-sets"),
+    ("GET", "/v1/hf-sets/{set_id}"),
+    ("POST", "/v1/hf-sets/{set_id}/prefetch"),
     ("POST", "/v1/assets/{version}/uploads"),
     ("POST", "/v1/assets/{version}/complete"),
     ("GET", "/v1/assets/{version}"),
@@ -164,6 +168,13 @@ class FakeNanoColab(requests.adapters.BaseAdapter):
         self.build_result = "QUEUED"
         self.image_requests: list[dict[str, Any]] = []
         self.pull_grants: list[str] = []
+        # Public Hugging Face repositories by (kind, repo_id), and registered sets by id
+        self.hf_repos: dict[tuple[str, str], dict[str, Any]] = {
+            ("model", "acme/tiny"): {"revision": "f" * 40, "files": 3, "size_bytes": 2048},
+            ("model", "acme/gated"): {"gated": True},
+        }
+        self.hf_sets: dict[str, dict[str, Any]] = {}
+        self.hf_prefetches: list[str] = []
 
     def fail(
         self,
@@ -309,6 +320,25 @@ class FakeNanoColab(requests.adapters.BaseAdapter):
                 "password": "short-lived-token",
                 "expires_at": _iso(datetime.now(UTC) + timedelta(minutes=10)),
             }
+        if template == "/v1/hf-assets/resolve":
+            repo = self.hf_repos.get((body["kind"], body["repo_id"]))
+            if repo is None:
+                return 404, {"detail": f"No public {body['kind']} called {body['repo_id']}"}
+            if repo.get("gated"):
+                return 422, {"detail": "Private and gated repositories are not supported yet"}
+            return 200, {"kind": body["kind"], "repo_id": body["repo_id"], **repo}
+        if template == "/v1/hf-sets":
+            canonical = json.dumps(sorted(body["assets"], key=lambda a: (a["kind"], a["repo_id"])))
+            set_id = "lavbench-hf-" + hashlib.sha256(canonical.encode()).hexdigest()[:16]
+            self.hf_sets.setdefault(set_id, {"assets": body["assets"], "state": "NOT_DOWNLOADED"})
+            return 200, self._hf_set(set_id)
+        if template in ("/v1/hf-sets/{set_id}", "/v1/hf-sets/{set_id}/prefetch"):
+            if params["set_id"] not in self.hf_sets:
+                return 404, {"detail": "Model set not found"}
+            if template.endswith("/prefetch"):
+                self.hf_prefetches.append(params["set_id"])
+                self.hf_sets[params["set_id"]]["state"] = "DOWNLOADING"
+            return 200, self._hf_set(params["set_id"])
         if template == "/v1/assets/{version}/uploads":
             version = params["version"]
             if version in self.assets and self.assets[version]["state"] != "UPLOADING":
@@ -388,6 +418,27 @@ class FakeNanoColab(requests.adapters.BaseAdapter):
 
     def images(self) -> list[dict[str, Any]]:
         return [*IMAGES, *self.custom_images.values()]
+
+    def _hf_set(self, set_id: str) -> dict[str, Any]:
+        record = self.hf_sets[set_id]
+        return {
+            "set_id": set_id,
+            "endpoint": f"https://mirror.test/s/{set_id}/token",
+            "assets": [
+                {
+                    "kind": asset["kind"],
+                    "repo_id": asset["repo_id"],
+                    "revision": asset["revision"],
+                    "state": record["state"],
+                    "files_total": None,
+                    "files_done": 0,
+                    "bytes_total": None,
+                    "bytes_done": 0,
+                    "error": None,
+                }
+                for asset in record["assets"]
+            ],
+        }
 
     def _request_image(self, body: dict[str, Any]) -> tuple[int, Any]:
         base = next((i for i in IMAGES if i["image_id"] == body["base_image_id"]), None)

@@ -421,10 +421,10 @@ def create_submission(
             task_files_list=safe_json_loads(task.files, []),
             gpu_required=gpu_required,
         )
-        # The dispatch-time limit and HF ZIP are read back by the watchdog and the worker routes
+        # The dispatch-time limit is read back by the watchdog and the worker routes
         db.session.commit()
-        # Fetching and extracting HF data happens before the sandbox's own time limit starts
-        hf_extra = hf_prep_seconds(metadata.get("hf_zip_size"))
+        # Downloading HF files happens before the sandbox's own time limit starts
+        hf_extra = hf_prep_seconds(metadata.get("hf_bytes"))
         # Marked before sending, so a worker's claim can never come before it
         mark_attempt_pending(attempt_id)
         evaluate_submission.apply_async(

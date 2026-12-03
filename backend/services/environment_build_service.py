@@ -263,6 +263,116 @@ def remove_override(challenge: Challenge, stage: Stage, actor_id: Any) -> ErrorR
     return None
 
 
+# ── Hugging Face models and datasets ──
+
+
+def _hf_error(exc: NanoColabError) -> ErrorResult:
+    if exc.status == 404:
+        return err("ERR_HF_NOT_FOUND", 404)
+    if exc.status == 422:
+        return err("ERR_HF_GATED", 422)
+    return err("ERR_NANOCOLAB_UNAVAILABLE", 503)
+
+
+def resolve_hf(kind: str, repo_id: str) -> dict[str, Any] | ErrorResult:
+    """Pin a public model or dataset to its current commit; nothing is downloaded."""
+    client = NanoColabClient.from_config()
+    if client is None:
+        return err("ERR_NANOCOLAB_UNAVAILABLE", 503)
+    try:
+        return client.resolve_hf_asset(kind, repo_id)
+    except NanoColabError as exc:
+        return _hf_error(exc)
+
+
+def save_hf_assets(
+    challenge: Challenge, stage: Stage | None, assets: list[dict[str, Any]], actor_id: Any
+) -> EnvironmentBuild | ErrorResult:
+    """Register the pinned assets as one mirror set, start downloading it, and resync."""
+    build = find(challenge.id, stage)
+    if build is None:
+        return err("ERR_ENVIRONMENT_BUILD_REQUIRED", 409)
+    if is_locked(challenge, stage):
+        return err("ERR_ENVIRONMENT_LOCKED", 409)
+    client = NanoColabClient.from_config()
+    if client is None:
+        return err("ERR_NANOCOLAB_UNAVAILABLE", 503)
+    set_id = endpoint = None
+    if assets:
+        pinned = [
+            {"kind": item["kind"], "repo_id": item["repo_id"], "revision": item["revision"]}
+            for item in assets
+        ]
+        try:
+            created = client.create_hf_set(pinned, f"user-{actor_id}")
+            client.prefetch_hf_set(created["set_id"])
+        except NanoColabError as exc:
+            return _hf_error(exc)
+        set_id, endpoint = created["set_id"], created["endpoint"]
+    build.hf_assets = assets
+    build.hf_set_id = set_id
+    build.hf_endpoint = endpoint
+    build.updated_by = actor_id
+    _audit(
+        actor_id,
+        "update",
+        challenge.id,
+        {"scope": build.scope, "hf_assets": len(assets), "hf_set_id": set_id},
+    )
+    db.session.commit()
+    envs.apply_workspace_setting(challenge)
+    return build
+
+
+def hf_status(build: EnvironmentBuild) -> list[dict[str, Any]] | None:
+    """Each asset's download state in the mirror, or None when nanoColab cannot be asked."""
+    if not build.hf_set_id:
+        return None
+    client = NanoColabClient.from_config()
+    if client is None:
+        return None
+    try:
+        assets: list[dict[str, Any]] = client.get_hf_set(build.hf_set_id).get("assets", [])
+    except NanoColabError:
+        return None
+    return assets
+
+
+def download_hf(build: EnvironmentBuild) -> list[dict[str, Any]] | ErrorResult:
+    """Download every asset that is not stored yet, so the first notebook does not wait."""
+    if not build.hf_set_id:
+        return err("ERR_HF_NOT_FOUND", 404)
+    client = NanoColabClient.from_config()
+    if client is None:
+        return err("ERR_NANOCOLAB_UNAVAILABLE", 503)
+    try:
+        assets: list[dict[str, Any]] = client.prefetch_hf_set(build.hf_set_id).get("assets", [])
+    except NanoColabError as exc:
+        return _hf_error(exc)
+    return assets
+
+
+def hf_set_id(owner: envs.Owner) -> str | None:
+    """The mirror set an environment's workspaces get as HF_ENDPOINT."""
+    build = effective(owner)
+    return build.hf_set_id if build is not None else None
+
+
+def grading_hf(owner: envs.Owner) -> dict[str, Any] | None:
+    """What a worker needs to fetch the owner's pinned models and datasets for grading."""
+    build = effective(owner)
+    if build is None or not build.hf_set_id or not build.hf_endpoint or not build.hf_assets:
+        return None
+    return {
+        "endpoint": build.hf_endpoint,
+        "assets": [
+            {"kind": item["kind"], "repo_id": item["repo_id"], "revision": item["revision"]}
+            for item in build.hf_assets
+        ],
+        "bytes": sum(int(item.get("size_bytes") or 0) for item in build.hf_assets),
+    }
+
+
 def lookup_package(name: str) -> dict[str, Any] | None:
     """A library's summary and recent versions from PyPI, cached for an hour."""
     key = normalize(name)

@@ -54,13 +54,16 @@ describe('useApiError', () => {
     const { result } = renderHook(() => useApiErrorText());
     expect(
       result.current({
-        code: 'ERR_HF_ZIP_INVALID',
-        error: 'weights/a.bin is outside models/ and datasets/.',
-        detail: 'weights/a.bin is outside models/ and datasets/.',
-        reason: 'outside_folders',
-        file: 'weights/a.bin',
+        code: 'ERR_BASELINE_SUBMISSION_INVALID',
+        error: 'The file has 3 rows; the task has 4 ids.',
+        detail: 'The file has 3 rows; the task has 4 ids.',
+        reason: 'row_count',
+        rows: 3,
+        ids: 4,
       }),
-    ).toBe('The Hugging Face ZIP cannot be used: weights/a.bin is outside models/ and datasets/.');
+    ).toBe(
+      'baseline_submission.parquet cannot be scored: The file has 3 rows; the task has 4 ids.',
+    );
     expect(
       result.current({
         code: 'ERR_SUBMISSION_FILE_INVALID',

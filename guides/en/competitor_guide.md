@@ -70,7 +70,7 @@ Clicking a task displays full details (on a narrow screen such as a phone, the p
 - **Security & Import Rules**: Banned modules (e.g., `os, sys, subprocess, requests`) or strict whitelisted libraries.
 - **Submission Limits**: a maximum number of submissions per day for the competition, and optionally a per-task limit over a period of hours. The daily count resets at midnight in the competition's timezone.
 - **Downloadable Assets**: Training/test datasets and starter baseline notebooks.
-- **Hugging Face data**: models and datasets the organisers prepared for the task, listed with the path your notebook opens them by (see [Hugging Face Models and Datasets](#hugging-face-models-and-datasets)).
+- **Hugging Face models and datasets**: the ones the organisers added to the competition, loaded by name (see [Hugging Face Models and Datasets](#hugging-face-models-and-datasets)).
 
 > [!NOTE]
 > `labels.parquet` contains hidden ground-truth target values and is strictly kept server-side inside evaluation nodes.
@@ -307,12 +307,11 @@ The countdown in the navbar shows how long the stage stays open.
 
 ### Hugging Face Models and Datasets
 
-Some tasks come with Hugging Face models or datasets. The task page then shows **Hugging Face data** with one line per folder, for example `../models/demo-org/tiny-model`.
+Some competitions come with public Hugging Face models or datasets, pinned to one version by the organisers.
 
-- In the workspace, these folders sit at the root next to the task folders: `models/<org>/<name>/` and `datasets/<org>/<name>/`.
-- Open them by the path shown, relative to your task folder, for example `AutoModel.from_pretrained("../models/demo-org/tiny-model")` or `load_dataset("../datasets/demo-org/tiny-data")`. The same relative path works when your notebook runs for scoring, so do not use absolute paths.
-- The folders are read-only: save anything you produce in your task folder instead.
-- Everything works offline: there is no internet, so nothing can be downloaded from the Hugging Face Hub. Load only the folders listed for the task.
+- Load them by their Hugging Face name, as you would online, for example `AutoModel.from_pretrained("google-bert/bert-base-uncased")` or `load_dataset("acme/reviews")`. The same call works in the workspace and when your notebook runs for scoring.
+- In the workspace, the first load of a file can take a while; later loads read the stored copy.
+- Only the models and datasets the organisers added are available. There is otherwise no internet, so nothing else can be downloaded from the Hugging Face Hub.
 
 How you submit depends on the task:
 

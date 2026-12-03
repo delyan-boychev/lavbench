@@ -227,7 +227,9 @@ describe('useUploadQueue', () => {
     const { result } = renderHook(() => useUploadQueue());
     let batch;
     act(() => {
-      batch = result.current.enqueue([{ remove: true, name: 'hf', path: '/tasks/t1/hf-zip' }]);
+      batch = result.current.enqueue([
+        { remove: true, name: 'old', path: '/tasks/t1/files/old.csv' },
+      ]);
     });
     await act(async () => expect(batch).resolves.toBe(false));
     expect(result.current.items[0]).toMatchObject({
@@ -237,7 +239,7 @@ describe('useUploadQueue', () => {
 
     removeAt.mockResolvedValueOnce(ok());
     act(() => result.current.retry(result.current.items[0].id));
-    await waitFor(() => expect(statuses(result)).toEqual(['hf:done']));
+    await waitFor(() => expect(statuses(result)).toEqual(['old:done']));
     expect(removeAt).toHaveBeenCalledTimes(2);
   });
 

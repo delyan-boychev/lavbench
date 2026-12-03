@@ -777,7 +777,7 @@ def _lost_queued_submissions() -> set[Any]:
 def _claimed_run_overdue(sub: Any, now: datetime) -> bool:
     """A claimed run whose container never started within its hard time limit."""
     from utils.cache_utils import attempt_claimed_key, get_coordination_client
-    from utils.metadata import hf_prep_seconds
+    from utils.metadata import hf_prep_seconds, run_hf
 
     claimed_at = None
     r = get_coordination_client()
@@ -787,7 +787,8 @@ def _claimed_run_overdue(sub: Any, now: datetime) -> bool:
             claimed_at = float(raw) if raw else None
     if claimed_at is None:
         return bool(now - sub.created_at > UNKNOWN_CLAIM_LIMIT)
-    hf_size = sub.task.hf_zip_size if sub.task else None
+    hf = run_hf(sub.task) if sub.task else None
+    hf_size = hf["bytes"] if hf else None
     limit = Config.CELERY_TASK_TIME_LIMIT + hf_prep_seconds(hf_size) + CLAIM_OVERRUN_SECONDS
     return bool(now.timestamp() - claimed_at > limit)
 

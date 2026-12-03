@@ -17,16 +17,16 @@ import time
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from typing import Any
+from urllib.parse import quote
 
 import requests
 from docker import DockerClient  # type: ignore[import-untyped]
 from docker.types import DeviceRequest, Mount, Ulimit  # type: ignore[import-untyped]
 
 from config import Config
-from services import hf_zip
 from utils.files import file_sha256, task_file_visibility
 from utils.metadata import hf_prep_seconds
-from utils.text import keep_log_tail
+from utils.text import is_safe_path, keep_log_tail
 from utils.worker_auth import worker_request_headers
 
 logger = logging.getLogger(__name__)
@@ -1109,18 +1109,23 @@ def run_stale_dir_sweep(max_age_hours: int = 24, logs: list[str] | None = None) 
 # ── Hugging Face cache ──
 
 HF_LAST_USED = ".last-used"
-HF_TEMP_PREFIXES = (".extract-", ".trash-", DOWNLOAD_TEMP_PREFIX)
+HF_TEMP_PREFIXES = (".fetch-", ".trash-", DOWNLOAD_TEMP_PREFIX)
+# One cache per set of pinned assets: the sha256 of their kinds, names and commits
+HF_KEY_RE = re.compile(r"^[0-9a-f]{64}$")
+HF_REVISION_RE = re.compile(r"^[0-9a-f]{40}$")
+# Where the sandbox sees the cache; HF_HOME points here and the Hub runs offline
+HF_SANDBOX_HOME = "/hf_home"
 HF_TEMP_MAX_AGE_SECONDS = 86400
 _CONTAINER_ID_RE = re.compile(r"/containers/([0-9a-f]{64})/")
 # Docker creates this file in every container it starts
 DOCKERENV = "/.dockerenv"
-# Free space left after an HF ZIP is downloaded and extracted, for the run's own files
+# Free space left after the HF files are downloaded, for the run's own files
 HF_FREE_SPACE_MARGIN_BYTES = 1024**3
 
 
 class HfCacheError(RuntimeError):
-    """The task's Hugging Face data could not be fetched, extracted or mounted (a platform
-    failure); ``task_problem`` marks a fault of the task's data rather than of this worker."""
+    """The task's Hugging Face files could not be fetched or mounted (a platform failure);
+    ``task_problem`` marks a fault of the pinned assets rather than of this worker."""
 
     def __init__(self, message: str, *, task_problem: bool = False) -> None:
         super().__init__(message)
@@ -1147,8 +1152,8 @@ def ensure_hf_space(root: str, needed: int) -> None:
     raise HfCacheError(f"worker disk full: {format_size(free)} free, {format_size(needed)} needed")
 
 
-def _hf_lock(sha256: str) -> str:
-    return os.path.join(Config.HF_CACHE_DIR, ".locks", f"{sha256}.lock")
+def _hf_lock(key: str) -> str:
+    return os.path.join(Config.HF_CACHE_DIR, ".locks", f"{key}.lock")
 
 
 def _touch(path: str) -> None:
@@ -1156,77 +1161,108 @@ def _touch(path: str) -> None:
         os.utime(path)
 
 
-def ensure_hf_cache(
-    sha256: str,
-    size_bytes: int | None,
-    unpacked_bytes: int | None,
-    logs: list[str],
-    *,
-    metadata: dict[str, Any] | None = None,
-    local_zip: str | None = None,
-) -> str:
-    """``HF_CACHE_DIR/<sha256>/`` with the ZIP's visible files, fetched and extracted once.
+def hf_cache_key(assets: list[dict[str, Any]]) -> str:
+    """The cache folder of one set of pinned assets; the endpoint's token plays no part."""
+    pinned = sorted((str(a["kind"]), str(a["repo_id"]), str(a["revision"])) for a in assets)
+    return hashlib.sha256(json.dumps(pinned).encode()).hexdigest()
 
-    The ZIP comes from the server (``metadata``) or the local upload folder, is checked
-    against its sha256 and size, extracted into a temp dir and renamed into place under a
-    per-hash lock. Raises ``HfCacheError``.
+
+def _fetch_snapshot(asset: dict[str, Any], endpoint: str, hub: str, logs: list[str]) -> int:
+    """Write one pinned repository as an offline Hub cache entry; returns the bytes written.
+
+    The layout is ``<kind>s--<org>--<name>/snapshots/<commit>/<file>`` with ``refs/main``
+    naming the commit, which is what the Hub libraries read with ``HF_HUB_OFFLINE=1``.
     """
-    if not hf_zip.SHA256_RE.fullmatch(sha256):
-        raise HfCacheError("invalid sha256", task_problem=True)
+    kind, repo_id, revision = str(asset["kind"]), str(asset["repo_id"]), str(asset["revision"])
+    if kind not in ("model", "dataset") or not HF_REVISION_RE.fullmatch(revision):
+        raise HfCacheError(f"{repo_id} is not pinned to a commit", task_problem=True)
+    if not is_safe_path(repo_id) or repo_id.count("/") > 1:
+        raise HfCacheError(f"{repo_id} is not a Hugging Face name", task_problem=True)
+    res = requests.get(
+        f"{endpoint}/api/{kind}s/{repo_id}/revision/{revision}",
+        params={"blobs": "true"},
+        timeout=Config.WORKER_DOWNLOAD_TIMEOUT,
+    )
+    if res.status_code != 200:
+        raise DownloadError(f"listing {repo_id} returned HTTP {res.status_code}")
+    siblings = res.json().get("siblings") or []
+    folder = os.path.join(hub, f"{kind}s--" + repo_id.replace("/", "--"))
+    snapshot = os.path.join(folder, "snapshots", revision)
+    prefix = repo_id if kind == "model" else f"datasets/{repo_id}"
+    logs.append(f"Downloading {kind} {repo_id} ({len(siblings)} files)...")
+    written = 0
+    for sibling in siblings:
+        name = str(sibling.get("rfilename") or "")
+        if not is_safe_path(name):
+            raise HfCacheError(f"{repo_id} lists an unsafe file name", task_problem=True)
+        lfs = sibling.get("lfs") or {}
+        size = sibling.get("size") if isinstance(sibling.get("size"), int) else None
+        dest = os.path.join(snapshot, name)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        download_file(
+            f"{endpoint}/{prefix}/resolve/{revision}/{quote(name)}",
+            {},
+            dest,
+            size_bytes=size,
+            sha256=lfs.get("sha256") if isinstance(lfs.get("sha256"), str) else None,
+        )
+        written += os.path.getsize(dest)
+    os.makedirs(os.path.join(folder, "refs"), exist_ok=True)
+    with open(os.path.join(folder, "refs", "main"), "w") as ref:
+        ref.write(revision)
+    return written
+
+
+def ensure_hf_cache(
+    assets: list[dict[str, Any]], endpoint: str, size_bytes: int | None, logs: list[str]
+) -> str:
+    """``HF_CACHE_DIR/<key>/`` with every pinned asset as an offline Hub cache, fetched once.
+
+    The files come from nanoColab's mirror at *endpoint*, are checked against the sizes and
+    LFS hashes it lists, written into a temp dir and renamed into place under a per-key
+    lock. Raises ``HfCacheError``.
+    """
+    if not endpoint.startswith(("https://", "http://")):
+        raise HfCacheError("no mirror endpoint", task_problem=True)
+    key = hf_cache_key(assets)
     root = Config.HF_CACHE_DIR
-    final = os.path.join(root, sha256)
-    # Another run may be fetching the same ZIP; it gets the same preparation budget
+    final = os.path.join(root, key)
+    # Another run may be fetching the same set; it gets the same preparation budget
     wait = hf_prep_seconds(size_bytes) if size_bytes else DOWNLOAD_LOCK_MAX_WAIT
+    written = 0
     try:
         os.makedirs(root, exist_ok=True)
         with contextlib.ExitStack() as stack:
             try:
-                stack.enter_context(_file_lock(_hf_lock(sha256), max_wait=wait))
+                stack.enter_context(_file_lock(_hf_lock(key), max_wait=wait))
             except DownloadError as exc:
                 raise HfCacheError(str(exc)) from exc
             if os.path.isdir(final):
                 _touch(os.path.join(final, HF_LAST_USED))
-                logs.append("Hugging Face data is cached on this worker.")
+                logs.append("The Hugging Face models and datasets are cached on this worker.")
                 return final
-            # The ZIP and its extracted files share the cache disk until the ZIP is removed
-            unpacked = unpacked_bytes if unpacked_bytes is not None else size_bytes or 0
-            ensure_hf_space(root, (size_bytes or 0) + unpacked + HF_FREE_SPACE_MARGIN_BYTES)
-            zip_path = os.path.join(root, f"{DOWNLOAD_TEMP_PREFIX}{sha256}.zip")
-            temp_dir = tempfile.mkdtemp(prefix=f".extract-{sha256[:12]}-", dir=root)
+            ensure_hf_space(root, (size_bytes or 0) + HF_FREE_SPACE_MARGIN_BYTES)
+            temp_dir = tempfile.mkdtemp(prefix=f".fetch-{key[:12]}-", dir=root)
             try:
-                if metadata is not None:
-                    logs.append("Downloading the task's Hugging Face data...")
-                    url = f"{metadata.get('main_server_url')}/api/worker/hf-zip/{sha256}"
-                    download_file(
-                        url,
-                        worker_request_headers(metadata, "hf_zip"),
-                        zip_path,
-                        size_bytes=size_bytes,
-                        sha256=sha256,
-                        mode=0o600,
-                    )
-                elif local_zip and os.path.isfile(local_zip):
-                    _install_verified(_file_chunks(local_zip), zip_path, size_bytes, sha256, 0o600)
-                else:
-                    raise HfCacheError("the ZIP is missing", task_problem=True)
-                limit = unpacked_bytes if unpacked_bytes is not None else Config.HF_ZIP_MAX_BYTES
-                written = hf_zip.extract(zip_path, temp_dir, limit)
-                # The sandbox user (65534) reads the mounted folders
+                hub = os.path.join(temp_dir, "hub")
+                for asset in assets:
+                    written += _fetch_snapshot(asset, endpoint.rstrip("/"), hub, logs)
+                # The sandbox user (65534) reads the mounted folder
                 os.chmod(temp_dir, 0o755)  # noqa: S103
                 _touch(os.path.join(temp_dir, HF_LAST_USED))
                 os.rename(temp_dir, final)
             finally:
                 shutil.rmtree(temp_dir, ignore_errors=True)
-                with contextlib.suppress(OSError):
-                    os.remove(zip_path)
     except HfCacheError:
         raise
-    except (DownloadError, hf_zip.HfZipError, requests.RequestException) as exc:
+    except DownloadError as exc:
         raise HfCacheError(str(exc), task_problem=True) from exc
+    except (requests.RequestException, ValueError) as exc:
+        raise HfCacheError(f"the mirror could not be reached: {exc}") from exc
     except OSError as exc:
         # A full or unwritable cache disk is this worker's fault, not the task's
         raise HfCacheError(str(exc)) from exc
-    logs.append(f"Extracted the Hugging Face data ({written} bytes).")
+    logs.append(f"Downloaded the Hugging Face models and datasets ({written} bytes).")
     return final
 
 
@@ -1266,8 +1302,7 @@ def _own_container_mounts(docker_client: DockerClient) -> list[dict[str, Any]] |
 
 
 def hf_sandbox_mounts(docker_client: DockerClient, cache_dir: str) -> list[Mount]:
-    """Read-only ``/models`` and ``/datasets`` from one hash's cache, so ``../models/...``
-    resolves from the sandbox's ``/app`` as from a workspace task folder.
+    """The set's cache, read-only at ``HF_SANDBOX_HOME``, where ``HF_HOME`` points.
 
     A worker in a container reaches the daemon through its socket, so the source is the
     volume behind ``HF_CACHE_DIR`` with a subpath (or the host path of a bind mount).
@@ -1282,24 +1317,21 @@ def hf_sandbox_mounts(docker_client: DockerClient, cache_dir: str) -> list[Mount
             backing = mount
     if own_mounts is not None and backing is None:
         raise HfCacheError(f"no mount of the worker container holds {root}")
-    mounts = []
-    for name in hf_zip.HF_ROOTS:
-        folder = os.path.join(cache_dir, name)
-        if not os.path.isdir(folder):
-            continue
-        target = f"/{name}"
-        if backing is None:
-            mounts.append(Mount(target, folder, type="bind", read_only=True))
-            continue
-        relative = os.path.relpath(os.path.realpath(folder), str(backing["Destination"]))
-        if backing.get("Type") == "volume":
-            mounts.append(
-                Mount(target, backing["Name"], type="volume", read_only=True, subpath=relative)
+    if backing is None:
+        return [Mount(HF_SANDBOX_HOME, cache_dir, type="bind", read_only=True)]
+    relative = os.path.relpath(os.path.realpath(cache_dir), str(backing["Destination"]))
+    if backing.get("Type") == "volume":
+        return [
+            Mount(
+                HF_SANDBOX_HOME,
+                backing["Name"],
+                type="volume",
+                read_only=True,
+                subpath=relative,
             )
-        else:
-            source = os.path.join(str(backing["Source"]), relative)
-            mounts.append(Mount(target, source, type="bind", read_only=True))
-    return mounts
+        ]
+    source = os.path.join(str(backing["Source"]), relative)
+    return [Mount(HF_SANDBOX_HOME, source, type="bind", read_only=True)]
 
 
 def run_hf_cache_sweep(logs: list[str] | None = None) -> int:
@@ -1320,7 +1352,7 @@ def run_hf_cache_sweep(logs: list[str] | None = None) -> int:
                     else:
                         os.remove(entry.path)
             continue
-        if not hf_zip.SHA256_RE.fullmatch(name) or not entry.is_dir(follow_symlinks=False):
+        if not HF_KEY_RE.fullmatch(name) or not entry.is_dir(follow_symlinks=False):
             continue
         try:
             # A run holds the lock while it touches the marker, so a cache in use is never taken

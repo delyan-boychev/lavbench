@@ -275,3 +275,103 @@ def test_package_lookup(client, admin, fake, monkeypatch):
     monkeypatch.setattr(environment_build_service.requests, "get", lambda *a, **k: missing)
     response = client.get("/api/environment-builds/packages/nothing-here", headers=admin)
     assert (response.status_code, response.get_json()["code"]) == (404, "ERR_PACKAGE_NOT_FOUND")
+
+
+# ── Hugging Face models and datasets ──
+
+TINY = {"kind": "model", "repo_id": "acme/tiny", "revision": "f" * 40, "files": 3}
+
+
+def _put_hf(client, headers, challenge, assets, stage=None):
+    url = (
+        f"/api/challenges/{challenge.id}/stages/{stage.id}/environment-build/hf-assets"
+        if stage
+        else f"/api/challenges/{challenge.id}/environment-builds/competition/hf-assets"
+    )
+    return client.put(url, json={"assets": assets}, headers=headers)
+
+
+def test_a_lookup_pins_public_repositories_only(client, admin, fake):
+    response = client.get("/api/environment-builds/hf/model/acme/tiny", headers=admin)
+    assert response.status_code == 200
+    assert response.get_json()["revision"] == "f" * 40
+    gated = client.get("/api/environment-builds/hf/model/acme/gated", headers=admin)
+    assert (gated.status_code, gated.get_json()["code"]) == (422, "ERR_HF_GATED")
+    missing = client.get("/api/environment-builds/hf/dataset/acme/none", headers=admin)
+    assert (missing.status_code, missing.get_json()["code"]) == (404, "ERR_HF_NOT_FOUND")
+    bad = client.get("/api/environment-builds/hf/space/acme/tiny", headers=admin)
+    assert bad.status_code == 404
+
+
+def test_models_need_a_saved_environment_first(client, admin, sample_challenge, fake):
+    response = _put_hf(client, admin, sample_challenge, [TINY])
+    assert (response.status_code, response.get_json()["code"]) == (
+        409,
+        "ERR_ENVIRONMENT_BUILD_REQUIRED",
+    )
+
+
+def test_pinned_models_become_a_mirror_set_for_workspaces_and_grading(
+    client, admin, sample_challenge, sample_task, fake, queued
+):
+    _enable_workspaces(client, admin, sample_challenge)
+    assert _put_competition(client, admin, sample_challenge, {"base_image_id": "python-ml"})
+    response = _put_hf(client, admin, sample_challenge, [TINY])
+    assert response.status_code == 200, response.get_json()
+    body = response.get_json()
+    assert body["hf_set_id"].startswith("lavbench-hf-")
+    assert body["hf_status"][0]["state"] == "DOWNLOADING"
+    assert fake.hf_prefetches == [body["hf_set_id"]]
+    # The endpoint carries the set's token, so staff never see it
+    assert "hf_endpoint" not in body
+    assert "token" not in str(_overview(client, admin, sample_challenge).get_json())
+
+    env = Environment.query.filter_by(challenge_id=sample_challenge.id).one()
+    payload = environment_service.event_payload(
+        env, environment_service.owner_of(env), "lavbench-sync", published=False
+    )
+    assert payload["hf_set_id"] == body["hf_set_id"]
+
+    from utils.metadata import run_hf
+
+    pinned = run_hf(sample_task)
+    assert pinned["endpoint"] == f"https://mirror.test/s/{body['hf_set_id']}/token"
+    assert pinned["assets"] == [{k: TINY[k] for k in ("kind", "repo_id", "revision")}]
+    sample_task.evaluation_mode = "file"
+    assert run_hf(sample_task) is None
+
+    cleared = _put_hf(client, admin, sample_challenge, [])
+    assert cleared.get_json()["hf_set_id"] is None
+    assert run_hf(sample_task) is None
+
+
+def test_a_stage_build_has_its_own_models(client, admin, sample_challenge, stages, fake, queued):
+    _enable_workspaces(client, admin, sample_challenge)
+    _put_competition(client, admin, sample_challenge, {"base_image_id": "python-ml"})
+    _put_stage(client, admin, sample_challenge, stages[1], {"base_image_id": "python-base"})
+    response = _put_hf(client, admin, sample_challenge, [TINY], stage=stages[1])
+    assert response.status_code == 200
+    payloads = []
+    for stage in stages:
+        env = Environment.query.filter_by(stage_id=stage.id).one()
+        payloads.append(
+            environment_service.event_payload(
+                env, environment_service.owner_of(env), "lavbench-sync", published=False
+            )
+        )
+    assert "hf_set_id" not in payloads[0]
+    assert payloads[1]["hf_set_id"] == response.get_json()["hf_set_id"]
+    download = client.post(
+        f"/api/challenges/{sample_challenge.id}/stages/{stages[1].id}/environment-build/hf-download",
+        headers=admin,
+    )
+    assert download.status_code == 200
+    assert download.get_json()[0]["repo_id"] == "acme/tiny"
+
+
+def test_duplicate_or_unpinned_assets_are_refused(client, admin, sample_challenge, fake):
+    _put_competition(client, admin, sample_challenge, {"base_image_id": "python-ml"})
+    twice = _put_hf(client, admin, sample_challenge, [TINY, {**TINY, "repo_id": "ACME/tiny"}])
+    assert (twice.status_code, twice.get_json()["code"]) == (422, "ERR_HF_NOT_FOUND")
+    unpinned = _put_hf(client, admin, sample_challenge, [{**TINY, "revision": "main"}])
+    assert unpinned.status_code == 422

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, RootModel
 
 from schemas.responses._base import RESPONSE_CONFIG
 from schemas.responses.environment import WorkspaceImageResponse, WorkspacePackageResponse
@@ -13,6 +13,32 @@ from schemas.responses.environment import WorkspaceImageResponse, WorkspacePacka
 class EnvironmentPackageResponse(BaseModel):
     name: str
     version: str | None = None
+
+
+class HfAssetResponse(BaseModel):
+    kind: str
+    repo_id: str
+    revision: str
+    size_bytes: int | None = None
+    files: int | None = None
+
+    model_config = RESPONSE_CONFIG
+
+
+class HfAssetStatusResponse(BaseModel):
+    kind: str
+    repo_id: str
+    revision: str
+    state: str
+    files_total: int | None = None
+    files_done: int = 0
+    bytes_total: int | None = None
+    bytes_done: int = 0
+    error: str | None = None
+
+
+class HfStatusListResponse(RootModel[list[HfAssetStatusResponse]]):
+    pass
 
 
 class EnvironmentBuildResponse(BaseModel):
@@ -29,6 +55,10 @@ class EnvironmentBuildResponse(BaseModel):
     resolved_packages: list[WorkspacePackageResponse]
     error_code: str | None = None
     error_message: str | None = None
+    hf_assets: list[HfAssetResponse] = []
+    hf_set_id: str | None = None
+    # Download state of each asset in nanoColab's mirror; None when it cannot be asked
+    hf_status: list[HfAssetStatusResponse] | None = None
     updated_at: str | None = None
     locked: bool = False
 

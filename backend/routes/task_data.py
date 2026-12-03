@@ -1,4 +1,4 @@
-"""Streamed task data uploads: one data file or the Hugging Face ZIP per request."""
+"""Streamed task data uploads: one data file per request."""
 
 from __future__ import annotations
 
@@ -16,10 +16,10 @@ from config import Config
 from models import Task, db
 from schemas.responses import ErrorResponse, TaskAdminResponse
 from schemas.task import TaskFileDeleteQuery, TaskFileQuery
-from services import environment_service, hf_zip
+from services import environment_service
 from services.audit_service import log_action
 from services.baseline_service import schedule_baseline, set_problems
-from services.environment_package import PackageError, check_projected, hf_source
+from services.environment_package import PackageError, check_projected
 from services.file_submission import (
     CheckBusyError,
     CheckFailedError,
@@ -33,12 +33,7 @@ from services.file_submission import (
     task_file_path,
 )
 from services.file_validation import check_dangerous_extension
-from services.task_data import (
-    hf_lock,
-    owner_lock,
-    remove_hf_zip_if_unreferenced,
-    remove_unreferenced_hf_zip,
-)
+from services.task_data import owner_lock
 from utils.auth_utils import jury_access_required, rate_limit, role_required
 from utils.cache import invalidate_entity_cache
 from utils.error_utils import err, format_size
@@ -113,14 +108,14 @@ def _change_blocked(task: Task, visibilities: set[str], reason: str | None) -> E
 
 
 def _projected(task: Task, **change: Any) -> ErrorResult | None:
-    """The package caps and HF conflicts after this change, when environments are on."""
+    """The package caps after this change, when environments are on."""
     if not environment_service.environments_on(task.challenge):
         return None
     owner = environment_service.owner_of_task(task)
     try:
         check_projected(owner.tasks(), task, **change)
     except PackageError as exc:
-        if exc.code in ("ERR_ENVIRONMENT_PACKAGE_TOO_LARGE", "ERR_HF_FOLDER_CONFLICT"):
+        if exc.code == "ERR_ENVIRONMENT_PACKAGE_TOO_LARGE":
             return environment_service.package_error(exc)
         logger.info("Projected package of task %s not checked: %s", task.id, exc.message)
     return None
@@ -369,133 +364,4 @@ def delete_task_file(
     if filename in (LABELS_FILE, BASELINE_SUBMISSION_FILE):
         _mismatch(task, present=False)
     _after_change(task, requeue=True)
-    return task.to_dict(view_role=request.user["role"])
-
-
-# ── Hugging Face ZIP ──
-
-
-def _hf_too_large(message: str | None = None) -> ErrorResult:
-    limit = format_size(Config.HF_ZIP_MAX_BYTES)
-    return err(
-        "ERR_HF_ZIP_TOO_LARGE",
-        413,
-        message=message or f"The ZIP exceeds the {limit} limit.",
-        limit=limit,
-    )
-
-
-def _set_hf(
-    task: Task, summary: hf_zip.HfZipSummary | None, sha256: str | None, size: int | None
-) -> None:
-    task.hf_zip_sha256 = sha256
-    task.hf_zip_size = size
-    task.hf_unpacked_bytes = summary.unpacked_bytes if summary else None
-    task.hf_file_count = summary.file_count if summary else None
-    task.hf_folders = summary.folders if summary else None
-    task.hf_skipped_count = summary.skipped_count if summary else None
-    task.hf_zip_not_imported = False
-
-
-def _install_hf(
-    task_id: Any, received: ReceivedBody, summary: hf_zip.HfZipSummary
-) -> Task | ErrorResult:
-    """Under the owner's and the ZIP's locks: re-check, place the ZIP by hash, check the
-    package and record it."""
-    with store_lock(owner_lock(db.get_or_404(Task, task_id))) as got:
-        if not got:
-            return busy()
-        task = db.get_or_404(Task, task_id)
-        locked = environment_service.task_files_locked(task.challenge, [task.stage_id])
-        if locked:
-            return locked
-        sha256 = received.sha256
-        with store_lock(hf_lock(sha256)) as got_zip:
-            if not got_zip:
-                return busy()
-            final = hf_zip.hf_zip_path(sha256)
-            # The same bytes may be stored already: keep that file (and its mtime)
-            placed = not os.path.exists(final)
-            if placed:
-                os.makedirs(hf_zip.hf_store_dir(), exist_ok=True)
-                os.replace(received.path, final)
-            refused = _projected(task, hf=hf_source(task, sha256, summary))
-            if refused:
-                if placed:
-                    remove_hf_zip_if_unreferenced(sha256)
-                return refused
-            old = task.hf_zip_sha256
-            _set_hf(task, summary, sha256, received.size)
-            _audit(task, {"hf_zip": {"old_sha256": old, "new_sha256": sha256}}, None)
-            db.session.commit()
-    if old and old != sha256:
-        remove_unreferenced_hf_zip(old)
-    return task
-
-
-def _hf_invalid(exc: hf_zip.HfZipError) -> ErrorResult:
-    fields = {"reason": exc.reason, **exc.values, **({"file": exc.path} if exc.path else {})}
-    return err("ERR_HF_ZIP_INVALID", 422, message=exc.message, detail=exc.message, **fields)
-
-
-@task_data_bp.route("/tasks/<uuid:task_id>/hf-zip", methods=["PUT"])
-@role_required(["admin", "jury"])
-@jury_access_required
-@rate_limit(max_requests=10, window_seconds=60)
-@api.validate(
-    resp=Response(HTTP_200=TaskAdminResponse, **_UPLOAD_ERRORS),
-    tags=["Tasks"],
-    security=[{"cookieAuth": []}],
-)
-def upload_hf_zip(task_id: Any) -> dict[str, Any] | ErrorResult:
-    """Stream the task's Hugging Face ZIP (``models/`` and ``datasets/``) as the raw body."""
-    task = db.get_or_404(Task, task_id)
-    locked = environment_service.task_files_locked(task.challenge, [task.stage_id])
-    if locked:
-        return locked
-    received = receive_body(Config.HF_ZIP_MAX_BYTES, _hf_too_large)
-    if not isinstance(received, ReceivedBody):
-        return received
-    try:
-        try:
-            summary = hf_zip.inspect_zip(received.path, max_unpacked=Config.HF_ZIP_MAX_BYTES)
-        except hf_zip.HfZipError as exc:
-            if exc.too_large:
-                limit = format_size(Config.HF_ZIP_MAX_BYTES)
-                return _hf_too_large(f"The unpacked files are larger than {limit}.")
-            return _hf_invalid(exc)
-        installed = _install_hf(task_id, received, summary)
-    finally:
-        received.discard()
-    if not isinstance(installed, Task):
-        return installed
-    _after_change(installed, requeue=not installed.is_file_mode)
-    return installed.to_dict(view_role=request.user["role"])
-
-
-@task_data_bp.route("/tasks/<uuid:task_id>/hf-zip", methods=["DELETE"])
-@role_required(["admin", "jury"])
-@jury_access_required
-@rate_limit(max_requests=10, window_seconds=60)
-@api.validate(
-    resp=Response(HTTP_200=TaskAdminResponse, **_UPLOAD_ERRORS),
-    tags=["Tasks"],
-    security=[{"cookieAuth": []}],
-)
-def delete_hf_zip(task_id: Any) -> dict[str, Any] | ErrorResult:
-    """Remove the task's Hugging Face data and clear the not-imported flag."""
-    with store_lock(owner_lock(db.get_or_404(Task, task_id))) as got:
-        if not got:
-            return busy()
-        task = db.get_or_404(Task, task_id)
-        locked = environment_service.task_files_locked(task.challenge, [task.stage_id])
-        if locked:
-            return locked
-        old = task.hf_zip_sha256
-        _set_hf(task, None, None, None)
-        _audit(task, {"hf_zip": {"old_sha256": old, "new_sha256": None}}, None)
-        db.session.commit()
-    if old:
-        remove_unreferenced_hf_zip(old)
-    _after_change(task, requeue=bool(old) and not task.is_file_mode)
     return task.to_dict(view_role=request.user["role"])

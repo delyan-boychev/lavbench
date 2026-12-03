@@ -34,7 +34,7 @@ It prints the credentials and writes them to `admin_credentials.txt` in the root
 
 1. [Challenge and Stage Lifecycle Management](#1-challenge-and-stage-lifecycle-management)
 2. [Sandbox Customization and Image Build Error Remediation](#2-sandbox-customization-and-image-build-error-remediation)
-3. [Hugging Face Data: One ZIP per Task](#3-hugging-face-data-one-zip-per-task)
+3. [Hugging Face Models and Datasets](#3-hugging-face-models-and-datasets)
 4. [AST Code Security and Dynamic Metrics Engine](#4-ast-code-security-and-dynamic-metrics-engine)
 5. [Custom Evaluator Scripts Logic and Baseline Verification](#5-custom-evaluator-scripts-logic-and-baseline-verification)
 6. [User Management, CSV Imports and One-Time Credentials](#6-user-management-csv-imports-and-one-time-credentials)
@@ -89,11 +89,6 @@ Imports are rejected when any limit is exceeded. Validation also rejects duplica
 or normalized targets, encrypted or special-file entries, absolute/traversal/backslash paths,
 unexpected archive layouts, a missing `challenge.json`, and unsafe task-file extensions.
 
-The export leaves each task's Hugging Face ZIP out; `challenge.json` records its SHA-256, size and
-folders. An imported task shows "The Hugging Face data was not included in the import. Upload the
-ZIP again." on its **Environment** tab until you upload the ZIP or remove the data (see
-[section 3](#3-hugging-face-data-one-zip-per-task)).
-
 ### Editing Forms
 
 Every form with several fields opens as an editor in place of the list: **Edit** on a competition or a stage, **Add Stage**, **Add Task** and **Edit Config** on a task, and **Edit** on a competitor (**Competitor Registrations**) or a user account (**User Management**).
@@ -102,14 +97,14 @@ Every form with several fields opens as an editor in place of the list: **Edit**
 - Saving, **Cancel** or **Back** returns to the list at the button that opened the editor.
 - With unsaved changes, **Back**, **Cancel** or another tab of the admin sidebar asks "Discard unsaved changes?": **Discard changes** leaves the form, **Keep editing** stays. The browser also warns before you leave the page.
 - When a save fails, the form jumps to the first field with a problem and shows the message under it: a missing required field, an invalid email or a check made by the server.
-- The task editor starts with **Evaluation mode** (see [section 11](#11-task-evaluation-modes-and-workspace-submissions)). A notebook task has five tabs: **General**, **Evaluation**, **Sandbox**, **Environment** and **Files**; a file task runs no code and has no **Sandbox** tab, and its **Environment** tab holds only the Hugging Face data. A failed save first opens the tab that holds the field, for example **Environment** for an invalid Docker image, or **Files** for a missing baseline notebook, shown under its drop zone. A missing `labels.parquet` or `baseline_submission.parquet` does not block the save: it shows under **Task Problems** until the file is uploaded. Until `labels.parquet` is uploaded (and, for a file task, `baseline_submission.parquet`), the task refuses every submission, staff test runs included ("This task is not ready for submissions yet."); nothing is recorded and no quota is used. Only the baseline still runs.
+- The task editor starts with **Evaluation mode** (see [section 11](#11-task-evaluation-modes-and-workspace-submissions)). A notebook task has five tabs: **General**, **Evaluation**, **Sandbox**, **Environment** and **Files**; a file task runs no code and has no **Sandbox** or **Environment** tab. A failed save first opens the tab that holds the field, for example **Environment** for an invalid Docker image, or **Files** for a missing baseline notebook, shown under its drop zone. A missing `labels.parquet` or `baseline_submission.parquet` does not block the save: it shows under **Task Problems** until the file is uploaded. Until `labels.parquet` is uploaded (and, for a file task, `baseline_submission.parquet`), the task refuses every submission, staff test runs included ("This task is not ready for submissions yet."); nothing is recorded and no quota is used. Only the baseline still runs.
 
 ### The Upload List
 
 Task data files can be large, so the task editor saves in two steps:
 
 1. **Create Task** or **Save Changes** sends the settings, the baseline or starter notebook and the evaluator script (each at most 16 MiB). After a create, the editor becomes the saved task: its title changes to "Edit Task" and a second save never creates a second task.
-2. The **Uploads** list at the top of the editor then works through the file changes one at a time. First the removals: every file you marked with **Delete** and, if you clicked **Remove**, the Hugging Face data, each as a row "Remove <name>". Then every data file you dropped (public and hidden, including `labels.parquet` and `baseline_submission.parquet`) and the Hugging Face ZIP upload. `labels.parquet` goes first, because `baseline_submission.parquet` is checked against it. A new `labels.parquet` is never refused because of the stored `baseline_submission.parquet`; if the stored one no longer fits the new labels, the task shows the mismatch under **Task Problems**, with how many ids differ, and refuses submissions until you upload a fitting one.
+2. The **Uploads** list at the top of the editor then works through the file changes one at a time. First the removals: every file you marked with **Delete**, each as a row "Remove <name>". Then every data file you dropped (public and hidden, including `labels.parquet` and `baseline_submission.parquet`). `labels.parquet` goes first, because `baseline_submission.parquet` is checked against it. A new `labels.parquet` is never refused because of the stored `baseline_submission.parquet`; if the stored one no longer fits the new labels, the task shows the mismatch under **Task Problems**, with how many ids differ, and refuses submissions until you upload a fitting one.
 
 Each upload row shows the file name, its size, a progress bar with the percent and the time left, and a state:
 
@@ -188,51 +183,33 @@ Each task gets a persistent container directory at `TASK_IMAGES_DIR/task_{id}/` 
 
 ---
 
-## 3. Hugging Face Data: One ZIP per Task
+## 3. Hugging Face Models and Datasets
 
-Notebooks work offline: the sandbox of a submission runs with `--network none`, and a notebook must behave the same in the workspace. Models and datasets a task needs therefore come with the task, as one ZIP that you build once and upload in the task editor. Scoring itself never reads these files; only the student's notebook does.
+Notebooks have no internet when they are graded: the sandbox of a submission runs with `--network none`. Public Hugging Face models and datasets therefore come with the competition's environment, pinned to one version, and a notebook loads them by name the same way in the workspace and when it is graded:
 
-### Building the ZIP
-
-The ZIP holds only the folders that `hf download ... --local-dir` creates, one per repository:
-
-```bash
-hf download <org>/<name> --local-dir models/<org>/<name>
-hf download <org>/<name> --repo-type dataset --local-dir datasets/<org>/<name>
-zip -r hf-data.zip models datasets
+```python
+from transformers import AutoModel
+model = AutoModel.from_pretrained("google-bert/bert-base-uncased")
 ```
 
-- Every file must sit under `models/<org>/<name>/` or `datasets/<org>/<name>/`, and the ZIP must hold at least one such file. Anything else is refused, and the message names the offending path.
-- Hidden files and folders (any path part that starts with `.`, such as `.cache/huggingface/` or `.gitattributes`) are skipped, not refused. The editor shows how many were skipped.
-- Entries must be plain files, stored or deflated, without encryption or links.
-- Every model must fit in the workspace memory and, for a notebook task, in the task's RAM limit.
+Scoring itself never reads these files; only the student's notebook does.
 
-### Uploading, Replacing and Removing
+### Adding Models and Datasets
 
-1. Open **Edit Config** (or **Add Task**) and the **Environment** tab. **Hugging Face data** is there for notebook and file tasks.
-2. Drop the ZIP on **ZIP with models/ and datasets/** (or **Replace with another ZIP**). The ZIP uploads after you save, as the last row of the upload list (see [The Upload List](#the-upload-list)).
-3. When it is **Done**, the section shows the folders, the unpacked size, the number of files, the hidden files skipped and the start of the ZIP's SHA-256.
-4. **Remove** marks the data for removal: the folders are struck through with "Removed when you save. Notebooks that read these folders fail until you upload a ZIP again." **Undo Delete** keeps the data. **Save Changes** removes it as a row of the upload list, before the uploads. Dropping a new ZIP instead replaces the data without a separate removal.
+1. Open the competition, **Workspaces**, and the environment section under the cards. Save the competition environment first (a base with or without libraries); until then the section says "Models and datasets: save this environment first, then add Hugging Face models and datasets here."
+2. Under **Models and datasets**, pick **Model** or **Dataset** and type the Hugging Face name, for example `google-bert/bert-base-uncased`. LavBench asks nanoColab for the repository's current commit, file count and size; nothing is downloaded yet.
+3. Click **Add**. The list now pins the repository to that commit; a later change on Hugging Face does not reach this competition.
+4. nanoColab starts downloading the files into its mirror at once. Each item shows its state: "downloads on first use", "downloading", "partly downloaded", "downloaded" or "download failed". **Download now** asks again for anything not downloaded yet.
+5. The **×** next to an item removes it.
 
-Administrators and the jury can upload and remove the data. Once the task's workspaces are published, the data is fixed like the public files ("The workspaces are published, so these files are fixed.").
+A stage with its own environment (**Customize for this stage**) has its own list; a stage without one uses the competition's. Private and gated repositories are refused ("Private and gated models and datasets are not supported yet."), as is a name that does not exist on Hugging Face. At most 20 items fit in one environment. Once the workspaces that use an environment are published, its list is fixed.
 
-### Limits
+### Where the Files Come From
 
-| Limit | Default | When it is exceeded |
-| :--- | :--- | :--- |
-| `HF_ZIP_MAX_BYTES` | 10 GiB | The upload fails with the limit in its message. |
-| `NANOCOLAB_PACKAGE_MAX_BYTES` | 10 GiB | With workspaces on, the public files, notebooks and every HF ZIP of the tasks that share the workspaces must fit together; the message gives the projected size and the limit. |
-| Files in the workspace package | 2,000 | Counted the same way; the message gives the projected count. |
+- **In the workspace**, nanoColab sets `HF_ENDPOINT` to its mirror, which serves only this environment's repositories at their pinned commits. The first notebook to load a file downloads it into the mirror; every later one reads the stored copy.
+- **When a notebook is graded**, the worker downloads the pinned files from the same mirror the first time a run needs them, checks each file's size and, for large files, its SHA-256, and keeps them in `HF_CACHE_DIR`. The sandbox gets them read-only at `HF_HOME`, with `HF_HUB_OFFLINE`, `HF_DATASETS_OFFLINE` and `TRANSFORMERS_OFFLINE` set, so the same `from_pretrained` and `load_dataset` calls work without network. Datasets that need a loading script are not supported offline.
 
-With workspaces on, two tasks that share workspaces may carry the same folder (for example `models/<org>/<name>`) only with identical content; otherwise the upload is refused and the message names the folder and the other task.
-
-### Where Students Find the Data
-
-- In the workspace, the folders sit at the root next to the task folders: `/workspace/models/<org>/<name>` and `/workspace/datasets/<org>/<name>`, read-only.
-- In the notebook run of a submission, the same folders are mounted read-only next to the task folder, so the same relative paths work: from the notebook, `../models/<org>/<name>` and `../datasets/<org>/<name>`. Only this task's data is visible, and `HF_HUB_OFFLINE`, `HF_DATASETS_OFFLINE` and `TRANSFORMERS_OFFLINE` are set.
-- The task page lists the folders with these relative paths, only where the data reaches the student: always for a notebook task, and for a file task only when the competition has workspaces.
-
-Workers download a task's ZIP from the server the first time a submission needs it, check its SHA-256 and size, unpack it into `HF_CACHE_DIR` and reuse it; a cache unused for `HF_CACHE_UNUSED_DAYS` (14) days is removed. Before unpacking, a worker checks that its disk has room for the ZIP and its unpacked files plus 1 GiB, and removes unused caches first when it does not. A download or unpacking failure is a platform failure (**Platform error**) and never counts against the student. When a worker's disk is still too full, the run fails as a platform error, the worker log says "Worker disk full" with the free and needed space, and the task stays open; free space on that worker. A fault of the data itself (a missing, corrupt or mismatching ZIP) blocks the task under **Task Problems** until a later run, usually the baseline after you upload the ZIP again, prepares the data.
+A worker keeps a set of files until it has been unused for `HF_CACHE_UNUSED_DAYS` (14) days. Before downloading, it checks that its disk has room for the files plus 1 GiB, and removes unused caches first when it does not. A failed download is a platform failure (**Platform error**) and never counts against the student. When a worker's disk is still too full, the run fails as a platform error, the worker log says "Worker disk full" with the free and needed space, and the task stays open; free space on that worker. A fault of the pinned files themselves (for example a file that does not match its hash) blocks the task under **Task Problems** until a later run downloads them.
 
 ---
 
@@ -523,7 +500,7 @@ Workers are configured **individually** in `worker.env` — there is no server-s
 The compose `celery_worker` service (system tasks only) runs with `init`, `cap-drop: ALL` plus the minimal `CHOWN`/`SETUID`/`SETGID` capabilities needed to drop privileges to `nobody`, `no-new-privileges`, and memory/CPU caps set via `WORKER_MEM_LIMIT`/`WORKER_CPU_LIMIT`. It never executes untrusted submission code — evaluation runs in the separate eval-worker sandboxes.
 
 > [!NOTE]
-> Workers need no Hugging Face access: they download each task's Hugging Face ZIP from the server (see [section 3](#3-hugging-face-data-one-zip-per-task)).
+> Workers need no Hugging Face access: they download the pinned models and datasets from nanoColab's mirror (see [section 3](#3-hugging-face-models-and-datasets)).
 
 #### Deploying and Editing Workers:
 
@@ -595,7 +572,7 @@ You choose the workspace setting once per competition. Every stage, the test sta
 2. Turn on **Give students a workspace** and fill in:
    - **Image**: chosen from nanoColab's catalog. Hover the info icon to see its installed libraries. If the list cannot load, the field says so and **Retry** asks again.
    - **Machine**: one of the machines nanoColab offers, for example "CPU Compact (2 vCPU, 8 GiB memory)" or "CPU Standard (2 vCPU, 12 GiB memory)". They differ in memory, and a single model must fit in memory, so pick the larger machine for bigger models. When nanoColab lists none, these two are offered.
-   - **Storage per student (GiB)**: the student's own room for files and outputs, 10 GiB by default, from 10 to 90 GiB. The hint under it shows the disk per student with the task files, for example "Disk with task files: 13 GiB", or a range such as "12-15 GiB" when the stages' task files differ. The task files are each stage's package (the tasks' public files, solution notebooks and unpacked Hugging Face data), rounded up to whole GiB and recomputed when tasks change, until publish.
+   - **Storage per student (GiB)**: the student's own room for files and outputs, 10 GiB by default, from 10 to 90 GiB. The hint under it shows the disk per student with the task files, for example "Disk with task files: 13 GiB", or a range such as "12-15 GiB" when the stages' task files differ. The task files are each stage's package (the tasks' public files and solution notebooks), rounded up to whole GiB and recomputed when tasks change, until publish.
    - **Publish automatically**, if you want it. The line under it says when: by default "24 h before each stage starts", or "24 h before the competition starts" without stages (the lead is `NANOCOLAB_AUTO_PUBLISH_LEAD_HOURS`).
    - **More options** → **Keep archives until**: optional. Left empty, each stage's archives are kept for 30 days after its end. A chosen date must be after the competition ends and at most 365 days later. A refused date opens **More options** and moves the cursor to the field.
 3. Click **Create Competition** or **Save Changes**. The setting is saved with the rest of the form.
@@ -680,12 +657,12 @@ The mode is locked once a competitor has submitted to the task: the editor then 
 1. Open **Manage Competitions & Tasks** and click **Add Task** on the competition.
 2. Leave **Evaluation mode** on **Notebook**. Fill in the **Task Title**; the **Workspace folder** is made from the title unless you type one.
 3. Set the scoring in **Evaluation**, the limits, the GPU switch and the import rules in **Sandbox**, and the image in **Environment**. When no GPU worker reports in, "No GPU worker online" appears next to the GPU switch; it blocks nothing, but GPU submissions wait until a GPU worker connects.
-4. In **Files**, drop the baseline notebook and the data students need into **Students get these**, and `labels.parquet` into **Hidden: labels, baseline submission**. Models and datasets go in **Environment** as one ZIP ([section 3](#3-hugging-face-data-one-zip-per-task)).
+4. In **Files**, drop the baseline notebook and the data students need into **Students get these**, and `labels.parquet` into **Hidden: labels, baseline submission**. Models and datasets go in the competition's environment ([section 3](#3-hugging-face-models-and-datasets)).
 5. Click **Create Task**. The task is saved with its baseline notebook, then the data files upload in the upload list ([The Upload List](#the-upload-list)). The baseline notebook runs; the task opens for submissions once it completes.
 
 ### Creating a File Task
 
-1. Click **Add Task** and set **Evaluation mode** to **File**. The **Sandbox** tab disappears, and **Environment** keeps only the Hugging Face data.
+1. Click **Add Task** and set **Evaluation mode** to **File**. The **Sandbox** and **Environment** tabs disappear.
 2. Set the scoring in **Evaluation** as for a notebook task.
 3. In **Files**:
    - **Students get these**: the data, and optionally a starter notebook (`.ipynb`), which students find as `solution.ipynb` in the task folder. It should save `submission.parquet` next to itself.
@@ -704,7 +681,7 @@ File tasks need student workspaces ([section 10](#10-student-workspaces-nanocola
 
 Once the task's workspaces are published:
 
-- **Workspace folder**, **Students get these** and the Hugging Face data are fixed and shown read-only.
+- **Workspace folder** and **Students get these** are fixed and shown read-only.
 - An administrator can still replace or remove hidden files or the evaluator: make the change, fill in **Reason for changing hidden files**, and save. The reason goes with every hidden file uploaded or removed in that save and is kept in the audit log, and the baseline runs again.
 - The jury sees the reason field disabled with "Only an administrator can replace hidden files or the evaluator after publish."
 

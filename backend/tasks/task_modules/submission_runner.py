@@ -48,6 +48,7 @@ from utils.worker_auth import (
 )
 from utils.worker_utils import (
     DOWNLOAD_TEMP_PREFIX,
+    HF_SANDBOX_HOME,
     HfCacheError,
     MockModel,
     StreamingLogList,
@@ -92,8 +93,8 @@ _WORKER_HOSTNAME = socket.gethostname()
 GPU_LOCK_TTL = 2700  # 45 minutes — longer than max task timeout
 # Competitors see this line only; the cause goes to the worker log
 HF_FAILED_LINE = (
-    "Error: The task's Hugging Face data could not be prepared. This is a platform problem, "
-    "so the run does not count."
+    "Error: The task's Hugging Face models and datasets could not be prepared. "
+    "This is a platform problem, so the run does not count."
 )
 
 
@@ -148,16 +149,6 @@ def link_public_files(data_dir: str, run_dir: str, reserved: set[str]) -> None:
             shutil.copy2(source, target)
 
 
-def same_hf_zip(submission: Any) -> bool:
-    """Whether the task still holds the HF ZIP the submission recorded at dispatch."""
-    task = submission.task
-    return bool(
-        task is not None
-        and submission.hf_zip_sha256
-        and task.hf_zip_sha256 == submission.hf_zip_sha256
-    )
-
-
 def _hf_failed(
     exc: HfCacheError,
     task: Any,
@@ -172,27 +163,13 @@ def _hf_failed(
         _report_runtime_sync_failure(task.id, metadata, ["ERR_HF_DATA_SYNC_FAILED"])
 
 
-def _ensure_hf_data(
-    task: Any, metadata: dict[str, Any] | None, app: Any, logs: list[str]
-) -> str | None:
-    """The task's extracted HF cache dir, or None without HF data; raises ``HfCacheError``."""
-    sha256 = getattr(task, "hf_zip_sha256", None)
-    if not sha256:
+def _ensure_hf_data(task: Any, logs: list[str]) -> str | None:
+    """The task's mirror cache dir, or None without pinned assets; raises ``HfCacheError``."""
+    assets = getattr(task, "hf_assets", None) or []
+    endpoint = getattr(task, "hf_endpoint", None)
+    if not assets or not endpoint:
         return None
-    from services.hf_zip import hf_zip_path
-
-    local_zip = None
-    if metadata is None and app is not None:
-        with app.app_context():
-            local_zip = hf_zip_path(sha256)
-    return ensure_hf_cache(
-        sha256,
-        getattr(task, "hf_zip_size", None),
-        getattr(task, "hf_unpacked_bytes", None),
-        logs,
-        metadata=metadata,
-        local_zip=local_zip,
-    )
+    return ensure_hf_cache(assets, str(endpoint), getattr(task, "hf_bytes", None), logs)
 
 
 def _fetch_submission_artifact(
@@ -337,9 +314,9 @@ def run_eval_submission(
             pip_requirements=metadata.get("pip_requirements"),
             metrics_config=metadata.get("metrics_config"),
             public_eval_percentage=metadata.get("public_eval_percentage"),
-            hf_zip_sha256=metadata.get("hf_zip_sha256"),
-            hf_zip_size=metadata.get("hf_zip_size"),
-            hf_unpacked_bytes=metadata.get("hf_unpacked_bytes"),
+            hf_endpoint=metadata.get("hf_endpoint"),
+            hf_assets=metadata.get("hf_assets") or [],
+            hf_bytes=metadata.get("hf_bytes"),
             evaluator_script_path=None,
             custom_eval_code=metadata.get("custom_eval_code"),
             evaluation_mode=metadata.get("evaluation_mode") or "notebook",
@@ -379,6 +356,9 @@ def run_eval_submission(
                     f"Submission {submission_id} already in terminal state: {db_submission.status}"
                 )
             db.session.commit()
+            from utils.metadata import run_hf
+
+            hf = run_hf(db_submission.task) if db_submission.task else None
             task = MockModel(
                 id=db_submission.task.id if db_submission.task else None,
                 time_limit_sec=db_submission.task.time_limit_sec if db_submission.task else None,
@@ -395,14 +375,9 @@ def run_eval_submission(
                 public_eval_percentage=(
                     db_submission.task.public_eval_percentage if db_submission.task else None
                 ),
-                # The ZIP recorded at dispatch; a later replace must not change this run
-                hf_zip_sha256=db_submission.hf_zip_sha256,
-                hf_zip_size=(
-                    db_submission.task.hf_zip_size if same_hf_zip(db_submission) else None
-                ),
-                hf_unpacked_bytes=(
-                    db_submission.task.hf_unpacked_bytes if same_hf_zip(db_submission) else None
-                ),
+                hf_endpoint=hf["endpoint"] if hf else None,
+                hf_assets=hf["assets"] if hf else [],
+                hf_bytes=hf["bytes"] if hf else None,
                 evaluator_script_path=(
                     db_submission.task.evaluator_script_path if db_submission.task else None
                 ),
@@ -721,7 +696,7 @@ def run_eval_submission(
                         logs.append(f"Error copying task files: {copy_err}")
 
             try:
-                hf_dir = _ensure_hf_data(task, metadata, app, logs)
+                hf_dir = _ensure_hf_data(task, logs)
             except HfCacheError as exc:
                 _hf_failed(exc, task, submission_id, metadata, logs)
                 update_status(FAILED, INFRA_FAILURE, logs_list=logs)
@@ -888,13 +863,19 @@ def run_eval_submission(
                 # installs (pip --user) land here on the writable tmpfs
                 "HOME": "/tmp",  # noqa: S108
                 "PYTHONUSERBASE": "/tmp/pythonuser",  # noqa: S108
-                # The sandbox has no network; models load from ../models/<org>/<name>
+                # The sandbox has no network; pinned models and datasets load by name from
+                # the read-only Hub cache at HF_HOME, as they load through the mirror in a
+                # workspace
                 "HF_HUB_OFFLINE": "1",
                 "HF_DATASETS_OFFLINE": "1",
                 "TRANSFORMERS_OFFLINE": "1",
                 "PYTHONUNBUFFERED": "1",
                 "RESULTS_KEY": results_key,
             }
+            if hf_dir:
+                environment["HF_HOME"] = HF_SANDBOX_HOME
+                # The datasets library writes its prepared copies, so they go to the tmpfs
+                environment["HF_DATASETS_CACHE"] = "/tmp/hf_datasets"  # noqa: S108
 
             total_cpus = os.cpu_count() or 1
             cpu_limit = (

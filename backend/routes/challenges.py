@@ -47,7 +47,7 @@ from services import contest_rules, environment_service
 from services.audit_service import challenge_audit_conditions
 from services.file_submission import labels_sha256, prune_label_cache
 from services.file_validation import validate_extension
-from services.task_data import export_files, remove_unreferenced_hf_zip
+from services.task_data import export_files
 from utils.audit import log_audit
 from utils.auth_utils import jury_access_required, login_required, rate_limit, role_required
 from utils.cache import invalidate_entity_cache
@@ -651,13 +651,6 @@ def delete_challenge(challenge_id: Any) -> MessageResponse | tuple[FlaskResponse
         row[0]
         for row in Task.query.filter_by(challenge_id=challenge_id).with_entities(Task.files).all()
     ]
-    hf_shas = {
-        row[0]
-        for row in Task.query.filter_by(challenge_id=challenge_id)
-        .with_entities(Task.hf_zip_sha256)
-        .all()
-        if row[0]
-    }
 
     # Delete submissions first (child of users/tasks/challenge)
     Submission.query.filter_by(challenge_id=challenge_id).delete(synchronize_session=False)
@@ -707,8 +700,6 @@ def delete_challenge(challenge_id: Any) -> MessageResponse | tuple[FlaskResponse
         remove_submission_files(sub_id)
     for files in task_files:
         prune_label_cache(labels_sha256(files))
-    for sha256 in hf_shas:
-        remove_unreferenced_hf_zip(sha256)
     environment_service.cancel_events(event_ids, "The competition was deleted")
 
     log_audit(

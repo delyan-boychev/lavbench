@@ -33,6 +33,11 @@ class EnvironmentBuild(db.Model):  # type: ignore[misc, name-defined]
     resolved_packages = db.Column(db.JSON, nullable=False, default=list)
     error_code = db.Column(db.String(40), nullable=True)
     error_message = db.Column(db.String(1000), nullable=True)
+    # Pinned Hugging Face models and datasets, served to workspaces and workers by nanoColab
+    hf_assets = db.Column(db.JSON, nullable=False, default=list)
+    hf_set_id = db.Column(db.String(80), nullable=True)
+    # The set's HF_ENDPOINT carries its access token, so it never leaves the server and workers
+    hf_endpoint = db.Column(db.String(300), nullable=True)
     updated_by = db.Column(GUID, nullable=True)
     updated_at = db.Column(
         db.DateTime, nullable=False, default=lambda: utcnow(), onupdate=lambda: utcnow()
@@ -57,5 +62,7 @@ class EnvironmentBuild(db.Model):  # type: ignore[misc, name-defined]
             "resolved_packages": self.resolved_packages or [],
             "error_code": self.error_code,
             "error_message": self.error_message,
+            "hf_assets": self.hf_assets or [],
+            "hf_set_id": self.hf_set_id,
             "updated_at": to_tz_iso(self.updated_at, timezone),
         }

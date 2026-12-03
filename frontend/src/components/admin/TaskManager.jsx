@@ -140,8 +140,6 @@ export default function TaskManager({
   const [baselineFile, setBaselineFileState] = useState(null);
   const [evaluatorScript, setEvaluatorScript] = useState(null);
   const [evaluatorDeleted, setEvaluatorDeleted] = useState(false);
-  const [hfZipFile, setHfZipFileState] = useState(/** @type {File | null} */ (null));
-  const [hfZipDeleted, setHfZipDeleted] = useState(false);
   // Counts the user's edits, so a save that finishes later keeps newer edits on screen
   const edits = useRef(0);
   /** Wrap a setter TaskForm calls, so its changes count as edits. */
@@ -183,14 +181,6 @@ export default function TaskManager({
     },
     [resetErrors],
   );
-  const setHfZipFile = useCallback(
-    (next) => {
-      edits.current += 1;
-      setHfZipFileState(next);
-      resetErrors();
-    },
-    [resetErrors],
-  );
 
   // The server reports both locks with the task; a refusal still lands under its field
   const modeLocked = Boolean(editingTask?.mode_locked);
@@ -207,8 +197,6 @@ export default function TaskManager({
     (evaluatorDeleted && Boolean(editingTask?.evaluator_script_path));
   const needsReason = published && hiddenChanges;
   const fileMode = taskForm.evaluation_mode === 'file';
-  // A picked ZIP replaces the stored one, so the removal is only sent without one
-  const removeHfZip = hfZipDeleted && !hfZipFile;
   const initialStage = editingTask?.stage_id != null ? String(editingTask.stage_id) : '';
 
   /** The fields this form shows an error under in its current state. */
@@ -235,7 +223,7 @@ export default function TaskManager({
     fieldErrors.setErrors(onScreen);
   };
 
-  // What the task request itself sends; data files and the HF ZIP stream after it
+  // What the task request itself sends; data files stream after it
   const formDirty =
     JSON.stringify(taskForm) !== initialForm ||
     Boolean(baselineFile) ||
@@ -243,12 +231,7 @@ export default function TaskManager({
     evaluatorDeleted ||
     Boolean(editingTask?.baselineDeleted);
   const dirty =
-    formDirty ||
-    taskFiles.length > 0 ||
-    hiddenFiles.length > 0 ||
-    Boolean(hfZipFile) ||
-    removeHfZip ||
-    deletedNames.length > 0;
+    formDirty || taskFiles.length > 0 || hiddenFiles.length > 0 || deletedNames.length > 0;
 
   /** Per-field messages for the checks the browser cannot make. */
   const validateTaskForm = () => {
@@ -428,8 +411,6 @@ export default function TaskManager({
     setBaselineFileState(null);
     setEvaluatorScript(null);
     setEvaluatorDeleted(false);
-    setHfZipFileState(null);
-    setHfZipDeleted(false);
   };
 
   /** The removals marked on a stored task, sent before the uploads. */
@@ -444,12 +425,9 @@ export default function TaskManager({
         path: TaskService.filePath(taskId, filename, { reason: hidden ? reason : '' }),
       };
     }),
-    ...(removeHfZip
-      ? [{ remove: true, name: t('admin.tasks.hf.title'), path: TaskService.hfZipPath(taskId) }]
-      : []),
   ];
 
-  /** The picked data files and HF ZIP of a saved task, in the order they upload. */
+  /** The picked data files of a saved task, in the order they upload. */
   const uploadEntries = (taskId, reason) => [
     ...taskFiles.map((file) => ({
       file,
@@ -462,9 +440,6 @@ export default function TaskManager({
         file,
         path: TaskService.filePath(taskId, file.name, { visibility: 'hidden', reason }),
       })),
-    ...(hfZipFile
-      ? [{ file: hfZipFile, path: TaskService.hfZipPath(taskId), contentType: 'application/zip' }]
-      : []),
   ];
 
   /** Send the removals and stream the picked files after a save, then close when all are done. */
@@ -611,10 +586,6 @@ export default function TaskManager({
       needsReason={needsReason}
       onToggleEmergency={handleToggleEmergency}
       emergencyBusy={emergencyBusy}
-      hfZipFile={hfZipFile}
-      setHfZipFile={setHfZipFile}
-      hfZipDeleted={hfZipDeleted}
-      onToggleHfZipDeleted={counted(() => setHfZipDeleted((prev) => !prev))}
       uploadItems={uploads.items}
       onCancelUpload={uploads.cancel}
       onRetryUpload={uploads.retry}

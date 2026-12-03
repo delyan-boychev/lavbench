@@ -33,7 +33,6 @@ vi.mock('../../../services/upload', () => ({
   removeAt: mockRemove,
 }));
 
-const SHA = 'ab'.repeat(32);
 const saved = {
   id: 't9',
   title: 'Sentiment',
@@ -41,17 +40,12 @@ const saved = {
   evaluation_mode: 'notebook',
   baseline_notebook_path: 'tasks/t9/baseline.ipynb',
   files: [{ filename: 'baseline.ipynb', type: 'baseline', size_bytes: 100 }],
-  hf_folders: [],
 };
-const withHf = {
+const withTrain = {
   ...saved,
-  hf_folders: ['models/demo-org/tiny-model'],
-  hf_unpacked_bytes: 2048,
-  hf_file_count: 3,
-  hf_zip_sha256: SHA,
-  hf_skipped_count: 0,
+  files: [...saved.files, { filename: 'train.csv', size_bytes: 1, visibility: 'public' }],
 };
-const zip = () => new File(['PK'], 'hf-data.zip', { type: 'application/zip' });
+const csv = () => new File(['a'], 'train.csv', { type: 'text/csv' });
 const ok = (data) => ({ ok: true, status: 200, data, res: { headers: { get: () => null } } });
 
 /** Each upload waits until the test settles it. */
@@ -97,7 +91,7 @@ describe('TaskManager upload list', () => {
     mockUpload.mockResolvedValue(ok(saved));
   });
 
-  it('creates the task with its notebook, then streams the data files and the ZIP in order', async () => {
+  it('creates the task with its notebook, then streams the data files in order', async () => {
     const user = userEvent.setup();
     const onClose = renderManager({ mode: 'create' });
     await user.type(screen.getByRole('textbox', { name: /Task Title/ }), 'Sentiment');
@@ -107,8 +101,6 @@ describe('TaskManager upload list', () => {
       new File(['a'], 'train.csv'),
     ]);
     await user.upload(zoneInput('hidden-files'), new File(['l'], 'labels.parquet'));
-    await tab(user, 'Environment');
-    await user.upload(zoneInput('hf-data'), zip());
     await user.click(screen.getByRole('button', { name: 'Create Task' }));
 
     await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
@@ -116,13 +108,11 @@ describe('TaskManager upload list', () => {
     expect(formData.get('baseline_notebook').name).toBe('baseline.ipynb');
     expect([...formData.keys()].filter((k) => /^(hidden_)?file_/.test(k))).toEqual([]);
 
-    await waitFor(() => expect(mockUpload).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(mockUpload).toHaveBeenCalledTimes(2));
     expect(mockUpload.mock.calls.map((c) => c[0])).toEqual([
       '/tasks/t9/files/train.csv?visibility=public',
       '/tasks/t9/files/labels.parquet?visibility=hidden',
-      '/tasks/t9/hf-zip',
     ]);
-    expect(mockUpload.mock.calls[2][2].contentType).toBe('application/zip');
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
     expect(mockShowToast).toHaveBeenCalledWith('Task created successfully!');
   });
@@ -179,7 +169,7 @@ describe('TaskManager upload list', () => {
     expect(mockCreate).toHaveBeenCalledTimes(1);
   });
 
-  it('updates the task, then uploads a new ZIP, and keeps going after a failed file', async () => {
+  it('updates the task, then keeps uploading after a failed file', async () => {
     mockUpload
       .mockResolvedValueOnce({
         ok: false,
@@ -187,22 +177,20 @@ describe('TaskManager upload list', () => {
         data: { code: 'ERR_FILE_TOO_LARGE', error: 'too large', limit: '10 GB' },
         res: { headers: { get: () => null } },
       })
-      .mockResolvedValueOnce(ok(withHf));
+      .mockResolvedValueOnce(ok(withTrain));
     const user = userEvent.setup();
     const onClose = renderManager();
     await tab(user, 'Files');
-    await user.upload(zoneInput('public-files'), new File(['a'], 'huge.csv'));
-    await tab(user, 'Environment');
-    await user.upload(zoneInput('hf-data'), zip());
+    await user.upload(zoneInput('public-files'), [new File(['a'], 'huge.csv'), csv()]);
     await user.click(screen.getByRole('button', { name: 'Save Changes' }));
 
     await waitFor(() => expect(mockUpload).toHaveBeenCalledTimes(2));
     expect(mockUpdate).toHaveBeenCalledTimes(1);
-    expect(mockUpload.mock.calls[1][0]).toBe('/tasks/t9/hf-zip');
-    expect(await screen.findByTestId('upload-row-hf-data.zip')).toHaveTextContent('Done');
+    expect(mockUpload.mock.calls[1][0]).toBe('/tasks/t9/files/train.csv?visibility=public');
+    expect(await screen.findByTestId('upload-row-train.csv')).toHaveTextContent('Done');
     expect(screen.getByTestId('upload-row-huge.csv')).toHaveTextContent('Failed');
-    // The finished upload's answer shows the stored data
-    expect(screen.getByTestId('hf-current')).toHaveTextContent('models/demo-org/tiny-model/');
+    // The finished upload's answer shows the stored file
+    expect(await screen.findByTestId('existing-file-train.csv')).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
   });
 
@@ -210,15 +198,15 @@ describe('TaskManager upload list', () => {
     holdUploads();
     const user = userEvent.setup();
     const onClose = renderManager();
-    await tab(user, 'Environment');
-    await user.upload(zoneInput('hf-data'), zip());
+    await tab(user, 'Files');
+    await user.upload(zoneInput('public-files'), csv());
     await user.click(screen.getByRole('button', { name: 'Save Changes' }));
     await waitFor(() => expect(pending).toHaveLength(1));
     expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled();
 
-    await user.click(screen.getByRole('button', { name: 'Cancel the upload of hf-data.zip' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel the upload of train.csv' }));
     await waitFor(() =>
-      expect(screen.getByTestId('upload-row-hf-data.zip')).toHaveTextContent('Cancelled'),
+      expect(screen.getByTestId('upload-row-train.csv')).toHaveTextContent('Cancelled'),
     );
     expect(pending[0].options.signal.aborted).toBe(true);
     expect(onClose).not.toHaveBeenCalled();
@@ -228,8 +216,8 @@ describe('TaskManager upload list', () => {
     holdUploads();
     const user = userEvent.setup();
     const onClose = renderManager();
-    await tab(user, 'Environment');
-    await user.upload(zoneInput('hf-data'), zip());
+    await tab(user, 'Files');
+    await user.upload(zoneInput('public-files'), csv());
     await user.click(screen.getByRole('button', { name: 'Save Changes' }));
     await waitFor(() => expect(pending).toHaveLength(1));
 
@@ -285,50 +273,42 @@ describe('TaskManager upload list', () => {
     const order = [];
     mockRemove.mockImplementation(async (path) => {
       order.push(`DELETE ${path}`);
-      return ok(withHf);
+      return ok(saved);
     });
     mockUpload.mockImplementation(async (path) => {
       order.push(`PUT ${path}`);
-      return ok(withHf);
+      return ok(saved);
     });
     const user = userEvent.setup();
     renderManager({
-      task: { ...withHf, files: [...saved.files, { filename: 'old.csv', size_bytes: 1 }] },
+      task: {
+        ...saved,
+        files: [
+          ...saved.files,
+          { filename: 'old.csv', size_bytes: 1 },
+          { filename: 'older.csv', size_bytes: 1 },
+        ],
+      },
     });
     await tab(user, 'Files');
     await user.upload(zoneInput('public-files'), new File(['a'], 'new.csv'));
-    await user.click(
-      within(screen.getByTestId('existing-file-old.csv')).getByRole('button', { name: 'Delete' }),
-    );
-    await tab(user, 'Environment');
-    await user.click(screen.getByRole('button', { name: 'Remove' }));
+    for (const name of ['old.csv', 'older.csv']) {
+      await user.click(
+        within(screen.getByTestId(`existing-file-${name}`)).getByRole('button', {
+          name: 'Delete',
+        }),
+      );
+    }
     await user.click(screen.getByRole('button', { name: 'Save Changes' }));
     await waitFor(() => expect(order).toHaveLength(3));
     expect(order).toEqual([
       'DELETE /tasks/t9/files/old.csv',
-      'DELETE /tasks/t9/hf-zip',
+      'DELETE /tasks/t9/files/older.csv',
       'PUT /tasks/t9/files/new.csv?visibility=public',
     ]);
   });
 
-  it('removes the HF data on Save, not at once, and shows the row of the removal', async () => {
-    mockRemove.mockResolvedValue(ok({ ...saved, hf_zip_sha256: null }));
-    const user = userEvent.setup();
-    const onClose = renderManager({ task: withHf });
-    await tab(user, 'Environment');
-    await user.click(screen.getByRole('button', { name: 'Remove' }));
-    expect(mockRemove).not.toHaveBeenCalled();
-    expect(mockConfirm).not.toHaveBeenCalled();
-    expect(screen.getByTestId('hf-current')).toHaveTextContent(/Removed when you save/);
-
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
-    await waitFor(() => expect(mockRemove).toHaveBeenCalledWith('/tasks/t9/hf-zip'));
-    expect(mockUpload).not.toHaveBeenCalled();
-    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
-    expect(mockShowToast).toHaveBeenCalledWith('Task updated successfully!');
-  });
-
-  it('keeps a refused HF removal as a failed row with Retry', async () => {
+  it('keeps a refused removal as a failed row with Retry', async () => {
     mockRemove.mockResolvedValueOnce({
       ok: false,
       status: 409,
@@ -336,41 +316,28 @@ describe('TaskManager upload list', () => {
       res: { headers: { get: () => null } },
     });
     const user = userEvent.setup();
-    const onClose = renderManager({ task: withHf });
-    await tab(user, 'Environment');
-    await user.click(screen.getByRole('button', { name: 'Remove' }));
+    const onClose = renderManager({ task: withTrain });
+    await tab(user, 'Files');
+    await user.click(
+      within(screen.getByTestId('existing-file-train.csv')).getByRole('button', {
+        name: 'Delete',
+      }),
+    );
     await user.click(screen.getByRole('button', { name: 'Save Changes' }));
 
-    const row = await screen.findByTestId('remove-row-Hugging Face data');
+    const row = await screen.findByTestId('remove-row-train.csv');
     await waitFor(() => expect(row).toHaveTextContent('Failed'));
     expect(onClose).not.toHaveBeenCalled();
-    // The stored data stays on screen without the mark, since the save went through
-    expect(screen.getByTestId('hf-current')).not.toHaveTextContent(/Removed when you save/);
 
-    mockRemove.mockResolvedValueOnce(ok({ ...saved, hf_zip_sha256: null }));
-    await user.click(
-      within(row).getByRole('button', { name: 'Try to remove Hugging Face data again' }),
-    );
+    mockRemove.mockResolvedValueOnce(ok(saved));
+    await user.click(within(row).getByRole('button', { name: 'Try to remove train.csv again' }));
     await waitFor(() => expect(row).toHaveTextContent('Done'));
-    expect(await screen.findByText('No Hugging Face data yet.')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByTestId('existing-file-train.csv')).toBeNull());
   });
 
-  it('keeps the HF data of a published task fixed, for the jury too', async () => {
-    const user = userEvent.setup();
-    renderManager({ task: { ...withHf, files_locked: true }, isAdmin: false });
-    await tab(user, 'Environment');
-    const section = screen.getByTestId('hf-data');
-    expect(section).toHaveTextContent('The workspaces are published, so these files are fixed.');
-    expect(section.querySelector('input[type="file"]')).toBeNull();
-    expect(within(section).queryByRole('button', { name: 'Remove' })).toBeNull();
-  });
-
-  it('gives a file task an environment tab with only the HF data', async () => {
-    const user = userEvent.setup();
+  it('gives a file task no environment tab, since it runs no code', () => {
     renderManager({ task: { ...saved, evaluation_mode: 'file' }, isAdmin: false });
-    await tab(user, 'Environment');
-    expect(screen.getByTestId('hf-data')).toBeInTheDocument();
-    expect(screen.queryByText('Docker Sandbox')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Environment/ })).toBeNull();
   });
 
   it('shows the readiness problems the latest upload answered with', async () => {

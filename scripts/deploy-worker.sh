@@ -151,7 +151,6 @@ deploy_docker() {
     -e WORKER_ROLE \
     -e HF_CACHE_DIR \
     -e HF_CACHE_UNUSED_DAYS \
-    -e HF_ZIP_MAX_BYTES \
     -e LAVBENCH_WORKSPACE_DIR="${LAVBENCH_WORKSPACE_DIR}" \
     -e TASK_IMAGES_DIR="${TASK_IMAGES_DIR}" \
     -e GPU_CORES_PER_TASK \

@@ -9,11 +9,18 @@ from flask import Response as FlaskResponse
 from spectree import Response
 
 from models import Challenge, EnvironmentBuild, Stage, db
-from schemas.environment_build import PACKAGE_NAME, EnvironmentBuildSchema
+from schemas.environment_build import (
+    HF_REPO_ID,
+    PACKAGE_NAME,
+    EnvironmentBuildSchema,
+    HfAssetsSchema,
+)
 from schemas.responses import ErrorResponse
 from schemas.responses.environment_build import (
     EnvironmentBuildResponse,
     EnvironmentBuildsResponse,
+    HfAssetResponse,
+    HfStatusListResponse,
     PackageLookupResponse,
 )
 from services import environment_build_service as builds
@@ -57,6 +64,7 @@ def _stage(challenge_id: Any, stage_id: Any) -> Stage:
 def _payload(challenge: Challenge, build: EnvironmentBuild, stage: Stage | None) -> dict[str, Any]:
     payload = build.to_dict(challenge.timezone or "UTC")
     payload["locked"] = builds.is_locked(challenge, stage)
+    payload["hf_status"] = builds.hf_status(build)
     return payload
 
 
@@ -196,3 +204,119 @@ def lookup_package(name: str) -> dict[str, Any] | ErrorResult:
     if found is None:
         return err("ERR_PACKAGE_NOT_FOUND", 404)
     return found
+
+
+HF_SAVE_RESPONSES = Response(
+    HTTP_200=EnvironmentBuildResponse,
+    HTTP_404=ErrorResponse,
+    HTTP_409=ErrorResponse,
+    HTTP_422=ErrorResponse,
+    HTTP_503=ErrorResponse,
+)
+
+
+HF_DOWNLOAD_RESPONSES = Response(
+    HTTP_200=HfStatusListResponse, HTTP_404=ErrorResponse, HTTP_503=ErrorResponse
+)
+
+
+@environment_builds_bp.route("/environment-builds/hf/<string:kind>/<path:repo_id>", methods=["GET"])
+@role_required(["admin", "jury"])
+@rate_limit(max_requests=60, window_seconds=60)
+@api.validate(
+    resp=Response(
+        HTTP_200=HfAssetResponse,
+        HTTP_404=ErrorResponse,
+        HTTP_422=ErrorResponse,
+        HTTP_503=ErrorResponse,
+    ),
+    tags=["Environment"],
+    security=[{"cookieAuth": []}],
+)
+def lookup_hf(kind: str, repo_id: str) -> dict[str, Any] | ErrorResult:
+    """Pin a public Hugging Face model or dataset to its current commit."""
+    if kind not in ("model", "dataset") or not HF_REPO_ID.fullmatch(repo_id):
+        return err("ERR_HF_NOT_FOUND", 404)
+    return builds.resolve_hf(kind, repo_id)
+
+
+def _save_hf(
+    challenge: Challenge, stage: Stage | None, body: HfAssetsSchema
+) -> dict[str, Any] | ErrorResult:
+    result = builds.save_hf_assets(
+        challenge,
+        stage,
+        [item.model_dump() for item in body.assets],
+        request.user["user_id"],
+    )
+    if isinstance(result, tuple):
+        return result
+    invalidate_entity_cache(challenge.id)
+    return _payload(challenge, result, stage)
+
+
+@environment_builds_bp.route(
+    "/challenges/<uuid:challenge_id>/environment-builds/competition/hf-assets", methods=["PUT"]
+)
+@role_required(["admin", "jury"])
+@jury_access_required
+@api.validate(
+    json=HfAssetsSchema,
+    resp=HF_SAVE_RESPONSES,
+    tags=["Environment"],
+    security=[{"cookieAuth": []}],
+)
+def put_competition_hf_assets(
+    challenge_id: Any, json: HfAssetsSchema
+) -> dict[str, Any] | ErrorResult:
+    """Set the models and datasets the competition's notebooks and grading can load."""
+    return _save_hf(_challenge(challenge_id), None, json)
+
+
+@environment_builds_bp.route(
+    "/challenges/<uuid:challenge_id>/stages/<uuid:stage_id>/environment-build/hf-assets",
+    methods=["PUT"],
+)
+@role_required(["admin", "jury"])
+@jury_access_required
+@api.validate(
+    json=HfAssetsSchema,
+    resp=HF_SAVE_RESPONSES,
+    tags=["Environment"],
+    security=[{"cookieAuth": []}],
+)
+def put_stage_hf_assets(
+    challenge_id: Any, stage_id: Any, json: HfAssetsSchema
+) -> dict[str, Any] | ErrorResult:
+    """Set the models and datasets of a stage that has its own environment."""
+    return _save_hf(_challenge(challenge_id), _stage(challenge_id, stage_id), json)
+
+
+def _download(challenge: Challenge, stage: Stage | None) -> list[dict[str, Any]] | ErrorResult:
+    build = builds.find(challenge.id, stage)
+    if build is None:
+        return err("ERR_ENVIRONMENT_BUILD_REQUIRED", 409)
+    return builds.download_hf(build)
+
+
+@environment_builds_bp.route(
+    "/challenges/<uuid:challenge_id>/environment-builds/competition/hf-download", methods=["POST"]
+)
+@role_required(["admin", "jury"])
+@jury_access_required
+@api.validate(resp=HF_DOWNLOAD_RESPONSES, tags=["Environment"], security=[{"cookieAuth": []}])
+def download_competition_hf(challenge_id: Any) -> list[dict[str, Any]] | ErrorResult:
+    """Download the competition's models and datasets now instead of on first use."""
+    return _download(_challenge(challenge_id), None)
+
+
+@environment_builds_bp.route(
+    "/challenges/<uuid:challenge_id>/stages/<uuid:stage_id>/environment-build/hf-download",
+    methods=["POST"],
+)
+@role_required(["admin", "jury"])
+@jury_access_required
+@api.validate(resp=HF_DOWNLOAD_RESPONSES, tags=["Environment"], security=[{"cookieAuth": []}])
+def download_stage_hf(challenge_id: Any, stage_id: Any) -> list[dict[str, Any]] | ErrorResult:
+    """Download one stage's models and datasets now instead of on first use."""
+    return _download(_challenge(challenge_id), _stage(challenge_id, stage_id))

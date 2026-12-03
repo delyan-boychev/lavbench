@@ -67,18 +67,6 @@ class Task(db.Model):  # type: ignore[misc, name-defined]
     whitelisted_imports = db.Column(db.String(512), nullable=True)
 
     metrics_config = db.Column(db.JSON, nullable=True)
-    # One Hugging Face ZIP per task, stored once per hash at UPLOAD_FOLDER/hf/<sha256>.zip
-    hf_zip_sha256 = db.Column(db.String(64), nullable=True)
-    hf_zip_size = db.Column(db.BigInteger, nullable=True)
-    hf_unpacked_bytes = db.Column(db.BigInteger, nullable=True)
-    hf_file_count = db.Column(db.Integer, nullable=True)
-    hf_folders = db.Column(db.JSON, nullable=True)
-    hf_skipped_count = db.Column(db.Integer, nullable=True)
-    # An imported task whose export had HF data; cleared by an upload or a removal
-    hf_zip_not_imported = db.Column(
-        db.Boolean, nullable=False, default=False, server_default=db.false()
-    )
-
     evaluator_script_path = db.Column(db.String(512), nullable=True)
     baseline_notebook_path = db.Column(db.String(512), nullable=True)
     solution_notebook_path = db.Column(db.String(512), nullable=True)
@@ -96,15 +84,6 @@ class Task(db.Model):  # type: ignore[misc, name-defined]
     @property
     def is_file_mode(self) -> bool:
         return bool(self.evaluation_mode == "file")
-
-    @property
-    def hf_applies(self) -> bool:
-        """HF data reaches a notebook run's sandbox, and a file task only through workspaces."""
-        if not self.is_file_mode:
-            return True
-        from services.environment_service import environments_on
-
-        return self.challenge is not None and environments_on(self.challenge)
 
     def _submission_deadline(self) -> Any:
         from services.contest_rules import submission_deadline
@@ -208,14 +187,6 @@ class Task(db.Model):  # type: ignore[misc, name-defined]
             "evaluator_options_schema": self.evaluator_options_schema,
             "baseline_notebook_path": self.baseline_notebook_path if show_internal else None,
             "solution_notebook_path": self.solution_notebook_path if show_internal else None,
-            "hf_folders": list(self.hf_folders or []),
-            "hf_applies": self.hf_applies,
-            "hf_unpacked_bytes": self.hf_unpacked_bytes,
-            "hf_file_count": self.hf_file_count,
-            "hf_zip_sha256": self.hf_zip_sha256 if show_internal else None,
-            "hf_zip_size": self.hf_zip_size if show_internal else None,
-            "hf_skipped_count": self.hf_skipped_count if show_internal else None,
-            "hf_zip_not_imported": bool(show_internal and self.hf_zip_not_imported),
             "public_eval_percentage": self.public_eval_percentage,
             "max_submissions_per_period": self.max_submissions_per_period,
             "submission_period_hours": self.submission_period_hours,

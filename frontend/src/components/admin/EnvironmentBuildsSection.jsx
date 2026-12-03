@@ -2,6 +2,7 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import Notice from '../ui/Notice';
 import EnvironmentEditor from './EnvironmentEditor';
+import HfAssets from './HfAssets';
 import StageEnvironment from './StageEnvironment';
 import { useEnvironments } from './environmentState';
 
@@ -43,6 +44,16 @@ export default function EnvironmentBuildsSection({ challengeId }) {
             locked={overview.competition_locked}
             onSaved={refresh}
           />
+          {overview.competition ? (
+            <HfAssets
+              challengeId={challengeId}
+              build={overview.competition}
+              locked={overview.competition_locked}
+              onChanged={refresh}
+            />
+          ) : (
+            <p className="text-xs text-slate-500">{t('admin.environment.hf_save_first')}</p>
+          )}
           {overview.stages.length > 0 && (
             <section className="flex flex-col gap-3 pt-4 border-t border-white/5">
               <div>

@@ -106,25 +106,28 @@ class TestRunEvalSubmissionMetadataMode:
     def test_hf_data_is_mounted_read_only_with_offline_settings(self, mocker, tmp_path):
         self._setup_happy(mocker, tmp_path)
         ensure = mocker.patch.object(sr, "ensure_hf_cache", return_value="/cache/abc")
-        mounts = [{"Target": "/models", "ReadOnly": True}]
+        mounts = [{"Target": sr.HF_SANDBOX_HOME, "ReadOnly": True}]
         mocker.patch.object(sr, "hf_sandbox_mounts", return_value=mounts)
-        sha256 = "d" * 64
-        metadata = _base_metadata(hf_zip_sha256=sha256, hf_zip_size=10, hf_unpacked_bytes=20)
+        assets = [{"kind": "model", "repo_id": "acme/tiny", "revision": "f" * 40}]
+        endpoint = "https://mirror.test/s/set/token"
+        metadata = _base_metadata(hf_endpoint=endpoint, hf_assets=assets, hf_bytes=10)
         result = self._run(metadata)
         assert result == "Submission sub_meta_1 evaluated with status completed"
-        assert ensure.call_args.args[:3] == (sha256, 10, 20)
-        assert ensure.call_args.kwargs["metadata"] is metadata
+        assert ensure.call_args.args[:3] == (assets, endpoint, 10)
         sandbox = sr.run_sandbox.call_args.kwargs
         assert sandbox["mounts"] == mounts
         assert sandbox["working_dir"] == "/app"
         environment = sandbox["environment"]
         for name in ("HF_HUB_OFFLINE", "HF_DATASETS_OFFLINE", "TRANSFORMERS_OFFLINE"):
             assert environment[name] == "1"
+        assert environment["HF_HOME"] == sr.HF_SANDBOX_HOME
+        assert environment["HF_DATASETS_CACHE"].startswith("/tmp/")
 
     def test_a_failed_hf_fetch_is_a_platform_failure(self, mocker, tmp_path):
         mock_report = self._setup_happy(mocker, tmp_path)
         mocker.patch.object(sr, "ensure_hf_cache", side_effect=sr.HfCacheError("HTTP 404"))
-        result = self._run(_base_metadata(hf_zip_sha256="d" * 64))
+        assets = [{"kind": "model", "repo_id": "acme/tiny", "revision": "f" * 40}]
+        result = self._run(_base_metadata(hf_endpoint="https://mirror.test/s", hf_assets=assets))
         assert result is None
         failed = self._reports_with_status(mock_report, "failed")
         assert failed and failed[-1].kwargs["detailed_status"] == "failed_infra"
@@ -136,6 +139,7 @@ class TestRunEvalSubmissionMetadataMode:
         self._run(_base_metadata())
         ensure.assert_not_called()
         assert sr.run_sandbox.call_args.kwargs["mounts"] is None
+        assert "HF_HOME" not in sr.run_sandbox.call_args.kwargs["environment"]
 
     def test_metadata_mode_fetches_run_content_unconditionally(self, mocker, tmp_path):
         self._setup_happy(mocker, tmp_path)

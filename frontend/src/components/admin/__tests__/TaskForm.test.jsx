@@ -137,10 +137,10 @@ describe('TaskForm', () => {
       expect(screen.getByText('Environment')).toBeInTheDocument();
     });
 
-    it('hides the sandbox tab for a file task and keeps the environment for its HF data', () => {
+    it('hides the sandbox and environment tabs for a file task', () => {
       renderTaskForm({ taskForm: fileForm });
       expect(screen.queryByText('Sandbox')).not.toBeInTheDocument();
-      expect(screen.getByText('Environment')).toBeInTheDocument();
+      expect(screen.queryByText('Environment')).not.toBeInTheDocument();
       fireEvent.click(screen.getByText('Files'));
       expect(screen.getByText('Starter notebook')).toBeInTheDocument();
       expect(screen.getByText('Missing baseline_submission.parquet')).toBeInTheDocument();
@@ -526,19 +526,10 @@ describe('TaskForm', () => {
       expect(screen.getByText('PIP Packages requirements.txt content')).toBeInTheDocument();
     });
 
-    it('renders the Hugging Face data section with its build hint', () => {
+    it('has no Hugging Face section, since models belong to the environment build', () => {
       renderTaskForm();
       fireEvent.click(screen.getByText('Environment'));
-      expect(screen.getByTestId('hf-data')).toHaveTextContent('Hugging Face data');
-      expect(screen.getByText('How to build the ZIP')).toBeInTheDocument();
-    });
-
-    it('shows only the Hugging Face data on the environment tab of a file task', () => {
-      renderTaskForm({ taskForm: { ...defaultTaskForm, evaluation_mode: 'file' } });
-      fireEvent.click(screen.getByText('Environment'));
-      expect(screen.getByTestId('hf-data')).toBeInTheDocument();
-      expect(screen.queryByText('PIP Packages requirements.txt content')).toBeNull();
-      expect(screen.queryByText('Sandbox')).toBeNull();
+      expect(screen.queryByTestId('hf-data')).toBeNull();
     });
 
     it('shows problem codes banner when problem_codes is set', () => {
