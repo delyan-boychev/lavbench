@@ -5505,6 +5505,363 @@
         "title": "ImportedCompetitorResponse",
         "type": "object"
       },
+      "JurySystemStatusResponse.a74769c": {
+        "properties": {
+          "alerts": {
+            "description": "Scoring alerts plus those of the jury's own competitions",
+            "items": {
+              "$ref": "#/components/schemas/JurySystemStatusResponse.a74769c.StatusAlert"
+            },
+            "title": "Alerts",
+            "type": "array"
+          },
+          "components": {
+            "$ref": "#/components/schemas/JurySystemStatusResponse.a74769c.StatusComponents"
+          },
+          "gpu_worker_online": {
+            "title": "Gpu Worker Online",
+            "type": "boolean"
+          },
+          "reasons": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Reasons",
+            "type": "object"
+          },
+          "status": {
+            "enum": [
+              "operational",
+              "degraded_performance",
+              "partial_outage",
+              "major_outage",
+              "under_maintenance"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "submissions": {
+            "$ref": "#/components/schemas/JurySystemStatusResponse.a74769c.SubmissionCounts"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          },
+          "workspaces": {
+            "description": "Workspaces of the jury's own competitions",
+            "items": {
+              "$ref": "#/components/schemas/JurySystemStatusResponse.a74769c.WorkspaceStatusRow"
+            },
+            "title": "Workspaces",
+            "type": "array"
+          }
+        },
+        "required": [
+          "status",
+          "components",
+          "reasons",
+          "alerts",
+          "submissions",
+          "workspaces",
+          "gpu_worker_online",
+          "updated_at"
+        ],
+        "title": "JurySystemStatusResponse",
+        "type": "object"
+      },
+      "JurySystemStatusResponse.a74769c.AlertLink": {
+        "properties": {
+          "challenge_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Challenge Id"
+          },
+          "section": {
+            "enum": [
+              "system-status",
+              "submission-queue",
+              "backups",
+              "competition-mgmt"
+            ],
+            "title": "Section",
+            "type": "string"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Task Id"
+          }
+        },
+        "required": [
+          "section"
+        ],
+        "title": "AlertLink",
+        "type": "object"
+      },
+      "JurySystemStatusResponse.a74769c.StatusAlert": {
+        "properties": {
+          "code": {
+            "description": "Text key status.alert.<code> in the frontend",
+            "title": "Code",
+            "type": "string"
+          },
+          "key": {
+            "description": "Stable identity of the alert across snapshots",
+            "title": "Key",
+            "type": "string"
+          },
+          "link": {
+            "$ref": "#/components/schemas/JurySystemStatusResponse.a74769c.AlertLink"
+          },
+          "params": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Params",
+            "type": "object"
+          },
+          "severity": {
+            "enum": [
+              "error",
+              "warning"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "RFC 3339 UTC time the alert started",
+            "title": "Since"
+          }
+        },
+        "required": [
+          "key",
+          "severity",
+          "code",
+          "params",
+          "link"
+        ],
+        "title": "StatusAlert",
+        "type": "object"
+      },
+      "JurySystemStatusResponse.a74769c.StatusComponents": {
+        "properties": {
+          "api": {
+            "description": "Database and broker reachable",
+            "enum": [
+              "operational",
+              "degraded_performance",
+              "partial_outage",
+              "major_outage",
+              "under_maintenance"
+            ],
+            "title": "Api",
+            "type": "string"
+          },
+          "scoring": {
+            "description": "Live consumers on the evaluation queues and queue age",
+            "enum": [
+              "operational",
+              "degraded_performance",
+              "partial_outage",
+              "major_outage",
+              "under_maintenance"
+            ],
+            "title": "Scoring",
+            "type": "string"
+          },
+          "workspaces": {
+            "anyOf": [
+              {
+                "enum": [
+                  "operational",
+                  "degraded_performance",
+                  "partial_outage",
+                  "major_outage",
+                  "under_maintenance"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "nanoColab workspaces; null when no workspace window is open",
+            "title": "Workspaces"
+          }
+        },
+        "required": [
+          "api",
+          "scoring"
+        ],
+        "title": "StatusComponents",
+        "type": "object"
+      },
+      "JurySystemStatusResponse.a74769c.SubmissionCounts": {
+        "properties": {
+          "completed_last_15m": {
+            "title": "Completed Last 15M",
+            "type": "integer"
+          },
+          "failed_infra_last_15m": {
+            "description": "Platform failures, part of failed",
+            "title": "Failed Infra Last 15M",
+            "type": "integer"
+          },
+          "failed_last_15m": {
+            "title": "Failed Last 15M",
+            "type": "integer"
+          },
+          "oldest_queued_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Age of the oldest queued submission, or null when none is queued",
+            "title": "Oldest Queued Seconds"
+          },
+          "queued": {
+            "title": "Queued",
+            "type": "integer"
+          },
+          "running": {
+            "title": "Running",
+            "type": "integer"
+          },
+          "slots": {
+            "description": "Concurrency of the online cpu_queue workers",
+            "title": "Slots",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "queued",
+          "running",
+          "completed_last_15m",
+          "failed_last_15m",
+          "failed_infra_last_15m",
+          "slots"
+        ],
+        "title": "SubmissionCounts",
+        "type": "object"
+      },
+      "JurySystemStatusResponse.a74769c.WorkspaceStatusRow": {
+        "properties": {
+          "alert": {
+            "description": "Published and preparing for too long",
+            "title": "Alert",
+            "type": "boolean"
+          },
+          "challenge_id": {
+            "title": "Challenge Id",
+            "type": "string"
+          },
+          "challenge_title": {
+            "title": "Challenge Title",
+            "type": "string"
+          },
+          "fetched_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "When nanoColab readiness was read",
+            "title": "Fetched At"
+          },
+          "phase": {
+            "description": "unpublished, overdue, published or open",
+            "title": "Phase",
+            "type": "string"
+          },
+          "stage_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage Id"
+          },
+          "stage_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage Title"
+          },
+          "state": {
+            "description": "uploading, preparing, ready, problem or unknown",
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "challenge_id",
+          "challenge_title",
+          "stage_id",
+          "stage_title",
+          "phase",
+          "state",
+          "alert"
+        ],
+        "title": "WorkspaceStatusRow",
+        "type": "object"
+      },
       "LeaderboardResponse.cc8acb7": {
         "properties": {
           "challenge_id": {
@@ -7568,6 +7925,11 @@
           "components": {
             "$ref": "#/components/schemas/PublicStatusResponse.a74769c.StatusComponents"
           },
+          "server_time": {
+            "description": "RFC 3339 UTC server clock with milliseconds, read per request",
+            "title": "Server Time",
+            "type": "string"
+          },
           "status": {
             "description": "Worst status across components",
             "enum": [
@@ -7589,7 +7951,8 @@
         "required": [
           "status",
           "components",
-          "updated_at"
+          "updated_at",
+          "server_time"
         ],
         "title": "PublicStatusResponse",
         "type": "object"
@@ -7619,6 +7982,26 @@
             ],
             "title": "Scoring",
             "type": "string"
+          },
+          "workspaces": {
+            "anyOf": [
+              {
+                "enum": [
+                  "operational",
+                  "degraded_performance",
+                  "partial_outage",
+                  "major_outage",
+                  "under_maintenance"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "nanoColab workspaces; null when no workspace window is open",
+            "title": "Workspaces"
           }
         },
         "required": [
@@ -10784,8 +11167,22 @@
       },
       "SystemStatusResponse.a74769c": {
         "properties": {
+          "alerts": {
+            "items": {
+              "$ref": "#/components/schemas/SystemStatusResponse.a74769c.StatusAlert"
+            },
+            "title": "Alerts",
+            "type": "array"
+          },
+          "checks": {
+            "$ref": "#/components/schemas/SystemStatusResponse.a74769c.StatusChecks"
+          },
           "components": {
             "$ref": "#/components/schemas/SystemStatusResponse.a74769c.StatusComponents"
+          },
+          "gpu_worker_online": {
+            "title": "Gpu Worker Online",
+            "type": "boolean"
           },
           "queues": {
             "items": {
@@ -10793,6 +11190,21 @@
             },
             "title": "Queues",
             "type": "array"
+          },
+          "reasons": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "description": "Reason codes per component",
+            "title": "Reasons",
+            "type": "object"
+          },
+          "server_version": {
+            "title": "Server Version",
+            "type": "string"
           },
           "status": {
             "enum": [
@@ -10818,17 +11230,73 @@
             },
             "title": "Workers",
             "type": "array"
+          },
+          "workspaces": {
+            "items": {
+              "$ref": "#/components/schemas/SystemStatusResponse.a74769c.WorkspaceStatusRow"
+            },
+            "title": "Workspaces",
+            "type": "array"
           }
         },
         "required": [
           "status",
           "components",
+          "reasons",
+          "checks",
+          "alerts",
           "queues",
           "workers",
           "submissions",
+          "workspaces",
+          "gpu_worker_online",
+          "server_version",
           "updated_at"
         ],
         "title": "SystemStatusResponse",
+        "type": "object"
+      },
+      "SystemStatusResponse.a74769c.AlertLink": {
+        "properties": {
+          "challenge_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Challenge Id"
+          },
+          "section": {
+            "enum": [
+              "system-status",
+              "submission-queue",
+              "backups",
+              "competition-mgmt"
+            ],
+            "title": "Section",
+            "type": "string"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Task Id"
+          }
+        },
+        "required": [
+          "section"
+        ],
+        "title": "AlertLink",
         "type": "object"
       },
       "SystemStatusResponse.a74769c.QueueStatus": {
@@ -10843,9 +11311,16 @@
             "type": "string"
           },
           "queued": {
-            "description": "Messages pending on the broker queue",
-            "title": "Queued",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Messages pending on the broker queue; null when the broker is down",
+            "title": "Queued"
           }
         },
         "required": [
@@ -10854,6 +11329,174 @@
           "queued"
         ],
         "title": "QueueStatus",
+        "type": "object"
+      },
+      "SystemStatusResponse.a74769c.StatusAlert": {
+        "properties": {
+          "code": {
+            "description": "Text key status.alert.<code> in the frontend",
+            "title": "Code",
+            "type": "string"
+          },
+          "key": {
+            "description": "Stable identity of the alert across snapshots",
+            "title": "Key",
+            "type": "string"
+          },
+          "link": {
+            "$ref": "#/components/schemas/SystemStatusResponse.a74769c.AlertLink"
+          },
+          "params": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Params",
+            "type": "object"
+          },
+          "severity": {
+            "enum": [
+              "error",
+              "warning"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "RFC 3339 UTC time the alert started",
+            "title": "Since"
+          }
+        },
+        "required": [
+          "key",
+          "severity",
+          "code",
+          "params",
+          "link"
+        ],
+        "title": "StatusAlert",
+        "type": "object"
+      },
+      "SystemStatusResponse.a74769c.StatusCheck": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "RFC 3339 UTC time of the reading",
+            "title": "At"
+          },
+          "observed": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "description": "Named readings, such as age_seconds or free_bytes",
+            "title": "Observed",
+            "type": "object"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "warning",
+              "error",
+              "unknown"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "StatusCheck",
+        "type": "object"
+      },
+      "SystemStatusResponse.a74769c.StatusChecks": {
+        "properties": {
+          "backups": {
+            "$ref": "#/components/schemas/SystemStatusResponse.a74769c.StatusCheck"
+          },
+          "broker_redis": {
+            "$ref": "#/components/schemas/SystemStatusResponse.a74769c.StatusCheck"
+          },
+          "cache_redis": {
+            "$ref": "#/components/schemas/SystemStatusResponse.a74769c.StatusCheck"
+          },
+          "database": {
+            "$ref": "#/components/schemas/SystemStatusResponse.a74769c.StatusCheck"
+          },
+          "nanocolab": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SystemStatusResponse.a74769c.StatusCheck"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Null when nanoColab is off"
+          },
+          "scheduler": {
+            "$ref": "#/components/schemas/SystemStatusResponse.a74769c.StatusCheck"
+          },
+          "server_disk": {
+            "$ref": "#/components/schemas/SystemStatusResponse.a74769c.StatusCheck"
+          },
+          "workers": {
+            "$ref": "#/components/schemas/SystemStatusResponse.a74769c.StatusCheck"
+          }
+        },
+        "required": [
+          "database",
+          "broker_redis",
+          "cache_redis",
+          "scheduler",
+          "backups",
+          "server_disk",
+          "workers"
+        ],
+        "title": "StatusChecks",
         "type": "object"
       },
       "SystemStatusResponse.a74769c.StatusComponents": {
@@ -10881,6 +11524,26 @@
             ],
             "title": "Scoring",
             "type": "string"
+          },
+          "workspaces": {
+            "anyOf": [
+              {
+                "enum": [
+                  "operational",
+                  "degraded_performance",
+                  "partial_outage",
+                  "major_outage",
+                  "under_maintenance"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "nanoColab workspaces; null when no workspace window is open",
+            "title": "Workspaces"
           }
         },
         "required": [
@@ -10894,6 +11557,11 @@
         "properties": {
           "completed_last_15m": {
             "title": "Completed Last 15M",
+            "type": "integer"
+          },
+          "failed_infra_last_15m": {
+            "description": "Platform failures, part of failed",
+            "title": "Failed Infra Last 15M",
             "type": "integer"
           },
           "failed_last_15m": {
@@ -10920,13 +11588,20 @@
           "running": {
             "title": "Running",
             "type": "integer"
+          },
+          "slots": {
+            "description": "Concurrency of the online cpu_queue workers",
+            "title": "Slots",
+            "type": "integer"
           }
         },
         "required": [
           "queued",
           "running",
           "completed_last_15m",
-          "failed_last_15m"
+          "failed_last_15m",
+          "failed_infra_last_15m",
+          "slots"
         ],
         "title": "SubmissionCounts",
         "type": "object"
@@ -10957,6 +11632,18 @@
             "default": null,
             "title": "Cpu Cores"
           },
+          "disk_free_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Disk Free Bytes"
+          },
           "gpu_type": {
             "anyOf": [
               {
@@ -10968,6 +11655,18 @@
             ],
             "default": null,
             "title": "Gpu Type"
+          },
+          "last_problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SystemStatusResponse.a74769c.WorkerProblem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The last platform failure on this worker within the hour"
           },
           "last_seen": {
             "anyOf": [
@@ -11021,6 +11720,24 @@
             "title": "Type",
             "type": "string"
           },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Package version and build id of the worker",
+            "title": "Version"
+          },
+          "version_match": {
+            "description": "The worker runs the server's version",
+            "title": "Version Match",
+            "type": "boolean"
+          },
           "vram_gb": {
             "anyOf": [
               {
@@ -11038,9 +11755,109 @@
           "name",
           "type",
           "queues",
-          "online"
+          "online",
+          "version_match"
         ],
         "title": "WorkerHeartbeat",
+        "type": "object"
+      },
+      "SystemStatusResponse.a74769c.WorkerProblem": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "code": {
+            "description": "hf_cache, sync or platform",
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "at"
+        ],
+        "title": "WorkerProblem",
+        "type": "object"
+      },
+      "SystemStatusResponse.a74769c.WorkspaceStatusRow": {
+        "properties": {
+          "alert": {
+            "description": "Published and preparing for too long",
+            "title": "Alert",
+            "type": "boolean"
+          },
+          "challenge_id": {
+            "title": "Challenge Id",
+            "type": "string"
+          },
+          "challenge_title": {
+            "title": "Challenge Title",
+            "type": "string"
+          },
+          "fetched_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "When nanoColab readiness was read",
+            "title": "Fetched At"
+          },
+          "phase": {
+            "description": "unpublished, overdue, published or open",
+            "title": "Phase",
+            "type": "string"
+          },
+          "stage_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage Id"
+          },
+          "stage_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage Title"
+          },
+          "state": {
+            "description": "uploading, preparing, ready, problem or unknown",
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "challenge_id",
+          "challenge_title",
+          "stage_id",
+          "stage_title",
+          "phase",
+          "state",
+          "alert"
+        ],
+        "title": "WorkspaceStatusRow",
         "type": "object"
       },
       "TaskAdminResponse.c8dc413": {
@@ -14424,7 +15241,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Per-queue consumers, worker heartbeats and submission counts (admin and jury).",
+        "summary": "Components, checks, alerts, queues, worker heartbeats and submission counts.",
         "tags": [
           "Admin"
         ]
@@ -17074,6 +17891,64 @@
         ]
       }
     },
+    "/api/jury/system-status": {
+      "get": {
+        "description": "",
+        "operationId": "get__api_jury_system-status",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JurySystemStatusResponse.a74769c"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "The jury's view of the same snapshot: symptoms and its own competitions' workspaces.",
+        "tags": [
+          "Status"
+        ]
+      }
+    },
     "/api/status": {
       "get": {
         "description": "",
@@ -17101,7 +17976,7 @@
             "description": "Unprocessable Content"
           }
         },
-        "summary": "Coarse service status in Statuspage component words. No login required.",
+        "summary": "Coarse service status in Statuspage component words and the server clock. No login.",
         "tags": [
           "Status"
         ]
