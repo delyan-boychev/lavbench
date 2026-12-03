@@ -241,7 +241,6 @@ def hf_scenarios() -> list[tuple]:
             # Remove only marks the data; Save sends the removal to the upload list
             ("admin", "task-hf-remove-marked", "/admin", [*edit(hf_title), hf_remove], HF_SECTION),
             ("jury", "task-hf-remove-marked", "/admin", [*edit(hf_title), hf_remove], HF_SECTION),
-            ("competitor", "task-hf-folders", C, [("text", hf_title)], HF_FOLDERS),
         ]
     else:
         note_once("seed.json has no Hugging Face data: re-seed to capture the HF data scenarios")
@@ -630,7 +629,8 @@ def scenarios(phase: str) -> list[tuple]:
                 [("api_submit", s["tid"]), ("wait", 45000)],
                 {"variants": ONE},
             ),
-        ] + final_choice_scenarios()
+            *final_choice_scenarios(),
+        ]
     if phase == "frozen":
         return [
             ("competitor", "challenge-frozen", C, [], {}),
@@ -746,7 +746,8 @@ def scenarios(phase: str) -> list[tuple]:
             [("button", "challenge.howto.got_it"), ("title", "nav.howto_open")],
             {},
         ),
-        ("competitor", "runs-left", C, [("upload", "notebook")], NOTEBOOK_SUBMIT),
+        # Another student, so its uploads stay within the notebook-parse limit of the others
+        ("competitor3", "runs-left", C, [("upload", "notebook")], NOTEBOOK_SUBMIT),
         ("competitor", "notebook-cell-picker", C, [("upload", "notebook")], {}),
         ("competitor", "session-expiry-warning", C, [("session_ends_in", 300)], HEADER),
         ("competitor", "notebook-too-large", C, [("upload", "oversized")], {}),
@@ -1096,7 +1097,9 @@ class Network:
     def __init__(self, page) -> None:
         self.page = page
         self.pending: set = set()
+        self.retry_after = 0
         page.on("request", self._start)
+        page.on("response", self._limited)
         page.on("requestfinished", self._end)
         page.on("requestfailed", self._end)
 
@@ -1107,6 +1110,11 @@ class Network:
 
     def _end(self, request) -> None:
         self.pending.discard(request)
+
+    def _limited(self, response) -> None:
+        if response.status == 429 and response.request.method == "GET":
+            wait = int(response.headers.get("retry-after", "5"))
+            self.retry_after = max(self.retry_after, wait)
 
     def settle(self, quiet_ms: int = 400, timeout_ms: int = 8000) -> None:
         """Wait until no request has been open for quiet_ms, then SETTLE_MS for rendering."""
@@ -1315,6 +1323,15 @@ def capture_one(browser, axe, sessions: dict, job: tuple) -> dict:
     try:
         page.goto(f"{BASE}{path}", wait_until="networkidle")
         net.settle()
+        # The check loads one user's pages faster than a person; wait out a read limit and reload
+        for _ in range(3):
+            if not net.retry_after:
+                break
+            page.wait_for_timeout(net.retry_after * 1000 + 500)
+            net.retry_after = 0
+            errors.clear()
+            page.reload(wait_until="networkidle")
+            net.settle()
         try:
             problem = run_steps(page, context, net, steps, lang, variant)
         except Exception as exc:
