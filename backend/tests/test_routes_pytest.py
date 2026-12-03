@@ -173,7 +173,7 @@ class TestRouteLevelLogic:
             json=payload,
         )
         assert res.status_code == 429
-        assert "Daily limit reached" in res.get_json()["error"]
+        assert "Daily limit for this task reached" in res.get_json()["error"]
 
         self.challenge.max_eval_requests = 10
         self.task.max_submissions_per_period = 1

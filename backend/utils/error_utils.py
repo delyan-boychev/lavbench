@@ -98,7 +98,7 @@ DEFAULT_ERROR_MESSAGES = {
     "ERR_COMPETITION_ENDED": "This competition has ended and no longer accepts submissions.",
     "ERR_AST_RULE_FAILED": "Notebook execution rules violated.",
     "ERR_SUBMIT_LOCKED": "Another submission is being processed. Please wait.",
-    "ERR_DAILY_LIMIT_REACHED": "Daily limit reached.",
+    "ERR_DAILY_LIMIT_REACHED": "Daily limit for this task reached.",
     "ERR_QUEUE_UNAVAILABLE": "Submission queue is temporarily unavailable. Please try again.",
     "ERR_QUEUE_FULL": "Too many evaluations are waiting. Please try again in a few minutes.",
     "ERR_TOO_MANY_ACTIVE_RUNS": "You already have the most runs waiting or running at once. Submit again when one of them finishes.",

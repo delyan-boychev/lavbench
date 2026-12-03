@@ -6,12 +6,14 @@ import ast
 import contextlib
 import json
 import logging
+import math
 from bisect import bisect_right
-from datetime import timedelta
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from flask import Response
-from sqlalchemy import case, func, or_
+from sqlalchemy import func, or_
 
 from config import Config
 from models import Challenge, Stage, Submission, Task, db
@@ -28,7 +30,7 @@ from services.submission_status import (
 )
 from services.task_data import problem_fields, readiness_problems
 from utils.access import ensure_registered
-from utils.dates import local_day_start_utc, utcnow
+from utils.dates import iso_z, local_day_start_utc, next_local_midnight_utc, utcnow
 from utils.error_utils import (
     DEFAULT_ERROR_MESSAGES,
     SERVICE_BUSY_RETRY_SECONDS,
@@ -164,17 +166,47 @@ def submission_priority(user_role: str, runs_today: int) -> int:
     return 1 + bisect_right(_RUNS_TODAY_GROUP_STARTS, runs_today)
 
 
-def _today_counts(user_id: Any, task: Task, challenge: Challenge) -> tuple[int, int]:
-    """Runs counting toward the quota sent today (the quota's local day): all, and on the task."""
-    on_task = func.count(case((Submission.task_id == task.id, 1)))
-    daily, task_today = quota_counted(
-        db.session.query(func.count(Submission.id), on_task).filter(
+def runs_today(
+    user_id: Any, challenge: Challenge, task_ids: list[Any], now: datetime | None = None
+) -> dict[str, int]:
+    """Runs counting toward the daily limit sent today (the challenge's local day), by task id."""
+    if not task_ids:
+        return {}
+    rows = quota_counted(
+        db.session.query(Submission.task_id, func.count(Submission.id)).filter(
             Submission.user_id == user_id,
             Submission.challenge_id == challenge.id,
-            Submission.created_at >= local_day_start_utc(challenge.timezone),
+            Submission.task_id.in_(task_ids),
+            Submission.created_at >= local_day_start_utc(challenge.timezone, now),
+        )
+    ).group_by(Submission.task_id)
+    counts = {str(task_id): int(count) for task_id, count in rows}
+    return {str(task_id): counts.get(str(task_id), 0) for task_id in task_ids}
+
+
+@dataclass(frozen=True)
+class PeriodUse:
+    """A competitor's use of a task's rolling quota: runs in the window and when one frees."""
+
+    used: int
+    resets_at: datetime | None
+
+
+def period_use(user_id: Any, task: Task, now: datetime | None = None) -> PeriodUse | None:
+    """The rolling per-task quota in use; None when the task sets none."""
+    if not (task.max_submissions_per_period and task.submission_period_hours):
+        return None
+    period = timedelta(hours=task.submission_period_hours)
+    used, oldest = (
+        quota_counted(
+            db.session.query(func.count(Submission.id), func.min(Submission.created_at)).filter(
+                Submission.user_id == user_id,
+                Submission.task_id == task.id,
+                Submission.created_at >= (now or utcnow()) - period,
+            )
         )
     ).one()
-    return int(daily), int(task_today)
+    return PeriodUse(int(used), oldest + period if oldest is not None else None)
 
 
 def _killed_runs_still_running(user_id: Any) -> int:
@@ -225,33 +257,44 @@ def _check_active_runs(user_id: Any, user_role: str) -> tuple[Response, int] | N
     return None
 
 
+def _seconds_until(moment: datetime, now: datetime) -> int:
+    return max(1, math.ceil((moment - now).total_seconds()))
+
+
 def _check_quotas(
-    user_id: Any, task: Task, challenge: Challenge, daily: int | None = None
+    user_id: Any, task: Task, challenge: Challenge, used_today: int | None = None
 ) -> tuple[Response, int] | None:
-    if daily is None:
-        daily = _today_counts(user_id, task, challenge)[0]
-    if daily >= challenge.max_eval_requests:
-        return err(
-            "ERR_DAILY_LIMIT_REACHED",
-            429,
-            message=f"Daily limit reached. Max {challenge.max_eval_requests} submissions per day.",
+    """The per-task daily limit, then the task's rolling quota; 429 with Retry-After."""
+    now = utcnow()
+    if used_today is None:
+        used_today = runs_today(user_id, challenge, [task.id], now)[str(task.id)]
+    limit = challenge.max_eval_requests
+    if used_today >= limit:
+        resets_at = next_local_midnight_utc(challenge.timezone, now)
+        return with_retry_after(
+            err(
+                "ERR_DAILY_LIMIT_REACHED",
+                429,
+                message=f"Daily limit for this task reached. Max {limit} runs per task per day.",
+                limit=limit,
+                resets_at=iso_z(resets_at),
+            ),
+            _seconds_until(resets_at, now),
         )
-    if task.max_submissions_per_period and task.submission_period_hours:
-        period_start = utcnow() - timedelta(hours=task.submission_period_hours)
-        in_period = quota_counted(
-            Submission.query.filter(
-                Submission.user_id == user_id,
-                Submission.task_id == task.id,
-                Submission.created_at >= period_start,
-            )
-        ).count()
-        if in_period >= task.max_submissions_per_period:
-            return err(
+    period = period_use(user_id, task, now)
+    if period is not None and period.used >= task.max_submissions_per_period:
+        resets_at = period.resets_at or now
+        return with_retry_after(
+            err(
                 "ERR_TASK_LIMIT_REACHED",
                 429,
                 message=f"Task limit reached. Max {task.max_submissions_per_period} "
                 f"submissions per {task.submission_period_hours} hours.",
-            )
+                limit=task.max_submissions_per_period,
+                resets_at=iso_z(resets_at),
+            ),
+            _seconds_until(resets_at, now),
+        )
     return None
 
 
@@ -293,7 +336,7 @@ def _checks_under_lock(
     user_role: str,
     files: SubmissionFiles | None,
     queue_name: str,
-    daily: int,
+    used_today: int,
 ) -> tuple[Response, int] | None:
     """Duplicate, quota, active-run and ceiling checks, run under the submit lock."""
     from utils.cache_utils import get_queue_depth
@@ -303,7 +346,7 @@ def _checks_under_lock(
 
         if is_duplicate(user_id, task, files.artifact_sha256):
             return err("ERR_SUBMISSION_DUPLICATE", 409)
-    limited = _check_quotas(user_id, task, challenge, daily) or _check_active_runs(
+    limited = _check_quotas(user_id, task, challenge, used_today) or _check_active_runs(
         user_id, user_role
     )
     if limited:
@@ -382,13 +425,13 @@ def create_submission(
             with cache_lock(f"submit_lock:user_{user_id}", ttl=10, strict=True) as got:
                 if not got:
                     return err("ERR_SUBMIT_LOCKED", 429)
-                daily, task_today = _today_counts(user_id, task, challenge)
+                used_today = runs_today(user_id, challenge, [task.id])[str(task.id)]
                 refused = _checks_under_lock(
-                    task, challenge, user_id, user_role, files, queue_name, daily
+                    task, challenge, user_id, user_role, files, queue_name, used_today
                 )
                 if refused:
                     return refused
-                priority = submission_priority(user_role, task_today)
+                priority = submission_priority(user_role, used_today)
                 from services.task_locks import mode_locked
 
                 # The first competitor submission locks the mode, so cached task views go stale

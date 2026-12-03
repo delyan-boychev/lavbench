@@ -70,3 +70,36 @@ class TestLocalDayStartUtc:
         assert local_day_start_utc("UTC", now=now) == datetime(2026, 11, 15, 0, 0)
         assert local_day_start_utc(None, now=now) == datetime(2026, 11, 15, 0, 0)
         assert local_day_start_utc("Not/AZone", now=now) == datetime(2026, 11, 15, 0, 0)
+
+
+class TestNextLocalMidnightUtc:
+    def test_sofia_winter(self):
+        from utils.dates import next_local_midnight_utc
+
+        # 21:30 UTC on 14 January is 23:30 in Sofia (UTC+2)
+        assert next_local_midnight_utc("Europe/Sofia", datetime(2026, 1, 14, 21, 30)) == datetime(
+            2026, 1, 14, 22, 0
+        )
+
+    def test_sofia_across_the_spring_dst_change(self):
+        from utils.dates import next_local_midnight_utc
+
+        # 29 March 2026 has 23 hours in Sofia; its next midnight is at UTC+3
+        assert next_local_midnight_utc("Europe/Sofia", datetime(2026, 3, 29, 12, 0)) == datetime(
+            2026, 3, 29, 21, 0
+        )
+
+    def test_sofia_across_the_autumn_dst_change(self):
+        from utils.dates import next_local_midnight_utc
+
+        # 25 October 2026 has 25 hours in Sofia; its next midnight is back at UTC+2
+        assert next_local_midnight_utc("Europe/Sofia", datetime(2026, 10, 25, 12, 0)) == datetime(
+            2026, 10, 25, 22, 0
+        )
+
+    def test_unknown_zone_falls_back_to_utc(self):
+        from utils.dates import next_local_midnight_utc
+
+        assert next_local_midnight_utc("Not/AZone", datetime(2026, 1, 14, 21, 30)) == datetime(
+            2026, 1, 15, 0, 0
+        )
