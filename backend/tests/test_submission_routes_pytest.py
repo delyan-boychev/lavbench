@@ -688,18 +688,19 @@ class TestSubmitCode:
         assert resp.status_code == 403
         assert resp.get_json()["code"] == "ERR_NOT_REGISTERED"
 
-    @patch(
-        "services.submission_service.check_execution_rules",
-        return_value=(False, "Custom rule failed"),
-    )
-    def test_ast_rule_failed(self, mock_check):
+    def test_ast_rule_failed(self):
+        self.task.banned_imports = "os"
+        db.session.commit()
         resp = self.client.post(
             f"/api/tasks/{self.task.id}/submit",
-            json={"selected_cells": self.valid_cells},
+            json={"selected_cells": [{"source": "import os.path"}]},
             headers=self._auth(self.comp_token),
         )
         assert resp.status_code == 400
-        assert resp.get_json()["code"] == "ERR_AST_RULE_FAILED"
+        body = resp.get_json()
+        assert body["code"] == "ERR_AST_RULE_FAILED"
+        # The client words the refusal from the reason; detail names what broke the rule
+        assert (body["reason"], body["detail"]) == ("banned_import", "os.path")
         # A rejected notebook creates no row (Q21)
         assert Submission.query.filter_by(task_id=self.task.id).count() == 0
 

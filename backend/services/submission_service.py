@@ -409,8 +409,14 @@ def create_submission(
             return blocked
         if files is None:
             passed, rule_error = check_execution_rules(task, cells)
-            if not passed:
-                return err("ERR_AST_RULE_FAILED", 400, message=rule_error)
+            if not passed and rule_error is not None:
+                return err(
+                    "ERR_AST_RULE_FAILED",
+                    400,
+                    message=str(rule_error),
+                    reason=rule_error.reason,
+                    detail=rule_error.detail,
+                )
 
     gpu_required = resolve_gpu_required(task, challenge)
     queue_name = "gpu_queue" if gpu_required else "cpu_queue"
@@ -665,7 +671,22 @@ def extract_code_from_notebook(filepath: str) -> list[str]:
         return []
 
 
-def check_execution_rules(task: Task, cells_list: list[dict[str, Any]]) -> tuple[bool, str | None]:
+class RuleViolation(str):
+    """A rule refusal: the English message, with a machine ``reason`` and the offending name."""
+
+    reason: str
+    detail: str
+
+    def __new__(cls, message: str, reason: str, detail: str) -> RuleViolation:
+        violation = super().__new__(cls, message)
+        violation.reason = reason
+        violation.detail = detail
+        return violation
+
+
+def check_execution_rules(
+    task: Task, cells_list: list[dict[str, Any]]
+) -> tuple[bool, RuleViolation | None]:
     (
         """Validate competitor code against task rules: """
         """banned magic commands, banned/whitelisted imports."""
@@ -705,18 +726,20 @@ def check_execution_rules(task: Task, cells_list: list[dict[str, Any]]) -> tuple
         "__code__",
     }
 
-    def get_violation_message(name: str) -> str:
-        if name == "__import__":
-            return "Rule Violation: Dynamic imports via __import__() are not allowed."
-        if name == "exec":
-            return "Rule Violation: exec() is not allowed."
-        if name == "eval":
-            return "Rule Violation: eval() is not allowed."
-        if name == "compile":
-            return "Rule Violation: compile() is not allowed."
+    def get_violation_message(name: str) -> RuleViolation:
         if name in ("__globals__", "__subclasses__", "__code__"):
-            return f"Rule Violation: Access to meta-programming attribute '{name}' is banned."
-        return f"Rule Violation: Dynamic execution or import via '{name}' is not allowed."
+            return RuleViolation(
+                f"Rule Violation: Access to meta-programming attribute '{name}' is banned.",
+                "forbidden_attribute",
+                name,
+            )
+        if name == "__import__":
+            message = "Rule Violation: Dynamic imports via __import__() are not allowed."
+        elif name in ("exec", "eval", "compile"):
+            message = f"Rule Violation: {name}() is not allowed."
+        else:
+            message = f"Rule Violation: Dynamic execution or import via '{name}' is not allowed."
+        return RuleViolation(message, "forbidden_call", name)
 
     try:
         tree = ast.parse(combined_code)
@@ -769,9 +792,10 @@ def check_execution_rules(task: Task, cells_list: list[dict[str, Any]]) -> tuple
         for line in cleaned.splitlines():
             stripped = line.strip()
             if stripped.startswith("!") or stripped.startswith("%"):
-                return (
-                    False,
+                return False, RuleViolation(
                     "Rule Violation: Jupyter magic commands ('!' or '%') are banned.",
+                    "magic_command",
+                    stripped.split()[0],
                 )
 
     if task.banned_imports:
@@ -784,22 +808,25 @@ def check_execution_rules(task: Task, cells_list: list[dict[str, Any]]) -> tuple
                         for imp in node.names:
                             root_import = imp.name.split(".")[0].lower()
                             if root_import in banned:
-                                return (
-                                    False,
+                                return False, RuleViolation(
                                     f"Rule Violation: Import of library '{imp.name}' is banned.",
+                                    "banned_import",
+                                    imp.name,
                                 )
                     elif isinstance(node, ast.ImportFrom) and node.module:
                         root_import = node.module.split(".")[0].lower()
                         if root_import in banned:
-                            return (
-                                False,
-                                (f"Rule Violation: Import from library '{node.module}' is banned."),
+                            return False, RuleViolation(
+                                f"Rule Violation: Import from library '{node.module}' is banned.",
+                                "banned_import",
+                                node.module,
                             )
-            except SyntaxError:
-                return (
-                    False,
+            except SyntaxError as e:
+                return False, RuleViolation(
                     "Rule Violation: Code contains syntax errors "
                     "and could not be validated for banned imports.",
+                    "syntax_error",
+                    f"line {e.lineno}",
                 )
 
     if task.whitelisted_imports:
@@ -814,28 +841,27 @@ def check_execution_rules(task: Task, cells_list: list[dict[str, Any]]) -> tuple
                         for imp in node.names:
                             root_import = imp.name.split(".")[0].lower()
                             if root_import not in whitelisted:
-                                return (
-                                    False,
-                                    (
-                                        f"Rule Violation: Import of library "
-                                        f"'{imp.name}' is not allowed by whitelist."
-                                    ),
+                                return False, RuleViolation(
+                                    f"Rule Violation: Import of library "
+                                    f"'{imp.name}' is not allowed by whitelist.",
+                                    "import_not_allowed",
+                                    imp.name,
                                 )
                     elif isinstance(node, ast.ImportFrom) and node.module:
                         root_import = node.module.split(".")[0].lower()
                         if root_import not in whitelisted:
-                            return (
-                                False,
-                                (
-                                    f"Rule Violation: Import from library "
-                                    f"'{node.module}' is not allowed by whitelist."
-                                ),
+                            return False, RuleViolation(
+                                f"Rule Violation: Import from library "
+                                f"'{node.module}' is not allowed by whitelist.",
+                                "import_not_allowed",
+                                node.module,
                             )
-            except SyntaxError:
-                return (
-                    False,
+            except SyntaxError as e:
+                return False, RuleViolation(
                     "Rule Violation: Code contains syntax errors "
                     "and could not be validated for whitelisted imports.",
+                    "syntax_error",
+                    f"line {e.lineno}",
                 )
 
     return True, None
