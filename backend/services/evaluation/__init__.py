@@ -1,5 +1,6 @@
 """Evaluation engine public API — metric computations, schema validation, and scoring."""
 
+from services.evaluation.custom_evaluator import evaluator_env_sha256
 from services.evaluation.engine import evaluate_predictions, evaluate_splits
 from services.evaluation.exceptions import EvaluationError
 from services.evaluation.metrics import (
@@ -63,6 +64,7 @@ __all__ = [
     "derive_task_split_key",
     "evaluate_predictions",
     "evaluate_splits",
+    "evaluator_env_sha256",
     "read_parquet_bounded",
     "split_evaluation_frames",
     "validate_evaluation_frames",

@@ -378,7 +378,27 @@ def evaluate(df_sub, df_labels, options=None):
 - **Options:** `options` is the metric's `options` object from the task's metrics configuration, empty when there is none; the evaluator falls back to its own `EVALUATOR_OPTIONS`, as in the example above.
 
 #### Where Evaluators Run:
-Custom evaluators run on the CPU evaluation worker as a limited process, for notebook and file tasks alike, after any competitor code has finished; the script is never copied into the contestant image. The process uses the worker's Python, so `evaluate()` has the worker's libraries (pandas, NumPy, scikit-learn and pyarrow among them). It starts in a temporary folder holding only the predictions, the labels and the options, with an environment that carries no worker keys or other secrets, at most 1024 MiB of memory and 300 seconds (`CUSTOM_EVALUATOR_MEMORY_MB`, `CUSTOM_EVALUATOR_TIME_LIMIT_SECONDS`); at the limit the evaluator and every process it started are stopped. A failure gives the competitor a generic message, and the evaluator's output goes only to the worker log. The process is not isolated from the network or the worker's files and runs with the worker's own privileges, so only admins and the jury may upload evaluators, and every upload is audited.
+Custom evaluators run on the CPU evaluation worker as a limited process, for notebook and file tasks alike, after any competitor code has finished; the script is never copied into the contestant image. The process uses the fixed evaluator environment described below, not the worker's own packages. It starts in a temporary folder holding only the predictions, the labels and the options, with an environment that carries no worker keys or other secrets, at most 1024 MiB of memory and 300 seconds (`CUSTOM_EVALUATOR_MEMORY_MB`, `CUSTOM_EVALUATOR_TIME_LIMIT_SECONDS`); at the limit the evaluator and every process it started are stopped. A failure gives the competitor a generic message, and the evaluator's output goes only to the worker log. The process is not isolated from the network or the worker's files and runs with the worker's own privileges, so only admins and the jury may upload evaluators, and every upload is audited.
+
+#### The Evaluator Environment:
+`evaluate()` can import the Python standard library and only these libraries, at these versions:
+
+| Library | Version |
+|---|---|
+| NumPy (`numpy`) | 2.5.4 |
+| pandas (`pandas`) | 2.3.3 |
+| pyarrow (`pyarrow`) | 25.0.0 |
+| SciPy (`scipy`) | 1.18.1 |
+| scikit-learn (`sklearn`) | 1.9.1 |
+
+Their own dependencies are installed as well, but an evaluator should import only the libraries above. The environment is built once into the worker image and does not change when the platform's own packages are updated, so a score does not move because of an unrelated upgrade.
+
+To add or upgrade a library:
+1. Edit `backend/evaluator-requirements.in` in a reviewed pull request.
+2. Recompile `backend/evaluator-requirements.txt` with the command in its header (`pip-compile --generate-hashes`).
+3. Rebuild the worker image. The build installs the environment with `--require-hashes` and imports every installed package, so a broken environment fails the build, never a scoring run. CI also checks the file with `pip-audit`.
+
+Every run scored with a custom evaluator records the sha256 of `evaluator-requirements.txt` it was scored with; admins and the jury see it as `evaluator_env_sha256` in the submission's API details, so scores from different environments can be told apart. A worker that lacks the environment (`CUSTOM_EVALUATOR_PYTHON`, default `/opt/evaluator/bin/python`) never falls back to its own Python: the run ends as a platform failure (`failed_infra`), which does not count toward the competitor's limit, and the worker log names the missing interpreter.
 
 #### Writing a Robust Evaluator:
 1. **Check the required columns** in `df_sub`. If one is missing, raise a `ValueError` with a clear message; the submission fails without showing worker paths or tracebacks.

@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 import tempfile
 from unittest.mock import MagicMock
 
@@ -9,6 +10,8 @@ import pandas as pd
 import pytest
 
 from tasks.task_modules import submission_runner as sr
+
+_EVALUATOR = "def evaluate(predictions, labels, options):\n    return {'score': 0.5}\n"
 
 
 def _base_metadata(**overrides):
@@ -102,6 +105,53 @@ class TestRunEvalSubmissionMetadataMode:
         assert kwargs["metrics_payload_priv"] == {}
         statuses = {c.kwargs.get("status") for c in mock_report.call_args_list}
         assert "running" in statuses
+
+    @staticmethod
+    def _evaluator_env(mocker, tmp_path, env_hash=None):
+        """A fixed evaluator environment whose interpreter is this test's own."""
+        from config import Config
+
+        bin_dir = tmp_path / "evaluator" / "bin"
+        bin_dir.mkdir(parents=True)
+        python = bin_dir / "python"
+        python.symlink_to(sys.executable)
+        if env_hash:
+            (tmp_path / "evaluator" / "requirements.sha256").write_text(env_hash + "\n")
+        mocker.patch.object(Config, "CUSTOM_EVALUATOR_PYTHON", str(python))
+
+    def test_a_custom_evaluator_run_records_its_environment(self, mocker, tmp_path):
+        mock_report = self._setup_happy(mocker, tmp_path)
+        self._evaluator_env(mocker, tmp_path, env_hash="b" * 64)
+        metadata = _base_metadata(
+            metrics_config={"score": {"weight": 1.0}},
+            custom_eval_code=_EVALUATOR,
+        )
+        assert self._run(metadata).endswith("completed")
+        final = self._reports_with_status(mock_report, "completed")[0].kwargs
+        assert final["metrics_payload_pub"] == {"score": 0.5}
+        assert final["evaluator_env_sha256"] == "b" * 64
+
+    def test_a_run_without_a_custom_evaluator_records_no_environment(self, mocker, tmp_path):
+        mock_report = self._setup_happy(mocker, tmp_path)
+        self._evaluator_env(mocker, tmp_path, env_hash="b" * 64)
+        self._run(_base_metadata())
+        final = self._reports_with_status(mock_report, "completed")[0].kwargs
+        assert final["evaluator_env_sha256"] is None
+
+    def test_a_missing_evaluator_environment_is_a_platform_failure(self, mocker, tmp_path):
+        from config import Config
+
+        mock_report = self._setup_happy(mocker, tmp_path)
+        mocker.patch.object(Config, "CUSTOM_EVALUATOR_PYTHON", str(tmp_path / "none" / "python"))
+        metadata = _base_metadata(
+            metrics_config={"score": {"weight": 1.0}},
+            custom_eval_code=_EVALUATOR,
+        )
+        self._run(metadata)
+        final = self._reports_with_status(mock_report, "failed")[-1].kwargs
+        assert final["detailed_status"] == "failed_infra"
+        assert final["failure_code"] is None
+        assert "does not count" in final["logs"]
 
     def test_hf_data_is_mounted_read_only_with_offline_settings(self, mocker, tmp_path):
         self._setup_happy(mocker, tmp_path)

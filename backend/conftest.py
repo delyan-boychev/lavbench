@@ -5,6 +5,7 @@ requires these variables to be present. Fixtures live in ``config/conftest.py``.
 """
 
 import os
+import sys
 from urllib.parse import urlsplit, urlunsplit
 
 # ── Critical: set these BEFORE any app/config/model imports ───────────────
@@ -14,6 +15,8 @@ os.environ.setdefault(
 os.environ.setdefault("ENCRYPTION_KEY", "tVG8-i368hyvsKNRoBKqZIXuExByVbQgKrUHKvqNFis=")
 os.environ["DATABASE_URL"] = "sqlite:///:memory:"  # Force isolation — never touch the dev DB
 os.environ["LOG_DIR"] = "/tmp/nai-test-logs"
+# The worker image has its own evaluator environment; tests run evaluators in this interpreter
+os.environ["CUSTOM_EVALUATOR_PYTHON"] = sys.executable
 
 # Keep xdist workers isolated without touching the developer's default Redis database
 _worker_id = os.environ.get("PYTEST_XDIST_WORKER", "master")

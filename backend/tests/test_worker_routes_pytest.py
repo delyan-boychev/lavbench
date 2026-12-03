@@ -237,6 +237,23 @@ class TestWorkerEndpoints:
         assert self.submission.failure_code == "timeout"
         assert self.submission.to_dict()["failure_code"] == "timeout"
 
+    def test_report_stores_the_evaluator_environment_for_staff_only(self):
+        bad = self.client.post(
+            f"/api/worker/report/{self.submission.id}",
+            json={"status": "completed", "evaluator_env_sha256": "not-a-hash"},
+            headers=self._worker_headers(),
+        )
+        assert bad.status_code == 400
+        resp = self.client.post(
+            f"/api/worker/report/{self.submission.id}",
+            json={"status": "completed", "evaluator_env_sha256": "c" * 64},
+            headers=self._worker_headers(),
+        )
+        assert resp.status_code == 200
+        db.session.refresh(self.submission)
+        assert self.submission.to_dict(view_role="admin")["evaluator_env_sha256"] == "c" * 64
+        assert self.submission.to_dict(view_role="competitor")["evaluator_env_sha256"] is None
+
     def test_report_progress_rejects_nan_score(self):
         resp = self.client.post(
             f"/api/worker/report/{self.submission.id}",
