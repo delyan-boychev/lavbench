@@ -277,6 +277,8 @@ workspace subdirectory not modified in 24h:
 
 Each task maintains a persistent build directory at `TASK_IMAGES_DIR/task_{id}/`. The container image is tagged `lavbench_task_{task_id}_{hash}`, where the hash covers the base image, the packages, the public task files and the evaluator code (hidden files never reach the image, so a new labels file never rebuilds it). Runs dispatched before and after an edit each find their own image instead of rebuilding each other's, and a successful build removes the task's images of older configurations that no sandbox uses.
 
+When the task's workspace environment is enabled and its event has been PUT to nanoColab, grading uses the workspace image instead of the task's own base and packages, so a notebook behaves the same in the workspace and when scored. The dispatch metadata carries the environment's `image_id` and pinned digest (`environment_digest`), and the worker gets the `environment_pull_grant` capability. Before building, the worker asks `GET /api/worker/tasks/<id>/environment-grant`, which calls nanoColab's `POST /v1/images/{image_id}/pull-grant` for a short-lived registry credential, refuses to fetch it over plain HTTP to a non-local server, checks that the grant names the same digest (a changed image fails the build), and pulls the image by digest. The task image then starts `FROM <digest>` with `USER root` for the working directories, installs no pip or apt packages, and adds only the public task files. The digest replaces the base and the packages in the tag's hash. Tasks of competitions without workspaces keep the base, apt and pip path below.
+
 ### Image Build Sequence:
 ```text
 [Base Image Pull] ──> [APT Packages Install] ──> [Pip Requirements Install] ──> [Task Files]

@@ -63,7 +63,13 @@ def build_submission_metadata(
     submission.time_limit_snapshot = time_limit
     hf_sha256 = run_hf_zip(task)
     submission.hf_zip_sha256 = hf_sha256
+    from services.environment_service import grading_image
+
+    image = grading_image(task)
     return {
+        # The image the task's workspaces run; grading pulls it by digest when set
+        "environment_image_id": image[0] if image else None,
+        "environment_digest": image[1] if image else None,
         "submission_id": submission.id,
         "attempt_id": submission.celery_task_id,
         "task_id": task.id,

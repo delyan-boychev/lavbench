@@ -1457,6 +1457,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/worker/tasks/{task_id}/environment-grant": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Short-lived registry access to the image the task's workspaces run, for grading. */
+        get: operations["get__api_worker_tasks_{task_id}_environment-grant"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/worker/tasks/{task_id}/files/{filename}": {
         parameters: {
             query?: never;
@@ -7778,6 +7795,23 @@ export interface components {
             /** Status */
             status: string;
         };
+        /** WorkerPullGrantResponse */
+        "WorkerPullGrantResponse.6bc6f68": {
+            /** Digest */
+            digest: string;
+            /**
+             * Password
+             * @default null
+             */
+            password: string | null;
+            /** Registry */
+            registry: string;
+            /**
+             * Username
+             * @default null
+             */
+            username: string | null;
+        };
         /** WorkerReportResponse */
         "WorkerReportResponse.6bc6f68": {
             /** Message */
@@ -12466,6 +12500,64 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+        };
+    };
+    "get__api_worker_tasks_{task_id}_environment-grant": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerPullGrantResponse.6bc6f68"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

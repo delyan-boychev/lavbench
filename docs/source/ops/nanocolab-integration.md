@@ -143,7 +143,7 @@ Rows 17-24 are new: they come from the end-to-end run of 2026-11-15, which ran I
 | 12 | **Contract:** Schemathesis in nanoColab CI; `/v1` additive-only; a tag for the commit LavBench pins | needed | nanoColab | partly |
 | 13 | **Window-free workspace creation:** allow the workspace PUT after publish, before the window (`require_window`, `v1_firestore.py:355-365`); LavBench creates workspaces on the first click | optional | nanoColab | not done |
 | 14 | **Cancel** an unstarted published event | optional | nanoColab | not done |
-| 15 | **Image pull access** for LavBench's workers, only if its grader ever uses nanoColab's workspace image (today it uses LavBench's own task images) | optional | nanoColab | not done |
+| 15 | **Image pull access** for LavBench's workers: grading now runs the workspace image by digest, through `POST /v1/images/{image_id}/pull-grant` (anonymous locally; the `gcp` mode impersonates a pull service account and is untested) | needed | us (API); nanoColab (production credentials) | done in `feat/environment-builds-pr1` |
 | 16 | **Large packages:** ZIP64 and up to 8 GiB per asset | optional | nanoColab | not done |
 | 17 | **Export only from the requested workspace:** `live_files` (`v1_firestore.py:512-517`) reads the student's running Hub server whatever its event, so in the run a Submit for one stage returned another stage's file; answer 409 when the server is not the workspace's | needed | us | broken |
 | 18 | **Workspace image:** pyarrow (LavBench takes Parquet only), scikit-learn and scipy aligned (the run printed a red `OptimizeWarning`), and the JupyterLab news prompt off | needed | us (local); nanoColab (production) | missing |

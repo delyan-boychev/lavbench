@@ -13903,6 +13903,48 @@
         "title": "WorkerLogsResponse",
         "type": "object"
       },
+      "WorkerPullGrantResponse.6bc6f68": {
+        "properties": {
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Password"
+          },
+          "registry": {
+            "title": "Registry",
+            "type": "string"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Username"
+          }
+        },
+        "required": [
+          "digest",
+          "registry"
+        ],
+        "title": "WorkerPullGrantResponse",
+        "type": "object"
+      },
       "WorkerReportResponse.6bc6f68": {
         "properties": {
           "message": {
@@ -20537,6 +20579,80 @@
           }
         },
         "summary": "Return the code a worker must execute for a submission.",
+        "tags": [
+          "Tasks"
+        ]
+      }
+    },
+    "/api/worker/tasks/{task_id}/environment-grant": {
+      "get": {
+        "description": "",
+        "operationId": "get__api_worker_tasks_{task_id}_environment-grant",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkerPullGrantResponse.6bc6f68"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Short-lived registry access to the image the task's workspaces run, for grading.",
         "tags": [
           "Tasks"
         ]

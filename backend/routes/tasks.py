@@ -39,6 +39,7 @@ from schemas.responses import (
     TaskSubmissionsResponse,
     WorkerActiveTasksResponse,
     WorkerLogsResponse,
+    WorkerPullGrantResponse,
     WorkerReportResponse,
     WorkerRunContentResponse,
 )
@@ -1555,9 +1556,20 @@ def claim_worker_capabilities(
         "attempt_id": attempt_id,
         # The ZIP recorded at dispatch (notebook runs only), even if the task replaced it
         "hf_zip_sha256": submission.hf_zip_sha256,
+        "environment_digest": _grading_digest(submission),
     }
     capabilities = build_submission_capabilities(metadata, worker_id)
     return {"capabilities": capabilities}, 200
+
+
+def _grading_digest(submission: Submission) -> str | None:
+    """The workspace image digest a notebook run grades in, or None for the task's own image."""
+    if submission.task is None:
+        return None
+    from services.environment_service import grading_image
+
+    image = grading_image(submission.task)
+    return image[1] if image else None
 
 
 def _clear_hf_data_failure(submission: Submission) -> None:
@@ -1853,6 +1865,33 @@ def worker_download_hf_zip(
     if not os.path.isfile(path):
         return err("ERR_FILE_NOT_FOUND", 404)
     return stream_file_response(path, "application/zip", f"{sha256}.zip", sha256=sha256)
+
+
+@tasks_bp.route("/worker/tasks/<uuid:task_id>/environment-grant", methods=["GET"])
+@rate_limit(max_requests=30, window_seconds=60, per_user=False, identity=_worker_token_identity)
+@api.validate(
+    resp=Response(
+        HTTP_200=WorkerPullGrantResponse,
+        HTTP_401=ErrorResponse,
+        HTTP_404=ErrorResponse,
+        HTTP_503=ErrorResponse,
+    ),
+    tags=["Tasks"],
+)
+def worker_environment_grant(task_id: Any) -> dict[str, Any] | tuple[FlaskResponse, int]:
+    """Short-lived registry access to the image the task's workspaces run, for grading."""
+    if not _task_capability("environment_pull_grant", task_id):
+        return err("ERR_UNAUTHORIZED", 401)
+    from services.environment_service import grading_image, pull_grant
+
+    task = db.get_or_404(Task, task_id)
+    image = grading_image(task)
+    if image is None:
+        return err("ERR_ENVIRONMENT_NOT_ENABLED", 404)
+    grant = pull_grant(image[0])
+    if grant is None:
+        return err("ERR_NANOCOLAB_UNAVAILABLE", 503)
+    return grant
 
 
 @tasks_bp.route("/worker/tasks/<uuid:task_id>/report-build-error", methods=["POST"])

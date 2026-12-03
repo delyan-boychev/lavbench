@@ -184,6 +184,27 @@ def environment_for_task(task: Task) -> Environment | None:
     return owner_of_task(task).environment()
 
 
+def grading_image(task: Task) -> tuple[str, str] | None:
+    """The image_id and digest the task's workspaces run, once an event PUT pinned them."""
+    env = environment_for_task(task)
+    if env is None or not env.enabled or not env.image_id or not env.image_digest:
+        return None
+    return str(env.image_id), str(env.image_digest)
+
+
+def pull_grant(image_id: str) -> dict[str, Any] | None:
+    """nanoColab's short-lived credential to pull one image, or None when it cannot answer."""
+    client = NanoColabClient.from_config()
+    if client is None:
+        return None
+    try:
+        grant = client.pull_grant(image_id)
+    except NanoColabError as exc:
+        logger.warning("Pull grant for %s failed: %s", image_id, exc.status)
+        return None
+    return {key: grant.get(key) for key in ("digest", "registry", "username", "password")}
+
+
 def _utc_iso(value: datetime) -> str:
     return value.replace(tzinfo=UTC).isoformat()
 

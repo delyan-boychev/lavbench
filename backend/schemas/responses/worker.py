@@ -32,3 +32,12 @@ class WorkerRunContentResponse(BaseModel):
     custom_eval_code: str | None = None
 
     model_config = RESPONSE_CONFIG
+
+
+class WorkerPullGrantResponse(BaseModel):
+    digest: str
+    registry: str
+    username: str | None = None
+    password: str | None = None
+
+    model_config = RESPONSE_CONFIG

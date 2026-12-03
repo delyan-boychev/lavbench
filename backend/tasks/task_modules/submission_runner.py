@@ -814,6 +814,7 @@ def run_eval_submission(
                 "apt_packages": task.apt_packages or "",
                 "task_files": metadata.get("task_files", []) if metadata else [],
                 "custom_eval_code": metadata.get("custom_eval_code", "") if metadata else "",
+                "environment_digest": (metadata or {}).get("environment_digest") or "",
                 "_main_server_url": metadata.get("main_server_url", "") if metadata else "",
                 "_worker_metadata": metadata
                 if metadata and metadata.get("main_server_url")

@@ -72,6 +72,7 @@ from schemas.responses.task import TaskAdminResponse, TaskResponse
 from schemas.responses.worker import (
     WorkerActiveTasksResponse,
     WorkerLogsResponse,
+    WorkerPullGrantResponse,
     WorkerReportResponse,
     WorkerRunContentResponse,
 )
@@ -133,6 +134,7 @@ __all__ = [
     "WorkerActiveTasksResponse",
     "WorkerHeartbeat",
     "WorkerLogsResponse",
+    "WorkerPullGrantResponse",
     "WorkerReportResponse",
     "WorkerRunContentResponse",
 ]

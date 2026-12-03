@@ -14,12 +14,16 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shlex
 import shutil
 import socket
 import time
 from collections.abc import Callable
 from typing import Any
+from urllib.parse import urlsplit
+
+import requests
 
 from config import Config
 from utils.cache_utils import renewing_lock
@@ -54,6 +58,11 @@ TASK_IMAGES_DIR = Config.TASK_IMAGES_DIR
 
 # Used to namespace Redis build locks per machine
 _WORKER_HOSTNAME = socket.gethostname()
+
+# A workspace image as nanoColab pins it: <registry>/<repository>@sha256:<hex>
+PINNED_IMAGE = re.compile(r"^[a-z0-9.:-]+(?:/[a-z0-9._-]+)+@sha256:[0-9a-f]{64}$")
+LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+GRANT_TIMEOUT_SECONDS = 15
 
 
 def _report_build_error(
@@ -132,10 +141,11 @@ def _metadata_task_files(metadata: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _metadata_config_hash(metadata: dict[str, Any]) -> str:
     """The configuration hash of the image *metadata* describes."""
+    digest = metadata.get("environment_digest") or ""
     return _config_hash(
-        metadata.get("base_docker_image") or DEFAULT_BASE_IMAGE,
-        metadata.get("pip_requirements", ""),
-        metadata.get("apt_packages", ""),
+        digest or metadata.get("base_docker_image") or DEFAULT_BASE_IMAGE,
+        "" if digest else metadata.get("pip_requirements", ""),
+        "" if digest else metadata.get("apt_packages", ""),
         _task_files_hash(_metadata_task_files(metadata)),
         _eval_code_hash(metadata.get("custom_eval_code")),
     )
@@ -191,6 +201,55 @@ def _download_task_file_for_build(
         )
     except Exception as e:
         raise RuntimeError(f"Failed to download task file '{filename}' for build: {e}") from e
+
+
+def _environment_grant(metadata: dict[str, Any]) -> dict[str, Any]:
+    """Ask LavBench for a short-lived credential to pull the workspace image."""
+    server = str(metadata.get("_main_server_url") or "").rstrip("/")
+    worker_metadata = metadata.get("_worker_metadata") or {}
+    if not server or not worker_metadata:
+        raise RuntimeError("no server URL or worker token to ask for registry access")
+    parts = urlsplit(server)
+    # The answer carries a registry password, so it never travels over plain HTTP
+    if parts.scheme != "https" and parts.hostname not in LOCAL_HOSTS:
+        raise RuntimeError("refusing to fetch registry credentials over plain HTTP")
+    res = requests.get(
+        f"{server}/api/worker/tasks/{metadata.get('task_id')}/environment-grant",
+        headers=worker_request_headers(worker_metadata, "environment_pull_grant"),
+        timeout=GRANT_TIMEOUT_SECONDS,
+    )
+    if res.status_code != 200:
+        raise RuntimeError(f"registry access refused (HTTP {res.status_code})")
+    grant: dict[str, Any] = res.json()
+    return grant
+
+
+def _pull_environment(
+    metadata: dict[str, Any], log_callback: Callable[[str], None] | None = None
+) -> str | None:
+    """Pull the workspace image by digest; returns an error message or None."""
+    digest = str(metadata.get("environment_digest") or "")
+    if not PINNED_IMAGE.fullmatch(digest):
+        return "The workspace image is not pinned by digest."
+    if _image_exists(digest):
+        return None
+    try:
+        grant = _environment_grant(metadata)
+    except Exception as exc:
+        return f"Could not get access to the workspace image: {exc}"
+    if grant.get("digest") != digest:
+        return "The workspace image changed while this submission was queued."
+    auth = None
+    if grant.get("username") and grant.get("password"):
+        auth = {"username": grant["username"], "password": grant["password"]}
+    repository, sha = digest.split("@", 1)
+    if log_callback:
+        log_callback(f"Pulling the workspace image {digest}")
+    try:
+        _get_client().images.pull(repository, tag=sha, auth_config=auth)
+    except Exception as exc:
+        return f"Could not pull the workspace image: {exc}"
+    return None
 
 
 def _write_dockerignore(task_dir: str) -> None:
@@ -300,6 +359,7 @@ def _do_build(
     base_image = metadata.get("base_docker_image") or DEFAULT_BASE_IMAGE
     pip_packages = metadata.get("pip_requirements", "")
     apt_packages = metadata.get("apt_packages", "")
+    environment_digest = metadata.get("environment_digest") or ""
     task_files_list = _metadata_task_files(metadata)
     task_dir = os.path.join(TASK_IMAGES_DIR, f"task_{task_id}")
 
@@ -320,6 +380,22 @@ def _do_build(
             metadata.get("_worker_metadata"),
         )
         return False
+
+    if environment_digest:
+        # Grading runs the image the task's workspaces run, so nothing is installed on top
+        pull_error = _pull_environment(metadata, log_callback)
+        if pull_error:
+            logger.error("Task %s %s", task_id, pull_error)
+            if log_callback:
+                log_callback(pull_error)
+            _report_build_error(
+                task_id,
+                pull_error,
+                metadata.get("_main_server_url"),
+                metadata.get("_worker_metadata"),
+            )
+            return False
+        base_image, pip_packages, apt_packages = environment_digest, "", ""
 
     os.makedirs(task_dir, exist_ok=True)
 
@@ -371,6 +447,9 @@ def _do_build(
     os.chmod(req_path, 0o644)
 
     dockerfile_lines = [f"FROM {shlex.quote(base_image)}"]
+    if environment_digest:
+        # Workspace images end on their notebook user; the sandbox sets its own user anyway
+        dockerfile_lines.append("USER root")
     if apt_packages.strip():
         pkgs = " ".join(shlex.split(apt_packages))
         dockerfile_lines.append(
