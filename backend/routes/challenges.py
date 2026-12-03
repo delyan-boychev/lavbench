@@ -57,6 +57,7 @@ from utils.auth_utils import jury_access_required, login_required, rate_limit, r
 from utils.cache import invalidate_entity_cache
 from utils.cache_helpers import cached_or_compute
 from utils.cache_utils import invalidate_challenge_cache, invalidate_leaderboard_cache
+from utils.dates import iso_z
 from utils.dates import to_utc as _to_utc
 from utils.error_utils import err, format_size
 from utils.files import copy_with_digest
@@ -757,17 +758,13 @@ def delete_challenge(challenge_id: Any) -> MessageResponse | tuple[FlaskResponse
     )
 
 
-def _iso(moment: datetime | None) -> str | None:
-    return moment.isoformat() + "Z" if moment else None
-
-
 def _finalize_refusal(
     readiness: contest_rules.FinalizeReadiness, is_stage: bool
 ) -> tuple[FlaskResponse, int] | None:
     """The 409 that says which finalise condition is not met and from when it can be."""
     if readiness.ready:
         return None
-    when = _iso(readiness.available_at)
+    when = iso_z(readiness.available_at)
     if readiness.reason == contest_rules.FINALIZE_NOT_ENDED:
         message = f"Finalizing is possible after the deadline and its grace period, from {when}."
         if is_stage:
@@ -795,7 +792,7 @@ def _readiness_dict(readiness: contest_rules.FinalizeReadiness) -> dict[str, Any
     return {
         "ready": readiness.ready,
         "reason": readiness.reason,
-        "available_at": _iso(readiness.available_at),
+        "available_at": iso_z(readiness.available_at),
         "pending_runs": readiness.pending_runs,
     }
 
