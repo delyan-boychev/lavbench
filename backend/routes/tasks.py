@@ -1206,11 +1206,7 @@ class _WorkspaceNotebook:
 def _workspace_notebook(
     task: Task, expected_sha256: str | None = None
 ) -> _WorkspaceNotebook | ErrorResult:
-    """The sha256 and cells of solution.ipynb in the student's workspace.
-
-    With ``expected_sha256`` a notebook changed since the student reviewed it is refused
-    before its content moves.
-    """
+    """The workspace solution.ipynb's sha256 and cells; refused if not ``expected_sha256``."""
     source = environment_service.workspace_source(task, request.user["user_id"])
     if not isinstance(source, environment_service.WorkspaceSource):
         return source

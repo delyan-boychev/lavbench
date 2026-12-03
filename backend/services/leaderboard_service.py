@@ -358,9 +358,7 @@ def _entry_sort_name(entry: dict[str, Any]) -> str:
 
 
 # ── Per-audience bytes ──
-# Every viewer gets the bytes of their audience: the inputs of every visibility rule they
-# fall under. Viewers with equal inputs share one variant, so no variant holds data that
-# belongs to one student, and the request path does no JSON work
+# Viewers with equal visibility inputs share one variant, so no variant holds one student's data
 
 VARIANT_SECONDS = 300
 _VARIANT_WAIT_SECONDS = 2.0
@@ -701,10 +699,7 @@ def build_variant(challenge: Challenge, version: int, audience: Audience) -> Lea
 def build_official_ranking(
     challenge: Challenge, stage: Stage | None = None
 ) -> list[dict[str, Any]]:
-    """The ranking by points over the competition's or one stage's tasks, without names.
-
-    Computed from the database, not the cache, so it holds the points just saved.
-    """
+    """The ranking by points, from the database rather than the cache, without names."""
     audience = leaderboard_audience("admin", challenge)
     task_ids = audience.task_ids
     if stage is not None:

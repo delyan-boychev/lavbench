@@ -49,10 +49,7 @@ def mode_locked(task: Task) -> bool:
 
 
 def scoring_refusal(task: Task, field: str) -> tuple[Response, int] | None:
-    """Metrics, evaluator, public split and labels are fixed once a competitor has submitted.
-
-    Runs already scored would otherwise rank against a different rule; Rescore lifts this.
-    """
+    """Refuse a scoring change once a competitor has submitted, so scored runs keep one rule."""
     if not mode_locked(task):
         return None
     return err("ERR_TASK_SCORING_LOCKED", 409, field=field, reason="rescore_required")

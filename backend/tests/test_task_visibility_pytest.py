@@ -10,8 +10,7 @@ from utils.task_visibility import competitor_task_access
 
 H = timedelta(hours=1)
 
-# Each case: competition start (hours from now), the task's stage as (is_test, start, end)
-# in hours from now or None, and whether a registered competitor may open the task
+# Start, stage (is_test, start, end) in hours from now or None, and whether a competitor sees it
 CASES = [
     ("no stages, started", -1, None, True),
     ("no stages, before the start", 1, None, False),

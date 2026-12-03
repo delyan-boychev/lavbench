@@ -84,11 +84,7 @@ def _results(challenge: Challenge, stage: Stage | None) -> str:
 def window_state(
     challenge: Challenge, stage: Stage | None = None, now: datetime | None = None
 ) -> WindowState:
-    """The one window rule: a stage's own times, else the competition's.
-
-    An inactive or archived competition is closed; a frozen one is frozen until it is
-    unfrozen; finalised scores close the window; otherwise the times decide.
-    """
+    """The one window rule: closed, frozen or final first, then the stage's own times."""
     now = now or utcnow()
     grace = grace_period()
     opens_at = stage.start_time if stage is not None else challenge.start_time
@@ -230,8 +226,7 @@ def counted_run(
 
 
 # ── Ranking ──
-# Rows that hold a value rank first, by that value; equal values share a rank and are listed
-# alphabetically by the name the viewer sees. Runtime and submission time never order rows
+# Ties share a rank and list by the shown name; runtime and submission time never order rows
 
 
 def holds_rank(entry: dict[str, Any], has_score: bool, points: float = 0) -> bool:

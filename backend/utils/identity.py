@@ -33,12 +33,7 @@ def identity_view(
     challenge: Any,
     now: datetime | None = None,
 ) -> str:
-    """``names`` or ``alias`` for one viewer looking at one competitor (``subject``).
-
-    Admins and the subject see names. The jury sees names before the start and once the
-    scores are final, the alias in between. Other competitors see the alias while the
-    competition is double-blind and not final, and always for an anonymous competitor.
-    """
+    """``names`` or ``alias`` for one viewer looking at one competitor (``subject``)."""
     subject_id = subject.get("id") if isinstance(subject, dict) else getattr(subject, "id", None)
     if viewer_role == "admin" or (viewer_id is not None and str(viewer_id) == str(subject_id)):
         return NAMES
