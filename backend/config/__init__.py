@@ -196,6 +196,14 @@ class Config:
     WORKER_HEARTBEAT_STALE_SECONDS = int(os.environ.get("WORKER_HEARTBEAT_STALE_SECONDS", 90))
     STATUS_CACHE_SECONDS = int(os.environ.get("STATUS_CACHE_SECONDS", 30))
     STATUS_QUEUE_DEGRADED_SECONDS = int(os.environ.get("STATUS_QUEUE_DEGRADED_SECONDS", 600))
+    # Warning past this age of the scheduler tick, error past five times it
+    STATUS_SCHEDULER_STALE_SECONDS = int(os.environ.get("STATUS_SCHEDULER_STALE_SECONDS", 120))
+    STATUS_PLATFORM_FAILURE_MIN = int(os.environ.get("STATUS_PLATFORM_FAILURE_MIN", 3))
+    STATUS_PLATFORM_FAILURE_RATIO = float(os.environ.get("STATUS_PLATFORM_FAILURE_RATIO", 0.2))
+    STATUS_DISK_WARN_GIB = float(os.environ.get("STATUS_DISK_WARN_GIB", 5))
+    STATUS_WORKER_DISK_WARN_GIB = float(os.environ.get("STATUS_WORKER_DISK_WARN_GIB", 2))
+    # Git commit baked into the image; heartbeats report it next to the package version
+    LAVBENCH_BUILD = os.environ.get("LAVBENCH_BUILD", "").strip()
 
     # Admin search / pagination limits
     USER_SEARCH_LIMIT = int(os.environ.get("USER_SEARCH_LIMIT", 500))
@@ -354,6 +362,8 @@ class Config:
 
     # Secure cookies (set True when behind HTTPS)
     SECURE_COOKIES = os.environ.get("SECURE_COOKIES", "false").lower() in ("1", "true", "yes")
+    # Login session lifetime: the JWT expiry and the cookie max-age
+    SESSION_LIFETIME_SECONDS = int(os.environ.get("SESSION_LIFETIME_SECONDS", 86400))
 
     # CORS origins (explicit allow-list; dev defaults, override in production)
     CORS_ORIGINS = os.environ.get(
