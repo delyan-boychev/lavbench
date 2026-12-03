@@ -85,6 +85,7 @@ class WorkspaceImageResponse(BaseModel):
     description: str = ""
     packages: list[WorkspacePackageResponse] = []
     default: bool = False
+    digest: str | None = None
 
 
 class WorkspaceProfileResponse(BaseModel):

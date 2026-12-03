@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from schemas.responses._base import RESPONSE_CONFIG
 from schemas.responses.common import CellResponse, WindowState
 from schemas.responses.environment import WorkspaceSettingResponse
-from schemas.responses.task import TaskResponse
+from schemas.responses.task import TaskAdminResponse
 
 # ── Stage ───────────────────────────────────────────────────────────────
 
@@ -51,7 +51,9 @@ class ChallengeResponse(BaseModel):
     double_blind: bool | None = None
     timezone: str = "UTC"
     status: str | None = None
-    tasks: list[TaskResponse] = []
+    tasks: list[TaskAdminResponse] = Field(
+        default_factory=list, description="The staff-only task fields are null for competitors"
+    )
     stages: list[StageResponse] = []
     num_tasks: int = 0
     deadline_grace_period_seconds: int = 180

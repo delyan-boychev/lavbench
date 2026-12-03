@@ -657,8 +657,8 @@ class TestRouteLevelLogic:
         users = res.get_json()["items"]
         competitor_users = [u for u in users if u["role"] == "competitor"]
         for u in competitor_users:
-            assert "name" not in u
-            assert "email" not in u
+            assert u.get("name") is None
+            assert u.get("email") is None
             assert u["alias_id"] is not None
 
     def test_challenge_leaderboard_freeze_time(self):

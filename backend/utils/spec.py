@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from spectree import SpecTree
@@ -21,7 +22,15 @@ def _validation_before_handler(
         _format_validation_error_for_response(resp, req_validation_error)
 
 
-api = SpecTree(
+class _AllowListSpecTree(SpecTree):
+    """Serialise every response through its model, so undeclared keys never leave the server."""
+
+    def validate(self, *args: Any, **kwargs: Any) -> Callable[..., Any]:
+        kwargs.setdefault("force_resp_serialize", True)
+        return super().validate(*args, **kwargs)
+
+
+api = _AllowListSpecTree(
     "flask",
     before=_validation_before_handler,
     title="LavBench API",

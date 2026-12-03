@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from schemas.responses._base import RESPONSE_CONFIG
 
@@ -14,7 +14,8 @@ class ErrorResponse(BaseModel):
     error: str = Field(..., description="Human-readable error message")
     field: str | None = Field(default=None, description="Request field the error is about")
 
-    model_config = RESPONSE_CONFIG
+    # Errors carry values the message names, such as limit, resets_at, reason or detail
+    model_config = ConfigDict(from_attributes=True, extra="allow")
 
 
 class MessageResponse(BaseModel):
@@ -58,6 +59,7 @@ class FileInfo(BaseModel):
     filename: str
     saved_name: str | None = None
     size_bytes: int | None = None
+    sha256: str | None = None
     type: str | None = None
     visibility: str | None = None
 
