@@ -1102,11 +1102,11 @@ def run_eval_submission(
                     scored = [index for index, s in enumerate(splits) if len(s[1]) > 0]
                     scoring_start = time.monotonic()
                     custom_eval_code = getattr(task, "custom_eval_code", None) or None
-                    results = evaluate_splits(
+                    results, custom_ran = evaluate_splits(
                         [splits[index] for index in scored], metrics_cfg, custom_eval_code
                     )
-                    # Which fixed environment a custom evaluator scored in
-                    evaluator_env = evaluator_env_sha256() if custom_eval_code else None
+                    # Which fixed environment a custom evaluator scored in, only when it ran
+                    evaluator_env = evaluator_env_sha256() if custom_ran else None
                     evaluation_time_ms = int((time.monotonic() - scoring_start) * 1000)
                     by_split = dict(zip(scored, results, strict=True))
                     m_pub = by_split.get(0, {})

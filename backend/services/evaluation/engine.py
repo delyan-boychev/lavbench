@@ -80,14 +80,15 @@ def evaluate_splits(
     splits: list[tuple[pd.DataFrame, pd.DataFrame]],
     metrics_cfg: dict[str, Any] | None,
     custom_eval_code: str | None = None,
-) -> list[dict[str, Any]]:
-    """Score each (predictions, labels) split; a custom evaluator runs once for all of them."""
+) -> tuple[list[dict[str, Any]], bool]:
+    """Score each split, running a custom evaluator once; also say whether it ran."""
     aligned = [validate_evaluation_frames(df_sub, df_labels) for df_sub, df_labels in splits]
     runs = _CustomRuns(custom_eval_code, aligned) if custom_eval_code else None
-    return [
+    results = [
         evaluate_predictions(df_sub, df_labels, metrics_cfg, custom_runs=runs, split=index)
         for index, (df_sub, df_labels) in enumerate(aligned)
     ]
+    return results, bool(runs and runs.results)
 
 
 def evaluate_predictions(
