@@ -276,7 +276,7 @@ Once a competition transitions to the **Finalized** state (`scores_finalized=Tru
 
 Exports are available only once the results allow it:
 
-- **Scores CSV**: Click **Download Scores CSV** in Challenge Management once the competition is **Finalized**; before that the download is refused (`ERR_SCORES_NOT_FINALIZED`). It reads the latest official ranking. Its columns are `Rank`, `Alias ID`, `Name`, `Surname`, `Username`, `Email`, `School`, `City`, `Grade`, then for each task `Points: <task>` and `Score: <task>` (the private score where one exists, else the public one), then `Total Points` and `Total Score` (the sum of the private scores).
+- **Scores CSV**: Click **Scores (CSV)** in Challenge Management once the competition is **Finalized**; before that the download is refused (`ERR_SCORES_NOT_FINALIZED`). It reads the latest official ranking. Its columns are `Rank`, `Alias ID`, `Name`, `Surname`, `Username`, `Email`, `School`, `City`, `Grade`, then for each task `Points: <task>` and `Score: <task>` (the private score where one exists, else the public one), then `Total Points` and `Total Score` (the sum of the private scores).
 - **Submissions ZIP**: Click **Download Submissions ZIP** once the competition (or, for a single stage, that stage) has ended or been finalised. Until the competition is finalised the notebooks are anonymised.
 
 ---

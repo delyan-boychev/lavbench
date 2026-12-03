@@ -696,7 +696,7 @@ Administrators can inspect these audit trails at any time via **Admin Panel** â†
 
 - **Finalizing writes the official ranking.** When the jury finalizes a stage or the competition, LavBench stores the ranking by points at that moment (a results snapshot). A points change after finalizing and before the results are revealed stores a new snapshot; after the reveal, points cannot change.
 - **Ties.** Competitors with the same value share a rank, and the next rank is skipped (two at 1, then 3). Tied rows are listed in alphabetical order of the name the viewer sees: the alias where names are hidden. Runtime and submission time never break a tie.
-- **Scores CSV.** **Download Scores CSV** is available once the competition is finalized and reads the latest snapshot of the competition. Its columns are `Rank`, `Alias ID`, `Name`, `Surname`, `Username`, `Email`, `School`, `City`, `Grade`, then for each task `Points: <task>` and `Score: <task>` (the private score where one exists, else the public one), then `Total Points` and `Total Score` (the sum of the private scores). Numbers have 4 decimals; a competitor without a rank has an empty `Rank`.
+- **Scores CSV.** **Scores (CSV)** is available once the competition is finalized and reads the latest snapshot of the competition. Its columns are `Rank`, `Alias ID`, `Name`, `Surname`, `Username`, `Email`, `School`, `City`, `Grade`, then for each task `Points: <task>` and `Score: <task>` (the private score where one exists, else the public one), then `Total Points` and `Total Score` (the sum of the private scores). Numbers have 4 decimals; a competitor without a rank has an empty `Rank`.
 
 ---
 
