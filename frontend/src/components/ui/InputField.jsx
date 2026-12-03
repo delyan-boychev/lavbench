@@ -17,6 +17,8 @@ export default function InputField({
   min = undefined,
   max = undefined,
   error = '',
+  autoComplete = undefined,
+  endAdornment = null,
 }) {
   const { t } = useTranslation();
   const [missing, setMissing] = useState(false);
@@ -64,21 +66,28 @@ export default function InputField({
           {...errorProps}
         />
       ) : (
-        <input
-          ref={inputRef}
-          id={inputId}
-          type={type}
-          className={sharedClassName}
-          value={value}
-          onChange={onChange}
-          placeholder={placeholder}
-          required={required}
-          disabled={disabled}
-          min={min}
-          max={max}
-          onInvalid={required ? handleInvalid : undefined}
-          {...errorProps}
-        />
+        // A control inside the field (for example "Show password") sits at its right edge
+        <div className={endAdornment ? 'relative' : 'contents'}>
+          <input
+            ref={inputRef}
+            id={inputId}
+            type={type}
+            className={`${sharedClassName} ${endAdornment ? 'w-full pr-11' : ''}`}
+            value={value}
+            onChange={onChange}
+            placeholder={placeholder}
+            required={required}
+            disabled={disabled}
+            min={min}
+            max={max}
+            autoComplete={autoComplete}
+            onInvalid={required ? handleInvalid : undefined}
+            {...errorProps}
+          />
+          {endAdornment && (
+            <div className="absolute inset-y-0 right-1 flex items-center">{endAdornment}</div>
+          )}
+        </div>
       )}
       {message && (
         <p id={errorId} className="text-[11px] text-rose-400 font-medium animate-fadein">

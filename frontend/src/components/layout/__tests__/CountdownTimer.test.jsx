@@ -1,248 +1,122 @@
 import React from 'react';
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, act } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen } from '@testing-library/react';
 import CountdownTimer from '../CountdownTimer';
 
-const NOW = new Date('2026-06-13T12:00:00Z').getTime();
+const clock = vi.hoisted(() => ({ now: 0 }));
+vi.mock('../../../hooks/useServerClock', () => ({
+  useServerNow: () => clock.now,
+}));
 
-function makeStage(overrides = {}) {
+const NOW = Date.parse('2026-06-13T12:00:00Z');
+const at = (minutes) => new Date(NOW + minutes * 60_000).toISOString();
+
+function makeWindow(overrides = {}) {
   return {
-    id: 1,
-    stage_number: 1,
-    title: 'Stage 1',
-    start_time: '2026-06-13T10:00:00Z',
-    end_time: '2026-06-13T14:00:00Z',
-    is_finalized: false,
+    state: 'open',
+    opens_at: at(-60),
+    ends_at: at(120),
+    closes_at: at(121),
+    grace_seconds: 60,
+    results: 'pending',
+    changes_at: at(120),
     ...overrides,
   };
 }
 
-function makeChallenge(overrides = {}) {
-  return {
-    id: 1,
-    title: 'Challenge Alpha',
-    start_time: '2026-06-13T10:00:00Z',
-    end_time: '2026-06-13T18:00:00Z',
-    deadline_grace_period_seconds: 60,
-    stages: [makeStage()],
-    scores_finalized: false,
-    ...overrides,
-  };
-}
+const status = () => screen.getByRole('status');
 
-describe('CountdownTimer Component', () => {
+describe('CountdownTimer', () => {
   beforeEach(() => {
-    vi.useFakeTimers();
-    vi.setSystemTime(NOW);
+    clock.now = NOW;
   });
 
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  it('renders null when no challenge is provided', () => {
-    const { container } = render(<CountdownTimer selectedChallenge={null} />);
+  it('renders nothing without a window', () => {
+    const { container } = render(<CountdownTimer window={null} />);
     expect(container.firstChild).toBeNull();
   });
 
-  it('renders null when challenge has no stages and no start/end time', () => {
-    const { container } = render(<CountdownTimer selectedChallenge={{ id: 1, title: 'Empty' }} />);
-    expect(container.firstChild).toBeNull();
+  it('counts down to the end while open', () => {
+    render(<CountdownTimer window={makeWindow()} />);
+    expect(screen.getByText('Open')).toBeInTheDocument();
+    expect(screen.getByText('Ends in')).toBeInTheDocument();
+    expect(screen.getByText('02:00:00')).toBeInTheDocument();
+    expect(screen.getByText('2:00')).toBeInTheDocument();
   });
 
-  describe('time remaining (active stage)', () => {
-    it('renders green when more than 30 min left', () => {
-      // NOW is 12:00, stage ends at 14:00 → 120 min left
-      render(<CountdownTimer selectedChallenge={makeChallenge()} />);
-      expect(screen.getByText(/Stage 1 left:/)).toBeInTheDocument();
-      expect(screen.getByText(/02:00:00/)).toBeInTheDocument();
-      const el = screen.getByTitle('Time remaining in Stage 1');
-      expect(el).toBeInTheDocument();
-      expect(el.style.color).toBe('#10b981');
-      expect(el.className).not.toContain('animate-flash-red');
-    });
-
-    it('renders yellow when 15-30 min left', () => {
-      const stage = makeStage({ end_time: '2026-06-13T12:20:00Z' });
-      render(<CountdownTimer selectedChallenge={makeChallenge({ stages: [stage] })} />);
-      const el = screen.getByTitle('Time remaining in Stage 1');
-      expect(el.style.color).toBe('#f59e0b');
-    });
-
-    it('renders red (no flash) when 5-15 min left', () => {
-      const stage = makeStage({ end_time: '2026-06-13T12:10:00Z' });
-      render(<CountdownTimer selectedChallenge={makeChallenge({ stages: [stage] })} />);
-      const el = screen.getByTitle('Time remaining in Stage 1');
-      expect(el.style.color).toBe('#ef4444');
-      expect(el.className).not.toContain('animate-flash-red');
-    });
-
-    it('renders red flashing when less than 5 min left', () => {
-      const stage = makeStage({ end_time: '2026-06-13T12:03:00Z' });
-      render(<CountdownTimer selectedChallenge={makeChallenge({ stages: [stage] })} />);
-      const el = screen.getByTitle('Time remaining in Stage 1');
-      expect(el.style.color).toBe('#ef4444');
-      expect(el.className).toContain('animate-flash-red');
-    });
+  it('counts down to the opening before the start', () => {
+    render(<CountdownTimer window={makeWindow({ state: 'not_started', opens_at: at(5) })} />);
+    expect(screen.getByText('Not started')).toBeInTheDocument();
+    expect(screen.getByText('Opens in')).toBeInTheDocument();
+    expect(screen.getAllByText('05:00')).toHaveLength(2);
   });
 
-  describe('grace period', () => {
-    it('renders amber flashing with seconds display during grace period', () => {
-      // Stage ended at 11:59, we're at 12:00 (1 min into 60s grace period)
-      const stage = makeStage({ end_time: '2026-06-13T11:59:00Z' });
-      render(<CountdownTimer selectedChallenge={makeChallenge({ stages: [stage] })} />);
-      const el = screen.getByTitle('Grace period active');
-      expect(el).toBeInTheDocument();
-      expect(el.style.color).toBe('#f97316');
-      expect(el.className).toContain('animate-flash-red');
-      // 60s grace - 60s elapsed = 0s remaining (ceil(0) = 0)
-      expect(screen.getByText(/Grace Period:/)).toBeInTheDocument();
-    });
-
-    it('shows correct remaining grace seconds', () => {
-      // Stage ended at 11:59:30, we're at 12:00:00 → 30s into 60s grace → 30s remaining
-      const stage = makeStage({ end_time: '2026-06-13T11:59:30Z' });
-      render(<CountdownTimer selectedChallenge={makeChallenge({ stages: [stage] })} />);
-      expect(screen.getByText(/30s/)).toBeInTheDocument();
-    });
+  it('counts down to the close during the grace period', () => {
+    render(<CountdownTimer window={makeWindow({ state: 'grace', closes_at: at(0.5) })} />);
+    expect(screen.getByText('Grace period')).toBeInTheDocument();
+    expect(screen.getByText('Closes in')).toBeInTheDocument();
+    expect(screen.getAllByText('00:30')).toHaveLength(2);
   });
 
-  describe('challenge-level time remaining', () => {
-    it('shows time left when no active stage but challenge has end_time', () => {
-      // No stages, challenge ends at 18:00 → 360 min left
-      const challenge = makeChallenge({ stages: [] });
-      render(<CountdownTimer selectedChallenge={challenge} />);
-      expect(screen.getByText(/Time left:/)).toBeInTheDocument();
-      expect(screen.getByText(/06:00:00/)).toBeInTheDocument();
-      expect(screen.getByTitle('Time remaining')).toBeInTheDocument();
-    });
-
-    it('does not show time left when scores are finalized', () => {
-      const challenge = makeChallenge({ stages: [], scores_finalized: true });
-      const { container } = render(<CountdownTimer selectedChallenge={challenge} />);
-      expect(container.firstChild).toBeNull();
-    });
+  it('shows only the state when frozen or closed', () => {
+    const { rerender } = render(<CountdownTimer window={makeWindow({ state: 'frozen' })} />);
+    expect(screen.getByText('Frozen')).toBeInTheDocument();
+    expect(screen.queryByText(/\d\d:\d\d/)).toBeNull();
+    rerender(<CountdownTimer window={makeWindow({ state: 'closed', results: 'published' })} />);
+    expect(screen.getByText('Results published')).toBeInTheDocument();
+    expect(screen.queryByText(/\d\d:\d\d/)).toBeNull();
   });
 
-  describe('stage starting soon', () => {
-    it('renders purple when an upcoming stage exists', () => {
-      // No active stage (past), one upcoming
-      const pastStage = makeStage({
-        id: 1,
-        stage_number: 1,
-        end_time: '2026-06-13T11:00:00Z',
-        is_finalized: true,
-      });
-      const upcomingStage = makeStage({
-        id: 2,
-        stage_number: 2,
-        start_time: '2026-06-13T13:00:00Z',
-        end_time: '2026-06-13T17:00:00Z',
-      });
-      render(
-        <CountdownTimer
-          selectedChallenge={makeChallenge({ stages: [pastStage, upcomingStage], end_time: null })}
-        />,
-      );
-      expect(screen.getByText(/Stage 2 starts in:/)).toBeInTheDocument();
-      expect(screen.getByText(/01:00:00/)).toBeInTheDocument();
-      const el = screen.getByTitle('Time until Stage 2 starts');
-      expect(el.style.color).toBe('#a855f7');
-    });
-
-    it('flashes purple when less than 5 min to stage start', () => {
-      const pastStage = makeStage({
-        id: 1,
-        stage_number: 1,
-        end_time: '2026-06-13T11:00:00Z',
-        is_finalized: true,
-      });
-      const upcomingStage = makeStage({
-        id: 2,
-        stage_number: 2,
-        start_time: '2026-06-13T12:02:00Z',
-        end_time: '2026-06-13T17:00:00Z',
-      });
-      render(
-        <CountdownTimer
-          selectedChallenge={makeChallenge({ stages: [pastStage, upcomingStage], end_time: null })}
-        />,
-      );
-      const el = screen.getByTitle('Time until Stage 2 starts');
-      expect(el.style.color).toBe('#c084fc');
-      expect(el.className).toContain('animate-flash-purple');
-    });
+  it('never counts below zero', () => {
+    clock.now = Date.parse(at(200));
+    render(<CountdownTimer window={makeWindow()} />);
+    expect(screen.getAllByText('00:00')).toHaveLength(2);
   });
 
-  describe('challenge starting soon', () => {
-    it('renders purple with starts-in message when challenge starts in future', () => {
-      const challenge = makeChallenge({
-        stages: [],
-        start_time: '2026-06-13T14:00:00Z',
-        end_time: '2026-06-13T18:00:00Z',
-      });
-      render(<CountdownTimer selectedChallenge={challenge} />);
-      expect(screen.getByText(/Starts in:/)).toBeInTheDocument();
-      expect(screen.getByText(/02:00:00/)).toBeInTheDocument();
-      const el = screen.getByTitle('Time until start');
-      expect(el.style.color).toBe('#a855f7');
-    });
-
-    it('flashes purple when less than 5 min to start', () => {
-      const challenge = makeChallenge({
-        stages: [],
-        start_time: '2026-06-13T12:02:00Z',
-        end_time: '2026-06-13T18:00:00Z',
-      });
-      render(<CountdownTimer selectedChallenge={challenge} />);
-      const el = screen.getByTitle('Time until start');
-      expect(el.style.color).toBe('#c084fc');
-      expect(el.className).toContain('animate-flash-purple');
-    });
-
-    it('renders null when challenge is archived', () => {
-      const challenge = makeChallenge({
-        stages: [],
-        start_time: '2026-06-13T14:00:00Z',
-        is_archived: true,
-      });
-      const { container } = render(<CountdownTimer selectedChallenge={challenge} />);
-      expect(container.firstChild).toBeNull();
-    });
-
-    it('renders null when scores are finalized', () => {
-      const challenge = makeChallenge({
-        stages: [],
-        start_time: '2026-06-13T14:00:00Z',
-        scores_finalized: true,
-      });
-      const { container } = render(<CountdownTimer selectedChallenge={challenge} />);
-      expect(container.firstChild).toBeNull();
-    });
+  it('uses no colour-coded or flashing classes', () => {
+    const { container } = render(<CountdownTimer window={makeWindow({ ends_at: at(2) })} />);
+    expect(container.innerHTML).not.toMatch(/animate-|flash|text-red|text-rose/);
   });
 
-  describe('timer interval lifecycle', () => {
-    it('updates display after advancing time', async () => {
-      const stage = makeStage({ end_time: '2026-06-13T12:01:00Z' }); // 1 min from now
-      render(<CountdownTimer selectedChallenge={makeChallenge({ stages: [stage] })} />);
-      expect(screen.getByText(/00:01:00/)).toBeInTheDocument();
-
-      act(() => {
-        vi.advanceTimersByTime(15000);
-      });
-      expect(screen.getByText(/00:00:45/)).toBeInTheDocument();
+  describe('screen reader announcements', () => {
+    it('stays silent while the time ticks', () => {
+      const win = makeWindow();
+      const { rerender } = render(<CountdownTimer window={win} />);
+      expect(status()).toHaveTextContent('');
+      clock.now = NOW + 5_000;
+      rerender(<CountdownTimer window={win} />);
+      expect(status()).toHaveTextContent('');
     });
-  });
 
-  describe('no upcoming stage and no challenge start', () => {
-    it('renders null when no stages match and challenge has already started', () => {
-      const challenge = makeChallenge({
-        stages: [],
-        start_time: '2026-06-13T09:00:00Z',
-        end_time: '2026-06-13T10:00:00Z',
-      });
-      const { container } = render(<CountdownTimer selectedChallenge={challenge} />);
-      expect(container.firstChild).toBeNull();
+    it('announces the 10 and 1 minute marks once each', () => {
+      const win = makeWindow({ ends_at: at(11) });
+      const { rerender } = render(<CountdownTimer window={win} />);
+      expect(status()).toHaveTextContent('');
+      clock.now = Date.parse(at(1.5));
+      rerender(<CountdownTimer window={win} />);
+      expect(status()).toHaveTextContent('10 minutes left');
+      clock.now = Date.parse(at(2));
+      rerender(<CountdownTimer window={win} />);
+      expect(status()).toHaveTextContent('10 minutes left');
+      clock.now = Date.parse(at(10.5));
+      rerender(<CountdownTimer window={win} />);
+      expect(status()).toHaveTextContent('1 minute left');
+    });
+
+    it('announces a change of state', () => {
+      const { rerender } = render(<CountdownTimer window={makeWindow()} />);
+      rerender(<CountdownTimer window={makeWindow({ state: 'grace' })} />);
+      expect(status()).toHaveTextContent('Grace period: submissions are still accepted');
+      rerender(<CountdownTimer window={makeWindow({ state: 'closed' })} />);
+      expect(status()).toHaveTextContent('Submissions are closed');
+    });
+
+    it('announces no minute marks before the start', () => {
+      const win = makeWindow({ state: 'not_started', opens_at: at(11) });
+      const { rerender } = render(<CountdownTimer window={win} />);
+      clock.now = Date.parse(at(10.5));
+      rerender(<CountdownTimer window={win} />);
+      expect(status()).toHaveTextContent('');
     });
   });
 });

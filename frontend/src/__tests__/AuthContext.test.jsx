@@ -4,6 +4,9 @@ import { render, screen, waitFor, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from '../AuthContext';
 
+// The result of the last login started from the test consumer
+let lastLoginResult;
+
 function TestConsumer() {
   const auth = useAuth();
   return (
@@ -21,6 +24,18 @@ function TestConsumer() {
         Retry
       </button>
       <span data-testid="error">{String(auth.authError || '')}</span>
+      <span data-testid="expires">{String(auth.sessionExpiresAt)}</span>
+      <button data-testid="expire-btn" onClick={() => auth.expireSession()}>
+        Expire
+      </button>
+      <button
+        data-testid="login-result-btn"
+        onClick={async () => {
+          lastLoginResult = await auth.login('testuser', 'wrong');
+        }}
+      >
+        Login result
+      </button>
     </div>
   );
 }
@@ -180,6 +195,69 @@ describe('AuthContext', () => {
 
     waitFor(() => {
       expect(screen.getByTestId('error').textContent).toBeTruthy();
+    });
+  });
+
+  describe('session end', () => {
+    const user = { id: 1, username: 'testuser', role: 'competitor' };
+
+    it('keeps the session end the server sends with /me', async () => {
+      mockGet.mockResolvedValue({
+        ok: true,
+        status: 200,
+        data: { user, session_expires_at: '2026-06-14T10:00:00Z' },
+      });
+      renderAuth();
+      await waitFor(() =>
+        expect(screen.getByTestId('expires').textContent).toBe('2026-06-14T10:00:00Z'),
+      );
+    });
+
+    it('keeps the session end the server sends with the login', async () => {
+      mockGet.mockResolvedValue({ ok: false, status: 401 });
+      mockPost.mockResolvedValue({
+        ok: true,
+        data: { user, session_expires_at: '2026-06-14T12:00:00Z' },
+      });
+      renderAuth();
+      await waitFor(() => expect(screen.getByTestId('loading').textContent).toBe('false'));
+      await act(async () => {
+        screen.getByTestId('login-btn').click();
+      });
+      expect(screen.getByTestId('expires').textContent).toBe('2026-06-14T12:00:00Z');
+    });
+
+    it('ends the session with a reason for the login page', async () => {
+      mockGet.mockResolvedValue({
+        ok: true,
+        status: 200,
+        data: { user, session_expires_at: '2026-06-14T10:00:00Z' },
+      });
+      renderAuth();
+      await waitFor(() => expect(screen.getByTestId('has-user').textContent).toBe('true'));
+      act(() => screen.getByTestId('expire-btn').click());
+      expect(screen.getByTestId('has-user').textContent).toBe('false');
+      expect(screen.getByTestId('expires').textContent).toBe('null');
+      expect(screen.getByTestId('error').textContent).toBe('auth.session_ended');
+    });
+
+    it('passes the lockout length of a refused login to the page', async () => {
+      mockGet.mockResolvedValue({ ok: false, status: 401 });
+      mockPost.mockResolvedValue({
+        ok: false,
+        status: 429,
+        data: { error: 'Locked', code: 'ERR_RATE_LIMIT_EXCEEDED', retry_after: 300 },
+      });
+      renderAuth();
+      await waitFor(() => expect(screen.getByTestId('loading').textContent).toBe('false'));
+      await act(async () => {
+        screen.getByTestId('login-result-btn').click();
+      });
+      await waitFor(() =>
+        expect(lastLoginResult).toEqual(
+          expect.objectContaining({ success: false, retryAfter: 300 }),
+        ),
+      );
     });
   });
 });

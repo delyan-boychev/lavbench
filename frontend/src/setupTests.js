@@ -63,7 +63,7 @@ vi.mock('react-i18next', async (importOriginal) => {
         const suffix = options.count === 1 ? 'one' : 'other';
         current = parent[`${parts[parts.length - 1]}_${suffix}`] ?? current;
       }
-      let value = typeof current === 'string' ? current : key;
+      let value = typeof current === 'string' ? current : (options?.defaultValue ?? key);
 
       // Handle simple interpolation if options exist
       if (options && typeof options === 'object') {

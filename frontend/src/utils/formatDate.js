@@ -96,3 +96,22 @@ export function formatDateTime(dateStr, tz) {
 export function toDateTimeLocal(iso) {
   return iso ? String(iso).substring(0, 16) : '';
 }
+
+/**
+ * The time of day in a timezone, e.g. "14:03" or "14:03:27".
+ * @param {string|Date|number} dateVal
+ * @param {string} [tz] IANA timezone; the viewer's own when omitted
+ * @param {{ seconds?: boolean }} [options]
+ * @returns {string}
+ */
+export function formatClock(dateVal, tz, { seconds = false } = {}) {
+  const date = new Date(dateVal);
+  if (dateVal == null || isNaN(date.getTime())) return '—';
+  return new Intl.DateTimeFormat(i18n.language || 'en', {
+    ...(tz ? { timeZone: tz } : {}),
+    hour: '2-digit',
+    minute: '2-digit',
+    ...(seconds ? { second: '2-digit' } : {}),
+    hourCycle: 'h23',
+  }).format(date);
+}

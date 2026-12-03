@@ -27,6 +27,16 @@ vi.mock('../../ui/Logo', () => ({
   default: () => <div data-testid="logo" />,
 }));
 
+// Fixed server clock, so the header makes no request
+vi.mock('../../../hooks/useServerClock', () => ({
+  useServerClock: () => ({
+    offsetMs: 0,
+    serverNow: () => Date.parse('2026-06-13T11:00:00Z'),
+    synced: true,
+  }),
+  useServerNow: () => Date.parse('2026-06-13T11:00:00Z'),
+}));
+
 // Mock Badge
 vi.mock('../../ui/Badge', () => ({
   default: ({ status }) => <span data-testid="badge">{status}</span>,
@@ -46,7 +56,7 @@ describe('Navbar Component', () => {
     });
   });
 
-  it('renders logo and user info when logged in', async () => {
+  it('shows a competitor their name, without alias or role badge', () => {
     useAuth.mockReturnValue({
       currentUser: {
         username: 'testuser',
@@ -62,9 +72,27 @@ describe('Navbar Component', () => {
 
     expect(screen.getByTestId('logo')).toBeInTheDocument();
     expect(screen.getAllByText('John Doe').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('Alias-123').length).toBeGreaterThan(0);
-    const badges = screen.getAllByTestId('badge');
-    expect(badges.some((b) => b.textContent === 'competitor')).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Open menu' }));
+    expect(screen.queryByText(/Alias-123/)).toBeNull();
+    expect(screen.queryAllByTestId('badge').some((b) => b.textContent === 'competitor')).toBe(
+      false,
+    );
+  });
+
+  it('keeps the role badge for staff', () => {
+    useAuth.mockReturnValue({
+      currentUser: {
+        username: 'judge',
+        role: 'jury',
+        alias_id: 'Alias-9',
+        name: 'Ann',
+        surname: 'Lee',
+      },
+      logout: mockLogout,
+    });
+    renderWithProviders(<Navbar />);
+    expect(screen.getAllByTestId('badge').some((b) => b.textContent === 'jury')).toBe(true);
+    expect(screen.queryByText(/Alias-9/)).toBeNull();
   });
 
   it.each(['competitor', 'jury', 'admin'])(
@@ -253,163 +281,43 @@ describe('Navbar Component', () => {
     expect(screen.getByText('Note')).toBeInTheDocument();
   });
 
-  it('renders countdown timer in green when time remaining is > 30 minutes', async () => {
-    const mockChallenge = {
-      id: 1,
-      title: 'Challenge Alpha',
-      stages: [
-        {
-          id: 10,
-          title: 'Stage 1',
-          stage_number: 1,
-          start_time: '2026-06-13T10:00:00Z',
-          end_time: '2026-06-13T12:00:00Z',
-          is_finalized: false,
-        },
-      ],
-    };
-
+  it('shows the server clock and the window countdown of the selected competition', () => {
     useAuth.mockReturnValue({
       currentUser: { username: 'testuser', role: 'competitor', alias_id: 'Alias-123' },
       logout: mockLogout,
     });
-
     useApp.mockReturnValue({
       theme: 'dark',
       toggleTheme: mockToggleTheme,
       showToast: mockShowToast,
-      selectedChallenge: mockChallenge,
+      selectedChallenge: {
+        id: 1,
+        title: 'Challenge Alpha',
+        timezone: 'UTC',
+        window: {
+          state: 'open',
+          opens_at: '2026-06-13T10:00:00Z',
+          ends_at: '2026-06-13T12:00:00Z',
+          closes_at: '2026-06-13T12:01:00Z',
+          results: 'pending',
+        },
+      },
     });
-
-    const mockSystemTime = new Date('2026-06-13T11:00:00Z').getTime();
-    vi.spyOn(Date, 'now').mockReturnValue(mockSystemTime);
 
     renderWithProviders(<Navbar />);
 
-    const timer = screen.getByTitle('Time remaining in Stage 1');
-    expect(timer).toBeInTheDocument();
-    expect(timer).toHaveStyle({ color: '#10b981' });
-    expect(timer).toHaveTextContent('Stage 1 left: 01:00:00');
-    expect(timer).not.toHaveClass('animate-flash-red');
+    expect(screen.getByTestId('server-clock')).toHaveTextContent('11:00:00');
+    const countdown = screen.getByTestId('countdown');
+    expect(countdown).toHaveTextContent('window_open');
+    expect(countdown).toHaveTextContent('Ends in01:00:00');
   });
 
-  it('renders countdown timer in yellow when time remaining is <= 30 minutes and > 15 minutes', async () => {
-    const mockChallenge = {
-      id: 1,
-      title: 'Challenge Alpha',
-      stages: [
-        {
-          id: 10,
-          title: 'Stage 1',
-          stage_number: 1,
-          start_time: '2026-06-13T10:00:00Z',
-          end_time: '2026-06-13T12:00:00Z',
-          is_finalized: false,
-        },
-      ],
-    };
-
+  it('shows no countdown without a selected competition', () => {
     useAuth.mockReturnValue({
       currentUser: { username: 'testuser', role: 'competitor', alias_id: 'Alias-123' },
       logout: mockLogout,
     });
-
-    useApp.mockReturnValue({
-      theme: 'dark',
-      toggleTheme: mockToggleTheme,
-      showToast: mockShowToast,
-      selectedChallenge: mockChallenge,
-    });
-
-    const mockSystemTime = new Date('2026-06-13T11:40:00Z').getTime();
-    vi.spyOn(Date, 'now').mockReturnValue(mockSystemTime);
-
     renderWithProviders(<Navbar />);
-
-    const timer = screen.getByTitle('Time remaining in Stage 1');
-    expect(timer).toBeInTheDocument();
-    expect(timer).toHaveStyle({ color: '#f59e0b' });
-    expect(timer).toHaveTextContent('Stage 1 left: 00:20:00');
-    expect(timer).not.toHaveClass('animate-flash-red');
-  });
-
-  it('renders countdown timer in red when time remaining is <= 15 minutes and > 5 minutes', async () => {
-    const mockChallenge = {
-      id: 1,
-      title: 'Challenge Alpha',
-      stages: [
-        {
-          id: 10,
-          title: 'Stage 1',
-          stage_number: 1,
-          start_time: '2026-06-13T10:00:00Z',
-          end_time: '2026-06-13T12:00:00Z',
-          is_finalized: false,
-        },
-      ],
-    };
-
-    useAuth.mockReturnValue({
-      currentUser: { username: 'testuser', role: 'competitor', alias_id: 'Alias-123' },
-      logout: mockLogout,
-    });
-
-    useApp.mockReturnValue({
-      theme: 'dark',
-      toggleTheme: mockToggleTheme,
-      showToast: mockShowToast,
-      selectedChallenge: mockChallenge,
-    });
-
-    const mockSystemTime = new Date('2026-06-13T11:50:00Z').getTime();
-    vi.spyOn(Date, 'now').mockReturnValue(mockSystemTime);
-
-    renderWithProviders(<Navbar />);
-
-    const timer = screen.getByTitle('Time remaining in Stage 1');
-    expect(timer).toBeInTheDocument();
-    expect(timer).toHaveStyle({ color: '#ef4444' });
-    expect(timer).toHaveTextContent('Stage 1 left: 00:10:00');
-    expect(timer).not.toHaveClass('animate-flash-red');
-  });
-
-  it('renders countdown timer in red and flashing when time remaining is <= 5 minutes', async () => {
-    const mockChallenge = {
-      id: 1,
-      title: 'Challenge Alpha',
-      stages: [
-        {
-          id: 10,
-          title: 'Stage 1',
-          stage_number: 1,
-          start_time: '2026-06-13T10:00:00Z',
-          end_time: '2026-06-13T12:00:00Z',
-          is_finalized: false,
-        },
-      ],
-    };
-
-    useAuth.mockReturnValue({
-      currentUser: { username: 'testuser', role: 'competitor', alias_id: 'Alias-123' },
-      logout: mockLogout,
-    });
-
-    useApp.mockReturnValue({
-      theme: 'dark',
-      toggleTheme: mockToggleTheme,
-      showToast: mockShowToast,
-      selectedChallenge: mockChallenge,
-    });
-
-    const mockSystemTime = new Date('2026-06-13T11:57:00Z').getTime();
-    vi.spyOn(Date, 'now').mockReturnValue(mockSystemTime);
-
-    renderWithProviders(<Navbar />);
-
-    const timer = screen.getByTitle('Time remaining in Stage 1');
-    expect(timer).toBeInTheDocument();
-    expect(timer).toHaveStyle({ color: '#ef4444' });
-    expect(timer).toHaveTextContent('Stage 1 left: 00:03:00');
-    expect(timer).toHaveClass('animate-flash-red');
+    expect(screen.queryByTestId('countdown')).toBeNull();
   });
 });

@@ -10,9 +10,11 @@ export const AuthProvider = ({ children }) => {
   const [authLoading, setAuthLoading] = useState(true);
   const [authError, setAuthError] = useState('');
   const [authCheckError, setAuthCheckError] = useState(false);
+  const [sessionExpiresAt, setSessionExpiresAt] = useState(null);
 
   const clearSession = useCallback(() => {
     setCurrentUser(null);
+    setSessionExpiresAt(null);
     setAuthLoading(false);
     setAuthCheckError(false);
     queryClient.clear();
@@ -26,6 +28,12 @@ export const AuthProvider = ({ children }) => {
     } catch {
       /* ignore network errors on logout */
     }
+  }, [clearSession]);
+
+  // The session reached its end: the login page says why and returns to the same page
+  const expireSession = useCallback(() => {
+    clearSession();
+    setAuthError('auth.session_ended');
   }, [clearSession]);
 
   // Listen for global unauthorized events from ApiService
@@ -48,6 +56,7 @@ export const AuthProvider = ({ children }) => {
       const { ok, status, data } = await api.get('/auth/me');
       if (ok) {
         setCurrentUser(data.user);
+        setSessionExpiresAt(data.session_expires_at ?? null);
       } else if (status === 401) {
         clearSession();
       } else {
@@ -72,6 +81,7 @@ export const AuthProvider = ({ children }) => {
 
       if (ok) {
         setCurrentUser(data.user);
+        setSessionExpiresAt(data.session_expires_at ?? null);
         setAuthCheckError(false);
         await api.refreshCsrfToken();
         return { success: true };
@@ -81,7 +91,8 @@ export const AuthProvider = ({ children }) => {
             data?.code ? { code: data.code, error: data.error } : 'auth.failed'
           ),
         );
-        return { success: false, error: data?.error };
+        // A locked login says exactly how long the lock lasts
+        return { success: false, error: data?.error, retryAfter: data?.retry_after ?? null };
       }
     } catch {
       setAuthError('auth.unreachable');
@@ -101,12 +112,24 @@ export const AuthProvider = ({ children }) => {
       authLoading,
       authError,
       authCheckError,
+      sessionExpiresAt,
       login,
       logout,
+      expireSession,
       setAuthError,
       fetchUser,
     }),
-    [currentUser, authLoading, authError, authCheckError, login, logout, fetchUser],
+    [
+      currentUser,
+      authLoading,
+      authError,
+      authCheckError,
+      sessionExpiresAt,
+      login,
+      logout,
+      expireSession,
+      fetchUser,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
