@@ -211,6 +211,9 @@ DEFAULT_ERROR_MESSAGES = {
     "ERR_SUBMISSION_CHECK_BUSY": "Too many files are being checked right now. Please try again in a few seconds.",
     "ERR_BASELINE_SUBMISSION_INVALID": "baseline_submission.parquet cannot be scored: {detail}",
     "ERR_EMERGENCY_UPLOAD_DISABLED": "The emergency upload is turned off for this task.",
+    "ERR_TASK_SCORING_LOCKED": (
+        "Scoring cannot change after competitors have submitted; Rescore comes in a later release."
+    ),
     "ERR_EMERGENCY_NOT_APPLICABLE": (
         "Emergency uploads apply only to tasks of a workspace round; "
         "this task takes uploads anyway."

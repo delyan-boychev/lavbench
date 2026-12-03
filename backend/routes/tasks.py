@@ -96,7 +96,7 @@ from services.submission_status import (
     transition,
 )
 from services.task_data import owner_lock, remove_unreferenced_hf_zip
-from services.task_locks import mode_locked
+from services.task_locks import mode_locked, scoring_refusal
 from utils.access import competitor_submissions_locked
 from utils.audit import log_audit
 from utils.auth_utils import (
@@ -627,6 +627,23 @@ def _unknown_metric_refusal(
     return None
 
 
+def _scoring_change(task: Task, form: UpdateTaskMetaSchema, fields: set[str]) -> str | None:
+    """The first field of the form that would change how runs are scored, if any."""
+    if "metrics_config" in fields and safe_json_loads(form.metrics_config, {}) != safe_json_loads(
+        task.metrics_config, {}
+    ):
+        return "metrics_config"
+    if (
+        "public_eval_percentage" in fields
+        and form.public_eval_percentage != task.public_eval_percentage
+    ):
+        return "public_eval_percentage"
+    evaluator = request.files.get("evaluator_script")
+    if (evaluator and evaluator.filename) or (form.delete_evaluator and task.evaluator_script_path):
+        return "evaluator_script"
+    return None
+
+
 def _update_task(
     task: Task, form: UpdateTaskMetaSchema, *, after_commit: Callable[[], None]
 ) -> dict[str, Any] | tuple[FlaskResponse, int]:
@@ -655,6 +672,11 @@ def _update_task(
     mode_changes = bool(form.evaluation_mode) and form.evaluation_mode != task.evaluation_mode
     if mode_changes and mode_locked(task):
         return err("ERR_TASK_MODE_LOCKED", 409)
+    scoring_change = _scoring_change(task, form, fields)
+    if scoring_change:
+        refused = scoring_refusal(task, scoring_change)
+        if refused:
+            return refused
     refused = _form_files_refused()
     if refused:
         return refused

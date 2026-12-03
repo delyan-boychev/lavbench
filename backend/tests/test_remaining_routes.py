@@ -351,9 +351,11 @@ class TestLoginRateLimiting:
             headers=headers,
         )
         assert resp.status_code == 429
-        assert resp.headers["Retry-After"] == "60"
+        # What is left of the 60 s window, also sent in the body
+        assert 0 < int(resp.headers["Retry-After"]) <= 60
         data = resp.get_json()
         assert data.get("code") == "ERR_RATE_LIMIT_EXCEEDED"
+        assert data["retry_after"] == int(resp.headers["Retry-After"])
 
 
 # ── Area 4: Register Competitor ──

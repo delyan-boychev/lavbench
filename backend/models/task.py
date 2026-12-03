@@ -197,6 +197,7 @@ class Task(db.Model):  # type: ignore[misc, name-defined]
             "evaluation_mode": self.evaluation_mode,
             "emergency_upload_enabled": bool(self.emergency_upload_enabled),
             "mode_locked": locks["mode_locked"],
+            "scoring_locked": locks["scoring_locked"],
             "files_locked": locks["files_locked"],
             "description": self.description,
             "files": files_list,

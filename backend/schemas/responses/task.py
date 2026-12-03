@@ -21,6 +21,9 @@ class TaskResponse(BaseModel):
     evaluation_mode: str = "notebook"
     emergency_upload_enabled: bool = False
     mode_locked: bool = False
+    scoring_locked: bool = Field(
+        False, description="Metrics, evaluator, public split and labels can no longer change"
+    )
     files_locked: bool = False
     description: str | None = None
     files: list[FileInfo] = []

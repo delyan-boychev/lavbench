@@ -1,13 +1,16 @@
-"""Whether a task's mode and its published files can still change: one rule each."""
+"""Whether a task's mode, scoring and published files can still change: one rule each."""
 
 from __future__ import annotations
 
 from collections.abc import Iterable
 from typing import Any
 
+from flask import Response
+
 from models import Submission, Task, User, db
 from models.task import STAFF_ROLES
 from services.environment_service import owner_published, published_owners
+from utils.error_utils import err
 
 
 def competitor_submitted(task_ids: Iterable[Any]) -> set[str]:
@@ -45,12 +48,22 @@ def mode_locked(task: Task) -> bool:
     return bool(db.session.query(probe).scalar())
 
 
+def scoring_refusal(task: Task, field: str) -> tuple[Response, int] | None:
+    """Metrics, evaluator, public split and labels are fixed once a competitor has submitted.
+
+    Runs already scored would otherwise rank against a different rule; Rescore lifts this.
+    """
+    if not mode_locked(task):
+        return None
+    return err("ERR_TASK_SCORING_LOCKED", 409, field=field, reason="rescore_required")
+
+
 # Only staff edit tasks; competitor views skip the scan over every submission
-UNLOCKED = {"mode_locked": False, "files_locked": False}
+UNLOCKED = {"mode_locked": False, "files_locked": False, "scoring_locked": False}
 
 
 def task_locks(tasks: list[Task], view_role: str = "admin") -> dict[str, dict[str, bool]]:
-    """``mode_locked`` and ``files_locked`` for every task, with one query per rule."""
+    """``mode_locked``, ``scoring_locked`` and ``files_locked`` for every task, in few queries."""
     if view_role not in STAFF_ROLES:
         return {str(task.id): dict(UNLOCKED) for task in tasks}
     submitted = competitor_submitted(task.id for task in tasks)
@@ -61,6 +74,8 @@ def task_locks(tasks: list[Task], view_role: str = "admin") -> dict[str, dict[st
             published[task.challenge_id] = published_owners(task.challenge_id)
         locks[str(task.id)] = {
             "mode_locked": str(task.id) in submitted,
+            # The same rule as the mode: a competitor's submission fixes how runs are scored
+            "scoring_locked": str(task.id) in submitted,
             "files_locked": owner_published(published[task.challenge_id], task.stage_id),
         }
     return locks

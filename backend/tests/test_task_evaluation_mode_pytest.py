@@ -414,7 +414,8 @@ def test_task_lists_load_the_flags_in_a_fixed_number_of_queries(
         competitor_locks = task_locks(tasks, "competitor")
     assert counted == []
     assert all(
-        lock == {"mode_locked": False, "files_locked": False} for lock in competitor_locks.values()
+        lock == {"mode_locked": False, "files_locked": False, "scoring_locked": False}
+        for lock in competitor_locks.values()
     )
 
 
@@ -552,3 +553,88 @@ def test_an_internal_labels_check_failure_is_a_platform_error(
     assert response.status_code == 503
     assert response.get_json()["code"] == "ERR_SUBMISSION_CHECK_FAILED"
     assert Task.query.one().files == "[]"
+
+
+# ── Scoring lock ──
+
+
+def _competitor_run(db_session, user, task, baseline=False):
+    db_session.add(
+        Submission(
+            user_id=user.id,
+            challenge_id=task.challenge_id,
+            task_id=task.id,
+            is_baseline=baseline,
+            status="completed",
+        )
+    )
+    db_session.commit()
+
+
+SCORING_CHANGES = [
+    ("metrics_config", {"metrics_config": json.dumps({"f1": {"weight": 1.0}})}),
+    ("public_eval_percentage", {"public_eval_percentage": "55"}),
+    ("evaluator_script", {"delete_evaluator": "true"}),
+]
+
+
+@pytest.mark.parametrize(("field", "change"), SCORING_CHANGES, ids=[c[0] for c in SCORING_CHANGES])
+def test_scoring_locks_after_a_competitor_submission(
+    client,
+    tokens,
+    csrf_headers,
+    sample_challenge,
+    sample_competitor,
+    db_session,
+    uploads_in_config,
+    enqueued,
+    field,
+    change,
+):
+    task = _task_with_files(db_session, sample_challenge)
+    task.evaluator_script_path = "/nonexistent/evaluator.py"
+    db_session.commit()
+    _competitor_run(db_session, sample_competitor, task)
+    refused = _update(client, csrf_headers(tokens.admin), task, **change)
+    assert refused.status_code == 409
+    body = refused.get_json()
+    assert (body["code"], body["field"], body["reason"]) == (
+        "ERR_TASK_SCORING_LOCKED",
+        field,
+        "rescore_required",
+    )
+    # Limits still change: they decide which future runs succeed, not how runs score
+    assert _update(client, csrf_headers(tokens.admin), task, ram_limit_mb="2048").status_code == 200
+
+
+def test_labels_lock_with_scoring(
+    client, tokens, csrf_headers, sample_challenge, sample_competitor, db_session, uploads_in_config
+):
+    task = _task_with_files(db_session, sample_challenge)
+    _competitor_run(db_session, sample_competitor, task)
+    admin = csrf_headers(tokens.admin)
+    put = _put(client, admin, task.id, "labels.parquet", LABELS, "hidden")
+    assert (put.status_code, put.get_json()["field"]) == (409, "labels.parquet")
+    deleted = client.delete(f"/api/tasks/{task.id}/files/labels.parquet", headers=admin)
+    assert deleted.get_json()["code"] == "ERR_TASK_SCORING_LOCKED"
+    # Public data still changes
+    assert _put(client, admin, task.id, "train.csv", b"id\n2\n").status_code == 200
+
+
+def test_baseline_does_not_lock_scoring(
+    client, tokens, csrf_headers, sample_challenge, sample_admin, db_session, uploads_in_config
+):
+    task = _task_with_files(db_session, sample_challenge)
+    _competitor_run(db_session, sample_admin, task, baseline=True)
+    response = _update(client, csrf_headers(tokens.admin), task, public_eval_percentage="55")
+    assert response.status_code == 200, response.get_json()
+
+
+def test_scoring_locked_flag_matches_the_refusal(
+    client, tokens, csrf_headers, sample_challenge, sample_competitor, db_session, uploads_in_config
+):
+    task = _task_with_files(db_session, sample_challenge)
+    admin = csrf_headers(tokens.admin)
+    assert _task_view(client, admin, task)["scoring_locked"] is False
+    _competitor_run(db_session, sample_competitor, task)
+    assert _task_view(client, admin, task)["scoring_locked"] is True
