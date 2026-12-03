@@ -1232,7 +1232,7 @@ def run_steps(page, context, net: Network, steps: list, lang: str, variant: str)
             # The session's end moves close, as if the login were a day old
             ends = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + step[1]))
 
-            def patch_me(route, ends=ends) -> None:
+            def patch_me(route, *_request, ends=ends) -> None:
                 response = route.fetch()
                 body = response.json()
                 body["session_expires_at"] = ends
