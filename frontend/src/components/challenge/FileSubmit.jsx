@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from 'react-router';
+import { useMutation } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { FileText, Upload } from 'lucide-react';
 import Button from '../ui/Button';
@@ -11,6 +10,8 @@ import { requireOk } from '../../services/apiResult';
 import { useApp } from '../../context/AppContext';
 import { useApiErrorText } from '../../hooks/useApiError';
 import { useRetryAfter } from '../../hooks/useRetryAfter';
+import { useSubmitted } from '../../hooks/useSubmitted';
+import RunsLeft from './RunsLeft';
 
 const SUBMISSION_FILE = 'submission.parquet';
 const NOTEBOOK_FILE = 'solution.ipynb';
@@ -59,13 +60,13 @@ function FilePick({ name, accept, file, onPick, disabled }) {
 /**
  * The student's submit card for a file task: Submit reads submission.parquet and
  * solution.ipynb from the workspace; while the admin allows it, the two files can be uploaded.
- * @param {{ task: any, challenge: any }} props
+ * The server's `submit_paths` says which of the two are offered.
+ * @param {{ task: any, challenge: any, taskRow?: any }} props `taskRow` is the task's my-status
  */
-export default function FileSubmit({ task, challenge }) {
+export default function FileSubmit({ task, challenge, taskRow = null }) {
   const { t } = useTranslation();
-  const navigate = useNavigate();
-  const queryClient = useQueryClient();
   const { showToast } = useApp();
+  const onSubmitted = useSubmitted(challenge.id, task.id);
   const formatApiError = useApiErrorText();
   const { secondsLeft, waiting, wait } = useRetryAfter();
   const [error, setError] = useState('');
@@ -75,10 +76,7 @@ export default function FileSubmit({ task, challenge }) {
   const onSuccess = (res) => {
     setError('');
     showToast(t('challenge.submission_queued'));
-    queryClient.invalidateQueries({ queryKey: ['submissions', task.id] });
-    navigate(`/challenges/${challenge.id}/submissions`, {
-      state: { submissionId: res.data?.submission_id },
-    });
+    onSubmitted(res.data?.submission_id);
   };
   const onError = (err) => {
     setError(formatApiError(err, 'challenge.submission_failed'));
@@ -96,8 +94,9 @@ export default function FileSubmit({ task, challenge }) {
     onError,
   });
   const busy = fromWorkspace.isPending || upload.isPending;
+  const paths = taskRow?.submit_paths ?? task.submit_paths ?? [];
   // Without workspaces there is nothing to read from; the emergency upload still works
-  const noWorkspaces = !challenge.workspaces_enabled;
+  const noWorkspaces = !paths.includes('workspace');
   const folder = task.folder_name || '';
 
   return (
@@ -118,10 +117,8 @@ export default function FileSubmit({ task, challenge }) {
         <h3 style={{ fontSize: '0.9375rem', fontWeight: 700, color: 'var(--text-primary)' }}>
           {t('challenge.submit_solution')}
         </h3>
-        <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-          {t('challenge.submissions_day_limit', { count: challenge.max_eval_requests })}
-        </span>
       </div>
+      <RunsLeft row={taskRow} timeZone={challenge.timezone} />
 
       <p style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>
         {t('challenge.file_submit.explain', {
@@ -160,7 +157,7 @@ export default function FileSubmit({ task, challenge }) {
         </Notice>
       )}
 
-      {task.emergency_upload_enabled && (
+      {paths.includes('upload') && (
         <div
           style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
           data-testid="emergency-upload-form"

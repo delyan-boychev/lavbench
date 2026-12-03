@@ -4,7 +4,8 @@ import { useAuth } from '../../AuthContext';
 import { useApp } from '../../context/AppContext';
 import SelectField from '../ui/SelectField';
 import { useTranslation } from 'react-i18next';
-import { Layout, Trophy, Pencil, Shield, Flag } from 'lucide-react';
+import { Layout, Trophy, Pencil, Shield, Flag, CircleHelp } from 'lucide-react';
+import { useGuide } from '../../context/GuideContext';
 
 function TabIcon({ name }) {
   const iconStyle = { flexShrink: 0 };
@@ -28,6 +29,15 @@ export default function CompetitionBar() {
   const location = useLocation();
   const navigate = useNavigate();
   const { t } = useTranslation();
+  const { openHowto } = useGuide();
+
+  // The panel lives on the task page, so the "?" opens that page when another one is shown
+  const showHowto = () => {
+    openHowto();
+    if (selectedChallenge && !isTabActive('challenge')) {
+      navigate(`/challenges/${selectedChallenge.id}`);
+    }
+  };
 
   const isTabActive = (tab) => {
     const path = location.pathname;
@@ -168,6 +178,18 @@ export default function CompetitionBar() {
           )}
           {selectedChallenge?.is_archived && (
             <span className="pill pill-muted">{t('nav.archived_pill')}</span>
+          )}
+          {currentUser?.role === 'competitor' && selectedChallenge && (
+            <button
+              type="button"
+              onClick={showHowto}
+              aria-label={t('nav.howto_open')}
+              title={t('nav.howto_open')}
+              data-testid="howto-open"
+              className="inline-flex items-center justify-center w-8 h-8 rounded-md text-slate-400 hover:text-slate-200 hover:bg-slate-800 cursor-pointer flex-shrink-0"
+            >
+              <CircleHelp size={16} />
+            </button>
           )}
         </div>
 

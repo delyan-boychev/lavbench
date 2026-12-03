@@ -1,23 +1,22 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, fireEvent, act } from '@testing-library/react';
+import { screen, fireEvent, act, waitFor } from '@testing-library/react';
 import { renderWithProviders } from '../../../test-utils';
 import { useAuth } from '../../../AuthContext';
 import { useApp } from '../../../context/AppContext';
+import { useMyStatusQuery } from '../../../hooks/useMyStatusQuery';
 import ChallengeService from '../../../services/ChallengeService';
 import TaskService from '../../../services/TaskService';
 import NotebookSubmit from '../NotebookSubmit';
 
-// Mock contexts
-const { mockShowToast } = vi.hoisted(() => ({ mockShowToast: vi.fn() }));
-vi.mock('../../../context/NotificationsContext', async (importOriginal) => ({
-  ...(await importOriginal()),
-  useNotifications: () => ({ showToast: mockShowToast, confirm: vi.fn() }),
+const { mockShowToast, mockNavigate } = vi.hoisted(() => ({
+  mockShowToast: vi.fn(),
+  mockNavigate: vi.fn(),
 }));
 
 vi.mock('react-router', async (importOriginal) => ({
   ...(await importOriginal()),
-  useNavigate: () => vi.fn(),
+  useNavigate: () => mockNavigate,
 }));
 
 vi.mock('../../../AuthContext', () => ({
@@ -28,7 +27,16 @@ vi.mock('../../../context/AppContext', () => ({
   useApp: vi.fn(),
 }));
 
-// Mock services
+vi.mock('../../../hooks/useMyStatusQuery', async (importOriginal) => ({
+  ...(await importOriginal()),
+  useMyStatusQuery: vi.fn(),
+}));
+
+// The providers' own queries (challenges, server clock) stay pending instead of hitting the network
+vi.mock('../../../services/ApiService', () => ({
+  default: { get: vi.fn(() => new Promise(() => {})) },
+}));
+
 vi.mock('../../../services/ChallengeService', () => ({
   default: {
     parseNotebook: vi.fn(),
@@ -43,338 +51,338 @@ vi.mock('../../../services/TaskService', () => ({
   },
 }));
 
-describe('NotebookSubmit Component', () => {
-  const task = { id: 1, title: 'Task A' };
-  const challenge = { id: 10, is_active: true, is_archived: false, max_eval_requests: 5 };
+const OPEN = { state: 'open', opens_at: '2026-12-03T08:00:00Z', results: 'pending' };
+
+/** A fetch-style result as ApiService returns it. */
+function result(status, data, headers = {}) {
+  return {
+    ok: status < 400,
+    status,
+    data,
+    res: { headers: { get: (name) => headers[name] ?? null } },
+  };
+}
+
+/** The my-status the hook returns, with one row for the task and its submit paths. */
+function withPaths(paths, row = {}) {
+  useMyStatusQuery.mockReturnValue({
+    data: {
+      tasks: [
+        {
+          task_id: 1,
+          runs_used_today: 1,
+          daily_limit: 5,
+          runs_left_today: 4,
+          resets_at: '2026-12-04T00:00:00Z',
+          period_limit: null,
+          submit_paths: paths,
+          ...row,
+        },
+      ],
+    },
+  });
+}
+
+const cells = [
+  { id: 0, type: 'markdown', source: '# Notes' },
+  { id: 1, type: 'code', source: 'import numpy as np' },
+  { id: 2, type: 'code', source: 'print(1)' },
+];
+
+describe('NotebookSubmit', () => {
+  const task = { id: 1, title: 'Task A', folder_name: 'task-a', window: OPEN };
+  const challenge = { id: 10, timezone: 'UTC', window: OPEN };
 
   beforeEach(() => {
     vi.clearAllMocks();
-    useApp.mockReturnValue({
-      showToast: mockShowToast,
-    });
+    useApp.mockReturnValue({ showToast: mockShowToast });
+    useAuth.mockReturnValue({ currentUser: { role: 'competitor' } });
+    withPaths(['upload']);
   });
 
-  it('renders judge/admin session banner when role is not competitor', () => {
-    useAuth.mockReturnValue({
-      currentUser: { role: 'admin' },
-    });
-
+  it('shows staff the judge banner instead of a submit card', () => {
+    useAuth.mockReturnValue({ currentUser: { role: 'admin' } });
     renderWithProviders(<NotebookSubmit task={task} challenge={challenge} />);
     expect(screen.getByText('Judge / Admin Session Active')).toBeInTheDocument();
-    expect(screen.queryByText('Submit Solution')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('notebook-submit')).toBeNull();
+    expect(useMyStatusQuery).toHaveBeenCalledWith(10, { enabled: false });
   });
 
-  it('renders competition closed banner if challenge is inactive', () => {
-    useAuth.mockReturnValue({
-      currentUser: { role: 'competitor' },
-    });
-
-    const inactiveChallenge = { ...challenge, is_active: false };
-    renderWithProviders(<NotebookSubmit task={task} challenge={inactiveChallenge} />);
-    expect(screen.getByText('Competition Closed')).toBeInTheDocument();
+  it.each([
+    [{ state: 'not_started', opens_at: '2026-12-03T08:00:00Z' }, 'Submissions open at'],
+    [{ state: 'frozen' }, 'The organisers have paused submissions.'],
+    [{ state: 'closed', results: 'pending' }, 'Submissions are closed. Results pending.'],
+    [{ state: 'closed', results: 'published' }, 'Results published: see the leaderboard.'],
+  ])('explains why it cannot submit in the %o window', (window, text) => {
+    renderWithProviders(<NotebookSubmit task={{ ...task, window }} challenge={challenge} />);
+    expect(screen.getByTestId('submit-closed')).toHaveTextContent(text);
+    expect(screen.queryByTestId('notebook-submit')).toBeNull();
   });
 
-  it('renders competition closed banner if challenge is archived', () => {
-    useAuth.mockReturnValue({
-      currentUser: { role: 'competitor' },
-    });
-
-    const archivedChallenge = { ...challenge, is_archived: true };
-    renderWithProviders(<NotebookSubmit task={task} challenge={archivedChallenge} />);
-    expect(screen.getByText('Competition Closed')).toBeInTheDocument();
+  it('accepts runs in the grace period', () => {
+    renderWithProviders(
+      <NotebookSubmit task={{ ...task, window: { state: 'grace' } }} challenge={challenge} />,
+    );
+    expect(screen.getByTestId('notebook-submit')).toBeInTheDocument();
   });
 
-  it('renders upload panel normally for active competitor', () => {
-    useAuth.mockReturnValue({
-      currentUser: { role: 'competitor' },
-    });
+  it('follows the challenge window when the task has none', () => {
+    renderWithProviders(
+      <NotebookSubmit
+        task={{ ...task, window: undefined }}
+        challenge={{ ...challenge, window: { state: 'frozen' } }}
+      />,
+    );
+    expect(screen.getByTestId('submit-closed')).toBeInTheDocument();
+  });
 
+  it('shows the runs left on the task', () => {
     renderWithProviders(<NotebookSubmit task={task} challenge={challenge} />);
-    expect(screen.getByText('Submit Solution')).toBeInTheDocument();
-    expect(screen.getByText('Upload Jupyter Notebook (.ipynb)')).toBeInTheDocument();
+    expect(screen.getByTestId('runs-left')).toHaveTextContent('4 of 5 runs left today');
   });
 
-  it('validates file extension upon upload selection', async () => {
-    useAuth.mockReturnValue({
-      currentUser: { role: 'competitor' },
-    });
-
-    renderWithProviders(<NotebookSubmit task={task} challenge={challenge} />);
-    await act(async () => {});
-
-    // Query file input element
-    const fileInput = screen.getByLabelText(/Upload Jupyter Notebook/i);
-
-    // Mock an invalid text file
-    const invalidFile = new File(['print("hello")'], 'solution.py', { type: 'text/x-python' });
-    fireEvent.change(fileInput, { target: { files: [invalidFile] } });
-    await act(async () => {});
-
-    expect(mockShowToast).toHaveBeenCalledWith('Only .ipynb files are supported.', 'error');
-    expect(ChallengeService.parseNotebook).not.toHaveBeenCalled();
+  it('shows the file submit card for a file task', () => {
+    withPaths(['workspace']);
+    renderWithProviders(
+      <NotebookSubmit task={{ ...task, evaluation_mode: 'file' }} challenge={challenge} />,
+    );
+    expect(screen.getByTestId('file-submit')).toBeInTheDocument();
+    expect(screen.queryByText('Upload Jupyter Notebook (.ipynb)')).toBeNull();
   });
 
-  it('parses the same notebook again when it is picked a second time', async () => {
-    useAuth.mockReturnValue({ currentUser: { role: 'competitor' } });
-    ChallengeService.parseNotebook.mockResolvedValue({
-      ok: true,
-      data: { filename: 'my_solution.ipynb', cells: [] },
+  describe('upload', () => {
+    it('offers the upload without a workspace button', () => {
+      renderWithProviders(<NotebookSubmit task={task} challenge={challenge} />);
+      expect(screen.getByText('Upload Jupyter Notebook (.ipynb)')).toBeInTheDocument();
+      expect(screen.queryByTestId('load-workspace-notebook')).toBeNull();
+      expect(screen.queryByText(/Emergency upload allowed/)).toBeNull();
     });
 
-    renderWithProviders(<NotebookSubmit task={task} challenge={challenge} />);
-    await act(async () => {});
-
-    const fileInput = screen.getByLabelText(/Upload Jupyter Notebook/i);
-    const validFile = new File(['{}'], 'my_solution.ipynb', { type: 'application/json' });
-    const setValue = vi.spyOn(fileInput, 'value', 'set');
-    fireEvent.change(fileInput, { target: { files: [validFile] } });
-    await act(async () => {});
-    expect(setValue).toHaveBeenCalledWith('');
-
-    fireEvent.change(screen.getByLabelText(/Click to replace/i), {
-      target: { files: [validFile] },
-    });
-    await act(async () => {});
-
-    expect(ChallengeService.parseNotebook).toHaveBeenCalledTimes(2);
-  });
-
-  it('parses a notebook dropped onto the upload zone', async () => {
-    useAuth.mockReturnValue({ currentUser: { role: 'competitor' } });
-    ChallengeService.parseNotebook.mockResolvedValue({
-      ok: true,
-      data: { filename: 'dropped.ipynb', cells: [] },
+    it('falls back to the paths on the task before my-status loads', () => {
+      useMyStatusQuery.mockReturnValue({ data: undefined });
+      renderWithProviders(
+        <NotebookSubmit task={{ ...task, submit_paths: ['workspace'] }} challenge={challenge} />,
+      );
+      expect(screen.getByTestId('load-workspace-notebook')).toBeInTheDocument();
+      expect(screen.queryByText('Upload Jupyter Notebook (.ipynb)')).toBeNull();
     });
 
-    renderWithProviders(<NotebookSubmit task={task} challenge={challenge} />);
-    await act(async () => {});
+    it('rejects a file that is not a notebook next to the drop zone', async () => {
+      renderWithProviders(<NotebookSubmit task={task} challenge={challenge} />);
+      const zone = screen.getByText('Upload Jupyter Notebook (.ipynb)').closest('label');
+      const script = new File(['print(1)'], 'solution.py', { type: 'text/x-python' });
+      fireEvent.drop(zone, { dataTransfer: { types: ['Files'], files: [script] } });
 
-    const zone = screen.getByText('Upload Jupyter Notebook (.ipynb)').closest('label');
-    const droppedFile = new File(['{}'], 'dropped.ipynb', { type: 'application/json' });
-    fireEvent.drop(zone, { dataTransfer: { types: ['Files'], files: [droppedFile] } });
-    await act(async () => {});
-
-    expect(ChallengeService.parseNotebook).toHaveBeenCalledWith(10, droppedFile);
-  });
-
-  it('rejects a dropped file that is not a notebook', async () => {
-    useAuth.mockReturnValue({ currentUser: { role: 'competitor' } });
-
-    renderWithProviders(<NotebookSubmit task={task} challenge={challenge} />);
-    await act(async () => {});
-
-    const zone = screen.getByText('Upload Jupyter Notebook (.ipynb)').closest('label');
-    const script = new File(['print(1)'], 'solution.py', { type: 'text/x-python' });
-    fireEvent.drop(zone, { dataTransfer: { types: ['Files'], files: [script] } });
-    await act(async () => {});
-
-    expect(mockShowToast).toHaveBeenCalledWith('Only .ipynb files are supported.', 'error');
-    expect(ChallengeService.parseNotebook).not.toHaveBeenCalled();
-  });
-
-  it('calls parseNotebook on valid .ipynb selection and updates cell list', async () => {
-    useAuth.mockReturnValue({
-      currentUser: { role: 'competitor' },
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Only .ipynb files are supported.',
+      );
+      expect(ChallengeService.parseNotebook).not.toHaveBeenCalled();
     });
 
-    const cellsMock = [
-      { id: 0, type: 'markdown', source: '## Notebook Description' },
-      { id: 1, type: 'code', source: 'import numpy as np' },
-      { id: 2, type: 'code', source: 'def predict(x):\n  return 1' },
-    ];
+    it('selects every code cell of an uploaded notebook and never a markdown cell', async () => {
+      ChallengeService.parseNotebook.mockResolvedValue(
+        result(200, { filename: 'my_solution.ipynb', cells }),
+      );
+      renderWithProviders(<NotebookSubmit task={task} challenge={challenge} />);
+      const file = new File(['{}'], 'my_solution.ipynb', { type: 'application/json' });
+      fireEvent.change(screen.getByLabelText(/Upload Jupyter Notebook/i), {
+        target: { files: [file] },
+      });
 
-    ChallengeService.parseNotebook.mockResolvedValue({
-      ok: true,
-      data: {
-        filename: 'my_solution.ipynb',
-        cells: cellsMock,
-      },
+      expect(await screen.findByText('Select Cells (2/2 code cells)')).toBeInTheDocument();
+      expect(ChallengeService.parseNotebook).toHaveBeenCalledWith(10, file);
+      const boxes = screen.getAllByRole('checkbox');
+      expect(boxes).toHaveLength(2);
+      boxes.forEach((box) => expect(box).toBeChecked());
     });
 
-    renderWithProviders(<NotebookSubmit task={task} challenge={challenge} />);
-    await act(async () => {});
+    it('sends the selected cells and opens My submissions', async () => {
+      ChallengeService.parseNotebook.mockResolvedValue(
+        result(200, { filename: 'sol.ipynb', cells }),
+      );
+      TaskService.submit.mockResolvedValue(result(202, { submission_id: 's1' }));
+      renderWithProviders(<NotebookSubmit task={task} challenge={challenge} />);
+      fireEvent.change(screen.getByLabelText(/Upload Jupyter Notebook/i), {
+        target: { files: [new File(['{}'], 'sol.ipynb')] },
+      });
+      await screen.findByText('Select Cells (2/2 code cells)');
 
-    const fileInput = screen.getByLabelText(/Upload Jupyter Notebook/i);
-    const validFile = new File(['{}'], 'my_solution.ipynb', { type: 'application/json' });
+      fireEvent.click(screen.getAllByRole('checkbox')[0]);
+      expect(screen.getByText('Select Cells (1/2 code cells)')).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('submit-cells'));
 
-    fireEvent.change(fileInput, { target: { files: [validFile] } });
-    await act(async () => {});
-
-    expect(ChallengeService.parseNotebook).toHaveBeenCalledWith(10, validFile);
-
-    // Give state transitions time to process
-    await vi.waitFor(() => {
-      expect(mockShowToast).toHaveBeenCalledWith('Parsed 3 cells from "my_solution.ipynb".');
-      expect(screen.getByText('Select Cells (0/2 code cells)')).toBeInTheDocument();
-      expect(screen.getByText(/Cell \[1\]/)).toBeInTheDocument();
-      expect(screen.getByText(/Cell \[2\]/)).toBeInTheDocument();
-    });
-  });
-
-  it('handles parseNotebook server error response gracefully', async () => {
-    useAuth.mockReturnValue({
-      currentUser: { role: 'competitor' },
-    });
-
-    ChallengeService.parseNotebook.mockResolvedValue({
-      ok: false,
-      data: { error: 'Invalid notebook JSON format.' },
-    });
-
-    renderWithProviders(<NotebookSubmit task={task} challenge={challenge} />);
-    await act(async () => {});
-
-    const fileInput = screen.getByLabelText(/Upload Jupyter Notebook/i);
-    const validFile = new File(['invalidjson'], 'my_solution.ipynb', { type: 'application/json' });
-
-    fireEvent.change(fileInput, { target: { files: [validFile] } });
-    await act(async () => {});
-
-    await vi.waitFor(() => {
-      expect(mockShowToast).toHaveBeenCalledWith('Invalid notebook JSON format.', 'rose');
-    });
-  });
-
-  it('handles parseNotebook network throw exception gracefully', async () => {
-    useAuth.mockReturnValue({
-      currentUser: { role: 'competitor' },
-    });
-
-    ChallengeService.parseNotebook.mockRejectedValue(new Error('DNS failure'));
-
-    renderWithProviders(<NotebookSubmit task={task} challenge={challenge} />);
-    await act(async () => {});
-
-    const fileInput = screen.getByLabelText(/Upload Jupyter Notebook/i);
-    const validFile = new File(['{}'], 'my_solution.ipynb', { type: 'application/json' });
-
-    fireEvent.change(fileInput, { target: { files: [validFile] } });
-    await act(async () => {});
-
-    await vi.waitFor(() => {
-      expect(mockShowToast).toHaveBeenCalledWith('Network error parsing notebook.', 'error');
-    });
-  });
-
-  it('verifies cell selection changes, submit button disabled checks, and execution submission calls', async () => {
-    useAuth.mockReturnValue({
-      currentUser: { role: 'competitor' },
-    });
-
-    const cellsMock = [{ id: 1, type: 'code', source: 'import numpy as np' }];
-
-    ChallengeService.parseNotebook.mockResolvedValue({
-      ok: true,
-      data: { filename: 'sol.ipynb', cells: cellsMock },
-    });
-    TaskService.submit.mockResolvedValue({ ok: true });
-
-    renderWithProviders(<NotebookSubmit task={task} challenge={challenge} />);
-    await act(async () => {});
-
-    const fileInput = screen.getByLabelText(/Upload Jupyter Notebook/i);
-    const validFile = new File(['{}'], 'sol.ipynb', { type: 'application/json' });
-    fireEvent.change(fileInput, { target: { files: [validFile] } });
-    await act(async () => {});
-
-    // Wait for file parsing to complete and render the cells list
-    await vi.waitFor(() => {
-      expect(screen.getByText('Select Cells (0/1 code cells)')).toBeInTheDocument();
-    });
-
-    // Checkbox is unchecked by default
-    const checkbox = screen.getByRole('checkbox');
-    expect(checkbox).not.toBeChecked();
-
-    // Select the cell by clicking its checkbox
-    fireEvent.click(checkbox);
-    await act(async () => {});
-    expect(checkbox).toBeChecked();
-    expect(screen.getByText('Select Cells (1/1 code cells)')).toBeInTheDocument();
-
-    // Submit cells
-    const submitBtn = screen.getByText(/Submit 1 cells? for Evaluation/i);
-    fireEvent.click(submitBtn);
-    await act(async () => {});
-
-    expect(TaskService.submit).toHaveBeenCalledWith(1, [cellsMock[0]]);
-
-    await vi.waitFor(() => {
+      await waitFor(() =>
+        expect(mockNavigate).toHaveBeenCalledWith('/challenges/10/submissions', {
+          state: { submissionId: 's1', submitted: true },
+        }),
+      );
+      expect(TaskService.submit).toHaveBeenCalledWith(1, [cells[2]]);
       expect(mockShowToast).toHaveBeenCalledWith('Submission queued for evaluation!');
-      // State reset check
-      expect(screen.queryByText('Select Cells (0/1 code cells)')).not.toBeInTheDocument();
+    });
+
+    it('keeps Submit off with no cell selected', async () => {
+      ChallengeService.parseNotebook.mockResolvedValue(
+        result(200, { filename: 'sol.ipynb', cells }),
+      );
+      renderWithProviders(<NotebookSubmit task={task} challenge={challenge} />);
+      fireEvent.change(screen.getByLabelText(/Upload Jupyter Notebook/i), {
+        target: { files: [new File(['{}'], 'sol.ipynb')] },
+      });
+      await screen.findByText('Select Cells (2/2 code cells)');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+      expect(screen.getByTestId('submit-cells')).toBeDisabled();
+      fireEvent.click(screen.getByRole('button', { name: 'Select all code' }));
+      expect(screen.getByTestId('submit-cells')).toBeEnabled();
+    });
+
+    it('shows a parse refusal inline', async () => {
+      ChallengeService.parseNotebook.mockResolvedValue(
+        result(400, { code: 'ERR_VALIDATION', error: 'Invalid notebook JSON format.' }),
+      );
+      renderWithProviders(<NotebookSubmit task={task} challenge={challenge} />);
+      fireEvent.change(screen.getByLabelText(/Upload Jupyter Notebook/i), {
+        target: { files: [new File(['x'], 'sol.ipynb')] },
+      });
+      expect(await screen.findByRole('alert')).toBeInTheDocument();
+      expect(mockShowToast).not.toHaveBeenCalled();
+    });
+
+    it('shows a submit refusal inline and stays on the page', async () => {
+      ChallengeService.parseNotebook.mockResolvedValue(
+        result(200, { filename: 'sol.ipynb', cells }),
+      );
+      TaskService.submit.mockResolvedValue(
+        result(429, {
+          code: 'ERR_DAILY_LIMIT_REACHED',
+          error: 'Daily limit reached.',
+          limit: 5,
+          resets_at: '2026-12-04T00:00:00Z',
+        }),
+      );
+      renderWithProviders(<NotebookSubmit task={task} challenge={challenge} />);
+      fireEvent.change(screen.getByLabelText(/Upload Jupyter Notebook/i), {
+        target: { files: [new File(['{}'], 'sol.ipynb')] },
+      });
+      await screen.findByText('Select Cells (2/2 code cells)');
+      fireEvent.click(screen.getByTestId('submit-cells'));
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'You have used all 5 runs for this task today.',
+      );
+      expect(mockNavigate).not.toHaveBeenCalled();
     });
   });
 
-  describe('with workspaces', () => {
-    const workspaceTask = { ...task, folder_name: 'task-a' };
-    const workspaceChallenge = { ...challenge, workspaces_enabled: true };
+  describe('workspace', () => {
+    const workspaceNotebook = result(200, {
+      filename: 'solution.ipynb',
+      cells,
+      notebook_sha256: 'abc123',
+    });
 
     beforeEach(() => {
-      useAuth.mockReturnValue({ currentUser: { role: 'competitor' } });
+      withPaths(['workspace']);
     });
 
-    it('offers no workspace button without workspaces', () => {
+    it('offers one button and no upload', () => {
       renderWithProviders(<NotebookSubmit task={task} challenge={challenge} />);
-      expect(screen.queryByRole('button', { name: /Load from workspace/ })).toBeNull();
-    });
-
-    it('fills the cell picker from solution.ipynb in the workspace', async () => {
-      TaskService.loadWorkspaceNotebook.mockResolvedValue({
-        ok: true,
-        status: 200,
-        data: {
-          filename: 'solution.ipynb',
-          cells: [
-            { id: 0, type: 'markdown', source: '# Notes' },
-            { id: 1, type: 'code', source: '# SUBMIT\nprint(1)' },
-          ],
-        },
-      });
-      renderWithProviders(<NotebookSubmit task={workspaceTask} challenge={workspaceChallenge} />);
+      expect(screen.getByTestId('load-workspace-notebook')).toHaveTextContent(
+        'Review solution.ipynb from your workspace',
+      );
       expect(
         screen.getByText('Reads solution.ipynb from task-a/ in your workspace.'),
       ).toBeInTheDocument();
-      await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: /Load from workspace/ }));
-      });
+      expect(screen.queryByText('Upload Jupyter Notebook (.ipynb)')).toBeNull();
+    });
+
+    it('loads solution.ipynb with every code cell selected', async () => {
+      TaskService.loadWorkspaceNotebook.mockResolvedValue(workspaceNotebook);
+      renderWithProviders(<NotebookSubmit task={task} challenge={challenge} />);
+      fireEvent.click(screen.getByTestId('load-workspace-notebook'));
+
+      expect(await screen.findByText('Select Cells (2/2 code cells)')).toBeInTheDocument();
       expect(TaskService.loadWorkspaceNotebook).toHaveBeenCalledWith(1);
-      expect(await screen.findByText('solution.ipynb')).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /Submit 1 cell/ })).toBeEnabled();
+      expect(screen.getByTestId('submit-cells')).toHaveTextContent('Submit 2 cells for Evaluation');
+      expect(screen.getByTestId('load-workspace-notebook')).toHaveTextContent(
+        'Load solution.ipynb again',
+      );
+    });
+
+    it('sends the hash and the excluded code cells', async () => {
+      TaskService.loadWorkspaceNotebook.mockResolvedValue(workspaceNotebook);
+      TaskService.submitWorkspace.mockResolvedValue(result(202, { submission_id: 's2' }));
+      renderWithProviders(<NotebookSubmit task={task} challenge={challenge} />);
+      fireEvent.click(screen.getByTestId('load-workspace-notebook'));
+      await screen.findByText('Select Cells (2/2 code cells)');
+
+      fireEvent.click(screen.getAllByRole('checkbox')[0]);
+      fireEvent.click(screen.getByTestId('submit-cells'));
+
+      await waitFor(() =>
+        expect(TaskService.submitWorkspace).toHaveBeenCalledWith(1, {
+          notebook_sha256: 'abc123',
+          excluded_cell_indexes: [1],
+        }),
+      );
+      expect(TaskService.submit).not.toHaveBeenCalled();
+      await waitFor(() =>
+        expect(mockNavigate).toHaveBeenCalledWith('/challenges/10/submissions', {
+          state: { submissionId: 's2', submitted: true },
+        }),
+      );
+    });
+
+    it('offers a reload when solution.ipynb changed since the review', async () => {
+      TaskService.loadWorkspaceNotebook.mockResolvedValue(workspaceNotebook);
+      TaskService.submitWorkspace.mockResolvedValue(
+        result(409, {
+          code: 'ERR_WORKSPACE_NOTEBOOK_CHANGED',
+          error: 'The notebook changed.',
+        }),
+      );
+      renderWithProviders(<NotebookSubmit task={task} challenge={challenge} />);
+      fireEvent.click(screen.getByTestId('load-workspace-notebook'));
+      await screen.findByText('Select Cells (2/2 code cells)');
+      fireEvent.click(screen.getByTestId('submit-cells'));
+
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent('solution.ipynb changed since you reviewed it');
+      const reload = screen.getAllByRole('button', { name: /Load solution.ipynb again/ });
+      expect(reload).toHaveLength(2);
+      await act(async () => {
+        fireEvent.click(reload[1]);
+      });
+      expect(TaskService.loadWorkspaceNotebook).toHaveBeenCalledTimes(2);
+      await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
     });
 
     it('explains a missing notebook next to the button', async () => {
-      TaskService.loadWorkspaceNotebook.mockResolvedValue({
-        ok: false,
-        status: 404,
-        data: {
+      TaskService.loadWorkspaceNotebook.mockResolvedValue(
+        result(404, {
           code: 'ERR_WORKSPACE_NOTEBOOK_MISSING',
           error: 'No solution.ipynb in task-a/ of your workspace.',
           folder: 'task-a',
-        },
-        res: { headers: { get: () => null } },
-      });
-      renderWithProviders(<NotebookSubmit task={workspaceTask} challenge={workspaceChallenge} />);
-      await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: /Load from workspace/ }));
-      });
+        }),
+      );
+      renderWithProviders(<NotebookSubmit task={task} challenge={challenge} />);
+      fireEvent.click(screen.getByTestId('load-workspace-notebook'));
       expect(await screen.findByRole('alert')).toHaveTextContent(
         'No solution.ipynb in task-a/ of your workspace.',
       );
     });
 
     it('waits out a platform failure of the notebook check', async () => {
-      TaskService.loadWorkspaceNotebook.mockResolvedValue({
-        ok: false,
-        status: 503,
-        data: { code: 'ERR_SUBMISSION_CHECK_FAILED', error: 'check failed' },
-        res: { headers: { get: (name) => (name === 'Retry-After' ? '4' : null) } },
-      });
-      renderWithProviders(<NotebookSubmit task={workspaceTask} challenge={workspaceChallenge} />);
-      const button = screen.getByRole('button', { name: /Load from workspace/ });
-      await act(async () => {
-        fireEvent.click(button);
-      });
+      TaskService.loadWorkspaceNotebook.mockResolvedValue(
+        result(
+          503,
+          { code: 'ERR_SUBMISSION_CHECK_FAILED', error: 'check failed' },
+          { 'Retry-After': '4' },
+        ),
+      );
+      renderWithProviders(<NotebookSubmit task={task} challenge={challenge} />);
+      const button = screen.getByTestId('load-workspace-notebook');
+      fireEvent.click(button);
       expect(await screen.findByRole('alert')).toHaveTextContent(
         'The file could not be checked because of a platform problem. Please try again shortly.',
       );
@@ -382,15 +390,12 @@ describe('NotebookSubmit Component', () => {
       expect(button).toBeDisabled();
     });
 
-    it('shows the file submit card for a file task', () => {
-      renderWithProviders(
-        <NotebookSubmit
-          task={{ ...workspaceTask, evaluation_mode: 'file' }}
-          challenge={workspaceChallenge}
-        />,
-      );
-      expect(screen.getByTestId('file-submit')).toBeInTheDocument();
-      expect(screen.queryByText('Upload Jupyter Notebook (.ipynb)')).toBeNull();
+    it('adds the emergency upload only when the organisers allow it', () => {
+      withPaths(['workspace', 'upload']);
+      renderWithProviders(<NotebookSubmit task={task} challenge={challenge} />);
+      expect(screen.getByTestId('load-workspace-notebook')).toBeInTheDocument();
+      expect(screen.getByText(/Emergency upload allowed by the organisers/)).toBeInTheDocument();
+      expect(screen.getByText('Upload Jupyter Notebook (.ipynb)')).toBeInTheDocument();
     });
   });
 });

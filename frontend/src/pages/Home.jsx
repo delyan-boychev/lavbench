@@ -13,6 +13,9 @@ import { useAuth } from '../AuthContext';
 import { useTranslation } from 'react-i18next';
 import { FileText, AlertTriangle } from 'lucide-react';
 import { useReveal } from '../hooks/useReveal';
+import { useMyStatusQuery, taskStatus } from '../hooks/useMyStatusQuery';
+import { useGuide } from '../context/GuideContext';
+import HowThisRoundWorks, { howtoKey } from '../components/challenge/HowThisRoundWorks';
 
 export default function Home() {
   const { challengeId } = useParams();
@@ -22,6 +25,14 @@ export default function Home() {
   const notFound = useChallengeNotFound(challengeId);
   // On one column the task opens below the list, so bring it up to the reader
   const [detailRef, revealDetail] = useReveal({ singleColumnOnly: true });
+  const isCompetitor = currentUser?.role === 'competitor';
+  const { data: myStatus } = useMyStatusQuery(selectedChallenge?.id, { enabled: isCompetitor });
+  // The "?" in the competition bar reopens the panel at the top of this page
+  const { howtoOpen } = useGuide();
+  const [howtoRef, revealHowto] = useReveal({ focus: 'heading' });
+  useEffect(() => {
+    if (howtoOpen) revealHowto();
+  }, [howtoOpen, revealHowto]);
 
   useEffect(() => {
     if (challengeId) {
@@ -42,6 +53,18 @@ export default function Home() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 28 }} className="animate-fadein">
       {selectedChallenge ? (
         <>
+          {isCompetitor && (
+            <div ref={howtoRef}>
+              <HowThisRoundWorks
+                key={howtoKey(currentUser.id, selectedTask, selectedChallenge)}
+                storageKey={howtoKey(currentUser.id, selectedTask, selectedChallenge)}
+                challenge={selectedChallenge}
+                task={selectedTask}
+                myStatus={myStatus}
+                taskRow={taskStatus(myStatus, selectedTask?.id)}
+              />
+            </div>
+          )}
           <ChallengeOverview challenge={selectedChallenge} />
 
           {/* minmax(0, 1fr) lets wide task content (tables, code) scroll instead of
@@ -68,7 +91,7 @@ export default function Home() {
             >
               {selectedTask ? (
                 <>
-                  {currentUser?.role === 'competitor' && (
+                  {isCompetitor && (
                     <WorkspaceCard
                       task={selectedTask}
                       enabled={Boolean(selectedChallenge.workspaces_enabled)}

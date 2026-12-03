@@ -19,6 +19,11 @@ vi.mock('../../../context/AppContext', () => ({
   useApp: () => ({ showToast: mockShowToast }),
 }));
 
+// The providers' own queries (challenges, server clock) stay pending instead of hitting the network
+vi.mock('../../../services/ApiService', () => ({
+  default: { get: vi.fn(() => new Promise(() => {})) },
+}));
+
 vi.mock('../../../services/TaskService', () => ({
   default: { submitWorkspace: vi.fn(), submitFile: vi.fn() },
 }));
@@ -28,9 +33,18 @@ const task = {
   title: 'Image classification',
   evaluation_mode: 'file',
   folder_name: 'image-classification',
-  emergency_upload_enabled: false,
+  submit_paths: ['workspace'],
 };
-const challenge = { id: 'c1', max_eval_requests: 5, workspaces_enabled: true };
+const challenge = { id: 'c1', timezone: 'UTC' };
+const withUpload = { ...task, submit_paths: ['workspace', 'upload'] };
+const row = {
+  task_id: 't1',
+  daily_limit: 5,
+  runs_left_today: 0,
+  resets_at: '2026-12-04T00:00:00Z',
+  period_limit: null,
+  submit_paths: ['workspace'],
+};
 
 /** A fetch-style result as ApiService returns it. */
 function result(status, data, headers = {}) {
@@ -62,7 +76,7 @@ describe('FileSubmit', () => {
 
     await waitFor(() =>
       expect(mockNavigate).toHaveBeenCalledWith('/challenges/c1/submissions', {
-        state: { submissionId: 's9' },
+        state: { submissionId: 's9', submitted: true },
       }),
     );
     expect(TaskService.submitWorkspace).toHaveBeenCalledWith('t1');
@@ -130,9 +144,7 @@ describe('FileSubmit', () => {
 
   it('uploads both files while the emergency switch is on', async () => {
     TaskService.submitFile.mockResolvedValue(result(202, { submission_id: 's10' }));
-    renderWithProviders(
-      <FileSubmit task={{ ...task, emergency_upload_enabled: true }} challenge={challenge} />,
-    );
+    renderWithProviders(<FileSubmit task={withUpload} challenge={challenge} />);
     const upload = screen.getByRole('button', { name: 'Upload and submit' });
     expect(upload).toBeDisabled();
 
@@ -148,7 +160,7 @@ describe('FileSubmit', () => {
     );
     await waitFor(() =>
       expect(mockNavigate).toHaveBeenCalledWith('/challenges/c1/submissions', {
-        state: { submissionId: 's10' },
+        state: { submissionId: 's10', submitted: true },
       }),
     );
   });
@@ -174,10 +186,7 @@ describe('FileSubmit', () => {
 
   it('keeps the workspace submit off without workspaces, but still offers the upload', () => {
     renderWithProviders(
-      <FileSubmit
-        task={{ ...task, emergency_upload_enabled: true }}
-        challenge={{ ...challenge, workspaces_enabled: false }}
-      />,
+      <FileSubmit task={{ ...task, submit_paths: ['upload'] }} challenge={challenge} />,
     );
     expect(screen.getByRole('button', { name: 'Submit from workspace' })).toBeDisabled();
     expect(
@@ -186,6 +195,14 @@ describe('FileSubmit', () => {
       ),
     ).toBeInTheDocument();
     expect(screen.getByTestId('emergency-upload-form')).toBeInTheDocument();
+  });
+
+  it('takes the paths and the runs left from my-status', () => {
+    renderWithProviders(<FileSubmit task={withUpload} challenge={challenge} taskRow={row} />);
+    expect(screen.queryByTestId('emergency-upload-form')).not.toBeInTheDocument();
+    expect(screen.getByTestId('runs-left')).toHaveTextContent(
+      'You have used all 5 runs for this task today.',
+    );
   });
 
   it('shows a size limit with its value', async () => {

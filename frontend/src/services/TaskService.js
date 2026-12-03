@@ -3,8 +3,14 @@ import api from './ApiService.js';
 const TaskService = {
   /** @type {(...args: any[]) => Promise<{ ok: boolean, data: import('../types/api').paths['/api/tasks/{task_id}/submit']['post']['responses']['202']['content']['application/json'] }>} */
   submit: (id, cells) => api.post(`/tasks/${id}/submit`, { selected_cells: cells }),
-  /** Submit submission.parquet and solution.ipynb from the task folder of the workspace. */
-  submitWorkspace: (id) => api.post(`/tasks/${id}/submit-workspace`),
+  /**
+   * Submit from the task folder of the workspace: submission.parquet and solution.ipynb of a
+   * file task, or the reviewed solution.ipynb of a notebook task (its hash and the code
+   * cells left out).
+   * @param {string} id
+   * @param {{ notebook_sha256?: string, excluded_cell_indexes?: number[] }} [body]
+   */
+  submitWorkspace: (id, body = {}) => api.post(`/tasks/${id}/submit-workspace`, body),
   /** The emergency path: the same two files, uploaded by hand while the admin allows it. */
   submitFile: (id, submission, notebook) => {
     const form = new FormData();

@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useMemo, useState } from
 
 const GuideContext = createContext(null);
 
-const CLOSED = { isOpen: false, tab: 'competitor', section: null };
+const CLOSED = { isOpen: false, tab: 'competitor', section: null, howtoOpen: false };
 
 /**
  * Which in-app guide is open, and the numbered section to scroll to (for "Learn more" links).
@@ -20,7 +20,7 @@ export function GuideProvider({ userId = null, children }) {
   /** Open the guide, optionally on a tab and at a numbered section ("10" is "## 10. ..."). */
   const openGuide = useCallback(
     (tab = null, section = null) =>
-      setState((prev) => ({ isOpen: true, tab: tab || prev.tab, section })),
+      setState((prev) => ({ ...prev, isOpen: true, tab: tab || prev.tab, section })),
     [],
   );
   const closeGuide = useCallback(
@@ -28,10 +28,13 @@ export function GuideProvider({ userId = null, children }) {
     [],
   );
   const selectTab = useCallback((tab) => setState((prev) => ({ ...prev, tab, section: null })), []);
+  // The competitor's "How this stage works" panel, reopened from the competition bar
+  const openHowto = useCallback(() => setState((prev) => ({ ...prev, howtoOpen: true })), []);
+  const closeHowto = useCallback(() => setState((prev) => ({ ...prev, howtoOpen: false })), []);
 
   const value = useMemo(
-    () => ({ ...state, openGuide, closeGuide, selectTab }),
-    [state, openGuide, closeGuide, selectTab],
+    () => ({ ...state, openGuide, closeGuide, selectTab, openHowto, closeHowto }),
+    [state, openGuide, closeGuide, selectTab, openHowto, closeHowto],
   );
   return <GuideContext.Provider value={value}>{children}</GuideContext.Provider>;
 }
