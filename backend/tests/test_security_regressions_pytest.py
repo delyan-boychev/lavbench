@@ -433,7 +433,7 @@ def test_failed_logins_lock_the_address(client, db_session, create_user, redis_f
     assert ok.status_code == 200
 
 
-def test_failed_logins_lock_the_username(client, db_session, create_user, redis_flush):
+def test_failed_logins_lock_the_username(client, db_session, create_user, redis_flush, monkeypatch):
     create_user(username="student4", password="Correct-horse-4")
     db_session.commit()
     for _ in range(auth_routes.LOGIN_USER_MAX_FAILURES):
@@ -444,6 +444,17 @@ def test_failed_logins_lock_the_username(client, db_session, create_user, redis_
     )
     assert res.status_code == 429
     assert res.get_json()["code"] == "ERR_RATE_LIMIT_EXCEEDED"
+    # The wait is what is left of the window, the same in the header and the body
+    wait = int(res.headers["Retry-After"])
+    assert 0 < wait <= auth_routes.LOGIN_USER_FAILURE_WINDOW_SECONDS
+    assert res.get_json()["retry_after"] == wait
+    later = auth_routes.time.time() + 20
+    monkeypatch.setattr(auth_routes.time, "time", lambda: later)
+    again = client.post(
+        "/api/auth/login", json={"username": "student4", "password": "Correct-horse-4"}
+    )
+    assert again.status_code == 429
+    assert int(again.headers["Retry-After"]) <= wait - 19
 
 
 def test_password_checks_run_off_the_gevent_hub(client, db_session, create_user, monkeypatch):

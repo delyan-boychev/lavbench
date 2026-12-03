@@ -10,7 +10,7 @@ import sys
 import time
 import uuid
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import wraps
 from typing import Any
 
@@ -89,7 +89,14 @@ def _is_token_revoked(jti: str) -> bool:
 
 
 AUTH_COOKIE_NAME = "auth_token"
-AUTH_COOKIE_MAX_AGE = 86400  # 24 hours
+# Config gains the setting through the status workstream; the default keeps 24 h sessions
+SESSION_LIFETIME_SECONDS = int(getattr(Config, "SESSION_LIFETIME_SECONDS", 86400))
+AUTH_COOKIE_MAX_AGE = SESSION_LIFETIME_SECONDS
+
+
+def session_expiry() -> datetime:
+    """When a session started now ends, in whole seconds like the JWT ``exp``."""
+    return (utcnow() + timedelta(seconds=SESSION_LIFETIME_SECONDS)).replace(microsecond=0)
 
 
 def _extract_token() -> str | None:
@@ -104,8 +111,14 @@ def _extract_token() -> str | None:
     return token
 
 
-def set_auth_cookie(response: Response, user_id: str, role: str, password_hash: str) -> str:
-    token = generate_token(user_id, role, password_hash=password_hash)
+def set_auth_cookie(
+    response: Response,
+    user_id: str,
+    role: str,
+    password_hash: str,
+    expires_at: datetime | None = None,
+) -> str:
+    token = generate_token(user_id, role, password_hash=password_hash, expires_at=expires_at)
     response.set_cookie(
         AUTH_COOKIE_NAME,
         token,
@@ -148,7 +161,12 @@ def _authentication_fingerprint(password_hash: str) -> str:
     ).hexdigest()
 
 
-def generate_token(user_id: str, role: str, password_hash: str | None = None) -> str:
+def generate_token(
+    user_id: str,
+    role: str,
+    password_hash: str | None = None,
+    expires_at: datetime | None = None,
+) -> str:
     """Create a signed JWT bound to the user's current password hash."""
     if password_hash is None:
         user = _fetch_current_user(str(user_id))
@@ -158,7 +176,7 @@ def generate_token(user_id: str, role: str, password_hash: str | None = None) ->
         "sub": str(user_id),
         "role": role,
         "jti": uuid.uuid4().hex,
-        "exp": utcnow() + timedelta(days=1),  # Token valid for 24 hours
+        "exp": expires_at or session_expiry(),
         "iat": utcnow(),
     }
     if password_hash is not None:
@@ -226,7 +244,7 @@ def verify_token(token: str | None) -> dict[str, Any] | None:
             token_fingerprint, current_fingerprint
         ):
             return None
-        return {"user_id": user_id, "role": user.role}
+        return {"user_id": user_id, "role": user.role, "exp": int(payload["exp"])}
     except jwt.ExpiredSignatureError:
         return None
     except jwt.InvalidTokenError:

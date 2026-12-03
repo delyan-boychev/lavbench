@@ -1,6 +1,6 @@
 """Tests for the auth routes."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from unittest.mock import patch
 
 import pytest
@@ -81,6 +81,11 @@ class TestAuthLogin:
         assert data["message"] == "Logged in successfully."
         assert "user" in data
         assert data["user"]["alias_id"] == "Comp-001"
+        # A 24 h session, and /me reports the same end as the login
+        expires = datetime.fromisoformat(data["session_expires_at"].rstrip("Z"))
+        assert abs((expires - utcnow()) - timedelta(hours=24)) < timedelta(minutes=1)
+        me = client.get("/api/auth/me")
+        assert me.get_json()["session_expires_at"] == data["session_expires_at"]
 
     def test_login_success_admin(self, client):
         res = client.post(
