@@ -43,6 +43,9 @@ IMAGES = [
         "digest": "registry.test/workspace-python-ml@sha256:" + "a" * 64,
         "packages": [{"name": "pandas", "version": "2.2.3"}],
         "default": True,
+        "kind": "base",
+        "accelerator": "cpu",
+        "build_state": "READY",
     },
     {
         "image_id": "python-base",
@@ -51,8 +54,12 @@ IMAGES = [
         "digest": "registry.test/workspace-python-base@sha256:" + "b" * 64,
         "packages": [],
         "default": False,
+        "kind": "base",
+        "accelerator": "cpu",
+        "build_state": "READY",
     },
 ]
+CUSTOM_DIGEST = "registry.test/lavbench-custom@sha256:"
 PROFILES = [
     {"id": "cpu-compact", "name": "CPU Compact", "cpu_cores": 2, "memory_gib": 8},
     {"id": "cpu-standard", "name": "CPU Standard", "cpu_cores": 2, "memory_gib": 12},
@@ -92,6 +99,9 @@ def validate_response(template: str, method: str, status: int, body: Any) -> Non
 
 ROUTES = [
     ("GET", "/v1/images"),
+    ("POST", "/v1/images"),
+    ("GET", "/v1/images/{image_id}"),
+    ("POST", "/v1/images/{image_id}/pull-grant"),
     ("POST", "/v1/assets/{version}/uploads"),
     ("POST", "/v1/assets/{version}/complete"),
     ("GET", "/v1/assets/{version}"),
@@ -149,6 +159,11 @@ class FakeNanoColab(requests.adapters.BaseAdapter):
         # Every export request as (workspace_id, body), to check what LavBench asked for
         self.export_requests: list[tuple[str, dict[str, Any]]] = []
         self.profiles: list[dict[str, Any]] = [dict(p) for p in PROFILES]
+        # Custom environments by image_id; ``build_result`` is the state a new build starts in
+        self.custom_images: dict[str, dict[str, Any]] = {}
+        self.build_result = "QUEUED"
+        self.image_requests: list[dict[str, Any]] = []
+        self.pull_grants: list[str] = []
 
     def fail(
         self,
@@ -259,7 +274,7 @@ class FakeNanoColab(requests.adapters.BaseAdapter):
             "export_paths": event.get("export_paths", []),
             "image_id": event["image_id"],
             "environment_digest": next(
-                i["digest"] for i in IMAGES if i["image_id"] == event["image_id"]
+                i["digest"] for i in self.images() if i["image_id"] == event["image_id"]
             ),
             "cancelled_at": event.get("cancelled_at"),
         }
@@ -267,8 +282,33 @@ class FakeNanoColab(requests.adapters.BaseAdapter):
     def _handle(
         self, method: str, template: str, params: dict[str, str], body: Any
     ) -> tuple[int, Any]:
+        if template == "/v1/images" and method == "GET":
+            return 200, {"images": self.images(), "profiles": self.profiles}
         if template == "/v1/images":
-            return 200, {"images": IMAGES, "profiles": self.profiles}
+            return self._request_image(body)
+        if template == "/v1/images/{image_id}":
+            image = self.custom_images.get(params["image_id"])
+            base = next((i for i in IMAGES if i["image_id"] == params["image_id"]), None)
+            if image is None and base is None:
+                return 404, {"detail": "Image not found"}
+            return 200, image or base
+        if template == "/v1/images/{image_id}/pull-grant":
+            image = self.custom_images.get(params["image_id"]) or next(
+                (i for i in IMAGES if i["image_id"] == params["image_id"]), None
+            )
+            if image is None:
+                return 404, {"detail": "Image not found"}
+            if image["build_state"] != "READY":
+                return 409, {"detail": "This environment is not ready yet"}
+            self.pull_grants.append(params["image_id"])
+            return 200, {
+                "image_id": image["image_id"],
+                "digest": image["digest"],
+                "registry": image["digest"].split("/", 1)[0],
+                "username": "oauth2accesstoken",
+                "password": "short-lived-token",
+                "expires_at": _iso(datetime.now(UTC) + timedelta(minutes=10)),
+            }
         if template == "/v1/assets/{version}/uploads":
             version = params["version"]
             if version in self.assets and self.assets[version]["state"] != "UPLOADING":
@@ -345,6 +385,52 @@ class FakeNanoColab(requests.adapters.BaseAdapter):
                 "expires_at": _iso(expires),
             }
         raise AssertionError(f"unhandled {method} {template}")
+
+    def images(self) -> list[dict[str, Any]]:
+        return [*IMAGES, *self.custom_images.values()]
+
+    def _request_image(self, body: dict[str, Any]) -> tuple[int, Any]:
+        base = next((i for i in IMAGES if i["image_id"] == body["base_image_id"]), None)
+        if base is None:
+            return 404, {"detail": "Unknown base image"}
+        self.image_requests.append(body)
+        key = json.dumps([body["base_image_id"], body["packages"], body.get("apt_packages")])
+        image_id = "env-" + hashlib.sha256(key.encode()).hexdigest()[:12]
+        if image_id in self.custom_images:
+            return 200, self.custom_images[image_id]
+        self.custom_images[image_id] = {
+            "image_id": image_id,
+            "kind": "custom",
+            "name": body["name"],
+            "description": "",
+            "accelerator": base["accelerator"],
+            "build_state": self.build_result,
+            "digest": None,
+            "packages": [],
+            "default": False,
+            "base_image_id": base["image_id"],
+            "requested_packages": body["packages"],
+            "apt_packages": body.get("apt_packages") or [],
+            "error": None,
+        }
+        if self.build_result == "READY":
+            self.finish_build(image_id)
+        return 201, self.custom_images[image_id]
+
+    def finish_build(self, image_id: str, error: dict[str, str] | None = None) -> None:
+        """Move a custom environment to READY with a digest, or to FAILED with *error*."""
+        image = self.custom_images[image_id]
+        if error is not None:
+            image.update(build_state="FAILED", error=error)
+            return
+        image.update(
+            build_state="READY",
+            digest=CUSTOM_DIGEST + hashlib.sha256(image_id.encode()).hexdigest(),
+            packages=[
+                {"name": p["name"], "version": p.get("version") or "1.0"}
+                for p in image["requested_packages"]
+            ],
+        )
 
     def _export_workspace(self, workspace_id: str, body: dict[str, Any]) -> dict[str, Any] | None:
         workspace = self.workspaces.get(workspace_id)

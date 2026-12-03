@@ -524,6 +524,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/challenges/{challenge_id}/environment-builds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The competition's build, each stage's own build, the bases and the libraries tasks list. */
+        get: operations["get__api_challenges_{challenge_id}_environment-builds"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/challenges/{challenge_id}/environment-builds/competition": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set the competition's environment and start building it. */
+        put: operations["put__api_challenges_{challenge_id}_environment-builds_competition"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/challenges/{challenge_id}/environment/live": {
         parameters: {
             query?: never;
@@ -783,6 +817,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/challenges/{challenge_id}/stages/{stage_id}/environment-build": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Give one stage its own environment instead of the competition's. */
+        put: operations["put__api_challenges_{challenge_id}_stages_{stage_id}_environment-build"];
+        post?: never;
+        /** Make the stage use the competition's environment again. */
+        delete: operations["delete__api_challenges_{challenge_id}_stages_{stage_id}_environment-build"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/challenges/{challenge_id}/stages/{stage_id}/finalize": {
         parameters: {
             query?: never;
@@ -928,6 +980,23 @@ export interface paths {
         };
         /** Get the jury documentation guide. */
         get: operations["get__api_docs_jury"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/environment-builds/packages/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Look a library up on PyPI by its exact name, for the library picker. */
+        get: operations["get__api_environment-builds_packages_{name}"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3093,6 +3162,231 @@ export interface components {
              */
             reason: string;
         };
+        /** EnvironmentBuildResponse */
+        "EnvironmentBuildResponse.d6314bf": {
+            /** Accelerator */
+            accelerator: string;
+            /** Apt Packages */
+            apt_packages: string[];
+            /** Base Image Id */
+            base_image_id: string;
+            /** Build State */
+            build_state: string;
+            /**
+             * Digest
+             * @default null
+             */
+            digest: string | null;
+            /**
+             * Error Code
+             * @default null
+             */
+            error_code: string | null;
+            /**
+             * Error Message
+             * @default null
+             */
+            error_message: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Image Id */
+            image_id: string;
+            /**
+             * Locked
+             * @default false
+             */
+            locked: boolean;
+            /** Packages */
+            packages: components["schemas"]["EnvironmentBuildResponse.d6314bf.EnvironmentPackageResponse"][];
+            /** Resolved Packages */
+            resolved_packages: components["schemas"]["EnvironmentBuildResponse.d6314bf.WorkspacePackageResponse"][];
+            /** Scope */
+            scope: string;
+            /**
+             * Stage Id
+             * @default null
+             */
+            stage_id: string | null;
+            /**
+             * Updated At
+             * @default null
+             */
+            updated_at: string | null;
+        };
+        /** EnvironmentPackageResponse */
+        "EnvironmentBuildResponse.d6314bf.EnvironmentPackageResponse": {
+            /** Name */
+            name: string;
+            /**
+             * Version
+             * @default null
+             */
+            version: string | null;
+        };
+        /** WorkspacePackageResponse */
+        "EnvironmentBuildResponse.d6314bf.WorkspacePackageResponse": {
+            /** Name */
+            name: string;
+            /** Version */
+            version: string;
+        };
+        /**
+         * EnvironmentBuildSchema
+         * @description A base from nanoColab's catalog and the libraries to add on top of it.
+         */
+        "EnvironmentBuildSchema.e5ba620": {
+            /** Apt Packages */
+            apt_packages?: string[];
+            /** Base Image Id */
+            base_image_id: string;
+            /** Packages */
+            packages?: components["schemas"]["EnvironmentBuildSchema.e5ba620.EnvironmentPackage"][];
+        };
+        /** EnvironmentPackage */
+        "EnvironmentBuildSchema.e5ba620.EnvironmentPackage": {
+            /** Name */
+            name: string;
+            /**
+             * Version
+             * @default null
+             */
+            version: string | null;
+        };
+        /** EnvironmentBuildsResponse */
+        "EnvironmentBuildsResponse.d6314bf": {
+            /** Bases */
+            bases: components["schemas"]["EnvironmentBuildsResponse.d6314bf.WorkspaceImageResponse"][];
+            /** @default null */
+            competition: components["schemas"]["EnvironmentBuildsResponse.d6314bf.EnvironmentBuildResponse"] | null;
+            /** Competition Locked */
+            competition_locked: boolean;
+            /** Stages */
+            stages: components["schemas"]["EnvironmentBuildsResponse.d6314bf.StageEnvironmentBuildResponse"][];
+            /** Suggestions */
+            suggestions: components["schemas"]["EnvironmentBuildsResponse.d6314bf.PackageSuggestionResponse"][];
+        };
+        /** EnvironmentBuildResponse */
+        "EnvironmentBuildsResponse.d6314bf.EnvironmentBuildResponse": {
+            /** Accelerator */
+            accelerator: string;
+            /** Apt Packages */
+            apt_packages: string[];
+            /** Base Image Id */
+            base_image_id: string;
+            /** Build State */
+            build_state: string;
+            /**
+             * Digest
+             * @default null
+             */
+            digest: string | null;
+            /**
+             * Error Code
+             * @default null
+             */
+            error_code: string | null;
+            /**
+             * Error Message
+             * @default null
+             */
+            error_message: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Image Id */
+            image_id: string;
+            /**
+             * Locked
+             * @default false
+             */
+            locked: boolean;
+            /** Packages */
+            packages: components["schemas"]["EnvironmentBuildsResponse.d6314bf.EnvironmentPackageResponse"][];
+            /** Resolved Packages */
+            resolved_packages: components["schemas"]["EnvironmentBuildsResponse.d6314bf.WorkspacePackageResponse"][];
+            /** Scope */
+            scope: string;
+            /**
+             * Stage Id
+             * @default null
+             */
+            stage_id: string | null;
+            /**
+             * Updated At
+             * @default null
+             */
+            updated_at: string | null;
+        };
+        /** EnvironmentPackageResponse */
+        "EnvironmentBuildsResponse.d6314bf.EnvironmentPackageResponse": {
+            /** Name */
+            name: string;
+            /**
+             * Version
+             * @default null
+             */
+            version: string | null;
+        };
+        /** PackageSuggestionResponse */
+        "EnvironmentBuildsResponse.d6314bf.PackageSuggestionResponse": {
+            /** Name */
+            name: string;
+            /** Tasks */
+            tasks: string[];
+            /**
+             * Version
+             * @default null
+             */
+            version: string | null;
+        };
+        /** StageEnvironmentBuildResponse */
+        "EnvironmentBuildsResponse.d6314bf.StageEnvironmentBuildResponse": {
+            /** @default null */
+            build: components["schemas"]["EnvironmentBuildsResponse.d6314bf.EnvironmentBuildResponse"] | null;
+            /** Locked */
+            locked: boolean;
+            /**
+             * Stage Id
+             * Format: uuid
+             */
+            stage_id: string;
+            /** Title */
+            title: string;
+        };
+        /** WorkspaceImageResponse */
+        "EnvironmentBuildsResponse.d6314bf.WorkspaceImageResponse": {
+            /**
+             * Default
+             * @default false
+             */
+            default: boolean;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /** Image Id */
+            image_id: string;
+            /** Name */
+            name: string;
+            /**
+             * Packages
+             * @default []
+             */
+            packages: components["schemas"]["EnvironmentBuildsResponse.d6314bf.WorkspacePackageResponse"][];
+        };
+        /** WorkspacePackageResponse */
+        "EnvironmentBuildsResponse.d6314bf.WorkspacePackageResponse": {
+            /** Name */
+            name: string;
+            /** Version */
+            version: string;
+        };
         /** EnvironmentLaunchResponse */
         "EnvironmentLaunchResponse.0a78ff8": {
             /** Expires At */
@@ -4329,6 +4623,22 @@ export interface components {
         "MessageResponse.c6e31f5": {
             /** Message */
             message: string;
+        };
+        /** PackageLookupResponse */
+        "PackageLookupResponse.d6314bf": {
+            /** Latest */
+            latest: string;
+            /** Name */
+            name: string;
+            /**
+             * Requires Python
+             * @default null
+             */
+            requires_python: string | null;
+            /** Summary */
+            summary: string;
+            /** Versions */
+            versions: string[];
         };
         /** PaginatedResponse[ChallengeResponse] */
         "PaginatedResponse[ChallengeResponse].3f28e93": {
@@ -8833,6 +9143,126 @@ export interface operations {
             };
         };
     };
+    "get__api_challenges_{challenge_id}_environment-builds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                challenge_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvironmentBuildsResponse.d6314bf"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+        };
+    };
+    "put__api_challenges_{challenge_id}_environment-builds_competition": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                challenge_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EnvironmentBuildSchema.e5ba620"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvironmentBuildResponse.d6314bf"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+        };
+    };
     "get__api_challenges_{challenge_id}_environment_live": {
         parameters: {
             query?: never;
@@ -9586,6 +10016,126 @@ export interface operations {
             };
         };
     };
+    "put__api_challenges_{challenge_id}_stages_{stage_id}_environment-build": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                challenge_id: string;
+                stage_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EnvironmentBuildSchema.e5ba620"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvironmentBuildResponse.d6314bf"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+        };
+    };
+    "delete__api_challenges_{challenge_id}_stages_{stage_id}_environment-build": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                challenge_id: string;
+                stage_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+        };
+    };
     "post__api_challenges_{challenge_id}_stages_{stage_id}_finalize": {
         parameters: {
             query?: never;
@@ -9955,6 +10505,55 @@ export interface operations {
             };
             /** @description Unprocessable Content */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+        };
+    };
+    "get__api_environment-builds_packages_{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackageLookupResponse.d6314bf"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

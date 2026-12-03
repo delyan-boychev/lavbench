@@ -660,7 +660,9 @@ def workspace_catalog() -> dict[str, Any] | ErrorResult:
         return err("ERR_NANOCOLAB_UNAVAILABLE", 503)
     names = {"names": _image_names(catalog["images"]), "fetched_at": _utc_iso(utcnow())}
     set_cached(IMAGE_NAMES_KEY, names, timeout=IMAGE_NAMES_TTL)
-    return {"images": catalog["images"], "profiles": workspace_profiles(catalog["profiles"])}
+    # Custom builds are chosen through the competition's environment builds, not here
+    bases = [image for image in catalog["images"] if image.get("kind", "base") == "base"]
+    return {"images": bases, "profiles": workspace_profiles(catalog["profiles"])}
 
 
 def _cached_image_names() -> dict[str, Any] | None:
@@ -764,8 +766,11 @@ def _derive(env: Environment, setting: WorkspaceSetting | None, owner: Owner) ->
     if setting is None:
         env.enabled = False
         return
+    from services.environment_build_service import ready_image
+
     for key in ("enabled", "auto_publish", "image_id", "cpu_cores", "memory_gib"):
         setattr(env, key, getattr(setting, key))
+    env.image_id = ready_image(owner) or env.image_id
     env.compute_kind, env.gpu_type = "CPU", None
     env.workspace_gib = setting.workspace_gib
     env.archive_until = setting.archive_until

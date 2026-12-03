@@ -3608,6 +3608,563 @@
         "title": "EmergencyUploadSchema",
         "type": "object"
       },
+      "EnvironmentBuildResponse.d6314bf": {
+        "properties": {
+          "accelerator": {
+            "title": "Accelerator",
+            "type": "string"
+          },
+          "apt_packages": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Apt Packages",
+            "type": "array"
+          },
+          "base_image_id": {
+            "title": "Base Image Id",
+            "type": "string"
+          },
+          "build_state": {
+            "title": "Build State",
+            "type": "string"
+          },
+          "digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Digest"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error Code"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error Message"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "image_id": {
+            "title": "Image Id",
+            "type": "string"
+          },
+          "locked": {
+            "default": false,
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "packages": {
+            "items": {
+              "$ref": "#/components/schemas/EnvironmentBuildResponse.d6314bf.EnvironmentPackageResponse"
+            },
+            "title": "Packages",
+            "type": "array"
+          },
+          "resolved_packages": {
+            "items": {
+              "$ref": "#/components/schemas/EnvironmentBuildResponse.d6314bf.WorkspacePackageResponse"
+            },
+            "title": "Resolved Packages",
+            "type": "array"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
+          "stage_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Stage Id"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "id",
+          "scope",
+          "base_image_id",
+          "packages",
+          "apt_packages",
+          "image_id",
+          "accelerator",
+          "build_state",
+          "resolved_packages"
+        ],
+        "title": "EnvironmentBuildResponse",
+        "type": "object"
+      },
+      "EnvironmentBuildResponse.d6314bf.EnvironmentPackageResponse": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Version"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "EnvironmentPackageResponse",
+        "type": "object"
+      },
+      "EnvironmentBuildResponse.d6314bf.WorkspacePackageResponse": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "version"
+        ],
+        "title": "WorkspacePackageResponse",
+        "type": "object"
+      },
+      "EnvironmentBuildSchema.e5ba620": {
+        "additionalProperties": false,
+        "description": "A base from nanoColab's catalog and the libraries to add on top of it.",
+        "properties": {
+          "apt_packages": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 30,
+            "title": "Apt Packages",
+            "type": "array"
+          },
+          "base_image_id": {
+            "maxLength": 63,
+            "title": "Base Image Id",
+            "type": "string"
+          },
+          "packages": {
+            "items": {
+              "$ref": "#/components/schemas/EnvironmentBuildSchema.e5ba620.EnvironmentPackage"
+            },
+            "maxItems": 50,
+            "title": "Packages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "base_image_id"
+        ],
+        "title": "EnvironmentBuildSchema",
+        "type": "object"
+      },
+      "EnvironmentBuildSchema.e5ba620.EnvironmentPackage": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "maxLength": 63,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Version"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "EnvironmentPackage",
+        "type": "object"
+      },
+      "EnvironmentBuildsResponse.d6314bf": {
+        "properties": {
+          "bases": {
+            "items": {
+              "$ref": "#/components/schemas/EnvironmentBuildsResponse.d6314bf.WorkspaceImageResponse"
+            },
+            "title": "Bases",
+            "type": "array"
+          },
+          "competition": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EnvironmentBuildsResponse.d6314bf.EnvironmentBuildResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "competition_locked": {
+            "title": "Competition Locked",
+            "type": "boolean"
+          },
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/EnvironmentBuildsResponse.d6314bf.StageEnvironmentBuildResponse"
+            },
+            "title": "Stages",
+            "type": "array"
+          },
+          "suggestions": {
+            "items": {
+              "$ref": "#/components/schemas/EnvironmentBuildsResponse.d6314bf.PackageSuggestionResponse"
+            },
+            "title": "Suggestions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "bases",
+          "competition_locked",
+          "stages",
+          "suggestions"
+        ],
+        "title": "EnvironmentBuildsResponse",
+        "type": "object"
+      },
+      "EnvironmentBuildsResponse.d6314bf.EnvironmentBuildResponse": {
+        "properties": {
+          "accelerator": {
+            "title": "Accelerator",
+            "type": "string"
+          },
+          "apt_packages": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Apt Packages",
+            "type": "array"
+          },
+          "base_image_id": {
+            "title": "Base Image Id",
+            "type": "string"
+          },
+          "build_state": {
+            "title": "Build State",
+            "type": "string"
+          },
+          "digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Digest"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error Code"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error Message"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "image_id": {
+            "title": "Image Id",
+            "type": "string"
+          },
+          "locked": {
+            "default": false,
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "packages": {
+            "items": {
+              "$ref": "#/components/schemas/EnvironmentBuildsResponse.d6314bf.EnvironmentPackageResponse"
+            },
+            "title": "Packages",
+            "type": "array"
+          },
+          "resolved_packages": {
+            "items": {
+              "$ref": "#/components/schemas/EnvironmentBuildsResponse.d6314bf.WorkspacePackageResponse"
+            },
+            "title": "Resolved Packages",
+            "type": "array"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
+          "stage_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Stage Id"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "id",
+          "scope",
+          "base_image_id",
+          "packages",
+          "apt_packages",
+          "image_id",
+          "accelerator",
+          "build_state",
+          "resolved_packages"
+        ],
+        "title": "EnvironmentBuildResponse",
+        "type": "object"
+      },
+      "EnvironmentBuildsResponse.d6314bf.EnvironmentPackageResponse": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Version"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "EnvironmentPackageResponse",
+        "type": "object"
+      },
+      "EnvironmentBuildsResponse.d6314bf.PackageSuggestionResponse": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "tasks": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tasks",
+            "type": "array"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Version"
+          }
+        },
+        "required": [
+          "name",
+          "tasks"
+        ],
+        "title": "PackageSuggestionResponse",
+        "type": "object"
+      },
+      "EnvironmentBuildsResponse.d6314bf.StageEnvironmentBuildResponse": {
+        "properties": {
+          "build": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EnvironmentBuildsResponse.d6314bf.EnvironmentBuildResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "locked": {
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "stage_id": {
+            "format": "uuid",
+            "title": "Stage Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage_id",
+          "title",
+          "locked"
+        ],
+        "title": "StageEnvironmentBuildResponse",
+        "type": "object"
+      },
+      "EnvironmentBuildsResponse.d6314bf.WorkspaceImageResponse": {
+        "properties": {
+          "default": {
+            "default": false,
+            "title": "Default",
+            "type": "boolean"
+          },
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
+          "image_id": {
+            "title": "Image Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "packages": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/EnvironmentBuildsResponse.d6314bf.WorkspacePackageResponse"
+            },
+            "title": "Packages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "image_id",
+          "name"
+        ],
+        "title": "WorkspaceImageResponse",
+        "type": "object"
+      },
+      "EnvironmentBuildsResponse.d6314bf.WorkspacePackageResponse": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "version"
+        ],
+        "title": "WorkspacePackageResponse",
+        "type": "object"
+      },
       "EnvironmentLaunchResponse.0a78ff8": {
         "properties": {
           "expires_at": {
@@ -6317,6 +6874,49 @@
           "message"
         ],
         "title": "MessageResponse",
+        "type": "object"
+      },
+      "PackageLookupResponse.d6314bf": {
+        "properties": {
+          "latest": {
+            "title": "Latest",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "requires_python": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Requires Python"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "versions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "summary",
+          "latest",
+          "versions"
+        ],
+        "title": "PackageLookupResponse",
         "type": "object"
       },
       "PaginatedResponse[ChallengeResponse].3f28e93": {
@@ -15276,6 +15876,174 @@
         ]
       }
     },
+    "/api/challenges/{challenge_id}/environment-builds": {
+      "get": {
+        "description": "",
+        "operationId": "get__api_challenges_{challenge_id}_environment-builds",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "challenge_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvironmentBuildsResponse.d6314bf"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "The competition's build, each stage's own build, the bases and the libraries tasks list.",
+        "tags": [
+          "Environment"
+        ]
+      }
+    },
+    "/api/challenges/{challenge_id}/environment-builds/competition": {
+      "put": {
+        "description": "",
+        "operationId": "put__api_challenges_{challenge_id}_environment-builds_competition",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "challenge_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnvironmentBuildSchema.e5ba620"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvironmentBuildResponse.d6314bf"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Set the competition's environment and start building it.",
+        "tags": [
+          "Environment"
+        ]
+      }
+    },
     "/api/challenges/{challenge_id}/environment/live": {
       "get": {
         "description": "",
@@ -16402,6 +17170,185 @@
         ]
       }
     },
+    "/api/challenges/{challenge_id}/stages/{stage_id}/environment-build": {
+      "delete": {
+        "description": "",
+        "operationId": "delete__api_challenges_{challenge_id}_stages_{stage_id}_environment-build",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "challenge_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "stage_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Make the stage use the competition's environment again.",
+        "tags": [
+          "Environment"
+        ]
+      },
+      "put": {
+        "description": "",
+        "operationId": "put__api_challenges_{challenge_id}_stages_{stage_id}_environment-build",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "challenge_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "stage_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnvironmentBuildSchema.e5ba620"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvironmentBuildResponse.d6314bf"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Give one stage its own environment instead of the competition's.",
+        "tags": [
+          "Environment"
+        ]
+      }
+    },
     "/api/challenges/{challenge_id}/stages/{stage_id}/finalize": {
       "post": {
         "description": "",
@@ -16980,6 +17927,74 @@
         "summary": "Get the jury documentation guide.",
         "tags": [
           "Docs"
+        ]
+      }
+    },
+    "/api/environment-builds/packages/{name}": {
+      "get": {
+        "description": "",
+        "operationId": "get__api_environment-builds_packages_{name}",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackageLookupResponse.d6314bf"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Look a library up on PyPI by its exact name, for the library picker.",
+        "tags": [
+          "Environment"
         ]
       }
     },

@@ -5,6 +5,7 @@ import Button from '../ui/Button';
 import QueryErrorState from '../ui/QueryErrorState';
 import Skeleton from '../ui/Skeleton';
 import EnvironmentCard from './EnvironmentCard';
+import EnvironmentBuildsSection from './EnvironmentBuildsSection';
 import {
   useEnvironmentLiveInterval,
   useEnvironmentLiveSubscription,
@@ -72,6 +73,7 @@ export default function WorkspacesPanel({ challenge, readOnly, onClose, onEditSe
           ))}
         </div>
       )}
+      <EnvironmentBuildsSection challengeId={challenge.id} />
     </div>
   );
 }

@@ -32,11 +32,19 @@ _SHA256_DIGEST = re.compile(r"(?:^|,)\s*sha-256=:([A-Za-z0-9+/=]+):")
 class NanoColabError(Exception):
     """A nanoColab call failed; ``message`` is nanoColab's reason, safe for admins only."""
 
-    def __init__(self, status: int, message: str = "", retry_after: int | None = None) -> None:
+    def __init__(
+        self,
+        status: int,
+        message: str = "",
+        retry_after: int | None = None,
+        detail: Any = None,
+    ) -> None:
         super().__init__(f"nanoColab returned status {status}")
         self.status = status
         self.message = message
         self.retry_after = retry_after
+        # The raw ``detail``, for callers that act on a machine code nanoColab sends
+        self.detail = detail
 
 
 class NanoColabUnavailableError(NanoColabError):
@@ -103,11 +111,11 @@ def _retry_after(response: requests.Response) -> int | None:
 
 def _error_from(response: requests.Response) -> NanoColabError:
     try:
-        message = detail_message(response.json().get("detail"))
+        detail = response.json().get("detail")
     except (ValueError, AttributeError):
-        message = ""
+        detail = None
     error_class = NanoColabUnavailableError if response.status_code >= 500 else NanoColabError
-    return error_class(response.status_code, message, _retry_after(response))
+    return error_class(response.status_code, detail_message(detail), _retry_after(response), detail)
 
 
 def read_api_key(path: str) -> str:
@@ -210,6 +218,17 @@ class NanoColabClient:
         images = [image for image in body.get("images") or [] if isinstance(image, dict)]
         profiles = body.get("profiles")
         return {"images": images, "profiles": profiles if isinstance(profiles, list) else None}
+
+    def request_image(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Ask nanoColab to build a custom environment on top of a catalog base."""
+        return self._request("POST", "/v1/images", body=body, retry=True)
+
+    def get_image(self, image_id: str) -> dict[str, Any]:
+        return self._request("GET", f"/v1/images/{image_id}", retry=True)
+
+    def pull_grant(self, image_id: str) -> dict[str, Any]:
+        """A short-lived registry credential to pull one READY image by its digest."""
+        return self._request("POST", f"/v1/images/{image_id}/pull-grant", retry=True)
 
     def start_asset_upload(self, version: str, size_bytes: int, sha256: str) -> dict[str, Any]:
         return self._request(

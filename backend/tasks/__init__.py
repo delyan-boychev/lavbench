@@ -886,6 +886,10 @@ def sync_environments() -> dict[str, Any]:
         with cache_lock("nanocolab_sync", ttl=interval) as got:
             if not got:
                 return {"skipped": "locked"}
+            # A build that turns READY re-derives its environments, so it runs before the queueing
+            from services.environment_build_service import refresh_active
+
+            refresh_active()
             ids = enabled_environment_ids()
             for environment_id in ids:
                 sync_environment.apply_async(args=[environment_id], expires=interval)

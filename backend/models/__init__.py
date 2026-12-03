@@ -4,6 +4,7 @@ from models.audit_log import AuditLog
 from models.base import GUID, db, decrypt_field, encrypt_field, logger, uuid7
 from models.challenge import Challenge
 from models.environment import Environment, Workspace, WorkspaceSetting
+from models.environment_build import EnvironmentBuild
 from models.naming import (
     ADJECTIVES,
     METRIC_LOWER_IS_BETTER,
@@ -31,6 +32,7 @@ __all__ = [
     "AuditLog",
     "Challenge",
     "Environment",
+    "EnvironmentBuild",
     "JuryChallenge",
     "Stage",
     "Submission",

@@ -16,6 +16,15 @@ const EnvironmentService = {
   liveUrl: (challengeId) => `/api/challenges/${challengeId}/environment/live`,
   getForTask: (taskId) => api.get(`/tasks/${taskId}/environment`),
   launch: (taskId) => api.post(`/tasks/${taskId}/environment/launch`),
+  getBuilds: (challengeId) => api.get(`/challenges/${challengeId}/environment-builds`),
+  putCompetitionBuild: (challengeId, body) =>
+    api.put(`/challenges/${challengeId}/environment-builds/competition`, body),
+  putStageBuild: (challengeId, stageId, body) =>
+    api.put(`/challenges/${challengeId}/stages/${stageId}/environment-build`, body),
+  deleteStageBuild: (challengeId, stageId) =>
+    api.delete(`/challenges/${challengeId}/stages/${stageId}/environment-build`),
+  lookupPackage: (name, options) =>
+    api.get(`/environment-builds/packages/${encodeURIComponent(name)}`, options),
 };
 
 export default EnvironmentService;

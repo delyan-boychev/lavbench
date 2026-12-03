@@ -108,6 +108,7 @@ def create_app() -> Flask:
     from routes.challenges import challenges_bp
     from routes.docs import docs_bp
     from routes.environment import environment_bp
+    from routes.environment_builds import environment_builds_bp
     from routes.leaderboard import leaderboard_bp
     from routes.status import status_bp
     from routes.submissions import submissions_bp
@@ -122,6 +123,7 @@ def create_app() -> Flask:
     app.register_blueprint(tasks_bp, url_prefix="/api")
     app.register_blueprint(task_data_bp, url_prefix="/api")
     app.register_blueprint(environment_bp, url_prefix="/api")
+    app.register_blueprint(environment_builds_bp, url_prefix="/api")
     app.register_blueprint(status_bp, url_prefix="/api")
     app.register_blueprint(docs_bp, url_prefix="/api/docs")
 

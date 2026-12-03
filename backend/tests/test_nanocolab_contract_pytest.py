@@ -28,9 +28,9 @@ from tests.helpers.nanocolab_fake import (
     validate_response,
 )
 
-# The spec is docs/api/nanocolab-v1.openapi.json of nano-colab fix/lavbench-integration
-PINNED_COMMIT = "543ac6d2b1ead155f9deff4ffefc247dd2c9c4c7"
-PINNED_SHA256 = "081a37e2aeefc8c8e8caa3386e21c2a18de7ba23e964f847718ff75ee23b6dbd"
+# The spec is docs/api/nanocolab-v1.openapi.json of nano-colab feat/environment-builds-pr1
+PINNED_COMMIT = "9f694e242528b1e990dde4771e0bcf8eab3b5fbb"
+PINNED_SHA256 = "9154230b688a4716f1540a224e6aee5800a0a2186859f9b30fe24b27dc2bc46c"
 
 
 @pytest.fixture
@@ -59,6 +59,20 @@ def test_full_client_flow_matches_the_spec(fake, client, tmp_path):
     catalog = client.catalog()
     assert catalog["images"][0]["image_id"] == "python-ml"
     assert [p["id"] for p in catalog["profiles"]] == ["cpu-compact", "cpu-standard"]
+    fake.build_result = "READY"
+    custom = client.request_image(
+        {
+            "base_image_id": "python-ml",
+            "name": "Olympiad",
+            "packages": [{"name": "lightgbm", "version": "4.5.0"}],
+            "apt_packages": [],
+            "actor": "user-1",
+        }
+    )
+    assert (custom["kind"], custom["build_state"]) == ("custom", "READY")
+    assert client.get_image(custom["image_id"])["digest"] == custom["digest"]
+    grant = client.pull_grant(custom["image_id"])
+    assert (grant["digest"], grant["password"]) == (custom["digest"], "short-lived-token")
 
     package = tmp_path / "package.zip"
     package.write_bytes(b"PK" + b"\0" * 64)

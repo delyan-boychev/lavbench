@@ -1,6 +1,31 @@
 {
   "components": {
     "schemas": {
+      "AssetRef": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "model",
+              "dataset"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "repo_id": {
+            "description": "Repository ID on the Hugging Face Hub, for example google-bert/bert-base-uncased.",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,95}(?:/[A-Za-z0-9][A-Za-z0-9._-]{0,95})?$",
+            "title": "Repo Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "repo_id"
+        ],
+        "title": "AssetRef",
+        "type": "object"
+      },
       "AssetResponse": {
         "properties": {
           "error": {
@@ -63,6 +88,89 @@
           "state"
         ],
         "title": "AssetResponse",
+        "type": "object"
+      },
+      "AssetStatus": {
+        "properties": {
+          "bytes_done": {
+            "default": 0,
+            "title": "Bytes Done",
+            "type": "integer"
+          },
+          "bytes_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bytes Total"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "files_done": {
+            "default": 0,
+            "title": "Files Done",
+            "type": "integer"
+          },
+          "files_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Files Total"
+          },
+          "kind": {
+            "enum": [
+              "model",
+              "dataset"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "repo_id": {
+            "title": "Repo Id",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "state": {
+            "description": "NOT_DOWNLOADED until someone loads it or asks for a download; PARTIAL once some files were loaded on first use. Files are kept for every later use.",
+            "enum": [
+              "NOT_DOWNLOADED",
+              "PARTIAL",
+              "DOWNLOADING",
+              "READY",
+              "FAILED"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "repo_id",
+          "revision",
+          "state"
+        ],
+        "title": "AssetStatus",
         "type": "object"
       },
       "ComputeKind": {
@@ -273,6 +381,17 @@
             "title": "External Id",
             "type": "string"
           },
+          "hf_set_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hf Set Id"
+          },
           "image_id": {
             "anyOf": [
               {
@@ -382,6 +501,19 @@
             ],
             "description": "Audit reason for moving a published event's end; a default is recorded if omitted.",
             "title": "Extension Reason"
+          },
+          "hf_set_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z0-9-]{1,20}hf-[0-9a-f]{16}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Model set from POST /v1/hf-sets. Its workspaces get HF_ENDPOINT for these models and datasets. Fixed once published.",
+            "title": "Hf Set Id"
           },
           "image_id": {
             "description": "Workspace image from GET /v1/images. Resolved to an immutable digest.",
@@ -676,6 +808,91 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "ImageBuildRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "actor": {
+            "description": "Identifier of the person making the request, for the audit log.",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$",
+            "title": "Actor",
+            "type": "string"
+          },
+          "apt_packages": {
+            "description": "Advanced: extra Ubuntu system packages.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 30,
+            "title": "Apt Packages",
+            "type": "array"
+          },
+          "base_image_id": {
+            "description": "A base image_id from GET /v1/images.",
+            "pattern": "^[a-z0-9][a-z0-9.-]{0,62}$",
+            "title": "Base Image Id",
+            "type": "string"
+          },
+          "description": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Description",
+            "type": "string"
+          },
+          "name": {
+            "description": "Name shown to organisers.",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "packages": {
+            "description": "Extra Python packages. The base's own libraries stay at their versions.",
+            "items": {
+              "$ref": "#/components/schemas/PackageRequest"
+            },
+            "maxItems": 50,
+            "title": "Packages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "base_image_id",
+          "name",
+          "actor"
+        ],
+        "title": "ImageBuildRequest",
+        "type": "object"
+      },
+      "ImageErrorResponse": {
+        "properties": {
+          "code": {
+            "enum": [
+              "PACKAGE_NOT_FOUND",
+              "VERSION_NOT_FOUND",
+              "PYTHON_INCOMPATIBLE",
+              "DEPENDENCY_CONFLICT",
+              "APT_PACKAGE_NOT_FOUND",
+              "BUILD_FAILED",
+              "SMOKE_TEST_FAILED",
+              "IMAGE_TOO_LARGE",
+              "TIMED_OUT"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "description": "What went wrong, written so organisers can fix it.",
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "ImageErrorResponse",
+        "type": "object"
+      },
       "LaunchResponse": {
         "properties": {
           "expires_at": {
@@ -702,6 +919,36 @@
         "title": "LaunchResponse",
         "type": "object"
       },
+      "PackageRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "PyPI package name, e.g. xgboost.",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "maxLength": 63,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Exact version, e.g. 2.1.3. Leave empty for the newest version that works with the base.",
+            "title": "Version"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "PackageRequest",
+        "type": "object"
+      },
       "PackageResponse": {
         "properties": {
           "name": {
@@ -718,6 +965,105 @@
           "version"
         ],
         "title": "PackageResponse",
+        "type": "object"
+      },
+      "PinnedAsset": {
+        "additionalProperties": false,
+        "properties": {
+          "aliases": {
+            "description": "Other names notebooks may use for the same repository, such as a pre-rename ID.",
+            "items": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,95}(?:/[A-Za-z0-9][A-Za-z0-9._-]{0,95})?$",
+              "type": "string"
+            },
+            "maxItems": 5,
+            "title": "Aliases",
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "model",
+              "dataset"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "repo_id": {
+            "description": "Repository ID on the Hugging Face Hub, for example google-bert/bert-base-uncased.",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,95}(?:/[A-Za-z0-9][A-Za-z0-9._-]{0,95})?$",
+            "title": "Repo Id",
+            "type": "string"
+          },
+          "revision": {
+            "description": "Commit the asset is pinned to, from POST /v1/hf-assets/resolve.",
+            "pattern": "^[0-9a-f]{40}$",
+            "title": "Revision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "repo_id",
+          "revision"
+        ],
+        "title": "PinnedAsset",
+        "type": "object"
+      },
+      "PullGrantResponse": {
+        "properties": {
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "image_id": {
+            "title": "Image Id",
+            "type": "string"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          },
+          "registry": {
+            "title": "Registry",
+            "type": "string"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
+          }
+        },
+        "required": [
+          "image_id",
+          "digest",
+          "registry"
+        ],
+        "title": "PullGrantResponse",
         "type": "object"
       },
       "ReadinessResponse": {
@@ -762,6 +1108,128 @@
           "retry_after_seconds"
         ],
         "title": "ReadinessResponse",
+        "type": "object"
+      },
+      "RequestedPackageResponse": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version that was asked for; null means the newest that fits.",
+            "title": "Version"
+          }
+        },
+        "required": [
+          "name",
+          "version"
+        ],
+        "title": "RequestedPackageResponse",
+        "type": "object"
+      },
+      "ResolvedAsset": {
+        "properties": {
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "model",
+              "dataset"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "repo_id": {
+            "title": "Repo Id",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          }
+        },
+        "required": [
+          "kind",
+          "repo_id",
+          "revision",
+          "files",
+          "size_bytes"
+        ],
+        "title": "ResolvedAsset",
+        "type": "object"
+      },
+      "SetRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "actor": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$",
+            "title": "Actor",
+            "type": "string"
+          },
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/PinnedAsset"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Assets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "assets",
+          "actor"
+        ],
+        "title": "SetRequest",
+        "type": "object"
+      },
+      "SetResponse": {
+        "properties": {
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/AssetStatus"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "endpoint": {
+            "description": "Value for HF_ENDPOINT. Serves only this set's assets, at their pinned commits.",
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "set_id": {
+            "title": "Set Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "set_id",
+          "endpoint",
+          "assets"
+        ],
+        "title": "SetResponse",
         "type": "object"
       },
       "SubjectRequest": {
@@ -887,6 +1355,46 @@
       },
       "WorkspaceImageResponse": {
         "properties": {
+          "accelerator": {
+            "enum": [
+              "cpu",
+              "gpu"
+            ],
+            "title": "Accelerator",
+            "type": "string"
+          },
+          "apt_packages": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Apt Packages",
+            "type": "array"
+          },
+          "base_image_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The base a custom image extends.",
+            "title": "Base Image Id"
+          },
+          "build_state": {
+            "description": "Bases are always READY. Custom images move QUEUED, RESOLVING, BUILDING, TESTING, then READY or FAILED.",
+            "enum": [
+              "QUEUED",
+              "RESOLVING",
+              "BUILDING",
+              "TESTING",
+              "READY",
+              "FAILED"
+            ],
+            "title": "Build State",
+            "type": "string"
+          },
           "default": {
             "title": "Default",
             "type": "boolean"
@@ -896,11 +1404,39 @@
             "type": "string"
           },
           "digest": {
-            "title": "Digest",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pinned image digest; null until the image is READY.",
+            "title": "Digest"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImageErrorResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why a FAILED image could not be built."
           },
           "image_id": {
             "title": "Image Id",
+            "type": "string"
+          },
+          "kind": {
+            "description": "base: from the catalogue. custom: built for this client.",
+            "enum": [
+              "base",
+              "custom"
+            ],
+            "title": "Kind",
             "type": "string"
           },
           "name": {
@@ -908,17 +1444,28 @@
             "type": "string"
           },
           "packages": {
+            "description": "Notable installed libraries with their versions.",
             "items": {
               "$ref": "#/components/schemas/PackageResponse"
             },
             "title": "Packages",
             "type": "array"
+          },
+          "requested_packages": {
+            "items": {
+              "$ref": "#/components/schemas/RequestedPackageResponse"
+            },
+            "title": "Requested Packages",
+            "type": "array"
           }
         },
         "required": [
           "image_id",
+          "kind",
           "name",
           "description",
+          "accelerator",
+          "build_state",
           "digest",
           "packages",
           "default"
@@ -1070,7 +1617,7 @@
     }
   },
   "info": {
-    "description": "Server-to-server API that LavBench uses to run competition workspaces on nano-colab.\n\n## Authentication\nEvery call except the signed storage links sends `Authorization: Bearer <api key>`. Keys look like\n`ncak_<key id>_<secret>`, are issued per client and live only in the LavBench backend. nano-colab stores\nonly their SHA-256. Each operation lists the scope it needs in `x-required-scope`. A missing or unknown key\ngets 401; a key without the scope gets 403. Browsers never call this API.\n\n## Typical flow\n1. `GET /v1/images` to choose an `image_id`.\n2. Upload the task package: `POST /v1/assets/{version}/uploads`, PUT the ZIP to the returned URL,\n   `POST /v1/assets/{version}/complete`, then poll `GET /v1/assets/{version}` until `READY`.\n3. `PUT /v1/events/{external_id}` with the stage's schedule and profile. Repeat it with `published: true` to\n   publish, and repeat it again whenever LavBench changes the stage. LavBench timing is the source of truth.\n4. Poll `GET /v1/events/{external_id}/readiness` until `READY`.\n5. When a competitor opens their environment: `PUT /v1/events/{external_id}/workspaces/{external_user_id}`,\n   then `POST /v1/workspaces/{workspace_id}/launch`, and hand the token to that competitor's browser.\n6. To collect submissions: `POST /v1/workspaces/{workspace_id}/export/raw` streams one declared file\n   (`.../export/metadata` gives its size and SHA-256 without content); `.../export` returns small files\n   as base64 JSON.\n7. `POST /v1/workspaces/{workspace_id}/stop` stops a competitor's notebook server and keeps the disk.\n   `POST /v1/events/{external_id}/cancel` stops every server of an event and blocks new launches;\n   `GET /v1/events` lists the client's own events, for finding events to cancel.\n\n## Conventions\n- IDs are deterministic. Every PUT is an idempotent upsert, so a timed-out request can be repeated as-is.\n- Times are ISO 8601 and must include a timezone.\n- Errors return `{\"detail\": ...}`. 409 and 503 responses may carry `Retry-After` (seconds); wait at least\n  that long before retrying. Other 4xx errors will not succeed on retry.\n- Launch tokens, upload URLs and exported file contents are secrets or student data: do not log them.\n",
+    "description": "Server-to-server API that LavBench uses to run competition workspaces on nano-colab.\n\n## Authentication\nEvery call except the signed storage links sends `Authorization: Bearer <api key>`. Keys look like\n`ncak_<key id>_<secret>`, are issued per client and live only in the LavBench backend. nano-colab stores\nonly their SHA-256. Each operation lists the scope it needs in `x-required-scope`. A missing or unknown key\ngets 401; a key without the scope gets 403. Browsers never call this API.\n\n## Typical flow\n1. `GET /v1/images` to choose an `image_id`. For extra libraries, `POST /v1/images` with a base and the\n   packages, then poll `GET /v1/images/{image_id}` until `READY`.\n2. Upload the task package: `POST /v1/assets/{version}/uploads`, PUT the ZIP to the returned URL,\n   `POST /v1/assets/{version}/complete`, then poll `GET /v1/assets/{version}` until `READY`.\n3. `PUT /v1/events/{external_id}` with the stage's schedule and profile. Repeat it with `published: true` to\n   publish, and repeat it again whenever LavBench changes the stage. LavBench timing is the source of truth.\n4. Poll `GET /v1/events/{external_id}/readiness` until `READY`.\n5. When a competitor opens their environment: `PUT /v1/events/{external_id}/workspaces/{external_user_id}`,\n   then `POST /v1/workspaces/{workspace_id}/launch`, and hand the token to that competitor's browser.\n6. To collect submissions: `POST /v1/workspaces/{workspace_id}/export/raw` streams one declared file\n   (`.../export/metadata` gives its size and SHA-256 without content); `.../export` returns small files\n   as base64 JSON.\n7. `POST /v1/workspaces/{workspace_id}/stop` stops a competitor's notebook server and keeps the disk.\n   `POST /v1/events/{external_id}/cancel` stops every server of an event and blocks new launches;\n   `GET /v1/events` lists the client's own events, for finding events to cancel.\n\n## Conventions\n- IDs are deterministic. Every PUT is an idempotent upsert, so a timed-out request can be repeated as-is.\n- Times are ISO 8601 and must include a timezone.\n- Errors return `{\"detail\": ...}`. 409 and 503 responses may carry `Retry-After` (seconds); wait at least\n  that long before retrying. Other 4xx errors will not succeed on retry.\n- Launch tokens, upload URLs and exported file contents are secrets or student data: do not log them.\n",
     "title": "nano-colab compute API (v1)",
     "version": "1.0.0"
   },
@@ -1923,9 +2470,334 @@
         "x-required-scope": "workspaces:launch"
       }
     },
+    "/v1/hf-assets/resolve": {
+      "post": {
+        "description": "Looks a repository up on the Hugging Face Hub and returns its current commit, file count and size. Private and gated repositories are refused. Nothing is downloaded.",
+        "operationId": "resolve_asset_v1_hf_assets_resolve_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssetRef"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResolvedAsset"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or unknown API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The API key lacks the events:read scope"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No public repository has this ID"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The repository is private or gated"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The Hugging Face Hub cannot be reached"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "summary": "Pin a public model or dataset",
+        "tags": [
+          "Hugging Face"
+        ],
+        "x-required-scope": "events:read"
+      }
+    },
+    "/v1/hf-sets": {
+      "post": {
+        "description": "Returns an HF_ENDPOINT that serves exactly these assets at their pinned commits. The same assets always map to the same set. Files are downloaded the first time anyone loads them, or on POST /v1/hf-sets/{set_id}/prefetch, and are kept for every later use.",
+        "operationId": "create_set_v1_hf_sets_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or unknown API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The API key lacks the events:write scope"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The Hugging Face mirror is not configured"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "summary": "Register a set of pinned models and datasets",
+        "tags": [
+          "Hugging Face"
+        ],
+        "x-required-scope": "events:write"
+      }
+    },
+    "/v1/hf-sets/{set_id}": {
+      "get": {
+        "operationId": "get_set_v1_hf_sets__set_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "set_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9-]{1,20}hf-[0-9a-f]{16}$",
+              "title": "Set Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or unknown API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The API key lacks the events:read scope"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No model set of this client has this ID"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "summary": "Get a model set and its download state",
+        "tags": [
+          "Hugging Face"
+        ],
+        "x-required-scope": "events:read"
+      }
+    },
+    "/v1/hf-sets/{set_id}/prefetch": {
+      "post": {
+        "description": "Starts downloading every file that is not stored yet, so the first notebook does not wait.",
+        "operationId": "prefetch_set_v1_hf_sets__set_id__prefetch_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "set_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9-]{1,20}hf-[0-9a-f]{16}$",
+              "title": "Set Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or unknown API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The API key lacks the events:write scope"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No model set of this client has this ID"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "summary": "Download a model set now",
+        "tags": [
+          "Hugging Face"
+        ],
+        "x-required-scope": "events:write"
+      }
+    },
     "/v1/images": {
       "get": {
-        "description": "Images an event can run, with their immutable digests and package versions, and the CPU profiles it may request. Use image_id and a profile's cpu_cores and memory_gib in PUT /v1/events.",
+        "description": "Catalogue bases (kind=base) followed by the client's own environments (kind=custom) with their build state, and the CPU profiles an event may request. Use a READY image_id and a profile's cpu_cores and memory_gib in PUT /v1/events. Request new environments with POST /v1/images.",
         "operationId": "list_images_v1_images_get",
         "responses": {
           "200": {
@@ -1975,6 +2847,290 @@
           }
         ],
         "summary": "List workspace images and CPU profiles",
+        "tags": [
+          "Images"
+        ],
+        "x-required-scope": "events:read"
+      },
+      "post": {
+        "description": "Extends a base image with extra packages. The environment is identified by its base and packages, so repeating a request returns the same image_id: 201 when it is new, 200 when it already exists. A FAILED environment is queued again. Poll GET /v1/images/{image_id} until build_state is READY or FAILED; then use the image_id in PUT /v1/events.",
+        "operationId": "request_image_v1_images_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImageBuildRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceImageResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceImageResponse"
+                }
+              }
+            },
+            "description": "Environment queued for building"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or unknown API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The API key lacks the images:write scope"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unknown base image"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid packages, or an import name was given instead of a package name"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too many environments are already being built for this client",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "summary": "Request a custom environment",
+        "tags": [
+          "Images"
+        ],
+        "x-required-scope": "images:write"
+      }
+    },
+    "/v1/images/{image_id}": {
+      "get": {
+        "description": "A base from the catalogue or one of the client's own environments, with its build state.",
+        "operationId": "get_image_v1_images__image_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "image_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9][a-z0-9.-]{0,62}$",
+              "title": "Image Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceImageResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or unknown API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The API key lacks the events:read scope"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No base or environment of this client has this image_id"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "summary": "Get one image",
+        "tags": [
+          "Images"
+        ],
+        "x-required-scope": "events:read"
+      }
+    },
+    "/v1/images/{image_id}/pull-grant": {
+      "post": {
+        "description": "Returns the pinned digest of a base or of a READY environment of this client, with a read-only registry credential that expires soon. Grading workers use it to run exactly the image the notebooks use. In local development the registry needs no credential and both fields are null.",
+        "operationId": "pull_grant_v1_images__image_id__pull_grant_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "image_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9][a-z0-9.-]{0,62}$",
+              "title": "Image Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PullGrantResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or unknown API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The API key lacks the events:read scope"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No base or environment of this client has this image_id"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The environment is not ready yet"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Pull credentials are not configured"
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "summary": "Get a short-lived credential to pull an image",
         "tags": [
           "Images"
         ],
@@ -2870,7 +4026,7 @@
   },
   "tags": [
     {
-      "description": "Workspace images an event can use.",
+      "description": "Workspace images an event can use, and custom environments.",
       "name": "Images"
     },
     {
