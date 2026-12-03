@@ -113,6 +113,14 @@ def main() -> None:
         check(code, data, "archive empty challenge")
     elif args.command == "finalize-stage":
         jury = login(base, seed["jury"]["user"], seed["jury"]["password"])
+        # The jury names a competitor the way its leaderboard does: the id, or the alias
+        # while it judges by alias and the server sends no id (frontend utils/competitorKey)
+        code, board = jury.send("GET", f"/api/challenges/{cid}/leaderboard")
+        check(code, board, "jury leaderboard")
+        keys = {}
+        for entry in board.get("leaderboard", []) if isinstance(board, dict) else []:
+            user = entry.get("user") or {}
+            keys[user.get("alias_id")] = user.get("id") or user.get("alias_id")
         # Finalising needs the jury's points for every competitor and task with submissions
         for comp, points in zip(seed["competitors"], (85, 70, 40), strict=True):
             for task_id, value in ((seed["tid"], points), (seed["live_tid"], points // 2)):
@@ -120,7 +128,7 @@ def main() -> None:
                     "POST",
                     f"/api/challenges/{cid}/manual-points",
                     {
-                        "user_id": comp["id"],
+                        "user_id": keys.get(comp["alias"], comp["id"]),
                         "points": {task_id: value},
                         "reason": "Reviewed the notebook and the approach",
                     },
