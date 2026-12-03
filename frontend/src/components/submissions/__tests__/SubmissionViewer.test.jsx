@@ -48,9 +48,33 @@ describe('SubmissionViewer Component', () => {
     render(<SubmissionViewer submission={mockSubmission} currentUser={{ role: 'competitor' }} />);
 
     expect(screen.getByText('Submission #42')).toBeInTheDocument();
-    expect(screen.getByText('Alias: Quantum-Falcon-402')).toBeInTheDocument();
     expect(screen.getByText('0.9234')).toBeInTheDocument();
     expect(screen.getByText('0.9567')).toBeInTheDocument();
+    // A competitor never sees their own alias here
+    expect(screen.queryByText('Alias: Quantum-Falcon-402')).toBeNull();
+  });
+
+  it('shows the alias to the jury', () => {
+    const mockSubmission = {
+      id: 42,
+      status: 'completed',
+      user: { id: null, alias_id: 'Quantum-Falcon-402' },
+      code_cells: '[]',
+    };
+    render(<SubmissionViewer submission={mockSubmission} currentUser={{ role: 'jury' }} />);
+    expect(screen.getByText('Alias: Quantum-Falcon-402')).toBeInTheDocument();
+  });
+
+  it('shows a competitor the queue place of a waiting run', () => {
+    const queued = { id: 44, status: 'queued', queue_position: 4, code_cells: '[]' };
+    render(<SubmissionViewer submission={queued} currentUser={{ role: 'competitor' }} />);
+    expect(screen.getByTestId('queue-position')).toHaveTextContent('About 3 runs ahead of you');
+  });
+
+  it('never shows the queue place to staff', () => {
+    const queued = { id: 44, status: 'queued', queue_position: 1, code_cells: '[]' };
+    render(<SubmissionViewer submission={queued} currentUser={{ role: 'admin' }} />);
+    expect(screen.queryByTestId('queue-position')).toBeNull();
   });
 
   it('explains that an infrastructure failure does not count toward the limits', () => {
@@ -68,28 +92,29 @@ describe('SubmissionViewer Component', () => {
     expect(screen.getByText(/does not count toward your submission limits/)).toBeInTheDocument();
   });
 
+  const finalLabel = 'Select as final submission (enforces anti-overfitting rules).';
+  const selectableRun = {
+    id: 42,
+    status: 'completed',
+    is_final_selection: false,
+    selectable: true,
+    user: { alias_id: 'Quantum-Falcon-402' },
+    code_cells: '[]',
+  };
+
   it('renders final selection toggle and triggers callback when clicked', () => {
-    const mockSubmission = {
-      id: 42,
-      status: 'completed',
-      is_final_selection: false,
-      user: { alias_id: 'Quantum-Falcon-402' },
-      code_cells: '[]',
-    };
     const onSelectFinalMock = vi.fn();
 
     render(
       <SubmissionViewer
-        submission={mockSubmission}
+        submission={selectableRun}
         currentUser={{ role: 'competitor' }}
+        canChooseFinal
         onSelectFinal={onSelectFinalMock}
       />,
     );
 
-    const checkbox = screen.getByLabelText(
-      'Select as final submission (enforces anti-overfitting rules).',
-    );
-    expect(checkbox).toBeInTheDocument();
+    const checkbox = screen.getByLabelText(finalLabel);
     expect(checkbox).not.toBeChecked();
 
     fireEvent.click(checkbox);
@@ -97,79 +122,93 @@ describe('SubmissionViewer Component', () => {
   });
 
   it.each(['admin', 'jury'])('never offers the final selection to %s', (role) => {
-    const mockSubmission = {
-      id: 42,
-      status: 'completed',
-      is_final_selection: false,
-      user: { alias_id: 'Quantum-Falcon-402' },
-      code_cells: '[]',
-    };
-
     render(
       <SubmissionViewer
-        submission={mockSubmission}
+        submission={selectableRun}
         currentUser={{ role }}
+        canChooseFinal
         onSelectFinal={vi.fn()}
       />,
     );
 
-    expect(
-      screen.queryByLabelText('Select as final submission (enforces anti-overfitting rules).'),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(finalLabel)).not.toBeInTheDocument();
   });
 
-  it('disables the toggle and displays post-deadline warning if submission is after deadline', () => {
-    const mockSubmission = {
-      id: 42,
-      status: 'completed',
-      is_final_selection: false,
-      user: { alias_id: 'Quantum-Falcon-402' },
-      code_cells: '[]',
-    };
-
+  it('hides the toggle while the final choice is not open', () => {
     render(
       <SubmissionViewer
-        submission={mockSubmission}
+        submission={selectableRun}
         currentUser={{ role: 'competitor' }}
-        isSelectionDisabled={true}
-        isSubmissionAfterDeadline={true}
+        canChooseFinal={false}
       />,
     );
-
-    const checkbox = screen.getByLabelText(
-      'Select as final submission (enforces anti-overfitting rules).',
-    );
-    expect(checkbox).toBeDisabled();
-    expect(
-      screen.getByText('Cannot select a submission created after the stage deadline.'),
-    ).toBeInTheDocument();
+    expect(screen.queryByLabelText(finalLabel)).toBeNull();
   });
 
-  it('disables the toggle and displays selection window closed warning when grace period is over', () => {
-    const mockSubmission = {
-      id: 42,
-      status: 'completed',
-      is_final_selection: false,
-      user: { alias_id: 'Quantum-Falcon-402' },
-      code_cells: '[]',
-    };
-
+  it('hides the toggle on a run the server marks as not selectable', () => {
     render(
       <SubmissionViewer
-        submission={mockSubmission}
+        submission={{ ...selectableRun, selectable: false }}
         currentUser={{ role: 'competitor' }}
-        isSelectionDisabled={true}
-        isSubmissionAfterDeadline={false}
+        canChooseFinal
       />,
     );
+    expect(screen.queryByLabelText(finalLabel)).toBeNull();
+  });
 
-    const checkbox = screen.getByLabelText(
-      'Select as final submission (enforces anti-overfitting rules).',
-    );
-    expect(checkbox).toBeDisabled();
-    expect(
-      screen.getByText('The final selection window for this stage has closed.'),
-    ).toBeInTheDocument();
+  describe('verdict', () => {
+    const failed = { id: 60, status: 'failed', code_cells: '[]' };
+
+    it('explains a failure in one line from its failure code', () => {
+      render(
+        <SubmissionViewer
+          submission={{ ...failed, failure_code: 'memory' }}
+          currentUser={{ role: 'competitor' }}
+        />,
+      );
+      expect(screen.getByTestId('failure-verdict')).toHaveTextContent('Memory limit exceeded');
+    });
+
+    it('says a stopped run counts, without the raw status', () => {
+      render(
+        <SubmissionViewer
+          submission={{ ...failed, status: 'killed', failure_code: 'killed' }}
+          currentUser={{ role: 'competitor' }}
+        />,
+      );
+      expect(screen.getByTestId('failure-verdict')).toHaveTextContent(
+        'Stopped. A stopped run counts toward your limits.',
+      );
+      expect(screen.queryByText('KILLED')).toBeNull();
+    });
+
+    it('falls back to a generic verdict for an unknown code', () => {
+      render(
+        <SubmissionViewer
+          submission={{ ...failed, failure_code: 'something_new' }}
+          currentUser={{ role: 'competitor' }}
+        />,
+      );
+      expect(screen.getByTestId('failure-verdict')).toHaveTextContent(
+        'The run failed; the log below shows why.',
+      );
+    });
+
+    it('leaves a platform failure to its own notice', () => {
+      render(
+        <SubmissionViewer
+          submission={{ ...failed, failure_code: 'platform', detailed_status: 'failed_infra' }}
+          currentUser={{ role: 'competitor' }}
+        />,
+      );
+      expect(screen.queryByTestId('failure-verdict')).toBeNull();
+      expect(screen.getByText('Platform error')).toBeInTheDocument();
+    });
+
+    it('shows nothing for a run without a failure code', () => {
+      render(<SubmissionViewer submission={failed} currentUser={{ role: 'competitor' }} />);
+      expect(screen.queryByTestId('failure-verdict')).toBeNull();
+    });
   });
 
   it('instantiates EventSource and displays live logs when submission is running', () => {

@@ -17,6 +17,7 @@ import { downloadName, saveBlob } from '../../utils/download';
 import TaskService from '../../services/TaskService';
 import { useApiError } from '../../hooks/useApiError';
 import Button from '../ui/Button';
+import QueuePosition from './QueuePosition';
 
 // How a competitor's submission arrived; a baseline already carries its own label
 const ORIGIN_BADGES = new Set(['cells', 'workspace', 'emergency_upload']);
@@ -68,8 +69,7 @@ function SubmissionViewer({
   timeZone = undefined,
   onSelectFinal = undefined,
   selectingFinal = false,
-  isSelectionDisabled = false,
-  isSubmissionAfterDeadline = false,
+  canChooseFinal = false,
   onSubmissionUpdate,
   onKill,
   killing = false,
@@ -227,11 +227,12 @@ function SubmissionViewer({
               </Notice>
             )}
 
-            {submission.user?.alias_id && (
+            {isAdminOrJury && submission.user?.alias_id && (
               <span className="text-[11px] text-slate-400 font-mono">
                 {t('submissions.alias', { alias: submission.user?.alias_id })}
               </span>
             )}
+            {isCompetitor && <QueuePosition submission={submission} />}
           </div>
           <div className="flex gap-4 items-start">
             {submission.public_score != null && (
@@ -257,12 +258,13 @@ function SubmissionViewer({
           </div>
         </div>
 
-        {isCompetitor && submission.status === 'completed' && (
+        {/* The server marks which runs the switch may choose; with one scored run it is hidden */}
+        {isCompetitor && canChooseFinal && submission.selectable && (
           <div className="mb-4 p-3 bg-slate-900/50 border border-slate-800 rounded-lg">
             <ToggleField
               id={`final-check-${submission.id}`}
               checked={submission.is_final_selection}
-              disabled={selectingFinal || submission.is_final_selection || isSelectionDisabled}
+              disabled={selectingFinal || submission.is_final_selection}
               onChange={() => onSelectFinal && onSelectFinal(submission.id)}
               label={
                 submission.is_final_selection
@@ -270,14 +272,17 @@ function SubmissionViewer({
                   : t('submissions.select_final_label')
               }
             />
-            {isSelectionDisabled && !submission.is_final_selection && (
-              <p className="text-[10px] text-rose-400 mt-1.5 font-semibold">
-                {isSubmissionAfterDeadline
-                  ? t('submissions.cannot_select_late')
-                  : t('submissions.cannot_select_closed')}
-              </p>
-            )}
           </div>
+        )}
+
+        {submission.failure_code && !isPlatformFailure(submission) && (
+          <Notice tone="error" className="mb-4">
+            <span data-testid="failure-verdict">
+              {t(`submissions.verdict.${submission.failure_code}`, {
+                defaultValue: t('submissions.verdict.unknown'),
+              })}
+            </span>
+          </Notice>
         )}
 
         {showUserDemographics && (
