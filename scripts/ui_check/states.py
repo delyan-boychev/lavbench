@@ -46,6 +46,17 @@ def check(code: int, data: object, what: str) -> None:
         raise SystemExit(f"{what} failed: HTTP {code} {str(data)[:300]}")
 
 
+def finalize_when_allowed(api, method: str, url: str, body: dict) -> tuple[int, object]:
+    """Finalise, waiting for each time the server names (grace, then final selection)."""
+    for _ in range(3):
+        code, data = api.send(method, url, body)
+        if code != 409 or not isinstance(data, dict) or not data.get("available_at"):
+            break
+        until = dt.datetime.fromisoformat(data["available_at"].replace("Z", "+00:00"))
+        time.sleep(max(0.0, (until - dt.datetime.now(dt.UTC)).total_seconds()) + 2)
+    return code, data
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out", required=True, help="directory holding seed.json")
@@ -122,8 +133,12 @@ def main() -> None:
             user = entry.get("user") or {}
             keys[user.get("alias_id")] = user.get("id") or user.get("alias_id")
         # Finalising needs the jury's points for every competitor and task with submissions
+        code, challenge = admin.send("GET", f"/api/challenges/{cid}")
+        check(code, challenge, "challenge tasks")
+        task_ids = [task["id"] for task in challenge.get("tasks", [])]
         for comp, points in zip(seed["competitors"], (85, 70, 40), strict=True):
-            for task_id, value in ((seed["tid"], points), (seed["live_tid"], points // 2)):
+            for task_id in task_ids:
+                value = points if task_id == seed["tid"] else points // 2
                 code, data = jury.send(
                     "POST",
                     f"/api/challenges/{cid}/manual-points",
@@ -137,7 +152,8 @@ def main() -> None:
                 if isinstance(data, dict) and data.get("code") == "ERR_NO_SUBMISSIONS":
                     continue
                 check(code, data, "manual points")
-        code, data = jury.send(
+        code, data = finalize_when_allowed(
+            jury,
             "POST",
             f"/api/challenges/{cid}/stages/{seed['stage_id']}/finalize",
             {"reveal_results": True},
@@ -156,7 +172,7 @@ def main() -> None:
             ("POST", f"/api/challenges/{cid}/finalize", {"reveal_results": True}),
             ("PUT", f"/api/challenges/{cid}/reveal-results", {"reveal_results": True}),
         ):
-            code, data = jury.send(method, url, body)
+            code, data = finalize_when_allowed(jury, method, url, body)
             check(code, data, f"{method} {url.rsplit('/', 1)[-1]}")
         time.sleep(25)  # Let the beat rebuild the cached leaderboard
     path.write_text(json.dumps(seed, indent=2))
