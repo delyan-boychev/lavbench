@@ -66,7 +66,7 @@ Competitions on LavBench are structured around **Stages** (e.g., *Qualification 
 | **Grace Period** | After `end_time` (timer turns orange) | 3 minutes (`DEADLINE_GRACE_PERIOD_SECONDS`, default 180) during which new submissions are still accepted. A submission accepted then runs to completion and stays viewable. Every submission sent before the deadline plus the grace period is scored, however long the queue takes after it. |
 | **Frozen (Emergency)** | `is_frozen=True` | Instantly halts all incoming submissions and locks leaderboards across active stages during infrastructure issues without needing to alter `end_time`. |
 | **Ended** | `end_time` < current time | Submissions closed. Automated scoring stops. Jury performs manual evaluations and code audits. |
-| **Finalized** | `scores_finalized=True` | Standings locked. Competitor aliases de-anonymized. Post-finalization score edits require mandatory audit justification reasons. |
+| **Finalized** | `scores_finalized=True` | Standings locked and stored as the official ranking ([section 9](#9-audit-logging-and-score-justification-trail)). Competitor aliases de-anonymized. Post-finalization score edits require mandatory audit justification reasons. |
 | **Archived** | `is_archived=True` | Read-only mode. Hidden from competitor dashboards; accessible only to Admins and Jury for historical analysis. |
 
 > [!NOTE]
@@ -252,7 +252,33 @@ Before any submission is queued for execution, the server executes static applic
    Baseline runs and platform failures (`detailed_status` `failed_infra`: the submission could
    not be enqueued, no worker took it within 6 hours, its worker was lost, or the worker could
    not sync task files or the task's `labels.parquet`, get a GPU, reach Docker, build the image
-   or finish within the Celery time limit) never count either. The daily limit resets at midnight in the challenge's timezone.
+   or finish within the Celery time limit) never count either. The limits are described in
+   [Submission Limits](#submission-limits).
+
+### Submission Limits
+
+Two limits apply to every competitor, and a run is accepted only when both allow it:
+
+1. **Daily limit per task.** The competition's daily limit (`max_eval_requests`) is the number
+   of runs each competitor may send to each task per day. Every task has its own allowance: with
+   a limit of 5 and three tasks, a competitor may send 5 runs to each task. The count resets at
+   midnight in the competition's time zone. A refused run creates nothing, and the server sends
+   the limit and the time it resets (`ERR_DAILY_LIMIT_REACHED`).
+2. **Rolling limit per task.** A task may also set a maximum number of runs per period of hours
+   (`max_submissions_per_period` per `submission_period_hours`). It counts the runs of the last
+   hours of that period, not a calendar day, and frees a run when the oldest one leaves the
+   period (`ERR_TASK_LIMIT_REACHED`, with the limit and the time a run frees). Leave it empty for
+   no rolling limit.
+
+Runs that fail or are killed count toward both limits. Baselines, platform failures and notebooks
+refused by the AST check never count. Students see how many runs they have left on each task,
+when the count resets, and their approximate place in the queue.
+
+> [!WARNING]
+> Before this release the daily limit counted the runs of the whole competition. Existing
+> competitions keep their number, which now applies to each task, so their daily capacity is
+> multiplied by the number of tasks. Check the daily limit of every running or upcoming
+> competition and lower it where needed.
 
 ### Evaluation Queue Rules
 
@@ -281,7 +307,7 @@ The same rules apply to notebook and file tasks:
 5. **Server busy.** If the server cannot reach Redis for a moment, a submission is refused with
    "The server is busy. Please try again in a few seconds"; nothing is created.
 
-Watch the queue in the **Workers and queues** panel (section 8). Waiting times depend on the
+Watch the queue on the **System status** page (section 8). Waiting times depend on the
 number of worker slots: with S slots and runs of T minutes, the queue drains S/T runs per minute.
 
 ### Dynamic Metrics Schema
@@ -463,6 +489,11 @@ Print a slip per competitor from the CSV. Only administrators can run a bulk res
 
 The button appears only where the reset is allowed. To give a jury account a password of your choice, use **Edit** in **User Management** and fill in **New Password (optional)**.
 
+### Sessions and Login Lockout
+
+- A login lasts `SESSION_LIFETIME_SECONDS`, 24 hours by default. Using the site does not extend it. Students see a warning 10 minutes and 2 minutes before it ends; after that they log in again. Let students log in the day before a contest day to check their credentials.
+- 5 failed logins in a minute lock the username, and 100 failed logins in 10 minutes lock the address. The login form then shows the exact time left before the next try and counts it down. Successful logins are never limited.
+
 ---
 
 ## 7. Automated and Manual Backup Retention Rules
@@ -500,9 +531,9 @@ scp user@server:~/lavbench/worker.env .
 make setup-worker
 ```
 
-Update every evaluation worker together with the server: workers on another version do not take every priority of the queue, and the **Workers and queues** panel marks them **Update needed**.
+Update every evaluation worker together with the server: workers on another version do not take every priority of the queue, and the **System status** page marks them **Update needed**.
 
-External workers are **evaluation-only**. The former `internal` and `both` worker types no longer exist — the internal workers are two services inside Docker Compose: `celery_worker` (`-Q celery,internal`) handles the short system tasks (watchdog, leaderboard recalculation), and `celery_worker_long` (`-Q internal_long`) the long ones (backups, nanoColab syncs), so a backup never delays the leaderboard. Every evaluation worker must run the same LavBench version as the server, because the queue priorities are part of the code. Every evaluation worker consumes `cpu_queue`; a host set up with GPUs (`GPU_WORKER_CONCURRENCY` above 0) also runs a second worker on `gpu_queue`. The weekly Docker image prune and the daily task-directory sweep are scheduled on both queues, so each host cleans up after itself.
+External workers are **evaluation-only**. The former `internal` and `both` worker types no longer exist — the internal workers are two services inside Docker Compose: `celery_worker` (`-Q celery,internal`) handles the short system tasks (watchdog, leaderboard recalculation), and `celery_worker_long` (`-Q internal_long`) the long ones (backups, nanoColab syncs), so a backup never delays the leaderboard. Every evaluation worker must run the same LavBench version as the server, because the queue priorities are part of the code. Every evaluation worker consumes `cpu_queue`; a host set up with GPUs (`GPU_WORKER_CONCURRENCY` above 0) also runs a second worker on `gpu_queue`. The weekly Docker image prune and the daily task-directory sweep go to the `host_maintenance` broadcast queue, which only the CPU worker of each host consumes (`-Q cpu_queue,host_maintenance`), so each host cleans up after itself once and `cpu_queue` and `gpu_queue` carry only evaluations. A host that is offline when a run is sent misses that run; the next daily or weekly run catches up.
 
 The `make setup-worker` wizard guides you through:
 1. **Execution Engine Mode**: Docker sandbox container (recommended) or local environment.
@@ -538,18 +569,78 @@ make edit-worker
 > [!WARNING]
 > When running an evaluation worker on the primary web server host, reserve at least 2 CPU cores for Gunicorn, PostgreSQL, and Redis processes.
 
-### System Status Panel
+### System Status
 
-The **Workers and queues** panel in the Admin Panel (admins and jury) polls `GET /api/admin/system-status` every 15 seconds. It never queries the workers directly; everything comes from worker heartbeats, the broker and the database:
-- **Status**: the overall status and its `api` and `scoring` components, in Statuspage terms (`operational`, `degraded_performance`, `partial_outage`, `major_outage`).
-- **Queues**: live consumers and pending messages for each evaluation queue (`cpu_queue`, `gpu_queue`).
-- **Workers**: every worker that has sent a heartbeat, with its queues, online or stale state, last heartbeat, concurrency, CPU cores, RAM and GPU. Workers send a heartbeat every 30 seconds (`WORKER_HEARTBEAT_SECONDS`) and count as stale after 90 seconds (`WORKER_HEARTBEAT_STALE_SECONDS`).
-- **Submissions**: queued and running submissions, how long the oldest queued one has waited, and completions and failures in the last 15 minutes.
-- **Dead Letter Queue (`/api/admin/dead-letters`)**: Displays permanently failed Celery evaluation tasks with complete error tracebacks for diagnostic debugging.
+**System status** in the Admin Panel sidebar shows how the platform is doing, with the number of alerts next to it. The page refreshes every 15 seconds while the tab is visible; **Updated ...** says how old the data is and **Refresh now** asks again. When a refresh fails, the page keeps the last data with "Could not refresh. Showing the status from ...", and data older than a minute shows "This status is from ... and may be out of date." The page never asks the workers or nanoColab; everything comes from worker heartbeats, the broker, the database and markers that the periodic jobs leave.
 
-Scoring is `major_outage` when no live worker consumes `cpu_queue`, `partial_outage` when another queue has pending work but no consumer, and `degraded_performance` when the oldest queued submission has waited longer than 10 minutes (`STATUS_QUEUE_DEGRADED_SECONDS`).
+The page has three levels:
 
-`GET /api/status` is a public, unauthenticated summary with the same status words, cached for 30 seconds. Point an external uptime check at it and alert on `major_outage`. `GET /api/health` stays a liveness check (database, both Redis instances, disk) for the container health checks.
+- **Alerts** say what to act on, errors first, each with the time it started ("since ...").
+- **Components** say what users feel: **Website and API**, **Scoring** and **Workspaces (nanoColab)**, each **Operational**, **Degraded performance**, **Partial outage** or **Major outage**, with the reasons. Workspaces show "Workspaces: not in use (no competition window open)" when no workspace window is open or near.
+- **Checks** say whether each part is healthy: **Database**, **Broker Redis**, **Cache Redis**, **Scheduler**, **Backups**, **Server disk**, **Workers** and **nanoColab** (only when nanoColab is connected). Each shows **OK**, **Warning**, **Error** or **Unknown**, the values read (for example "Last tick 30 seconds ago") and "Reading from ...", the time of that reading: the last scheduler tick, the last database backup, the last nanoColab contact, or the moment of the check. **No reading** means the value could not be read.
+
+Below them are the **Submissions** counts (queued, running of the worker slots, the oldest wait, and completions, failures and platform failures in the last 15 minutes), the **Queues** (consumers and waiting runs of each queue), the **Workers** (status, queues, version, free disk, last heartbeat, concurrency, CPU cores, RAM, GPU and the last problem) and the **Workspaces** of the competitions. Workers send a heartbeat every 30 seconds (`WORKER_HEARTBEAT_SECONDS`) and count as stale after 90 seconds (`WORKER_HEARTBEAT_STALE_SECONDS`); a worker that stops cleanly removes itself from the list.
+
+#### Alerts
+
+A link under an alert opens the section to act in: **Open the submission queue** (**Submission Queue**), **Open backups** (**Database Backup**) or **Open the competition** (**Manage Competitions & Tasks**, with that competition selected). Alerts about the platform itself have no link.
+
+| Alert | Severity | What to do |
+| :--- | :--- | :--- |
+| "The database does not answer." | Error | Check the `db` container and its disk. The website and scoring are down. |
+| "The broker Redis is down or cannot write." | Error | Check the `redis` container, its memory and its disk. Submissions cannot be queued. |
+| "The cache Redis does not answer." | Warning | Restart `redis-cache`. Pages are slower; nothing is lost. |
+| "No evaluation worker is online." | Error | Start or reconnect an evaluation worker. Submissions wait until one reports in. |
+| "gpu_queue has waiting submissions, but no worker consumes it." | Error | Start a GPU worker. On a stack without GPUs, see the purge note below. |
+| "Scoring is stuck" | Error | Submissions wait, the oldest for over 15 minutes, and none finished in 15 minutes. Check the worker logs; **Kill** a stuck run in the queue. |
+| "Scoring is delayed" | Warning | The oldest run has waited over 10 minutes (`STATUS_QUEUE_DEGRADED_SECONDS`); the alert estimates when the queue clears. Add workers or wait. |
+| "... runs failed for platform reasons in the last 15 min." | Warning | At least 3 runs and 20 % of the finished ones (`STATUS_PLATFORM_FAILURE_MIN`, `STATUS_PLATFORM_FAILURE_RATIO`). Read their logs and the workers' last problems. They do not count against the students. |
+| "No periodic job has run for ... min." | Warning, error after five times as long | No tick for 2 minutes (`STATUS_SCHEDULER_STALE_SECONDS`). Check `celery_beat` and the internal worker. |
+| "The internal worker is down" | Error | Restart `celery_worker`. Leaderboards and periodic checks stop. |
+| "The long-task worker is down" | Warning | Restart `celery_worker_long`. Backups and nanoColab syncs wait. |
+| "nanoColab does not answer." | Error | nanoColab failed for over 3 minutes while a workspace window is open. Contact the nanoColab team; consider the emergency upload (section 11). |
+| "The workspaces for ... report a problem." | Error | Open the competition's **Workspaces**; the reason is under the chip (section 10). |
+| "The workspaces for ... should be published by now" | Error | The stage has started without a publish. Publish it. |
+| "The workspaces for ... are not ready yet." | Warning | Published workspaces are still preparing, or their status is out of date. Check nanoColab. |
+| "The last backup failed." | Error | Read the backend log and click **Force Backup Now**. The alert clears after a successful backup or after 7 days. |
+| "The backup disk has ... GiB free" | Error | Free space on the backup disk. |
+| "The last database backup is ... min old." | Warning, error after three intervals | Check `celery_beat` and the long-task worker. |
+| "The ... disk on the server has ... GiB free." | Warning below 5 GiB or 10 % (`STATUS_DISK_WARN_GIB`), error below 1 GiB | Free space on the uploads or logs disk. |
+| "Worker ... stopped sending heartbeats." | Warning | The worker stopped without a clean shutdown. Check that host. |
+| "Worker ... runs version ...; the server runs ..." | Warning | Update the worker. It still evaluates; this is only a warning. |
+| "Worker ... uses other queue priorities than the server" | Error | Update the worker now: it skips some runs. |
+| "Worker ... has ... GiB of disk free." | Warning below 2 GiB (`STATUS_WORKER_DISK_WARN_GIB`), error below 1 GiB | Free space on that worker (Hugging Face cache, task images). |
+| "Worker ... recently failed a run" | Warning | Its last run failed on the platform: the Hugging Face cache, a file sync, or another platform failure. It clears after the worker's next normal run or after an hour. |
+| "Task ... in ...: ..." | Error while the competition runs, warning before | The task has a problem under **Task Problems** (section 2). Fix the task. |
+| "... messages could not be delivered and wait in the dead-letter list." | Warning | Celery tasks that failed for good in the last 24 hours. Read them with `GET /api/admin/dead-letters`. |
+
+#### Version and Build
+
+The **Version** column compares each worker with the server: the package version plus the build id, for example `<version>+<commit>`. `scripts/deploy-server.sh` and `scripts/deploy-worker.sh` set the build id (`LAVBENCH_BUILD`) to the short git commit they build from. When you build the images yourself, pass it the same way:
+
+```bash
+LAVBENCH_BUILD="$(git rev-parse --short HEAD)" docker compose build
+docker build -t lavbench-worker -f backend/Dockerfile.worker \
+  --build-arg LAVBENCH_BUILD="$(git rev-parse --short HEAD)" backend/
+```
+
+A different version or build is only a warning. A worker with other queue priorities is an error and shows **Update needed**.
+
+#### Old Maintenance Messages in `gpu_queue`
+
+Earlier versions sent the weekly image prune and the daily sweep to `gpu_queue` as well. On a stack without a GPU worker these messages were never taken, and the page shows "gpu_queue has waiting submissions, but no worker consumes it." On such a stack only, check the queue and purge it once:
+
+```bash
+docker compose exec redis redis-cli LLEN gpu_queue
+docker compose exec celery_worker celery -A tasks.celery purge -Q gpu_queue -f
+```
+
+> [!CAUTION]
+> Purge `gpu_queue` only where no GPU worker exists. Never purge `cpu_queue`: it holds the students' runs.
+
+#### Public Status
+
+`GET /api/status` is a public summary with the same words and `server_time`, the server's clock, which the student pages use for their countdowns. Point an external uptime check at it and alert on `major_outage`. It is sent with `Cache-Control: no-store`; the status itself is cached for 30 seconds (`STATUS_CACHE_SECONDS`). `GET /api/health` stays a liveness check (database, both Redis instances, disk) for the container health checks. Jury members see a reduced page; see the jury guide.
 
 ---
 
@@ -580,6 +671,12 @@ If an administrator or jury member modifies a competitor score after a competiti
    - Textual Justification Reason
 
 Administrators can inspect these audit trails at any time via **Admin Panel** → **Audit Logs**.
+
+### Official Results and the Scores CSV
+
+- **Finalizing writes the official ranking.** When the jury finalizes a stage or the competition, LavBench stores the ranking by points at that moment (a results snapshot). A points change after finalizing and before the results are revealed stores a new snapshot; after the reveal, points cannot change.
+- **Ties.** Competitors with the same value share a rank, and the next rank is skipped (two at 1, then 3). Tied rows are listed in alphabetical order of the name the viewer sees: the alias where names are hidden. Runtime and submission time never break a tie.
+- **Scores CSV.** **Download Scores CSV** is available once the competition is finalized and reads the latest snapshot of the competition. Its columns are `Rank`, `Alias ID`, `Name`, `Surname`, `Username`, `Email`, `School`, `City`, `Grade`, then for each task `Points: <task>` and `Score: <task>` (the private score where one exists, else the public one), then `Total Points` and `Total Score` (the sum of the private scores). Numbers have 4 decimals; a competitor without a rank has an empty `Rank`.
 
 ---
 
@@ -670,10 +767,21 @@ Every task is scored in one of two modes, chosen first in the task editor (**Eva
 
 | Mode | What the student submits | What LavBench runs |
 | :--- | :--- | :--- |
-| **Notebook** | Selected cells of a notebook, uploaded or loaded from the workspace | The cells in the sandbox; the `submission.parquet` they write is scored |
+| **Notebook** | Selected cells of a notebook: uploaded, or, in a competition with workspaces, the `solution.ipynb` of the task folder in the workspace | The cells in the sandbox; the `submission.parquet` they write is scored |
 | **File** | `submission.parquet` and `solution.ipynb` from the task folder of the workspace | Nothing: the Parquet is checked and scored directly |
 
 The mode is locked once a competitor has submitted to the task: the editor then shows it read-only with "Locked: competitors have already submitted to this task."
+
+### Scoring Lock
+
+Once any competitor has submitted to a task, how its runs are scored is fixed, so every run is scored by the same rule. Baselines and your own test runs do not lock it. From then on these changes are refused with "Scoring cannot change after competitors have submitted. Rescoring comes in a later release.":
+
+- the metrics configuration;
+- the custom evaluator file (a new upload or its removal);
+- the public split percentage;
+- the hidden scoring file `labels.parquet` (a new upload or its removal).
+
+The task editor disables these fields and says why. Limits (RAM, time, GPU) and the import rules stay editable, because they change which later runs succeed, not how a run is scored. Rescoring existing runs comes in a later release, so check the metrics, the evaluator and the labels with the baseline and in the test stage, before the first competitor submits.
 
 ### Creating a Notebook Task
 
@@ -710,12 +818,14 @@ Once the task's workspaces are published:
 
 ### Emergency Uploads During a nanoColab Outage
 
-When students cannot reach their workspaces, an administrator can let a file task take the two files as an emergency upload:
+In a competition with workspaces, competitors submit from their workspace only: a file task takes `submission.parquet` and `solution.ipynb` from the task folder, and a notebook task takes the code cells of the task folder's `solution.ipynb`. When students cannot reach their workspaces, an administrator can let a task take uploads instead:
 
-1. Open **Edit Config** on the file task. In **General**, turn on **Allow the emergency upload (nanoColab outage)**.
-2. Type the reason in the confirmation and click **Allow uploads**. The switch applies at once, without **Save Changes**, and is recorded in the audit log.
-3. Students then see an upload area for `submission.parquet` and `solution.ipynb` under **Submit from workspace**. The same checks and limits apply.
+1. Open **Edit Config** on the task. In **General**, turn on **Allow the emergency upload (nanoColab outage)**.
+2. Type the reason in the confirmation and click **Allow uploads**. The reason is required. The switch applies at once, without **Save Changes**, and is recorded in the audit log.
+3. Students then also see an upload area: `submission.parquet` and `solution.ipynb` for a file task, a notebook for a notebook task. The same checks and limits apply, and the submission is marked **Emergency upload**.
 4. When the outage is over, turn the switch off and confirm with **Stop uploads**.
+
+The switch applies to file tasks and to notebook tasks of competitions with workspaces. A notebook task in a competition without workspaces always takes uploads, so the switch is refused there ("Emergency upload does not apply to this task: it has no workspace to fall back from.", `ERR_EMERGENCY_NOT_APPLICABLE`).
 
 ### Reviewing Submissions
 
