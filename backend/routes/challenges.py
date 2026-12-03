@@ -22,7 +22,7 @@ from sqlalchemy.orm import joinedload
 from werkzeug.utils import secure_filename
 
 from config import Config
-from models import AuditLog, Challenge, Stage, Submission, Task, User, db
+from models import AuditLog, Challenge, ResultSnapshot, Stage, Submission, Task, User, db
 from models.submission import remove_submission_files
 from schemas.challenge import CreateChallengeSchema, UpdateChallengeSchema
 from schemas.environment import WorkspaceSettingSchema
@@ -48,6 +48,7 @@ from services import contest_rules, environment_service
 from services.audit_service import challenge_audit_conditions
 from services.file_submission import labels_sha256, prune_label_cache
 from services.file_validation import validate_extension
+from services.leaderboard_service import record_result_snapshot
 from services.submission_service import my_status
 from services.task_data import export_files, remove_unreferenced_hf_zip
 from utils.access import ensure_registered
@@ -694,6 +695,8 @@ def delete_challenge(challenge_id: Any) -> MessageResponse | tuple[FlaskResponse
             db.session.delete(environment)
     db.session.flush()
 
+    ResultSnapshot.query.filter_by(challenge_id=challenge_id).delete(synchronize_session=False)
+
     # Delete stages (child of challenge)
     Stage.query.filter_by(challenge_id=challenge_id).delete(synchronize_session=False)
 
@@ -881,6 +884,7 @@ def finalize_challenge(
 
     challenge.scores_finalized = True
     challenge.reveal_results = json.reveal_results if json.reveal_results is not None else False
+    record_result_snapshot(challenge, None, request.user["user_id"])
     db.session.commit()
 
     log_audit(
@@ -1145,6 +1149,7 @@ def delete_stage(challenge_id: Any, stage_id: Any) -> MessageResponse | tuple[Fl
     tasks = Task.query.filter_by(stage_id=stage_id).all()
     for t in tasks:
         t.stage_id = None
+    ResultSnapshot.query.filter_by(stage_id=stage_id).delete(synchronize_session=False)
 
     db.session.delete(stage)
     db.session.commit()
@@ -1227,7 +1232,7 @@ def finalize_stage(
 
     stage.is_finalized = True
     stage.reveal_results = json.reveal_results if json.reveal_results is not None else False
-
+    record_result_snapshot(challenge, stage, request.user["user_id"])
     db.session.commit()
 
     log_audit(

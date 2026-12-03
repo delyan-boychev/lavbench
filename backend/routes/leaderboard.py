@@ -12,7 +12,11 @@ from spectree import Response
 from models import AuditLog, Challenge, Stage, Submission, Task, User, db
 from schemas.leaderboard import ManualPointsSchema
 from schemas.responses import ErrorResponse, LeaderboardResponse, ManualPointsResponse
-from services.leaderboard_service import leaderboard_audience, leaderboard_bytes
+from services.leaderboard_service import (
+    leaderboard_audience,
+    leaderboard_bytes,
+    record_result_snapshot,
+)
 from utils.access import ensure_registered
 from utils.auth_utils import jury_access_required, login_required, rate_limit, role_required
 from utils.cache_utils import invalidate_leaderboard_cache, leaderboard_version
@@ -173,9 +177,14 @@ def save_manual_points(
 
     current_points.update(validated_points)
     user.manual_points = current_points
+    db.session.flush()
+    # A change after a finalise is kept as a new official ranking
+    edited = Task.query.filter(Task.id.in_(list(validated_points))).all()
+    for stage in {t.stage for t in edited if t.stage is not None and t.stage.is_finalized}:
+        record_result_snapshot(challenge, stage, admin_id)
+    if challenge.scores_finalized:
+        record_result_snapshot(challenge, None, admin_id)
     db.session.commit()
-
-    # Invalidate cache
 
     invalidate_leaderboard_cache(challenge_id)
 

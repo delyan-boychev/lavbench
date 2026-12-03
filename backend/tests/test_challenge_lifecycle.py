@@ -763,3 +763,128 @@ class TestTaskStageAssignment:
         if res.status_code == 400:
             err = res.get_json()["error"].lower()
             assert "must be assigned to a stage" not in err
+
+
+class TestResultSnapshots:
+    """The official ranking is stored at each finalise and each later points change."""
+
+    @pytest.fixture(autouse=True)
+    def ended(self, db_session, sample_challenge, sample_task, create_user):
+        from datetime import timedelta
+
+        from models import Stage, Submission, Task
+        from utils.auth_utils import generate_token
+
+        sample_challenge.end_time = utcnow() - timedelta(minutes=10)
+        self.stage_one = Stage(
+            challenge_id=sample_challenge.id,
+            stage_number=1,
+            title="One",
+            start_time=utcnow() - timedelta(hours=2),
+            end_time=utcnow() - timedelta(minutes=10),
+        )
+        self.stage_two = Stage(
+            challenge_id=sample_challenge.id,
+            stage_number=2,
+            title="Two",
+            start_time=utcnow() - timedelta(hours=2),
+            end_time=utcnow() - timedelta(minutes=10),
+        )
+        db_session.add_all([self.stage_one, self.stage_two])
+        db_session.flush()
+        sample_task.stage_id = self.stage_one.id
+        self.other_task = Task(
+            title="Other", challenge_id=sample_challenge.id, stage_id=self.stage_two.id
+        )
+        db_session.add(self.other_task)
+        db_session.flush()
+        self.alice = create_user(username="snap_alice", challenge_id=sample_challenge.id)
+        self.bob = create_user(username="snap_bob", challenge_id=sample_challenge.id)
+        for user, score in ((self.alice, 0.9), (self.bob, 0.5)):
+            for task in (sample_task, self.other_task):
+                db_session.add(
+                    Submission(
+                        user_id=user.id,
+                        challenge_id=sample_challenge.id,
+                        task_id=task.id,
+                        status="completed",
+                        public_score=score,
+                        private_score=score,
+                        created_at=utcnow() - timedelta(hours=1),
+                    )
+                )
+        # Points decide the official order, not scores: Bob ranks first
+        self.alice.manual_points = {str(sample_task.id): 10, str(self.other_task.id): 5}
+        self.bob.manual_points = {str(sample_task.id): 30, str(self.other_task.id): 1}
+        jury = create_user(username="snap_jury", role="jury", jury_challenges=[sample_challenge])
+        db_session.commit()
+        self.challenge = sample_challenge
+        self.task = sample_task
+        self.headers = {"Authorization": f"Bearer {generate_token(jury.id, 'jury')}"}
+
+    def _snapshots(self, stage_id=None):
+        from models import ResultSnapshot
+
+        return (
+            ResultSnapshot.query.filter_by(challenge_id=self.challenge.id, stage_id=stage_id)
+            .order_by(ResultSnapshot.created_at)
+            .all()
+        )
+
+    def _finalize(self, client, url):
+        return client.post(url, json={}, headers=self.headers)
+
+    def test_finalise_stores_the_ranking_by_points_without_names(self, client):
+        from services.leaderboard_service import build_official_ranking
+
+        res = self._finalize(client, f"/api/challenges/{self.challenge.id}/finalize")
+        assert res.status_code == 200, res.get_json()
+        (snapshot,) = self._snapshots()
+        assert snapshot.ranked_by == "points"
+        assert [(r["user_id"], r["rank"]) for r in snapshot.payload] == [
+            (str(self.bob.id), 1),
+            (str(self.alice.id), 2),
+        ]
+        assert snapshot.payload == build_official_ranking(self.challenge)
+        assert not {"name", "surname", "username", "alias_id"} & set(snapshot.payload[0])
+
+    def test_stage_snapshot_keeps_only_the_stage_tasks(self, client):
+        url = f"/api/challenges/{self.challenge.id}/stages/{self.stage_two.id}/finalize"
+        assert self._finalize(client, url).status_code == 200
+        (snapshot,) = self._snapshots(self.stage_two.id)
+        assert all(set(row["tasks"]) == {str(self.other_task.id)} for row in snapshot.payload)
+        # On the second stage Alice leads on points
+        assert snapshot.payload[0]["user_id"] == str(self.alice.id)
+        assert self._snapshots() == []
+
+    def test_a_refused_finalise_stores_nothing(self, client, db_session):
+        self.alice.manual_points = {}
+        db_session.commit()
+        res = self._finalize(client, f"/api/challenges/{self.challenge.id}/finalize")
+        assert res.status_code == 400
+        assert self._snapshots() == []
+
+    def test_points_changed_after_finalise_append_a_snapshot_the_csv_reads(self, client):
+        import csv
+        import io
+
+        from services.challenge_service import generate_scores_csv
+
+        self._finalize(client, f"/api/challenges/{self.challenge.id}/finalize")
+        res = client.post(
+            f"/api/challenges/{self.challenge.id}/manual-points",
+            json={
+                "user_id": str(self.alice.id),
+                "points": {str(self.task.id): 40},
+                "reason": "Appeal upheld",
+            },
+            headers=self.headers,
+        )
+        assert res.status_code == 200, res.get_json()
+        first, latest = self._snapshots()
+        assert first.payload[0]["user_id"] == str(self.bob.id)
+        assert latest.payload[0]["user_id"] == str(self.alice.id)
+        rows = list(csv.reader(io.StringIO(generate_scores_csv(self.challenge))))
+        assert [row[0] for row in rows[1:]] == ["1", "2"]
+        assert rows[1][rows[0].index("Username")] == "snap_alice"
+        assert rows[1][rows[0].index("Total Points")] == "45.0000"

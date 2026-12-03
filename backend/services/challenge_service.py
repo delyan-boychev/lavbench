@@ -8,7 +8,6 @@ import json
 import logging
 import os
 import shutil
-import uuid
 import zipfile
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
@@ -16,13 +15,11 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from config import Config
-from models import Challenge, Stage, Submission, Task, User, db, decrypt_field
+from models import Challenge, Stage, Task, User, db, decrypt_field
 from models.task import EVALUATION_MODES
 from schemas.exceptions import SchemaError
-from services.contest_rules import counted_run, counted_run_order, submission_deadline
 from services.environment_service import unique_folder_name
 from services.file_validation import check_dangerous_extension
-from services.submission_status import COMPLETED
 from utils.dates import is_valid_timezone, utcnow
 from utils.files import copy_with_digest
 from utils.text import is_valid_folder_name, task_folder_name
@@ -31,108 +28,52 @@ logger = logging.getLogger(__name__)
 
 
 def generate_scores_csv(challenge: Challenge) -> str:
-    """Build a CSV string with per-competitor scores across all tasks in a challenge."""
-    tasks: list[Task] = challenge.tasks  # type: ignore[assignment]
-    competitors = User.query.filter_by(role="competitor", challenge_id=challenge.id).all()
+    """The official results as CSV: the latest snapshot, ranked by points, joined with names."""
+    from services.leaderboard_service import build_official_ranking, latest_result_snapshot
 
-    from sqlalchemy import and_, func, or_
-
-    eligible_clauses = []
-    for task in tasks:
-        deadline = submission_deadline(task, challenge)
-        if deadline is None:
-            eligible_clauses.append(Submission.task_id == task.id)
-        else:
-            eligible_clauses.append(
-                and_(Submission.task_id == task.id, Submission.created_at <= deadline)
-            )
-
-    subq = (
-        db.session.query(
-            Submission.id.label("sub_id"),
-            func.row_number()
-            .over(
-                partition_by=(Submission.user_id, Submission.task_id),
-                order_by=counted_run_order(),
-            )
-            .label("rn"),
-        )
-        .filter(
-            Submission.challenge_id == challenge.id,
-            Submission.status == COMPLETED,
-            or_(*eligible_clauses) if eligible_clauses else False,
-        )
-        .subquery()
+    snapshot = latest_result_snapshot(challenge)
+    rows: list[dict[str, Any]] = (
+        snapshot.payload if snapshot is not None else build_official_ranking(challenge)
     )
-
-    all_subs = (
-        Submission.query.join(subq, Submission.id == subq.c.sub_id).filter(subq.c.rn == 1).all()
-    )
-
-    sub_by_user_task: dict[tuple[uuid.UUID, uuid.UUID], list[Submission]] = {}
-    for s in all_subs:
-        key = (s.user_id, s.task_id)
-        sub_by_user_task.setdefault(key, []).append(s)
-
-    competitor_data = []
-    for comp in competitors:
-        task_scores = {}
-        total_score = 0.0
-        for task in tasks:
-            subs = sub_by_user_task.get((comp.id, task.id), [])
-            best_sub = counted_run(task, subs, challenge)
-            score = 0.0
-            if best_sub:
-                score = (
-                    best_sub.private_score
-                    if best_sub.private_score is not None
-                    else (best_sub.public_score or 0.0)
-                )
-
-            task_scores[task.id] = score
-            total_score += score
-
-        competitor_data.append(
-            {"competitor": comp, "task_scores": task_scores, "total_score": total_score}
-        )
-
-    competitor_data = sorted(competitor_data, key=lambda x: x["total_score"], reverse=True)
+    tasks = sorted(challenge.tasks, key=lambda task: str(task.id))
+    users = {
+        str(user.id): user
+        for user in User.query.filter(User.id.in_([row["user_id"] for row in rows])).all()
+    }
 
     output = io.StringIO()
     writer = csv.writer(output)
-
-    header = [
-        "Rank",
-        "Alias ID",
-        "Name",
-        "Surname",
-        "Username",
-        "Email",
-        "School",
-        "City",
-        "Grade",
-    ]
-    header.extend(f"Task: {task.title}" for task in tasks)
-    header.append("Total Score")
+    header = ["Rank", "Alias ID", "Name", "Surname", "Username", "Email", "School", "City", "Grade"]
+    for task in tasks:
+        header.extend([f"Points: {task.title}", f"Score: {task.title}"])
+    header.extend(["Total Points", "Total Score"])
     writer.writerow(header)
 
-    for rank, item in enumerate(competitor_data, 1):
-        comp = item["competitor"]
-        row = [
-            rank,
-            comp.alias_id,
-            decrypt_field(comp.name) or "—",
-            decrypt_field(comp.surname) or "—",
-            comp.username,
-            comp.email or "—",
-            decrypt_field(comp.school) or "—",
-            decrypt_field(comp.city) or "—",
-            decrypt_field(comp.grade) or "—",
-        ]
-        row.extend(f"{item['task_scores'][task.id]:.4f}" for task in tasks)
-        row.append(f"{item['total_score']:.4f}")
-        writer.writerow(row)
+    def number(value: Any) -> str:
+        return "" if value is None else f"{float(value):.4f}"
 
+    for row in rows:
+        user = users.get(row["user_id"])
+        if user is None:
+            continue
+        line: list[Any] = [
+            row["rank"] or "",
+            user.alias_id,
+            decrypt_field(user.name) or "",
+            decrypt_field(user.surname) or "",
+            user.username,
+            user.email or "",
+            decrypt_field(user.school) or "",
+            decrypt_field(user.city) or "",
+            decrypt_field(user.grade) or "",
+        ]
+        for task in tasks:
+            values = row["tasks"].get(str(task.id), {})
+            score = values.get("private_score")
+            score = values.get("public_score") if score is None else score
+            line.extend([number(values.get("points")), number(score)])
+        line.extend([number(row["total_points"]), number(row["private_score"])])
+        writer.writerow(line)
     return output.getvalue()
 
 

@@ -7,14 +7,23 @@ import json
 import logging
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
 from sqlalchemy import and_, or_
 from sqlalchemy.orm import joinedload
 
-from models import Challenge, Stage, Submission, Task, User, db, is_metric_lower_better
+from models import (
+    Challenge,
+    ResultSnapshot,
+    Stage,
+    Submission,
+    Task,
+    User,
+    db,
+    is_metric_lower_better,
+)
 from schemas.responses import LeaderboardResponse, TaskResponse
 from schemas.responses.leaderboard import CompetitorLeaderboardEntry, StaffLeaderboardEntry
 from services.contest_rules import (
@@ -634,15 +643,23 @@ def _metric(tasks: list[Task]) -> tuple[str, bool]:
     return "Score", False
 
 
+def _ranked_rows(
+    raw: list[dict[str, Any]], audience: Audience, challenge: Challenge
+) -> list[dict[str, Any]]:
+    """The audience's rows in ranking order, with their overall ranks."""
+    rows = _audience_rows(raw, audience, challenge)
+    rows.sort(key=lambda e: ranking_key(e, audience.by_points, _shown_name(e)))
+    assign_overall_ranks(rows, by_points=audience.by_points)
+    return rows
+
+
 def build_variant(challenge: Challenge, version: int, audience: Audience) -> LeaderboardResponse:
     """One audience's leaderboard as a response model, serialised once by the caller."""
     raw = build_and_cache_leaderboard(challenge.id) or []
     all_tasks = Task.query.filter_by(challenge_id=challenge.id).order_by(Task.id.asc()).all()
     by_id = {str(t.id): t for t in all_tasks}
     tasks = [by_id[tid] for tid in audience.task_ids if tid in by_id]
-    rows = _audience_rows(raw, audience, challenge)
-    rows.sort(key=lambda e: ranking_key(e, audience.by_points, _shown_name(e)))
-    assign_overall_ranks(rows, by_points=audience.by_points)
+    rows = _ranked_rows(raw, audience, challenge)
     # Task tabs rank by points only once the points are shown to everyone
     _compute_task_ranks(
         rows,
@@ -676,3 +693,70 @@ def build_variant(challenge: Challenge, version: int, audience: Audience) -> Lea
         ],
         leaderboard=[entry_model.model_validate(row) for row in rows],
     )
+
+
+# ── Official results ──
+
+
+def build_official_ranking(
+    challenge: Challenge, stage: Stage | None = None
+) -> list[dict[str, Any]]:
+    """The ranking by points over the competition's or one stage's tasks, without names.
+
+    Computed from the database, not the cache, so it holds the points just saved.
+    """
+    audience = leaderboard_audience("admin", challenge)
+    task_ids = audience.task_ids
+    if stage is not None:
+        in_stage = {str(t.id) for t in Task.query.filter_by(stage_id=stage.id)}
+        task_ids = tuple(tid for tid in task_ids if tid in in_stage)
+    audience = replace(
+        audience,
+        task_ids=task_ids,
+        private_task_ids=task_ids,
+        points_task_ids=task_ids,
+        by_points=True,
+    )
+    raw = _compute_leaderboard_entries(challenge.id) or []
+    return [
+        {
+            "user_id": str(row["user"]["id"]),
+            "rank": row["rank"],
+            "total_points": row["total_points"],
+            "public_score": row["public_score"],
+            "private_score": row["private_score"],
+            "tasks": {
+                tid: {
+                    "points": row["user"]["manual_points"].get(tid),
+                    "public_score": row["task_scores"][tid].get("public_score"),
+                    "private_score": row["task_scores"][tid].get("private_score"),
+                }
+                for tid in task_ids
+            },
+        }
+        for row in _ranked_rows(raw, audience, challenge)
+        if row.get("user") and not row.get("is_baseline_entry")
+    ]
+
+
+def record_result_snapshot(challenge: Challenge, stage: Stage | None, created_by: Any) -> None:
+    """Append the official ranking to the session; the caller commits it with its change."""
+    db.session.add(
+        ResultSnapshot(
+            challenge_id=challenge.id,
+            stage_id=stage.id if stage is not None else None,
+            created_by=created_by,
+            ranked_by="points",
+            payload=build_official_ranking(challenge, stage),
+        )
+    )
+
+
+def latest_result_snapshot(challenge: Challenge) -> ResultSnapshot | None:
+    """The competition's newest official ranking."""
+    snapshot: ResultSnapshot | None = (
+        ResultSnapshot.query.filter_by(challenge_id=challenge.id, stage_id=None)
+        .order_by(ResultSnapshot.created_at.desc())
+        .first()
+    )
+    return snapshot

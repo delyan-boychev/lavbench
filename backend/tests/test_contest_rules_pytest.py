@@ -88,7 +88,7 @@ def test_one_counted_run_in_python_and_both_sql_paths(
     assert entry["task_scores"][str(task.id)]["submission_id"] == want.id
     rows = list(csv.reader(io.StringIO(generate_scores_csv(challenge))))
     score = want.private_score if want.private_score is not None else (want.public_score or 0.0)
-    assert float(rows[1][rows[0].index(f"Task: {task.title}")]) == pytest.approx(score)
+    assert float(rows[1][rows[0].index(f"Score: {task.title}")]) == pytest.approx(score)
 
 
 def test_the_sql_and_python_orderings_agree(ended, sample_competitor):
