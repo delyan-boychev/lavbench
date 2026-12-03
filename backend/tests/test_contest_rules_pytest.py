@@ -419,3 +419,52 @@ class TestWindowState:
         window = res.get_json()["window"]
         assert window["ends_at"] == sample_stage.end_time.isoformat() + "Z"
         assert res.get_json()["submission_deadline"] == window["closes_at"]
+
+
+# ── The ranking key ──
+
+
+def _row(name, public=None, points=0, submitted=True, user_id=None, baseline=False):
+    row = {
+        "user": None if baseline else {"id": user_id or name, "name": name},
+        "public_score": public,
+        "total_points": points,
+        "has_submitted": submitted,
+    }
+    if baseline:
+        row.update(label="Baseline", is_baseline_entry=True)
+    return row
+
+
+def _ordered(rows, by_points):
+    ranked = sorted(
+        rows, key=lambda r: rules.ranking_key(r, by_points, (r["user"] or {}).get("name") or "")
+    )
+    rules.assign_overall_ranks(ranked, by_points)
+    return [((r["user"] or {}).get("name") or r["label"], r["rank"]) for r in ranked]
+
+
+def test_ranking_key_orders_by_score_then_the_shown_name():
+    rows = [_row("carol", 0.5), _row("Bob", 0.9), _row("alice", 0.9), _row("dave", None, 0, False)]
+    assert _ordered(rows, by_points=False) == [
+        ("alice", 1),
+        ("Bob", 1),
+        ("carol", 3),
+        ("dave", None),
+    ]
+
+
+def test_ranking_key_orders_by_points_once_ranked_by_points():
+    rows = [_row("bob", 0.1, points=7), _row("amy", 0.9, points=7), _row("cid", 0.99, points=3)]
+    assert _ordered(rows, by_points=True) == [("amy", 1), ("bob", 1), ("cid", 3)]
+
+
+def test_ranking_key_breaks_equal_names_by_user_id():
+    first = rules.ranking_key(_row("sam", 0.5, user_id="a"), False, "sam")
+    second = rules.ranking_key(_row("sam", 0.5, user_id="b"), False, "sam")
+    assert first < second
+
+
+def test_the_baseline_is_placed_by_score_without_a_rank():
+    rows = [_row("amy", 0.4), _row("", 0.6, baseline=True), _row("bob", 0.8)]
+    assert _ordered(rows, by_points=False) == [("bob", 1), ("Baseline", None), ("amy", 2)]

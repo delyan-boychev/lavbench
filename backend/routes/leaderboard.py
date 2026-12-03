@@ -13,11 +13,8 @@ from spectree import Response
 from models import AuditLog, Challenge, Stage, Submission, Task, User, db, is_metric_lower_better
 from schemas.leaderboard import ManualPointsSchema
 from schemas.responses import ErrorResponse, LeaderboardResponse, ManualPointsResponse
-from services.leaderboard_service import (
-    assign_overall_ranks,
-    build_and_cache_leaderboard,
-    holds_rank,
-)
+from services.contest_rules import assign_overall_ranks, holds_rank, ranking_key
+from services.leaderboard_service import build_and_cache_leaderboard
 from services.task_locks import task_locks
 from utils.access import ensure_registered
 from utils.auth_utils import jury_access_required, login_required, rate_limit, role_required
@@ -284,38 +281,12 @@ def _get_leaderboard_payload(
 
             post_processed_leaderboard.append(entry_copy)
 
-        from functools import cmp_to_key
-
-        def compare_competitor_entries(a, b):
-            if challenge.scores_finalized and challenge.reveal_results:
-                pa = a["total_points"]
-                pb = b["total_points"]
-                if pa != pb:
-                    return -1 if pa > pb else 1
-                # Within equal points a scored entry holds a rank, so it is listed first
-                if a["has_submitted"] != b["has_submitted"]:
-                    return -1 if a["has_submitted"] else 1
-            else:
-                if a["has_submitted"] != b["has_submitted"]:
-                    return -1 if a["has_submitted"] else 1
-                score_a = a["public_score"]
-                score_b = b["public_score"]
-                if score_a is None and score_b is None:
-                    pass
-                elif score_a is None:
-                    return 1
-                elif score_b is None:
-                    return -1
-                elif score_a != score_b:
-                    return -1 if score_a > score_b else 1
-            name_a = ((a["user"] or {}).get("alias_id") or a.get("label") or "").lower()
-            name_b = ((b["user"] or {}).get("alias_id") or b.get("label") or "").lower()
-            if name_a != name_b:
-                return -1 if name_a < name_b else 1
-            return 0
-
+        by_points = bool(challenge.scores_finalized and challenge.reveal_results)
         sorted_competitor = sorted(
-            post_processed_leaderboard, key=cmp_to_key(compare_competitor_entries)
+            post_processed_leaderboard,
+            key=lambda e: ranking_key(
+                e, by_points, (e["user"] or {}).get("alias_id") or e.get("label") or ""
+            ),
         )
 
         assign_overall_ranks(

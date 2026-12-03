@@ -7,14 +7,19 @@ import logging
 import time
 import uuid
 from datetime import datetime
-from functools import cmp_to_key
 from typing import Any
 
 from sqlalchemy import and_, or_
 from sqlalchemy.orm import joinedload
 
 from models import Challenge, Stage, Submission, Task, User, db
-from services.contest_rules import counted_run, counted_run_order, submission_deadline
+from services.contest_rules import (
+    assign_overall_ranks,
+    counted_run,
+    counted_run_order,
+    ranking_key,
+    submission_deadline,
+)
 from services.submission_status import COMPLETED
 from utils.cache_utils import cache_lock, get_cached, leaderboard_cache_key, set_cached
 
@@ -294,54 +299,10 @@ def _compute_leaderboard_entries(challenge_id: uuid.UUID | str) -> list[dict[str
         }
         leaderboard_entries.append(baseline_entry)
 
-    def compare_entries(a: dict[str, Any], b: dict[str, Any]) -> int:
-        if challenge_finalized:
-            pa = a["total_points"]
-            pb = b["total_points"]
-            if pa != pb:
-                return -1 if pa > pb else 1
-            # Within equal points a scored entry holds a rank, so it is listed first
-            if a["has_submitted"] != b["has_submitted"]:
-                return -1 if a["has_submitted"] else 1
-        else:
-            if a["has_submitted"] != b["has_submitted"]:
-                return -1 if a["has_submitted"] else 1
-
-            if not a["has_submitted"]:
-                name_a = _entry_sort_name(a)
-                name_b = _entry_sort_name(b)
-                if name_a != name_b:
-                    return -1 if name_a < name_b else 1
-                return 0
-
-            score_a = a["public_score"]
-            score_b = b["public_score"]
-            if score_a is None and score_b is None:
-                pass
-            elif score_a is None:
-                return 1
-            elif score_b is None:
-                return -1
-            elif score_a != score_b:
-                return -1 if score_a > score_b else 1
-
-        eta = a.get("total_execution_time_ms", 0)
-        etb = b.get("total_execution_time_ms", 0)
-        if eta != etb:
-            return -1 if eta < etb else 1
-
-        cda = a.get("earliest_submission_time", datetime.max)
-        cdb = b.get("earliest_submission_time", datetime.max)
-        if cda != cdb:
-            return -1 if cda < cdb else 1
-
-        name_a = _entry_sort_name(a)
-        name_b = _entry_sort_name(b)
-        if name_a != name_b:
-            return -1 if name_a < name_b else 1
-        return 0
-
-    cached_entries = sorted(leaderboard_entries, key=cmp_to_key(compare_entries))
+    cached_entries = sorted(
+        leaderboard_entries,
+        key=lambda e: ranking_key(e, challenge_finalized, _entry_sort_name(e)),
+    )
     assign_overall_ranks(cached_entries, by_points=challenge_finalized)
 
     # Convert datetime objects to string for JSON serialization
@@ -360,31 +321,7 @@ def _compute_leaderboard_entries(challenge_id: uuid.UUID | str) -> list[dict[str
 
 
 def _entry_sort_name(entry: dict[str, Any]) -> str:
-    """Return the name that breaks ties between entries; the label for the Baseline row."""
+    """The staff's shown name of a row: the full name, else the alias; the Baseline's label."""
     user = entry.get("user") or {}
     full_name = f"{user.get('name') or ''} {user.get('surname') or ''}".strip()
-    return str(full_name or user.get("username") or entry.get("label") or "").lower()
-
-
-def holds_rank(entry: dict[str, Any], has_score: bool, points: float = 0) -> bool:
-    """Return whether a row takes a rank: a scored run, or points on a tab ranked by points."""
-    return not entry.get("is_baseline_entry") and (has_score or points > 0)
-
-
-def assign_overall_ranks(entries: list[dict[str, Any]], by_points: bool) -> None:
-    """Rank entries already sorted by points or score; equal values share a rank."""
-    key = "total_points" if by_points else "public_score"
-    position = 0
-    rank: int | None = None
-    previous: Any = None
-    for entry in entries:
-        points = (entry.get("total_points") or 0) if by_points else 0
-        if not holds_rank(entry, bool(entry.get("has_submitted")), points):
-            entry["rank"] = None
-            continue
-        position += 1
-        value = entry.get(key)
-        if position == 1 or value != previous:
-            rank = position
-        entry["rank"] = rank
-        previous = value
+    return str(full_name or user.get("alias_id") or entry.get("label") or "")

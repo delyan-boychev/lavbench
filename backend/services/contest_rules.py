@@ -229,6 +229,49 @@ def counted_run(
     return min(eligible, key=counted_run_key) if eligible else None
 
 
+# ── Ranking ──
+# Rows that hold a value rank first, by that value; equal values share a rank and are listed
+# alphabetically by the name the viewer sees. Runtime and submission time never order rows
+
+
+def holds_rank(entry: dict[str, Any], has_score: bool, points: float = 0) -> bool:
+    """Return whether a row takes a rank: a scored run, or points on a tab ranked by points."""
+    return not entry.get("is_baseline_entry") and (has_score or points > 0)
+
+
+def ranking_key(entry: dict[str, Any], by_points: bool, display_name: str) -> tuple[Any, ...]:
+    """The ascending sort key of a leaderboard row: by points once ranked by points, else by
+    public score; unscored rows last; ties by the shown name, then the user id."""
+    value = (entry.get("total_points") or 0) if by_points else entry.get("public_score")
+    user = entry.get("user") or {}
+    return (
+        value is None,
+        -(value or 0),
+        not entry.get("has_submitted"),
+        display_name.casefold(),
+        str(user.get("id") or user.get("alias_id") or entry.get("label") or ""),
+    )
+
+
+def assign_overall_ranks(entries: list[dict[str, Any]], by_points: bool) -> None:
+    """Rank entries already sorted by ``ranking_key``; equal values share a rank."""
+    key = "total_points" if by_points else "public_score"
+    position = 0
+    rank: int | None = None
+    previous: Any = None
+    for entry in entries:
+        points = (entry.get("total_points") or 0) if by_points else 0
+        if not holds_rank(entry, bool(entry.get("has_submitted")), points):
+            entry["rank"] = None
+            continue
+        position += 1
+        value = entry.get(key)
+        if position == 1 or value != previous:
+            rank = position
+        entry["rank"] = rank
+        previous = value
+
+
 # ── Final selection ──
 
 
