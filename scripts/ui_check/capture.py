@@ -67,10 +67,10 @@ ADMIN_TABS = [
     ("backups", "admin.database_backup"),
     ("user-management", "admin.user_management"),
     ("audit-logs", "admin.audit_logs"),
-    ("workers-stats", "admin.workers_resources"),
+    ("system-status", "admin.system_status"),
     ("submission-queue", "admin.submission_queue.title"),
 ]
-JURY_TABS = {"competition-mgmt", "competitor-reg", "workers-stats", "submission-queue"}
+JURY_TABS = {"competition-mgmt", "competitor-reg", "system-status", "submission-queue"}
 TASK_TABS = ["general", "evaluation", "sandbox", "environment", "files"]
 MGMT = ("button", "admin.manage_competitions")
 REG = ("button", "admin.competitor_registrations")

@@ -46,7 +46,7 @@ from services.nanocolab_client import (
     NanoColabError,
     NanoColabUnavailableError,
 )
-from utils.cache_utils import cache_lock, get_cached, set_cached
+from utils.cache_utils import cache_lock, get_cached, get_coordination_client, set_cached
 from utils.dates import to_tz_iso, utcnow
 from utils.error_utils import err, format_size, with_retry_after
 from utils.identity import jury_sees_alias, shows_alias
@@ -75,6 +75,9 @@ IMAGE_NAMES_KEY = "nanocolab:image_names"
 # Kept a day so an outage does not blank the names; the sync beat refreshes them hourly
 IMAGE_NAMES_TTL = 86400
 IMAGE_NAMES_REFRESH_SECONDS = 3600
+# Last answer from nanoColab and last time it could not be reached, for the status page
+NANOCOLAB_CONTACT_KEY = "nanocolab:contact"
+NANOCOLAB_CONTACT_TTL = 86400
 MAX_CANCELS_PER_RUN = 20
 EXTERNAL_ID_RE = re.compile(
     r"(stage|challenge)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
@@ -973,6 +976,7 @@ def sync_environment(environment_id: Any) -> str:
         if now >= owner.ends_at:
             return "ended"
         before = _problem_signature(env)
+        unreachable: NanoColabUnavailableError | None = None
         try:
             if not env.is_published:
                 ensure_package(env, owner, client)
@@ -988,6 +992,9 @@ def sync_environment(environment_id: Any) -> str:
                 env.sync_error = "Automatic publish is due, but the package is not ready."
         except NanoColabError as exc:
             env.sync_error = (exc.message or f"nanoColab returned {exc.status}")[:500]
+            if isinstance(exc, NanoColabUnavailableError):
+                unreachable = exc
+        _note_contact(unreachable)
         after = _problem_signature(env)
         if after != before:
             log_action(
@@ -1000,6 +1007,25 @@ def sync_environment(environment_id: Any) -> str:
         db.session.commit()
     publish_environment_update(owner.challenge.id)
     return "problem" if any(after) else "ok"
+
+
+def _note_contact(unreachable: NanoColabUnavailableError | None) -> None:
+    r = get_coordination_client()
+    if not r:
+        return
+    now = _utc_iso(utcnow())
+    fields: dict[str | bytes, str] = (
+        {"ok_at": now}
+        if unreachable is None
+        else {"unavailable_at": now, "unavailable_error": (unreachable.message or "")[:300]}
+    )
+    try:
+        pipe = r.pipeline(transaction=False)
+        pipe.hset(NANOCOLAB_CONTACT_KEY, mapping=fields)
+        pipe.expire(NANOCOLAB_CONTACT_KEY, NANOCOLAB_CONTACT_TTL)
+        pipe.execute()
+    except Exception as e:
+        logger.warning("Failed to record the nanoColab contact: %s", e)
 
 
 def enabled_environment_ids() -> list[str]:

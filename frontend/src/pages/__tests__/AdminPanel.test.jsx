@@ -4,6 +4,7 @@ import { renderWithProviders } from '../../test-utils';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { useAuth } from '../../AuthContext';
 import { useApp } from '../../context/AppContext';
+import { ADMIN_STATUS } from '../../components/admin/status/__tests__/fixtures';
 
 // ── Shared UI component stubs ──────────────────────────────────────────────
 vi.mock('../../components/ui/InputField', () => ({
@@ -173,33 +174,7 @@ describe('ChallengeConfig — test stage fields', () => {
 
 // ── AdminPanel smoke test ──────────────────────────────────────────────────
 
-const mockSystemStatus = {
-  status: 'degraded_performance',
-  components: { api: 'operational', scoring: 'degraded_performance' },
-  queues: [{ name: 'evaluation_gpu', consumers: 1, queued: 4 }],
-  workers: [
-    {
-      name: 'celery@gpu-worker-test',
-      type: 'gpu',
-      queues: ['evaluation_gpu'],
-      online: true,
-      last_seen: '2026-11-14T10:00:00Z',
-      concurrency: 2,
-      cpu_cores: 16,
-      ram_gb: 64,
-      gpu_type: 'NVIDIA L4',
-      vram_gb: 24,
-    },
-  ],
-  submissions: {
-    queued: 4,
-    running: 2,
-    oldest_queued_seconds: 130,
-    completed_last_15m: 9,
-    failed_last_15m: 1,
-  },
-  updated_at: '2026-11-14T10:00:12Z',
-};
+const mockSystemStatus = ADMIN_STATUS;
 
 vi.mock('../../services/ApiService', () => ({
   default: {
@@ -234,7 +209,7 @@ import AdminPanel from '../AdminPanel';
 import { formatMetricName } from '../../utils/metrics';
 import api from '../../services/ApiService';
 
-describe('AdminPanel Page - Workers and queues', () => {
+describe('AdminPanel Page - System status', () => {
   const mockShowToast = vi.fn();
   const mockSetSelectedChallengeById = vi.fn();
   const mockFetchChallenges = vi.fn();
@@ -271,17 +246,42 @@ describe('AdminPanel Page - Workers and queues', () => {
     });
   });
 
-  it('renders sidebar options including Workers and queues for admin', async () => {
+  it('shows the alert count on the System status tab from any tab', async () => {
     renderWithProviders(<AdminPanel />);
     expect(screen.getByText('Jury Control Hub')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Workers and queues' })).toBeInTheDocument();
-
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 20));
-    });
+    expect(
+      await screen.findByRole('button', { name: 'System status 2 alerts' }),
+    ).toBeInTheDocument();
+    expect(api.get).toHaveBeenCalledWith('/admin/system-status', expect.anything());
   });
 
-  it('polls the system status on the Workers and queues tab without a live stream', async () => {
+  it('asks the jury route for a jury member', async () => {
+    useAuth.mockReturnValue({ currentUser: { id: 3, username: 'jury', role: 'jury' } });
+    renderWithProviders(<AdminPanel />);
+    await screen.findByRole('button', { name: /^System status/ });
+    await waitFor(() =>
+      expect(api.get).toHaveBeenCalledWith('/jury/system-status', expect.anything()),
+    );
+    expect(api.get).not.toHaveBeenCalledWith('/admin/system-status', expect.anything());
+  });
+
+  it('opens the competition an alert links to', async () => {
+    renderWithProviders(<AdminPanel />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /^System status/ }));
+    });
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Open the competition' }));
+    });
+    expect(mockSetSelectedChallengeById).toHaveBeenCalledWith('c-1');
+    expect(screen.queryByRole('heading', { name: 'Checks' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Manage Competitions & Tasks' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+  });
+
+  it('polls the system status on its tab without a live stream', async () => {
     const streams = [];
     vi.stubGlobal(
       'EventSource',
@@ -295,15 +295,13 @@ describe('AdminPanel Page - Workers and queues', () => {
     renderWithProviders(<AdminPanel />);
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Workers and queues' }));
+      fireEvent.click(screen.getByRole('button', { name: /^System status/ }));
     });
 
-    expect(await screen.findByText('celery@gpu-worker-test')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Workers and queues' })).toBeInTheDocument();
-    // Once in the queues table and once in the worker's queue list
-    expect(screen.getAllByText('evaluation_gpu')).toHaveLength(2);
-    expect(screen.getAllByText('Degraded performance')).toHaveLength(2);
-    expect(screen.queryByText(/Host CPU Utilization/)).not.toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Checks' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /^System status/, level: 2 })).toBeInTheDocument();
+    // Once in the table and once in the phone card
+    expect(screen.getAllByText('cpu@w3')).toHaveLength(2);
     expect(api.get).toHaveBeenCalledWith('/admin/system-status', expect.anything());
     expect(streams).toEqual([]);
   });
@@ -317,7 +315,7 @@ describe('AdminPanel Page - Workers and queues', () => {
     renderWithProviders(<AdminPanel />);
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Workers and queues' }));
+      fireEvent.click(screen.getByRole('button', { name: /^System status/ }));
     });
 
     expect(
@@ -361,12 +359,12 @@ describe('AdminPanel component', () => {
     expect(screen.getByText('User Management')).toBeInTheDocument();
   });
 
-  it('shows workers and resources button for admin', async () => {
+  it('shows the system status button for admin', async () => {
     renderWithProviders(<AdminPanel />);
     await act(async () => {
       await new Promise((r) => setTimeout(r, 20));
     });
-    expect(screen.getByRole('button', { name: 'Workers and queues' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'System status' })).toBeInTheDocument();
   });
 });
 
@@ -881,7 +879,7 @@ describe('AdminPanel – tab navigation & sub-module rendering', () => {
     digestSpy.mockRestore();
   });
 
-  it('switches to Workers and queues tab and renders WorkersStats', async () => {
+  it('switches to the System status tab and renders SystemStatus', async () => {
     const defaultGet = api.get.getMockImplementation();
     api.get.mockImplementation((url, ...rest) =>
       url === '/admin/system-status'
@@ -893,12 +891,12 @@ describe('AdminPanel – tab navigation & sub-module rendering', () => {
       await new Promise((r) => setTimeout(r, 20));
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Workers and queues' }));
+    fireEvent.click(screen.getByRole('button', { name: /^System status/ }));
     await act(async () => {
       await new Promise((r) => setTimeout(r, 20));
     });
 
-    expect(screen.getByRole('heading', { name: 'Workers and queues' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /^System status/, level: 2 })).toBeInTheDocument();
   });
 
   it('switches to Audit Logs tab and renders AuditLogViewer', async () => {

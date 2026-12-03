@@ -46,7 +46,11 @@
     "upload_removing": "Removing",
     "upload_done": "Done",
     "upload_failed": "Failed",
-    "upload_cancelled": "Cancelled"
+    "upload_cancelled": "Cancelled",
+    "check_ok": "OK",
+    "check_warning": "Warning",
+    "check_error": "Error",
+    "check_unknown": "Unknown"
   },
   "auth": {
     "email_username": "Username",
@@ -277,7 +281,10 @@
     "ERR_UPLOAD_NO_SPACE": "The server does not have enough free disk space for this file ({{limit}} free).",
     "ERR_TASK_LABELS_MISSING": "The task has no labels.parquet.",
     "ERR_BASELINE_SUBMISSION_MISSING": "The file task has no baseline_submission.parquet.",
-    "ERR_BASELINE_SUBMISSION_MISMATCH": "The stored baseline_submission.parquet does not match the new labels.parquet: {{reason}} Upload a matching baseline."
+    "ERR_BASELINE_SUBMISSION_MISMATCH": "The stored baseline_submission.parquet does not match the new labels.parquet: {{reason}} Upload a matching baseline.",
+    "ERR_TASK_SCORING_LOCKED": "Scoring cannot change after competitors have submitted. {{reason}}",
+    "ERR_WORKSPACE_NOTEBOOK_CHANGED": "solution.ipynb changed since you reviewed it; load it again.",
+    "ERR_EMERGENCY_NOT_APPLICABLE": "Emergency upload does not apply to this task: it has no workspace to fall back from."
   },
   "api_reasons": {
     "duplicate_entry": "{{file}} appears twice in the ZIP.",
@@ -321,7 +328,11 @@
     "id_type": "The ids have another type than the task's ids.",
     "empty_values": "The column {{column}} has {{count}} empty values.",
     "ids_mismatch": "{{missing_ids}} of the {{expected_ids}} expected ids are missing and {{unexpected_ids}} ids are not in the task.",
-    "too_complex": "The file is too large or too complex to check."
+    "too_complex": "The file is too large or too complex to check.",
+    "banned_import": "Importing {{detail}} is not allowed.",
+    "magic_command": "The magic command {{detail}} is not allowed.",
+    "forbidden_call": "Calling {{detail}} is not allowed.",
+    "rescore_required": "Rescoring comes in a later release."
   },
   "submissions": {
     "failed_infra_note": "The platform failed to run this submission. It does not count toward your submission limits.",
@@ -663,7 +674,6 @@
     "competitor_registrations": "Competitor Registrations",
     "database_backup": "Database Backup",
     "user_management": "User Management",
-    "workers_resources": "Workers and queues",
     "edit_competition": "Edit Competition: {{title}}",
     "active_competitions": "Active Competitions",
     "competitions_pagination_item": "competitions",
@@ -703,43 +713,6 @@
     "timezone_choose": "Competition Timezone",
     "freeze_label": "Freeze Leaderboard & Submissions",
     "no_description": "No description provided.",
-    "workers": {
-      "title": "Workers and queues",
-      "description": "Worker heartbeats, broker queues and submission counts. Refreshes every {{seconds}} s while this tab is visible.",
-      "updated_at": "Updated {{time}}",
-      "refreshing": "Refreshing...",
-      "refresh_now": "Refresh Now",
-      "refresh_failed": "Could not refresh. Showing the status from {{time}}.",
-      "status_heading": "Status",
-      "overall_status": "Overall",
-      "component_api": "API",
-      "component_api_hint": "Database and message broker reachable",
-      "component_scoring": "Scoring",
-      "component_scoring_hint": "Workers consuming the evaluation queues, and queue wait time",
-      "submissions_heading": "Submissions",
-      "queued": "Queued",
-      "running": "Running",
-      "oldest_queued": "Oldest queued",
-      "nothing_queued": "None queued",
-      "completed_last_15m": "Completed (15 min)",
-      "failed_last_15m": "Failed (15 min)",
-      "queues_caption": "Broker queues",
-      "queue_name": "Queue",
-      "consumers": "Consumers",
-      "no_queues": "No queues reported.",
-      "workers_caption": "Workers",
-      "worker_name": "Worker",
-      "worker_type": "Type",
-      "worker_queues": "Queues",
-      "worker_status": "Status",
-      "last_seen": "Last heartbeat",
-      "concurrency": "Concurrency",
-      "cpu_cores": "CPU cores",
-      "ram": "RAM",
-      "gpu": "GPU",
-      "no_gpu": "None",
-      "no_workers": "No worker has sent a heartbeat. Submissions wait in the queue until one does."
-    },
     "submission_queue": {
       "title": "Submission Queue",
       "clear_queue": "Clear Queue",
@@ -1154,7 +1127,8 @@
       "confirm_bulk_reset_message": "WARNING: This will generate new random passwords for ALL competitors in \"{{title}}\". The old passwords will stop working immediately. Proceed?",
       "bulk_reset_choose": "Choose the competition whose competitors all get new passwords. You confirm on the next step.",
       "bulk_reset_competition": "Competition"
-    }
+    },
+    "system_status": "System status"
   },
   "environment": {
     "image": "Image",
@@ -1288,5 +1262,166 @@
     "close_message": "Files are still uploading. Closing cancels the ones not finished; the files already uploaded stay with the task.",
     "close_confirm": "Close and cancel",
     "keep_uploading": "Keep uploading"
+  },
+  "status": {
+    "title": "System status",
+    "description": "What students feel, what causes it and what to do. Refreshes every {{seconds}} s while this tab is visible.",
+    "description_jury": "How scoring and the workspaces of your competitions are doing. Refreshes every {{seconds}} s while this tab is visible.",
+    "updated": "Updated {{age}}",
+    "refresh_now": "Refresh now",
+    "refreshing": "Refreshing...",
+    "refresh_failed": "Could not refresh. Showing the status from {{time}}.",
+    "out_of_date": "This status is from {{time}} and may be out of date.",
+    "alert_count": "{{count}} alerts",
+    "alert_count_one": "{{count}} alert",
+    "alert_count_other": "{{count}} alerts",
+    "alerts": {
+      "heading": "Alerts",
+      "none": "No alerts",
+      "counts": "Errors: {{errors}}, warnings: {{warnings}}",
+      "since": "since {{time}}"
+    },
+    "alert": {
+      "DATABASE_DOWN": "The database does not answer. The website and scoring are down.",
+      "BROKER_REDIS_UNHEALTHY": "The broker Redis is down or cannot write. Submissions cannot be queued.",
+      "CACHE_REDIS_DOWN": "The cache Redis does not answer. Pages load more slowly, but nothing is lost.",
+      "SCORING_NO_CPU_WORKER": "No evaluation worker is online. Submissions wait in the queue until one reports in.",
+      "QUEUE_NO_CONSUMER": "{{queue}} has waiting submissions, but no worker consumes it.",
+      "SCORING_STUCK": "Scoring is stuck: submissions wait, but none finished in the last 15 min.",
+      "SCORING_DELAYED": "Scoring is delayed: the oldest submission has waited {{minutes}} min.",
+      "SCORING_DELAYED_drain": "Scoring is delayed: the oldest submission has waited {{minutes}} min. The queue clears in about {{drain_minutes}} min.",
+      "PLATFORM_FAILURES": "{{count}} runs failed for platform reasons in the last 15 min.",
+      "PLATFORM_FAILURES_one": "{{count}} run failed for a platform reason in the last 15 min.",
+      "PLATFORM_FAILURES_other": "{{count}} runs failed for platform reasons in the last 15 min.",
+      "SCHEDULER_STALE": "No periodic job has run for {{minutes}} min. Check celery_beat and the internal worker.",
+      "SCHEDULER_STALE_never": "No periodic job has run yet. Check celery_beat and the internal worker.",
+      "INTERNAL_WORKER_DOWN": "The internal worker is down: leaderboards and periodic checks stop.",
+      "LONG_WORKER_DOWN": "The long-task worker is down: backups and image builds wait.",
+      "NANOCOLAB_UNREACHABLE": "nanoColab does not answer. Students cannot open their workspaces.",
+      "ENVIRONMENT_PROBLEM": "The workspaces for {{name}} report a problem.",
+      "ENVIRONMENT_OVERDUE": "The workspaces for {{name}} should be published by now, but they are not.",
+      "ENVIRONMENT_SLOW": "The workspaces for {{name}} are not ready yet.",
+      "BACKUP_FAILED": "The last backup failed.",
+      "BACKUP_DISK_LOW": "The backup disk has {{free_gib}} GiB free; the next backup needs {{required_gib}} GiB.",
+      "BACKUP_OVERDUE": "The last database backup is {{minutes}} min old.",
+      "BACKUP_OVERDUE_never": "No database backup has been made yet.",
+      "SERVER_DISK_LOW": "The {{disk}} disk on the server has {{free_gib}} GiB free.",
+      "WORKER_LOST": "Worker {{worker}} stopped sending heartbeats.",
+      "WORKER_VERSION_MISMATCH": "Worker {{worker}} runs version {{version}}; the server runs {{server_version}}.",
+      "WORKER_PRIORITY_MISMATCH": "Worker {{worker}} uses other queue priorities than the server and skips some runs; update it.",
+      "WORKER_DISK_LOW": "Worker {{worker}} has {{free_gib}} GiB of disk free.",
+      "WORKER_PROBLEM": "Worker {{worker}} recently failed a run: {{problem}}.",
+      "TASK_PROBLEM": "Task {{task}} in {{challenge}}: {{problem}}",
+      "DEAD_LETTERS": "{{count}} messages could not be delivered and wait in the dead-letter list.",
+      "DEAD_LETTERS_one": "{{count}} message could not be delivered and waits in the dead-letter list.",
+      "DEAD_LETTERS_other": "{{count}} messages could not be delivered and wait in the dead-letter list."
+    },
+    "link": {
+      "submission-queue": "Open the submission queue",
+      "backups": "Open backups",
+      "competition-mgmt": "Open the competition"
+    },
+    "worker_problem": {
+      "hf_cache": "the Hugging Face cache could not be prepared",
+      "sync": "files could not be synced from the server",
+      "platform": "a platform failure"
+    },
+    "components": {
+      "heading": "Components",
+      "api": "Website and API",
+      "scoring": "Scoring",
+      "workspaces": "Workspaces (nanoColab)",
+      "workspaces_off": "Workspaces: not in use (no competition window open)"
+    },
+    "reason": {
+      "database_down": "The database does not answer",
+      "broker_unhealthy": "The broker Redis is unhealthy",
+      "broker_memory_high": "The broker Redis is almost full",
+      "cache_down": "The cache Redis does not answer",
+      "no_cpu_worker": "No evaluation worker is online",
+      "queue_no_consumer": "A queue with waiting runs has no worker",
+      "stuck": "Waiting runs do not move",
+      "delayed": "Runs wait longer than usual",
+      "platform_failures": "Runs fail for platform reasons",
+      "scheduler_stale": "Periodic jobs do not run",
+      "internal_worker_down": "The internal worker is down",
+      "long_worker_down": "The long-task worker is down",
+      "nanocolab_unreachable": "nanoColab does not answer",
+      "environment_problem": "A workspace environment reports a problem",
+      "environment_overdue": "Workspaces are not published on time",
+      "environment_slow": "Workspaces are still preparing"
+    },
+    "checks": {
+      "heading": "Checks",
+      "no_reading": "No reading",
+      "reading_at": "Reading from {{time}}",
+      "never": "never"
+    },
+    "check": {
+      "database": "Database",
+      "broker_redis": "Broker Redis",
+      "cache_redis": "Cache Redis",
+      "scheduler": "Scheduler",
+      "backups": "Backups",
+      "server_disk": "Server disk",
+      "workers": "Workers",
+      "nanocolab": "nanoColab"
+    },
+    "observed": {
+      "database": "{{ms}} ms",
+      "broker_redis": "{{percent}}% memory, AOF {{aof}}",
+      "cache_redis": "{{percent}}% memory, {{evicted}} keys evicted",
+      "scheduler": "Last tick {{age}}; internal workers: {{internal}}, long-task workers: {{long}}",
+      "backups": "Database {{database}}, full {{full}}, {{free}} free",
+      "disk": "{{disk}}: {{free}} free",
+      "workers": "{{online}} of {{known}} online; {{running}} of {{slots}} slots busy",
+      "nanocolab": "Last contact {{age}}",
+      "nanocolab_error": "Last error: {{error}}"
+    },
+    "submissions": {
+      "heading": "Submissions",
+      "queued": "Queued",
+      "running": "Running",
+      "running_value": "{{running}} of {{slots}} slots",
+      "oldest_queued": "Oldest queued",
+      "nothing_queued": "None queued",
+      "completed_last_15m": "Completed (15 min)",
+      "failed_last_15m": "Failed (15 min)",
+      "failed_infra_last_15m": "Platform failures (15 min)"
+    },
+    "queues": {
+      "heading": "Queues",
+      "value": "{{consumers}} consumers, {{queued}} queued"
+    },
+    "workers": {
+      "heading": "Workers",
+      "name": "Worker",
+      "type": "Type",
+      "queues": "Queues",
+      "status": "Status",
+      "version": "Version",
+      "unknown_version": "unknown",
+      "disk_free": "Disk free",
+      "last_seen": "Last heartbeat",
+      "concurrency": "Concurrency",
+      "cpu_cores": "CPU cores",
+      "ram": "RAM",
+      "gpu": "GPU",
+      "no_gpu": "None",
+      "last_problem": "Last problem {{time}}: {{problem}}",
+      "none": "No worker has sent a heartbeat. Submissions wait in the queue until one does."
+    },
+    "workspaces": {
+      "heading": "Workspaces",
+      "phase": "Phase",
+      "state": "State",
+      "checked": "Checked"
+    },
+    "phase": {
+      "unpublished": "Not published",
+      "overdue": "Overdue",
+      "published": "Published",
+      "open": "Open"
+    }
   }
 }

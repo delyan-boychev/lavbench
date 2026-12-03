@@ -484,11 +484,11 @@ class TestBackupPolicy:
         assert remaining_db == sorted(p.name for p in db_only)
 
     def test_db_only_history_spans_the_gap_between_full_backups(self):
-        import tasks
         from config import Config
+        from tasks.task_modules import system
 
         assert Config.BACKUP_DB_RETENTION_COUNT == 18
-        history = Config.BACKUP_DB_RETENTION_COUNT * tasks._ACTIVE_BACKUP_INTERVAL
+        history = Config.BACKUP_DB_RETENTION_COUNT * system.ACTIVE_BACKUP_INTERVAL
         assert history >= timedelta(seconds=Config.BACKUP_UPLOADS_INTERVAL_SECONDS)
 
     def test_free_space_must_be_twice_the_last_backup(self, tmp_path):
@@ -496,7 +496,7 @@ class TestBackupPolicy:
 
         self._make_backups(tmp_path, "auto", 1, size=4096)
         with patch.object(system.Config, "MIN_BACKUP_DISK_GB", 0):
-            assert system._required_free_bytes(str(tmp_path), db_only=False) == 8192
+            assert system.required_free_bytes(str(tmp_path), db_only=False) == 8192
             with patch.object(system.shutil, "disk_usage") as usage:
                 usage.return_value.free = 8191
                 with pytest.raises(RuntimeError, match="Insufficient disk space"):
@@ -508,7 +508,7 @@ class TestBackupPolicy:
         from tasks.task_modules import system
 
         with patch.object(system.Config, "MIN_BACKUP_DISK_GB", 2):
-            assert system._required_free_bytes(str(tmp_path), db_only=True) == 2 * 1024**3
+            assert system.required_free_bytes(str(tmp_path), db_only=True) == 2 * 1024**3
 
     def test_free_space_uses_the_last_backup_of_the_same_kind(self, tmp_path):
         from tasks.task_modules import system
@@ -516,8 +516,8 @@ class TestBackupPolicy:
         self._make_backups(tmp_path, "auto", 1, size=10_000)
         self._make_backups(tmp_path, "auto_db", 1, size=100)
         with patch.object(system.Config, "MIN_BACKUP_DISK_GB", 0):
-            assert system._required_free_bytes(str(tmp_path), db_only=True) == 200
-            assert system._required_free_bytes(str(tmp_path), db_only=False) == 20_000
+            assert system.required_free_bytes(str(tmp_path), db_only=True) == 200
+            assert system.required_free_bytes(str(tmp_path), db_only=False) == 20_000
 
     def test_rotated_log_files_are_excluded(self, app, db_session, tmp_path):
         log_dir = tmp_path / "logs"
@@ -648,6 +648,23 @@ class TestBackupSchedule:
         assert retried is not None
         assert retried["db_only"] is False
         assert result["backup"] == "full"
+
+    def test_failure_marker_is_written_and_cleared_by_the_next_success(self, tmp_path):
+        import json
+
+        self._set_markers()
+        r = self._broker()
+        r.delete("backup:last_failure")
+        queued, _ = self._dispatch()
+        self._run_task(tmp_path, queued, fail=True)
+        failure = json.loads(r.get("backup:last_failure"))
+        assert failure["kind"] == "full"
+        assert "Insufficient disk space" in failure["error"]
+        assert 0 < r.ttl("backup:last_failure") <= 7 * 86400
+
+        retried, _ = self._dispatch()
+        self._run_task(tmp_path, retried)
+        assert r.get("backup:last_failure") is None
 
     def test_successful_backup_records_its_scheduled_time(self, tmp_path):
         now = utcnow()

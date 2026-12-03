@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import tempfile
 import urllib.parse
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,71 @@ LAST_FULL_BACKUP_KEY = "backup:last_auto_full"
 # Held from dispatch until the automatic backup ends, so the scheduler never queues a
 # duplicate; its value is the backup's scheduled time, which the backup releases it with
 BACKUP_DISPATCH_KEY = "backup:auto_dispatched"
+# The last failed backup, cleared by the next successful one; the status page reads it
+BACKUP_FAILURE_KEY = "backup:last_failure"
+_BACKUP_FAILURE_TTL = 7 * 86400
+# Broker time of the last periodic job run on the internal worker, so a stopped beat shows
+SCHEDULER_TICK_KEY = "system:scheduler_tick"
+_SCHEDULER_TICK_TTL = 3600
+
+ACTIVE_BACKUP_INTERVAL = timedelta(minutes=20)
+IDLE_BACKUP_INTERVAL = timedelta(hours=6)
+
+
+def active_competition_count(now: datetime) -> int:
+    """Competitions running now; while any runs, the database is backed up every 20 min."""
+    from models import Challenge
+
+    return int(
+        Challenge.query.filter(
+            Challenge.is_active,
+            ~Challenge.is_archived,
+            Challenge.start_time <= now,
+            (Challenge.end_time.is_(None)) | (Challenge.end_time >= now),
+        ).count()
+    )
+
+
+def backup_interval(active_count: int) -> timedelta:
+    """The database backup cadence the scheduler keeps and the status check expects."""
+    return ACTIVE_BACKUP_INTERVAL if active_count > 0 else IDLE_BACKUP_INTERVAL
+
+
+def mark_scheduler_tick() -> None:
+    from utils.cache_utils import get_coordination_client, redis_time
+
+    r = get_coordination_client()
+    if not r:
+        return
+    try:
+        r.set(SCHEDULER_TICK_KEY, redis_time(r), ex=_SCHEDULER_TICK_TTL)
+    except Exception as e:
+        logger.warning("Failed to record the scheduler tick: %s", e)
+
+
+def record_backup_failure(kind: str, error: BaseException) -> None:
+    from utils.cache_utils import get_coordination_client
+
+    r = get_coordination_client()
+    if not r:
+        return
+    entry = {"at": utcnow().isoformat(), "kind": kind, "error": str(error)[:300]}
+    try:
+        r.set(BACKUP_FAILURE_KEY, json.dumps(entry), ex=_BACKUP_FAILURE_TTL)
+    except Exception as e:
+        logger.warning("Failed to record the backup failure: %s", e)
+
+
+def _clear_backup_failure() -> None:
+    from utils.cache_utils import get_coordination_client
+
+    r = get_coordination_client()
+    if not r:
+        return
+    try:
+        r.delete(BACKUP_FAILURE_KEY)
+    except Exception as e:
+        logger.warning("Failed to clear the backup failure marker: %s", e)
 
 
 def backup_dispatch_ttl() -> int:
@@ -98,7 +164,7 @@ def _auto_backups(backup_dir: str, db_only: bool) -> list[str]:
     return sorted(paths, key=os.path.getctime)
 
 
-def _required_free_bytes(backup_dir: str, db_only: bool) -> int:
+def required_free_bytes(backup_dir: str, db_only: bool) -> int:
     """Free space a new backup needs: twice the last backup of its kind, at least the floor."""
     floor = Config.MIN_BACKUP_DISK_GB * _GIB
     previous = _auto_backups(backup_dir, db_only)
@@ -115,7 +181,7 @@ def _check_free_space(backup_dir: str, db_only: bool) -> None:
     except FileNotFoundError:
         os.makedirs(backup_dir, exist_ok=True)
         return
-    required = _required_free_bytes(backup_dir, db_only)
+    required = required_free_bytes(backup_dir, db_only)
     if free < required:
         raise RuntimeError(
             f"Insufficient disk space for backup: {free / _GIB:.1f}GB free in {backup_dir} "
@@ -287,6 +353,7 @@ def run_backup(
             with contextlib.suppress(OSError):
                 os.remove(old)
 
+    _clear_backup_failure()
     # SSE notification
     _publish_backup_event(filename, file_size, None, None)
 

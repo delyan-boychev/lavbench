@@ -74,6 +74,10 @@ const ICON = {
   upload_done: Check,
   upload_failed: X,
   upload_cancelled: CircleX,
+  check_ok: CircleCheck,
+  check_warning: TriangleAlert,
+  check_error: CircleX,
+  check_unknown: CircleHelp,
 };
 
 const CONFIG = {
@@ -231,6 +235,23 @@ const CONFIG = {
   upload_cancelled: {
     style: 'border-amber-500/30 bg-amber-500/10 text-amber-400',
     key: 'badge.upload_cancelled',
+  },
+  // The result of a system status check
+  check_ok: {
+    style: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400',
+    key: 'badge.check_ok',
+  },
+  check_warning: {
+    style: 'border-amber-500/30 bg-amber-500/10 text-amber-400',
+    key: 'badge.check_warning',
+  },
+  check_error: {
+    style: 'border-rose-500/30 bg-rose-500/10 text-rose-400',
+    key: 'badge.check_error',
+  },
+  check_unknown: {
+    style: 'border-slate-500/40 bg-slate-800/60 text-slate-400',
+    key: 'badge.check_unknown',
   },
   admin: { style: 'border-rose-500/30 bg-rose-500/10 text-rose-400', key: 'badge.admin' },
   jury: { style: 'border-amber-500/30 bg-amber-500/10 text-amber-400', key: 'badge.jury' },

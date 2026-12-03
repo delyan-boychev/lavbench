@@ -5,6 +5,7 @@ import { browserTimeZone } from '../utils/timezones';
 import { useApp } from '../context/AppContext';
 import useDebounce from '../hooks/useDebounce';
 import { useAdminMetricsQuery } from '../hooks/useAdminMetricsQuery';
+import { alertBadge, useSystemStatusQuery } from '../hooks/useSystemStatusQuery';
 import { useUsersQuery } from '../hooks/useUsersQuery';
 import { useCompetitorsQuery } from '../hooks/useCompetitorsQuery';
 import { Navigate } from 'react-router';
@@ -17,7 +18,7 @@ import {
   useBulkResetPasswords,
 } from '../hooks/useUserMutations';
 
-import WorkersStats from '../components/admin/WorkersStats';
+import SystemStatus from '../components/admin/SystemStatus';
 import BackupManager from '../components/admin/BackupManager';
 import ChallengeList from '../components/admin/ChallengeList';
 import TaskManager from '../components/admin/TaskManager';
@@ -167,6 +168,12 @@ export default function AdminPanel() {
   const competitorsList = competitorsData?.items || [];
   const competitorsTotal = competitorsData?.total || 0;
   const competitorsPages = competitorsData?.pages || 1;
+
+  // Feeds the alert count in the sidebar; the status tab reads the same cached query
+  const { data: systemStatus } = useSystemStatusQuery({
+    role: currentUser?.role,
+    enabled: isAdminOrJury,
+  });
 
   const { data: availableMetricsData } = useAdminMetricsQuery({
     enabled: isAdminOrJury && adminSubTab === 'competition-mgmt',
@@ -417,6 +424,11 @@ export default function AdminPanel() {
     revealContent();
   };
 
+  const openStatusLink = async (link) => {
+    if (link.challenge_id) setSelectedChallengeById(link.challenge_id);
+    await selectTab(link.section);
+  };
+
   const filteredUsers = allUsers;
 
   const isManualRegisterDisabled =
@@ -427,7 +439,12 @@ export default function AdminPanel() {
   return (
     <>
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-8 items-start animate-fadein">
-        <SidebarNav adminSubTab={adminSubTab} onSelectTab={selectTab} currentUser={currentUser} />
+        <SidebarNav
+          adminSubTab={adminSubTab}
+          onSelectTab={selectTab}
+          currentUser={currentUser}
+          statusAlerts={alertBadge(systemStatus?.alerts)}
+        />
 
         {/* Main Workspace Work Areas */}
         <div ref={contentRef} key={tabVisit} className="lg:col-span-3">
@@ -548,9 +565,10 @@ export default function AdminPanel() {
             />
           )}
 
-          {/* 7. WORKERS MONITORING MODULE */}
-          {adminSubTab === 'workers-stats' &&
-            (currentUser.role === 'admin' || currentUser.role === 'jury') && <WorkersStats />}
+          {/* 7. SYSTEM STATUS */}
+          {adminSubTab === 'system-status' && isAdminOrJury && (
+            <SystemStatus role={currentUser.role} onOpenLink={openStatusLink} />
+          )}
 
           {/* 8. SUBMISSION QUEUE */}
           {adminSubTab === 'submission-queue' &&

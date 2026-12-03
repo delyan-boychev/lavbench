@@ -59,6 +59,11 @@ def worker_spec_key(hostname: str) -> str:
     return f"worker_spec:{hostname}"
 
 
+def worker_problem_key(hostname: str) -> str:
+    """The last platform failure on a worker; it expires an hour after the failure."""
+    return f"worker_problem:{hostname}"
+
+
 def submission_fallback_key(submission_id: Any) -> str:
     return f"submission:{submission_id}:fallback"
 

@@ -306,7 +306,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Per-queue consumers, worker heartbeats and submission counts (admin and jury). */
+        /** Components, checks, alerts, queues, worker heartbeats and submission counts. */
         get: operations["get__api_admin_system-status"];
         put?: never;
         post?: never;
@@ -973,6 +973,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/jury/system-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The jury's view of the same snapshot: symptoms and its own competitions' workspaces. */
+        get: operations["get__api_jury_system-status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/status": {
         parameters: {
             query?: never;
@@ -980,7 +997,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Coarse service status in Statuspage component words. No login required. */
+        /** Coarse service status in Statuspage component words and the server clock. No login. */
         get: operations["get__api_status"];
         put?: never;
         post?: never;
@@ -3952,6 +3969,161 @@ export interface components {
             /** Surname */
             surname: string;
         };
+        /** JurySystemStatusResponse */
+        "JurySystemStatusResponse.a74769c": {
+            /**
+             * Alerts
+             * @description Scoring alerts plus those of the jury's own competitions
+             */
+            alerts: components["schemas"]["JurySystemStatusResponse.a74769c.StatusAlert"][];
+            components: components["schemas"]["JurySystemStatusResponse.a74769c.StatusComponents"];
+            /** Gpu Worker Online */
+            gpu_worker_online: boolean;
+            /** Reasons */
+            reasons: {
+                [key: string]: string[];
+            };
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "operational" | "degraded_performance" | "partial_outage" | "major_outage" | "under_maintenance";
+            submissions: components["schemas"]["JurySystemStatusResponse.a74769c.SubmissionCounts"];
+            /** Updated At */
+            updated_at: string;
+            /**
+             * Workspaces
+             * @description Workspaces of the jury's own competitions
+             */
+            workspaces: components["schemas"]["JurySystemStatusResponse.a74769c.WorkspaceStatusRow"][];
+        };
+        /** AlertLink */
+        "JurySystemStatusResponse.a74769c.AlertLink": {
+            /**
+             * Challenge Id
+             * @default null
+             */
+            challenge_id: string | null;
+            /**
+             * Section
+             * @enum {string}
+             */
+            section: "system-status" | "submission-queue" | "backups" | "competition-mgmt";
+            /**
+             * Task Id
+             * @default null
+             */
+            task_id: string | null;
+        };
+        /** StatusAlert */
+        "JurySystemStatusResponse.a74769c.StatusAlert": {
+            /**
+             * Code
+             * @description Text key status.alert.<code> in the frontend
+             */
+            code: string;
+            /**
+             * Key
+             * @description Stable identity of the alert across snapshots
+             */
+            key: string;
+            link: components["schemas"]["JurySystemStatusResponse.a74769c.AlertLink"];
+            /** Params */
+            params: {
+                [key: string]: string | number | null;
+            };
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "error" | "warning";
+            /**
+             * Since
+             * @description RFC 3339 UTC time the alert started
+             * @default null
+             */
+            since: string | null;
+        };
+        /** StatusComponents */
+        "JurySystemStatusResponse.a74769c.StatusComponents": {
+            /**
+             * Api
+             * @description Database and broker reachable
+             * @enum {string}
+             */
+            api: "operational" | "degraded_performance" | "partial_outage" | "major_outage" | "under_maintenance";
+            /**
+             * Scoring
+             * @description Live consumers on the evaluation queues and queue age
+             * @enum {string}
+             */
+            scoring: "operational" | "degraded_performance" | "partial_outage" | "major_outage" | "under_maintenance";
+            /**
+             * Workspaces
+             * @description nanoColab workspaces; null when no workspace window is open
+             * @default null
+             */
+            workspaces: ("operational" | "degraded_performance" | "partial_outage" | "major_outage" | "under_maintenance") | null;
+        };
+        /** SubmissionCounts */
+        "JurySystemStatusResponse.a74769c.SubmissionCounts": {
+            /** Completed Last 15M */
+            completed_last_15m: number;
+            /**
+             * Failed Infra Last 15M
+             * @description Platform failures, part of failed
+             */
+            failed_infra_last_15m: number;
+            /** Failed Last 15M */
+            failed_last_15m: number;
+            /**
+             * Oldest Queued Seconds
+             * @description Age of the oldest queued submission, or null when none is queued
+             * @default null
+             */
+            oldest_queued_seconds: number | null;
+            /** Queued */
+            queued: number;
+            /** Running */
+            running: number;
+            /**
+             * Slots
+             * @description Concurrency of the online cpu_queue workers
+             */
+            slots: number;
+        };
+        /** WorkspaceStatusRow */
+        "JurySystemStatusResponse.a74769c.WorkspaceStatusRow": {
+            /**
+             * Alert
+             * @description Published and preparing for too long
+             */
+            alert: boolean;
+            /** Challenge Id */
+            challenge_id: string;
+            /** Challenge Title */
+            challenge_title: string;
+            /**
+             * Fetched At
+             * @description When nanoColab readiness was read
+             * @default null
+             */
+            fetched_at: string | null;
+            /**
+             * Phase
+             * @description unpublished, overdue, published or open
+             */
+            phase: string;
+            /** Stage Id */
+            stage_id: string | null;
+            /** Stage Title */
+            stage_title: string | null;
+            /**
+             * State
+             * @description uploading, preparing, ready, problem or unknown
+             */
+            state: string;
+        };
         /** LeaderboardResponse */
         "LeaderboardResponse.cc8acb7": {
             /**
@@ -4897,6 +5069,11 @@ export interface components {
         "PublicStatusResponse.a74769c": {
             components: components["schemas"]["PublicStatusResponse.a74769c.StatusComponents"];
             /**
+             * Server Time
+             * @description RFC 3339 UTC server clock with milliseconds, read per request
+             */
+            server_time: string;
+            /**
              * Status
              * @description Worst status across components
              * @enum {string}
@@ -4922,6 +5099,12 @@ export interface components {
              * @enum {string}
              */
             scoring: "operational" | "degraded_performance" | "partial_outage" | "major_outage" | "under_maintenance";
+            /**
+             * Workspaces
+             * @description nanoColab workspaces; null when no workspace window is open
+             * @default null
+             */
+            workspaces: ("operational" | "degraded_performance" | "partial_outage" | "major_outage" | "under_maintenance") | null;
         };
         /** RegisterCompetitorSchema */
         "RegisterCompetitorSchema.e1ac751": {
@@ -6346,9 +6529,23 @@ export interface components {
         };
         /** SystemStatusResponse */
         "SystemStatusResponse.a74769c": {
+            /** Alerts */
+            alerts: components["schemas"]["SystemStatusResponse.a74769c.StatusAlert"][];
+            checks: components["schemas"]["SystemStatusResponse.a74769c.StatusChecks"];
             components: components["schemas"]["SystemStatusResponse.a74769c.StatusComponents"];
+            /** Gpu Worker Online */
+            gpu_worker_online: boolean;
             /** Queues */
             queues: components["schemas"]["SystemStatusResponse.a74769c.QueueStatus"][];
+            /**
+             * Reasons
+             * @description Reason codes per component
+             */
+            reasons: {
+                [key: string]: string[];
+            };
+            /** Server Version */
+            server_version: string;
             /**
              * Status
              * @enum {string}
@@ -6359,6 +6556,26 @@ export interface components {
             updated_at: string;
             /** Workers */
             workers: components["schemas"]["SystemStatusResponse.a74769c.WorkerHeartbeat"][];
+            /** Workspaces */
+            workspaces: components["schemas"]["SystemStatusResponse.a74769c.WorkspaceStatusRow"][];
+        };
+        /** AlertLink */
+        "SystemStatusResponse.a74769c.AlertLink": {
+            /**
+             * Challenge Id
+             * @default null
+             */
+            challenge_id: string | null;
+            /**
+             * Section
+             * @enum {string}
+             */
+            section: "system-status" | "submission-queue" | "backups" | "competition-mgmt";
+            /**
+             * Task Id
+             * @default null
+             */
+            task_id: string | null;
         };
         /** QueueStatus */
         "SystemStatusResponse.a74769c.QueueStatus": {
@@ -6371,9 +6588,74 @@ export interface components {
             name: string;
             /**
              * Queued
-             * @description Messages pending on the broker queue
+             * @description Messages pending on the broker queue; null when the broker is down
              */
-            queued: number;
+            queued: number | null;
+        };
+        /** StatusAlert */
+        "SystemStatusResponse.a74769c.StatusAlert": {
+            /**
+             * Code
+             * @description Text key status.alert.<code> in the frontend
+             */
+            code: string;
+            /**
+             * Key
+             * @description Stable identity of the alert across snapshots
+             */
+            key: string;
+            link: components["schemas"]["SystemStatusResponse.a74769c.AlertLink"];
+            /** Params */
+            params: {
+                [key: string]: string | number | null;
+            };
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "error" | "warning";
+            /**
+             * Since
+             * @description RFC 3339 UTC time the alert started
+             * @default null
+             */
+            since: string | null;
+        };
+        /** StatusCheck */
+        "SystemStatusResponse.a74769c.StatusCheck": {
+            /**
+             * At
+             * @description RFC 3339 UTC time of the reading
+             * @default null
+             */
+            at: string | null;
+            /**
+             * Observed
+             * @description Named readings, such as age_seconds or free_bytes
+             */
+            observed?: {
+                [key: string]: string | number | null;
+            };
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "warning" | "error" | "unknown";
+        };
+        /** StatusChecks */
+        "SystemStatusResponse.a74769c.StatusChecks": {
+            backups: components["schemas"]["SystemStatusResponse.a74769c.StatusCheck"];
+            broker_redis: components["schemas"]["SystemStatusResponse.a74769c.StatusCheck"];
+            cache_redis: components["schemas"]["SystemStatusResponse.a74769c.StatusCheck"];
+            database: components["schemas"]["SystemStatusResponse.a74769c.StatusCheck"];
+            /**
+             * @description Null when nanoColab is off
+             * @default null
+             */
+            nanocolab: components["schemas"]["SystemStatusResponse.a74769c.StatusCheck"] | null;
+            scheduler: components["schemas"]["SystemStatusResponse.a74769c.StatusCheck"];
+            server_disk: components["schemas"]["SystemStatusResponse.a74769c.StatusCheck"];
+            workers: components["schemas"]["SystemStatusResponse.a74769c.StatusCheck"];
         };
         /** StatusComponents */
         "SystemStatusResponse.a74769c.StatusComponents": {
@@ -6389,11 +6671,22 @@ export interface components {
              * @enum {string}
              */
             scoring: "operational" | "degraded_performance" | "partial_outage" | "major_outage" | "under_maintenance";
+            /**
+             * Workspaces
+             * @description nanoColab workspaces; null when no workspace window is open
+             * @default null
+             */
+            workspaces: ("operational" | "degraded_performance" | "partial_outage" | "major_outage" | "under_maintenance") | null;
         };
         /** SubmissionCounts */
         "SystemStatusResponse.a74769c.SubmissionCounts": {
             /** Completed Last 15M */
             completed_last_15m: number;
+            /**
+             * Failed Infra Last 15M
+             * @description Platform failures, part of failed
+             */
+            failed_infra_last_15m: number;
             /** Failed Last 15M */
             failed_last_15m: number;
             /**
@@ -6406,6 +6699,11 @@ export interface components {
             queued: number;
             /** Running */
             running: number;
+            /**
+             * Slots
+             * @description Concurrency of the online cpu_queue workers
+             */
+            slots: number;
         };
         /** WorkerHeartbeat */
         "SystemStatusResponse.a74769c.WorkerHeartbeat": {
@@ -6420,10 +6718,20 @@ export interface components {
              */
             cpu_cores: number | null;
             /**
+             * Disk Free Bytes
+             * @default null
+             */
+            disk_free_bytes: number | null;
+            /**
              * Gpu Type
              * @default null
              */
             gpu_type: string | null;
+            /**
+             * @description The last platform failure on this worker within the hour
+             * @default null
+             */
+            last_problem: components["schemas"]["SystemStatusResponse.a74769c.WorkerProblem"] | null;
             /**
              * Last Seen
              * @description RFC 3339 UTC time of the last heartbeat
@@ -6456,10 +6764,63 @@ export interface components {
              */
             type: string;
             /**
+             * Version
+             * @description Package version and build id of the worker
+             * @default null
+             */
+            version: string | null;
+            /**
+             * Version Match
+             * @description The worker runs the server's version
+             */
+            version_match: boolean;
+            /**
              * Vram Gb
              * @default null
              */
             vram_gb: number | null;
+        };
+        /** WorkerProblem */
+        "SystemStatusResponse.a74769c.WorkerProblem": {
+            /** At */
+            at: string | null;
+            /**
+             * Code
+             * @description hf_cache, sync or platform
+             */
+            code: string;
+        };
+        /** WorkspaceStatusRow */
+        "SystemStatusResponse.a74769c.WorkspaceStatusRow": {
+            /**
+             * Alert
+             * @description Published and preparing for too long
+             */
+            alert: boolean;
+            /** Challenge Id */
+            challenge_id: string;
+            /** Challenge Title */
+            challenge_title: string;
+            /**
+             * Fetched At
+             * @description When nanoColab readiness was read
+             * @default null
+             */
+            fetched_at: string | null;
+            /**
+             * Phase
+             * @description unpublished, overdue, published or open
+             */
+            phase: string;
+            /** Stage Id */
+            stage_id: string | null;
+            /** Stage Title */
+            stage_title: string | null;
+            /**
+             * State
+             * @description uploading, preparing, ready, problem or unknown
+             */
+            state: string;
         };
         /**
          * TaskAdminResponse
@@ -10036,6 +10397,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthResponse.c6e31f5"];
+                };
+            };
+        };
+    };
+    "get__api_jury_system-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JurySystemStatusResponse.a74769c"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
                 };
             };
         };

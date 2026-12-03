@@ -15,7 +15,7 @@ import threading
 import time
 from typing import Any
 
-from celery.signals import worker_ready
+from celery.signals import worker_ready, worker_shutdown
 
 from config import Config
 from services.submission_status import (
@@ -37,11 +37,13 @@ from utils.cache_utils import (
     get_coordination_client,
     redis_time,
     submission_fallback_key,
+    worker_problem_key,
     worker_spec_key,
 )
 from utils.dates import utcnow
 from utils.files import task_file_visibility
 from utils.metadata import SCORING_BASE_SECONDS
+from utils.version import BUILD_VERSION
 from utils.worker_auth import (
     WorkerCapabilityClaimError,
     fetch_submission_capabilities,
@@ -87,6 +89,10 @@ _cached_worker_name: str | None = None
 WORKER_SPEC_TTL_SECONDS = 86400
 _heartbeat_consumer: Any = None
 _heartbeat_thread: threading.Thread | None = None
+WORKER_PROBLEM_TTL_SECONDS = 3600
+# The cause of a platform failure in the run this child process is executing, noted where
+# it is known and recorded when the run ends
+_pending_problem: str | None = None
 
 _WORKER_HOSTNAME = socket.gethostname()
 GPU_LOCK_TTL = 2700  # 45 minutes — longer than max task timeout
@@ -106,6 +112,7 @@ def _report_runtime_sync_failure(
     becomes "not ready" (403) instead of silently failing every submission.
     No-op in local (non-worker) runs, which have no server to report to.
     """
+    _note_problem("sync")
     if not metadata or not metadata.get("main_server_url"):
         return
     from .image_builder import _report_build_error
@@ -166,6 +173,7 @@ def _hf_failed(
     logs: list[str],
 ) -> None:
     """Log the cause for operators and a generic line for the competitor."""
+    _note_problem("hf_cache")
     logger.error("Hugging Face data for submission %s failed: %s", submission_id, exc)
     logs.append(HF_FAILED_LINE)
     if exc.task_problem and task is not None:
@@ -478,6 +486,11 @@ def run_eval_submission(
         hf_ready: bool = False,
         failure: str | None = None,
     ) -> None:
+        if status_val in TERMINAL_STATUSES:
+            _record_run_outcome(
+                getattr(getattr(self_task, "request", None), "hostname", None),
+                detailed_val == INFRA_FAILURE,
+            )
         if metadata:
             logs_str = None
             if logs_list is not None and any(x is not None for x in logs_list):
@@ -1268,6 +1281,8 @@ def register_worker_specs(sender: Any, **kwargs: Any) -> None:
             "queues": _consumer_queue_names(sender),
             # The server flags a worker whose queue priorities differ from its own
             "priority_steps": list(EVALUATION_PRIORITY_STEPS),
+            "version": BUILD_VERSION,
+            "disk_free_bytes": _disk_free_bytes(),
         }
         global _cached_worker_spec, _cached_worker_name
         # Cache the spec and start the heartbeat before the first write, so a write that
@@ -1288,17 +1303,19 @@ def _consumer_queue_names(consumer: Any) -> list[str]:
     """Return the queues this worker actually consumes, as Celery resolved them.
 
     ``task_consumer.queues`` follows ``-Q`` and later add/cancel-consumer control
-    commands; ``amqp.queues.consume_from`` is the startup selection.
+    commands; ``amqp.queues.consume_from`` is the startup selection. A broadcast queue
+    is reported by its alias, as its own name is unique to each worker.
     """
     names: set[str] = set()
     task_consumer = getattr(consumer, "task_consumer", None)
-    for queue in getattr(task_consumer, "queues", None) or []:
-        name = getattr(queue, "name", None)
+    queues = list(getattr(task_consumer, "queues", None) or [])
+    if not queues:
+        with contextlib.suppress(Exception):
+            queues = list(consumer.app.amqp.queues.consume_from.values())
+    for queue in queues:
+        name = getattr(queue, "alias", None) or getattr(queue, "name", None)
         if isinstance(name, str) and name:
             names.add(name)
-    if not names:
-        with contextlib.suppress(Exception):
-            names.update(str(name) for name in consumer.app.amqp.queues.consume_from)
     return sorted(names)
 
 
@@ -1315,7 +1332,61 @@ def _refresh_worker_spec() -> None:
         queues = _consumer_queue_names(_heartbeat_consumer)
         if queues:
             spec["queues"] = queues
+    spec["disk_free_bytes"] = _disk_free_bytes()
     _cached_worker_spec = _write_worker_spec(r, _cached_worker_name, spec)
+
+
+def _disk_free_bytes() -> int | None:
+    """Free bytes on the fuller of the HF cache and the run directories' disks."""
+    paths = {Config.HF_CACHE_DIR, Config.LAVBENCH_WORKSPACE_DIR or tempfile.gettempdir()}
+    free: list[int] = []
+    for path in paths:
+        with contextlib.suppress(OSError):
+            free.append(shutil.disk_usage(path).free)
+    return min(free) if free else None
+
+
+@worker_shutdown.connect
+def unregister_worker_spec(sender: Any = None, **kwargs: Any) -> None:
+    """Remove this worker's heartbeat on a clean stop, so only lost workers look offline."""
+    global _cached_worker_spec
+    name = _cached_worker_name
+    # Cleared first, so a heartbeat running now cannot write the key back
+    _cached_worker_spec = None
+    if not name:
+        return
+    r = get_coordination_client()
+    if not r:
+        return
+    try:
+        r.delete(worker_spec_key(name))
+    except Exception as e:
+        logger.warning("Failed to remove the worker heartbeat: %s", e)
+
+
+def _note_problem(code: str) -> None:
+    global _pending_problem
+    _pending_problem = code
+
+
+def _record_run_outcome(worker_name: str | None, platform_failure: bool) -> None:
+    """Record this worker's last platform failure, or clear it once a run ends normally."""
+    global _pending_problem
+    code, _pending_problem = _pending_problem, None
+    if not worker_name:
+        return
+    r = get_coordination_client()
+    if not r:
+        return
+    key = worker_problem_key(worker_name)
+    try:
+        if platform_failure:
+            entry = {"code": code or "platform", "at": redis_time(r)}
+            r.set(key, json.dumps(entry), ex=WORKER_PROBLEM_TTL_SECONDS)
+        else:
+            r.delete(key)
+    except Exception as e:
+        logger.warning("Failed to record the worker problem: %s", e)
 
 
 def _heartbeat_loop(interval_seconds: float) -> None:

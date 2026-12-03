@@ -53,6 +53,8 @@ class TestRegisterWorkerSpecs:
         assert spec["gpu_type"] == "N/A"
         assert "last_seen" in spec
         assert spec["queues"] == ["celery", "cpu_queue"]
+        assert spec["version"] == sr.BUILD_VERSION
+        assert isinstance(spec["disk_free_bytes"], int)
         assert mock_r.set.call_args.kwargs["ex"] == 86400
         self.start_heartbeat.assert_called_once_with(sender)
 
@@ -120,6 +122,17 @@ class TestRefreshWorkerSpec:
 
         assert json.loads(mock_r.set.call_args.args[1])["queues"] == ["cpu_queue"]
 
+    def test_broadcast_queue_is_reported_by_its_alias(self):
+        from kombu import Queue
+        from kombu.common import Broadcast
+
+        consumer = SimpleNamespace(
+            task_consumer=SimpleNamespace(
+                queues=[Queue("cpu_queue"), Broadcast("host_maintenance")]
+            )
+        )
+        assert sr._consumer_queue_names(consumer) == ["cpu_queue", "host_maintenance"]
+
     def test_no_cached_spec_is_noop(self, mocker):
         mock_r = mocker.MagicMock()
         mocker.patch.object(sr, "get_coordination_client", return_value=mock_r)
@@ -177,3 +190,84 @@ class TestHeartbeatThread:
             sr._heartbeat_loop(30)
         assert sleeps == [30, 30, 30]
         assert refresh.call_count == 2
+
+
+class TestHeartbeatFields:
+    def test_refresh_reports_the_current_free_disk(self, mocker):
+        mock_r = mocker.MagicMock()
+        mocker.patch.object(sr, "get_coordination_client", return_value=mock_r)
+        mocker.patch.object(sr, "_cached_worker_spec", {"name": "w1", "disk_free_bytes": 1})
+        mocker.patch.object(sr, "_cached_worker_name", "w1")
+        mocker.patch.object(sr, "_heartbeat_consumer", None)
+        mocker.patch.object(sr, "_disk_free_bytes", return_value=5 * 1024**3)
+
+        _refresh_worker_spec()
+
+        assert json.loads(mock_r.set.call_args.args[1])["disk_free_bytes"] == 5 * 1024**3
+
+    def test_free_disk_is_the_fullest_of_the_watched_disks(self, mocker):
+        usage = {"/hf": 10, "/runs": 3}
+        mocker.patch.object(sr.Config, "HF_CACHE_DIR", "/hf")
+        mocker.patch.object(sr.Config, "LAVBENCH_WORKSPACE_DIR", "/runs")
+        mocker.patch.object(
+            sr.shutil, "disk_usage", side_effect=lambda p: SimpleNamespace(free=usage[p])
+        )
+        assert sr._disk_free_bytes() == 3
+
+    def test_version_carries_the_build_id(self):
+        from utils import version
+
+        assert version.BUILD_VERSION.startswith(version.__version__)
+        if sr.Config.LAVBENCH_BUILD:
+            assert version.BUILD_VERSION.endswith(f"+{sr.Config.LAVBENCH_BUILD}")
+
+
+class TestCleanShutdown:
+    def test_shutdown_deletes_the_heartbeat_and_stops_rewrites(self, mocker):
+        mock_r = mocker.MagicMock()
+        mocker.patch.object(sr, "get_coordination_client", return_value=mock_r)
+        mocker.patch.object(sr, "_cached_worker_spec", {"name": "cpu@h1"})
+        mocker.patch.object(sr, "_cached_worker_name", "cpu@h1")
+
+        sr.unregister_worker_spec()
+
+        mock_r.delete.assert_called_once_with("worker_spec:cpu@h1")
+        _refresh_worker_spec()
+        mock_r.set.assert_not_called()
+
+    def test_shutdown_signal_is_connected(self):
+        from celery.signals import worker_shutdown
+
+        receivers = [ref() for _, ref in worker_shutdown.receivers]
+        assert sr.unregister_worker_spec in receivers
+
+
+class TestWorkerProblem:
+    @pytest.fixture
+    def broker(self, mocker):
+        mock_r = mocker.MagicMock()
+        mock_r.time.return_value = (2000, 0)
+        mocker.patch.object(sr, "get_coordination_client", return_value=mock_r)
+        mocker.patch.object(sr, "_pending_problem", None)
+        return mock_r
+
+    def test_platform_failure_records_the_noted_cause_for_an_hour(self, broker):
+        sr._note_problem("hf_cache")
+        sr._record_run_outcome("cpu@h1", platform_failure=True)
+
+        key, payload = broker.set.call_args.args
+        assert key == "worker_problem:cpu@h1"
+        assert json.loads(payload) == {"code": "hf_cache", "at": 2000.0}
+        assert broker.set.call_args.kwargs["ex"] == sr.WORKER_PROBLEM_TTL_SECONDS == 3600
+        assert sr._pending_problem is None
+
+    def test_platform_failure_without_a_noted_cause_is_generic(self, broker):
+        sr._record_run_outcome("cpu@h1", platform_failure=True)
+        assert json.loads(broker.set.call_args.args[1])["code"] == "platform"
+
+    def test_a_run_that_ends_normally_clears_the_problem(self, broker):
+        sr._note_problem("sync")
+        sr._record_run_outcome("cpu@h1", platform_failure=False)
+        broker.delete.assert_called_once_with("worker_problem:cpu@h1")
+        broker.set.assert_not_called()
+        assert sr._pending_problem is None

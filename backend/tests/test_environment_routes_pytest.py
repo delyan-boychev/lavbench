@@ -762,6 +762,26 @@ def test_sync_failure_carries_nanocolab_message(
     assert jury.get_json()["status"]["message"] is None
 
 
+def test_sync_records_the_last_nanocolab_contact(
+    client, fake, queued, sample_challenge, stage, task, tokens, auth_headers, redis_flush
+):
+    from utils.cache_utils import get_coordination_client
+
+    r = get_coordination_client()
+    if r is None:
+        pytest.skip("Redis unavailable")
+    r.delete(environment_service.NANOCOLAB_CONTACT_KEY)
+    env_id = _ready_environment(client, auth_headers(tokens.admin), sample_challenge, stage)
+    contact = r.hgetall(environment_service.NANOCOLAB_CONTACT_KEY)
+    assert set(contact) == {b"ok_at"}
+    assert 0 < r.ttl(environment_service.NANOCOLAB_CONTACT_KEY) <= 86400
+
+    fake.fail("PUT", "/v1/events/{external_id}", 503, "maintenance")
+    environment_service.sync_environment(env_id)
+    contact = r.hgetall(environment_service.NANOCOLAB_CONTACT_KEY)
+    assert {b"ok_at", b"unavailable_at", b"unavailable_error"} <= set(contact)
+
+
 def test_sync_task_has_room_for_a_large_upload():
     from tasks import sync_environment
 

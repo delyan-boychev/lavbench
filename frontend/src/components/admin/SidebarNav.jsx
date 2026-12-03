@@ -1,7 +1,20 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 
-export default function SidebarNav({ adminSubTab, onSelectTab, currentUser }) {
+const COUNT_TONES = {
+  error: 'bg-rose-500/10 text-rose-300 border-rose-500/30',
+  warning: 'bg-amber-500/10 text-amber-300 border-amber-500/30',
+};
+
+/**
+ * @param {{
+ *   adminSubTab: string,
+ *   onSelectTab: (tab: string) => void,
+ *   currentUser: { role: string },
+ *   statusAlerts?: { count: number, severity: 'error' | 'warning' | null },
+ * }} props
+ */
+export default function SidebarNav({ adminSubTab, onSelectTab, currentUser, statusAlerts }) {
   const { t } = useTranslation();
   const isAdmin = currentUser.role === 'admin';
   const isAdminOrJury = isAdmin || currentUser.role === 'jury';
@@ -13,7 +26,7 @@ export default function SidebarNav({ adminSubTab, onSelectTab, currentUser }) {
     { id: 'backups', label: t('admin.database_backup'), show: isAdmin },
     { id: 'user-management', label: t('admin.user_management'), show: isAdmin },
     { id: 'audit-logs', label: t('admin.audit_logs') || 'Audit Logs', show: isAdmin },
-    { id: 'workers-stats', label: t('admin.workers_resources'), show: isAdminOrJury },
+    { id: 'system-status', label: t('admin.system_status'), show: isAdminOrJury },
     { id: 'submission-queue', label: t('admin.submission_queue.title'), show: isAdminOrJury },
   ];
 
@@ -37,6 +50,14 @@ export default function SidebarNav({ adminSubTab, onSelectTab, currentUser }) {
             }`}
           >
             {tab.label}
+            {tab.id === 'system-status' && statusAlerts?.count > 0 && (
+              <span
+                className={`ml-2 px-1.5 py-0.5 rounded-full border text-[10px] tabular-nums ${COUNT_TONES[statusAlerts.severity]}`}
+                aria-label={t('status.alert_count', { count: statusAlerts.count })}
+              >
+                {statusAlerts.count}
+              </span>
+            )}
           </button>
         ))}
     </div>

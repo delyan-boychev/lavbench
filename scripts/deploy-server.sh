@@ -78,6 +78,8 @@ echo ""
 
 # ── Build images ───────────────────────────────────────────────────
 echo "  → Building Docker images..."
+LAVBENCH_BUILD="$(git rev-parse --short HEAD 2>/dev/null || true)"
+export LAVBENCH_BUILD
 docker compose --env-file "$DOCKER_ENV_FILE" build
 echo ""
 

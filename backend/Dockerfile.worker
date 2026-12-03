@@ -10,6 +10,10 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . ./
+
+# The git commit this image was built from; heartbeats and the status page compare it
+ARG LAVBENCH_BUILD=""
+ENV LAVBENCH_BUILD=$LAVBENCH_BUILD
 COPY worker-entrypoint.sh .
 RUN chmod +x worker-entrypoint.sh
 
