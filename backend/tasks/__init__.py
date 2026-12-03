@@ -39,7 +39,11 @@ from .task_modules.system import (
     BACKUP_DISPATCH_KEY,
     LAST_AUTO_BACKUP_KEY,
     LAST_FULL_BACKUP_KEY,
+    active_competition_count,
     backup_dispatch_ttl,
+    backup_interval,
+    mark_scheduler_tick,
+    record_backup_failure,
     release_backup_dispatch,
     run_docker_prune,
 )
@@ -163,11 +167,11 @@ celery.conf.update(
     # Results travel over HTTP and the DB, never through Celery, so no result backend
     task_ignore_result=True,
     task_queues=(
-        Queue("celery"),
-        Queue("internal"),
-        Queue(INTERNAL_LONG_QUEUE),
-        *(Queue(name) for name in EVALUATION_QUEUES),
-        Broadcast(HOST_MAINTENANCE_QUEUE),
+        *(
+            Queue(name)  # type: ignore[no-untyped-call]
+            for name in ("celery", "internal", INTERNAL_LONG_QUEUE, *EVALUATION_QUEUES)
+        ),
+        Broadcast(HOST_MAINTENANCE_QUEUE),  # type: ignore[no-untyped-call]
     ),
     task_routes={
         **{name: {"queue": INTERNAL_LONG_QUEUE} for name in LONG_INTERNAL_TASKS},
@@ -444,14 +448,16 @@ def run_backup(auto: bool = True, db_only: bool = False, scheduled_at: str | Non
             return {"skipped": "role_not_internal"}
         if not app:
             return {"error": "no_app"}
-        return _do_backup(app, auto=auto, db_only=db_only, scheduled_at=scheduled_at)
+        try:
+            return _do_backup(app, auto=auto, db_only=db_only, scheduled_at=scheduled_at)
+        except Exception as e:
+            record_backup_failure("manual" if not auto else "database" if db_only else "full", e)
+            raise
     finally:
         if scheduled_at:
             release_backup_dispatch(scheduled_at)
 
 
-_ACTIVE_BACKUP_INTERVAL = timedelta(minutes=20)
-_IDLE_BACKUP_INTERVAL = timedelta(hours=6)
 # The check itself runs every 20 min; the slack keeps beat jitter from skipping a run
 _BACKUP_SCHEDULE_SLACK = timedelta(minutes=1)
 
@@ -486,15 +492,7 @@ def check_and_backup() -> dict[str, Any]:
         return {"error": "no_app"}
     with app.app_context():
         now = utcnow()
-
-        from models import Challenge
-
-        active_count = Challenge.query.filter(
-            Challenge.is_active,
-            ~Challenge.is_archived,
-            Challenge.start_time <= now,
-            (Challenge.end_time.is_(None)) | (Challenge.end_time >= now),
-        ).count()
+        active_count = active_competition_count(now)
 
         from utils.cache_utils import get_coordination_client
 
@@ -506,7 +504,7 @@ def check_and_backup() -> dict[str, Any]:
             return result
         scheduled_at = now.isoformat()
         try:
-            interval = _ACTIVE_BACKUP_INTERVAL if active_count > 0 else _IDLE_BACKUP_INTERVAL
+            interval = backup_interval(active_count)
             if not _backup_due(r.get(LAST_AUTO_BACKUP_KEY), now, interval):
                 return result
             uploads_interval = timedelta(seconds=Config.BACKUP_UPLOADS_INTERVAL_SECONDS)
@@ -540,6 +538,7 @@ def watchdog_stuck_submissions() -> dict[str, Any]:
         return {"skipped": "no_app_context"}
     from utils.metadata import SCORING_BASE_SECONDS, scoring_time_budget
 
+    mark_scheduler_tick()
     with app.app_context():
         affected_challenge_ids: set[Any] = set()
         # (id, status, is_baseline) of each submission this run ended; settled after the commit
@@ -853,6 +852,7 @@ def recalculate_dirty_leaderboards() -> dict[str, Any]:
     r = get_coordination_client()
     if not r:
         return {"error": "redis_unavailable"}
+    mark_scheduler_tick()
 
     try:
         dirty_versions = get_dirty_leaderboard_versions(r)
