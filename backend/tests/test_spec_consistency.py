@@ -153,6 +153,23 @@ def test_responses_are_serialised_through_their_models() -> None:
     assert validate.call_args.kwargs["force_resp_serialize"] is True
 
 
+def test_reserialised_responses_carry_their_true_length(
+    client: Any, tokens: Any, auth_headers: Any, sample_challenge: Any
+) -> None:
+    """Spectree copies the handler's Content-Length; a stale one truncates the body."""
+    import json as jsonlib
+
+    responses = [
+        client.post("/api/auth/login", json={"username": "nobody", "password": "wrong"}),
+        client.get("/api/auth/csrf-token"),
+        client.get(f"/api/challenges/{sample_challenge.id}", headers=auth_headers(tokens.admin)),
+    ]
+    for resp in responses:
+        body = resp.get_data()
+        assert int(resp.headers["Content-Length"]) == len(body), resp.request.path
+        jsonlib.loads(body)
+
+
 def test_error_response_keeps_the_values_its_message_names() -> None:
     from schemas.responses.common import ErrorResponse
 
