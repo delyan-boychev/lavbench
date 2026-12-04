@@ -429,7 +429,10 @@ def test_a_refused_labels_file_keeps_the_old_one(client, admin, db_session, samp
     pd.DataFrame({"id": [1, 2], "label": [0, 1]}).to_parquet(good, index=False)
     stored = _put_file(client, admin, task, "labels.parquet", good.getvalue(), "hidden")
     assert stored.status_code == 200, stored.get_json()
-    before = stored.get_json()["files"]
+    # The response lists unset fields as null; the stored entry omits them
+    before = [
+        {k: v for k, v in entry.items() if v is not None} for entry in stored.get_json()["files"]
+    ]
     bad = io.BytesIO()
     pd.DataFrame({"row": [1]}).to_parquet(bad, index=False)
     refused = _put_file(client, admin, task, "labels.parquet", bad.getvalue(), "hidden")

@@ -1,8 +1,8 @@
 import React from 'react';
-import Badge from '../ui/Badge';
+import WindowBadge from '../ui/WindowBadge';
 import { useTranslation } from 'react-i18next';
 import { formatDateTime } from '../../utils/formatDate';
-import { Timer, Calendar, Clock } from 'lucide-react';
+import { Calendar, Clock } from 'lucide-react';
 
 function StatCard({ label, value, accent = undefined }) {
   return (
@@ -35,91 +35,10 @@ function StatCard({ label, value, accent = undefined }) {
 
 export default function ChallengeOverview({ challenge }) {
   const { t } = useTranslation();
-  const [nowMs, setNowMs] = React.useState(() => Date.now());
-
-  React.useEffect(() => {
-    const timer = setInterval(() => {
-      setNowMs(Date.now());
-    }, 1000);
-    return () => clearInterval(timer);
-  }, []);
-
   if (!challenge) return null;
-
-  const getStatus = () => {
-    if (challenge.is_archived) return 'archived';
-    if (challenge.is_frozen) return 'frozen';
-    if (challenge.scores_finalized && challenge.reveal_results) return 'public';
-    if (challenge.scores_finalized && !challenge.reveal_results) return 'internal';
-
-    const startTime = challenge.start_time ? new Date(challenge.start_time).getTime() : null;
-    const endTime = challenge.end_time ? new Date(challenge.end_time).getTime() : null;
-
-    if (startTime && nowMs < startTime) return 'future';
-    if (endTime && nowMs > endTime) return 'grading';
-
-    return 'active';
-  };
-
-  const status = getStatus();
-  const hasStarted = status !== 'future';
-
-  const renderStartTimer = () => {
-    if (!challenge.start_time || status !== 'future') return null;
-
-    const timeUntilMs = new Date(challenge.start_time).getTime() - nowMs;
-    if (timeUntilMs <= 0) return null;
-
-    const totalSecs = Math.ceil(timeUntilMs / 1000);
-    const days = Math.floor(totalSecs / 86400);
-    const hours = Math.floor((totalSecs % 86400) / 3600);
-    const minutes = Math.floor((totalSecs % 3600) / 60);
-    const seconds = totalSecs % 60;
-
-    const totalMinutes = timeUntilMs / 60000;
-    let color = '#a855f7';
-    let isFlashing = false;
-
-    if (totalMinutes <= 5) {
-      color = '#c084fc';
-      isFlashing = true;
-    } else if (totalMinutes <= 30) {
-      color = '#c084fc';
-    }
-
-    const timeStr =
-      days > 0
-        ? `${days}d ${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`
-        : `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
-
-    return (
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 8,
-          padding: '8px 16px',
-          background: 'rgba(168, 85, 247, 0.08)',
-          border: '1px solid rgba(168, 85, 247, 0.2)',
-          borderRadius: 'var(--radius-sm)',
-          fontSize: '0.85rem',
-          fontWeight: 700,
-          color: color,
-          userSelect: 'none',
-          transition: 'all 0.2s ease',
-          marginBottom: 12,
-          width: 'fit-content',
-        }}
-        className={isFlashing ? 'animate-flash-purple' : ''}
-        title={t('nav.starts_in_title')}
-      >
-        <Timer size={15} strokeWidth={2.5} />
-        <span>
-          {t('challenge.starts_in')}: {timeStr}
-        </span>
-      </div>
-    );
-  };
+  // The server's window: the current stage's for a competitor, so the competition end
+  // the students never need stays off their screen
+  const window = challenge.window;
 
   return (
     <div className="surface" style={{ padding: '24px 28px' }}>
@@ -136,10 +55,8 @@ export default function ChallengeOverview({ challenge }) {
         <h1 style={{ fontSize: '1.3rem', fontWeight: 700, color: 'var(--text-primary)' }}>
           {challenge.title}
         </h1>
-        <Badge status={status} />
+        <WindowBadge window={window} />
       </div>
-
-      {renderStartTimer()}
 
       {challenge.description && (
         <p
@@ -168,14 +85,14 @@ export default function ChallengeOverview({ challenge }) {
           <Calendar size={14} />
           <span>
             <strong>{t('challenge.start')}</strong>{' '}
-            {formatDateTime(challenge.start_time, challenge.timezone)}
+            {formatDateTime(window?.opens_at, challenge.timezone)}
           </span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <Clock size={14} />
           <span>
             <strong>{t('challenge.end')}</strong>{' '}
-            {formatDateTime(challenge.end_time, challenge.timezone)}
+            {formatDateTime(window?.ends_at, challenge.timezone)}
           </span>
         </div>
       </div>
@@ -191,7 +108,7 @@ export default function ChallengeOverview({ challenge }) {
       >
         <StatCard
           label={t('challenge.daily_limit_label')}
-          value={t('challenge.submissions_count', { count: challenge.max_eval_requests })}
+          value={t('challenge.runs_per_task_day', { count: challenge.max_eval_requests })}
         />
         <StatCard
           label={t('challenge.ram_limit_label')}
@@ -218,7 +135,7 @@ export default function ChallengeOverview({ challenge }) {
         />
       </div>
 
-      {hasStarted && challenge.stages && challenge.stages.length > 0 && (
+      {challenge.stages?.length > 0 && (
         <div style={{ marginTop: 24, paddingTop: 16, borderTop: '1px solid var(--border)' }}>
           <h2
             style={{
@@ -236,22 +153,6 @@ export default function ChallengeOverview({ challenge }) {
             {[...challenge.stages]
               .sort((a, b) => a.stage_number - b.stage_number)
               .map((st) => {
-                const now = new Date();
-                const start = new Date(st.start_time);
-                const end = new Date(st.end_time);
-                let stageStatus;
-                if (st.is_finalized && st.reveal_results) {
-                  stageStatus = 'public';
-                } else if (st.is_finalized && !st.reveal_results) {
-                  stageStatus = 'internal';
-                } else if (now < start) {
-                  stageStatus = 'future';
-                } else if (now > end) {
-                  stageStatus = 'grading';
-                } else {
-                  stageStatus = 'active';
-                }
-
                 return (
                   <div
                     key={st.id}
@@ -277,7 +178,7 @@ export default function ChallengeOverview({ challenge }) {
                         })}
                       </span>
                     </div>
-                    <Badge status={stageStatus} />
+                    <WindowBadge window={st.window} />
                   </div>
                 );
               })}

@@ -35,6 +35,30 @@ KILLED = "killed"
 INFRA_FAILURE = "failed_infra"
 FAILURE_DETAILS: tuple[str, ...] = (KILLED, INFRA_FAILURE)
 
+# ── Failure codes ──
+# Why a failed run failed, for a one-line verdict; the runner reports the first six
+FAILURE_CODES: tuple[str, ...] = (
+    "timeout",
+    "memory",
+    "runtime_error",
+    "missing_output",
+    "invalid_output",
+    "metric_missing",
+    "killed",
+    "platform",
+)
+_DETAIL_FAILURE_CODES = {KILLED: "killed", INFRA_FAILURE: "platform"}
+
+
+def failure_code(
+    status: str | None, detailed_status: str | None, reported: str | None
+) -> str | None:
+    """The verdict of a failed run: a kill or platform failure, else what the runner reported."""
+    if status != FAILED:
+        return None
+    return _DETAIL_FAILURE_CODES.get(detailed_status or "") or reported
+
+
 # ── Transitions ──
 # Every (from, to) pair a writer may apply; a run never leaves a terminal status, and a
 # self-transition of an active status carries progress (detailed status, logs, timings)

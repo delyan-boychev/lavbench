@@ -15,12 +15,16 @@ from celery import Task as CeleryTask
 from celery.exceptions import Retry, SoftTimeLimitExceeded
 from celery.signals import celeryd_init, worker_process_init, worker_ready
 from flask import current_app, has_app_context
+from kombu import Queue
+from kombu.common import Broadcast
 
 from config import Config
 from config.log_config import RemoteShipHandler, setup_logging
+from services.hf_zip import SHA256_RE
 from services.submission_status import (
     ACTIVE_STATUSES,
     FAILED,
+    FAILURE_CODES,
     FAILURE_DETAILS,
     INFRA_FAILURE,
     QUEUED,
@@ -37,7 +41,11 @@ from .task_modules.system import (
     BACKUP_DISPATCH_KEY,
     LAST_AUTO_BACKUP_KEY,
     LAST_FULL_BACKUP_KEY,
+    active_competition_count,
     backup_dispatch_ttl,
+    backup_interval,
+    mark_scheduler_tick,
+    record_backup_failure,
     release_backup_dispatch,
     run_docker_prune,
 )
@@ -136,6 +144,16 @@ configure_celery_ssl(celery)
 
 # Jobs that can run for most of an hour, kept off "internal" so the leaderboard never waits
 INTERNAL_LONG_QUEUE = "internal_long"
+EVALUATION_QUEUES = ("cpu_queue", "gpu_queue")
+# Per-host upkeep reaches every evaluation host through a fanout exchange, so the
+# evaluation queues carry only evaluations (Celery "Routing Tasks > Broadcast")
+HOST_MAINTENANCE_QUEUE = "host_maintenance"
+HOST_MAINTENANCE_TASKS = ("tasks.prune_docker_images", "tasks.sweep_stale_task_dirs")
+_BROADCAST_ROUTE = {
+    "queue": HOST_MAINTENANCE_QUEUE,
+    "exchange": HOST_MAINTENANCE_QUEUE,
+    "routing_key": HOST_MAINTENANCE_QUEUE,
+}
 LONG_INTERNAL_TASKS = (
     "tasks.run_backup",
     "tasks.sync_environment",
@@ -150,7 +168,17 @@ celery.conf.update(
     worker_prefetch_multiplier=1,  # Never hoard long-running evals per worker
     # Results travel over HTTP and the DB, never through Celery, so no result backend
     task_ignore_result=True,
-    task_routes={name: {"queue": INTERNAL_LONG_QUEUE} for name in LONG_INTERNAL_TASKS},
+    task_queues=(
+        *(
+            Queue(name)  # type: ignore[no-untyped-call]
+            for name in ("celery", "internal", INTERNAL_LONG_QUEUE, *EVALUATION_QUEUES)
+        ),
+        Broadcast(HOST_MAINTENANCE_QUEUE),  # type: ignore[no-untyped-call]
+    ),
+    task_routes={
+        **{name: {"queue": INTERNAL_LONG_QUEUE} for name in LONG_INTERNAL_TASKS},
+        **dict.fromkeys(HOST_MAINTENANCE_TASKS, _BROADCAST_ROUTE),
+    },
     broker_transport_options={
         "socket_timeout": Config.CELERY_BROKER_TRANSPORT_OPTIONS["socket_timeout"],
         "socket_connect_timeout": Config.CELERY_BROKER_TRANSPORT_OPTIONS["socket_connect_timeout"],
@@ -158,6 +186,10 @@ celery.conf.update(
         # One list per evaluation priority; kombu's default steps put 0 and 1 in one list
         "priority_steps": list(EVALUATION_PRIORITY_STEPS),
         "queue_order_strategy": "priority",
+        # Kombu's recommended Redis fanout settings: broadcasts stay within this database
+        # and routing key
+        "fanout_prefix": True,
+        "fanout_patterns": True,
     },
 )
 
@@ -418,14 +450,16 @@ def run_backup(auto: bool = True, db_only: bool = False, scheduled_at: str | Non
             return {"skipped": "role_not_internal"}
         if not app:
             return {"error": "no_app"}
-        return _do_backup(app, auto=auto, db_only=db_only, scheduled_at=scheduled_at)
+        try:
+            return _do_backup(app, auto=auto, db_only=db_only, scheduled_at=scheduled_at)
+        except Exception as e:
+            record_backup_failure("manual" if not auto else "database" if db_only else "full", e)
+            raise
     finally:
         if scheduled_at:
             release_backup_dispatch(scheduled_at)
 
 
-_ACTIVE_BACKUP_INTERVAL = timedelta(minutes=20)
-_IDLE_BACKUP_INTERVAL = timedelta(hours=6)
 # The check itself runs every 20 min; the slack keeps beat jitter from skipping a run
 _BACKUP_SCHEDULE_SLACK = timedelta(minutes=1)
 
@@ -460,15 +494,7 @@ def check_and_backup() -> dict[str, Any]:
         return {"error": "no_app"}
     with app.app_context():
         now = utcnow()
-
-        from models import Challenge
-
-        active_count = Challenge.query.filter(
-            Challenge.is_active,
-            ~Challenge.is_archived,
-            Challenge.start_time <= now,
-            (Challenge.end_time.is_(None)) | (Challenge.end_time >= now),
-        ).count()
+        active_count = active_competition_count(now)
 
         from utils.cache_utils import get_coordination_client
 
@@ -480,7 +506,7 @@ def check_and_backup() -> dict[str, Any]:
             return result
         scheduled_at = now.isoformat()
         try:
-            interval = _ACTIVE_BACKUP_INTERVAL if active_count > 0 else _IDLE_BACKUP_INTERVAL
+            interval = backup_interval(active_count)
             if not _backup_due(r.get(LAST_AUTO_BACKUP_KEY), now, interval):
                 return result
             uploads_interval = timedelta(seconds=Config.BACKUP_UPLOADS_INTERVAL_SECONDS)
@@ -514,6 +540,7 @@ def watchdog_stuck_submissions() -> dict[str, Any]:
         return {"skipped": "no_app_context"}
     from utils.metadata import SCORING_BASE_SECONDS, scoring_time_budget
 
+    mark_scheduler_tick()
     with app.app_context():
         affected_challenge_ids: set[Any] = set()
         # (id, status, is_baseline) of each submission this run ended; settled after the commit
@@ -706,6 +733,11 @@ def _apply_fallback(submission_id: Any, fb: dict[str, Any]) -> bool:
             fields["metrics_payload_public"] = fb["metrics_payload_pub"]
         if fb.get("metrics_payload_priv"):
             fields["metrics_payload_private"] = fb["metrics_payload_priv"]
+        if status == FAILED and fb.get("failure_code") in FAILURE_CODES:
+            fields["failure_code"] = fb["failure_code"]
+        env_hash = fb.get("evaluator_env_sha256")
+        if isinstance(env_hash, str) and SHA256_RE.fullmatch(env_hash):
+            fields["evaluator_env_sha256"] = env_hash
         applied = transition(
             submission_id,
             status,
@@ -827,6 +859,7 @@ def recalculate_dirty_leaderboards() -> dict[str, Any]:
     r = get_coordination_client()
     if not r:
         return {"error": "redis_unavailable"}
+    mark_scheduler_tick()
 
     try:
         dirty_versions = get_dirty_leaderboard_versions(r)
@@ -998,10 +1031,11 @@ def _beat_entry(task: str, every_seconds: float, queue: str) -> dict[str, Any]:
     Runs that wait behind slow work (or on a queue with no consumer) are dropped
     instead of piling up and executing back to back.
     """
+    route = _BROADCAST_ROUTE if queue == HOST_MAINTENANCE_QUEUE else {"queue": queue}
     return {
         "task": task,
         "schedule": every_seconds,
-        "options": {"queue": queue, "expires": every_seconds * 0.75},
+        "options": {**route, "expires": every_seconds * 0.75},
     }
 
 
@@ -1017,10 +1051,12 @@ celery.conf.beat_schedule = {
     "nanocolab-reconcile": _beat_entry(
         "tasks.reconcile_nanocolab_events", NANOCOLAB_RECONCILE_SECONDS, INTERNAL_LONG_QUEUE
     ),
-    "docker-prune-weekly-cpu": _beat_entry("tasks.prune_docker_images", 604800.0, "cpu_queue"),
-    "docker-prune-weekly-gpu": _beat_entry("tasks.prune_docker_images", 604800.0, "gpu_queue"),
-    "task-dir-sweep-daily-cpu": _beat_entry("tasks.sweep_stale_task_dirs", 86400.0, "cpu_queue"),
-    "task-dir-sweep-daily-gpu": _beat_entry("tasks.sweep_stale_task_dirs", 86400.0, "gpu_queue"),
+    "docker-prune-weekly": _beat_entry(
+        "tasks.prune_docker_images", 604800.0, HOST_MAINTENANCE_QUEUE
+    ),
+    "task-dir-sweep-daily": _beat_entry(
+        "tasks.sweep_stale_task_dirs", 86400.0, HOST_MAINTENANCE_QUEUE
+    ),
     "upload-store-sweep-daily": _beat_entry(
         "tasks.sweep_upload_store", 86400.0, INTERNAL_LONG_QUEUE
     ),

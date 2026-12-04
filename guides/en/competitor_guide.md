@@ -1,15 +1,15 @@
 # Competitor Complete Guide
 
-Welcome to the LavBench Platform! This guide walks you through everything you need to compete — from logging in to navigating competition stages, submitting Jupyter notebooks, monitoring real-time execution logs, and marking your final selected submission.
+Welcome to the LavBench Platform! This guide walks you through everything you need to compete — from logging in to navigating competition stages, submitting Jupyter notebooks, monitoring real-time execution logs, and choosing your final submission.
 
 ---
 
 ## Table of Contents
 
 1. [Getting Started and Interface Navigation](#1-getting-started-and-interface-navigation)
-2. [Stage and Task Overview](#2-stage-and-task-overview)
+2. [Stages, Times and Limits](#2-stages-times-and-limits)
 3. [Baseline Notebooks and Output Schema](#3-baseline-notebooks-and-output-schema)
-4. [Notebook Submission Workflow and AST Pre-Validation](#4-notebook-submission-workflow-and-ast-pre-validation)
+4. [Notebook Submission Workflow and AST Rule Checks](#4-notebook-submission-workflow-and-ast-rule-checks)
 5. [Submission Pipeline and Live Streaming Logs](#5-submission-pipeline-and-live-streaming-logs)
 6. [Leaderboard, Double-Blind Privacy and Final Selection](#6-leaderboard-double-blind-privacy-and-final-selection)
 7. [Troubleshooting and Error Matrix](#7-troubleshooting-and-error-matrix)
@@ -23,57 +23,96 @@ Welcome to the LavBench Platform! This guide walks you through everything you ne
 ### Logging In
 
 1. Open the LavBench web application in your browser.
-2. Enter the account username and password provided by your competition organizer or jury.
-3. Upon authentication, you will be redirected to the main competition dashboard.
+2. Enter the username and password provided by your competition organizer or jury. Both use Latin letters: if you type Cyrillic letters, a hint under the password asks you to switch the keyboard to English.
+3. The eye button in the password field shows what you typed; click it again to hide it.
+4. Upon authentication, you will be redirected to the main competition dashboard.
+
+After too many failed attempts, the login is locked for a while. The page says **Too many failed login attempts.** and counts down to the exact time you can try again; the **Sign In** button stays disabled until then.
+
+### Your Session
+
+A login lasts 24 hours. Ten minutes before it ends, a notice under the header says when your session ends; two minutes before, the notice turns red. When it ends, LavBench opens the login page with **Your session ended; log in again.** Log out and back in before an important deadline so the session does not end in the middle of it. Your workspace and its files are not affected.
 
 ### The Competition Bar
 
-The top competition bar provides primary navigation across competition sections:
+The bar under the header holds:
 
-- **Competition Selector**: Displays your assigned competition.
-- **Stage Selector Bar**: Switch between multi-stage phases (e.g., *Qualification*, *Finals*).
+- **Competition name**: your assigned competition.
 - **Navigation Tabs**:
-  - **Challenge**: View stage task descriptions, dataset assets, baseline notebooks, and submission upload controls.
-  - **Leaderboard**: View anonymized scores, ranking, and task breakdowns.
-  - **Submissions**: Track your submission history, execution logs, and final selection stars.
+  - **Challenge**: the stages and their times, task descriptions, data files, the starter notebook and the **Submit Solution** panel.
+  - **Leaderboard**: ranks and scores, per task and per stage.
+  - **Submissions**: your runs, their logs and results, and the final choice.
+- **? (How this stage works)**: reopens the panel that sums up the rules of the current stage (see [section 2](#2-stages-times-and-limits)).
 
-### The Countdown Timer
+### The Server Clock and the Countdown
 
-The countdown timer in the navbar displays remaining competition or stage time:
+The header shows two things on every page, also on phones:
 
-| Timer Color State | Remaining Time / Status | Behavior & Guidelines |
+- **The server clock**: the time of day on the server, in the competition's timezone. Every deadline follows this clock, even when your computer's clock is wrong. Phones show hours and minutes; wider screens add the seconds.
+- **The stage state and its countdown**:
+
+| State | Countdown | Meaning |
 | :--- | :--- | :--- |
-| **Green** | > 30 minutes | Competition phase actively open; plenty of remaining execution window. |
-| **Yellow** | 15 to 30 minutes | Closing phase approaching; finish model training and test inference scripts. |
-| **Red** | ≤ 15 minutes | Final submission window; submit candidate notebooks. |
-| **Flashing Red** | ≤ 5 minutes | Deadline imminent; upload final notebooks immediately. |
-| **Orange** | **Grace Period Active** | The official deadline has passed. For 3 more minutes (the grace period) new submissions are still accepted. |
+| **Not started** | "Opens in" | Submissions open when the countdown ends. |
+| **Open** | "Ends in" | You can submit. The countdown ends at the deadline. |
+| **Grace period** | "Closes in" | The deadline has passed, but runs sent now are still accepted, to absorb network delays. Do not plan on it. |
+| **Frozen** | none | The organisers have paused submissions. Wait for them to resume. |
+| **Results pending** | none | Submissions are closed and the jury is preparing the results. |
+| **Results published** | none | The jury has published the results; see the **Leaderboard**. |
+
+The countdown always shows its units: hours and minutes ("47 h 45 min"), minutes and seconds in the last hour ("12 min 05 s"), and seconds in the last minute ("55 s"). Wide screens put the label, such as "Ends in", before it.
+
+Screen readers announce the state when it changes, and the 10-minute and 1-minute marks before the end.
 
 > [!WARNING]
-> Once the 3-minute grace period ends, new submissions are rejected. A submission accepted during the grace period still runs to the end, and you can follow it and see its result like any other.
+> When the grace period ends, new submissions are rejected. A run accepted before then still runs to the end, and you can follow it and see its result like any other.
 
 ---
 
-## 2. Stage and Task Overview
+## 2. Stages, Times and Limits
 
-### Stage Selector Navigation
+### How This Stage Works
 
-Competitions on LavBench can feature multiple stages (e.g., *Stage 1 - Feature Engineering*, *Stage 2 - Fine-Tuning*). 
-- Use the **Stage Selector** tab bar on the **Challenge** page to navigate between active stages.
-- Each stage exposes its own start/end countdown deadlines and assigned machine learning tasks.
+On your first visit to each stage, the **How this stage works** panel opens above the competition overview. It lists the rules of the stage with the values set for it:
 
-### Task Specifications and Rules
+- when the stage opens and ends, and how long the grace period lasts;
+- how many runs you have per task per day, and when the next day's runs start;
+- the task's own limit over a period of hours, if it has one;
+- how many of your runs can wait or run at the same time;
+- where you submit from (your workspace, an upload, or both);
+- which runs count toward your limits, which submission counts for your result, and how ties are ranked;
+- when results appear.
+
+Click **Got it** to close it. The **?** in the competition bar opens it again at any time; **Read the competitor guide** opens this section.
+
+### Stages and Tasks
+
+The **Challenge** page lists the competition's stages, each with its state (see [the countdown](#the-server-clock-and-the-countdown)) and its start and end in the competition's timezone. The task list shows the tasks you can open; tasks of a stage that has not started yet appear when it opens.
 
 Clicking a task displays full details (on a narrow screen such as a phone, the page scrolls down to them):
 - **Problem Description & Rules**: Target objectives, input formats, evaluation metric weighting.
 - **Resource Allocations**: Container memory cap (RAM), wall-clock time limit, GPU hardware accelerator requirement, CPU core allocation.
 - **Security & Import Rules**: Banned modules (e.g., `os, sys, subprocess, requests`) or strict whitelisted libraries.
-- **Submission Limits**: a maximum number of submissions per day for the competition, and optionally a per-task limit over a period of hours. The daily count resets at midnight in the competition's timezone.
-- **Downloadable Assets**: Training/test datasets and starter baseline notebooks.
+- **Downloadable Assets**: Training/test datasets and the starter notebook.
 - **Hugging Face data**: models and datasets the organisers prepared for the task, listed with the path your notebook opens them by (see [Hugging Face Models and Datasets](#hugging-face-models-and-datasets)).
 
 > [!NOTE]
 > `labels.parquet` contains hidden ground-truth target values and is strictly kept server-side inside evaluation nodes.
+
+### Runs Left
+
+The **Submit Solution** panel shows how many runs you have left, as the server counts them:
+
+- "2 of 5 runs left today on this task; new runs from 00:00." The daily limit is per task and resets at midnight in the competition's timezone.
+- When you have used them all, a notice says so and when new runs start.
+- If the task also has a limit over a period of hours, a second line shows how many of its runs you have used; when they are all used, it says when the next one frees up.
+
+What counts:
+
+- Failed runs and runs you stopped count toward your limits.
+- Runs the platform fails (shown as **Platform error**) do not count.
+- Code refused by the AST rule checks (see [section 4](#4-notebook-submission-workflow-and-ast-rule-checks)) creates no run and uses nothing.
+- At most 2 of your runs can wait or run at the same time, across all tasks.
 
 ---
 
@@ -81,7 +120,7 @@ Clicking a task displays full details (on a narrow screen such as a phone, the p
 
 ### Baseline Notebook Usage
 
-Each task includes an official **Baseline Notebook** downloadable directly from the task assets panel (`baseline_task_X.ipynb`).
+Each task includes a starter notebook, `solution.ipynb`, downloadable from the task assets panel (in a workspace it is already in the task folder).
 
 - The baseline notebook provides starter code for loading test data, initializing standard baselines, and building the required output format.
 - The cell generating `submission.parquet` is pre-configured with the exact required schema. **Do not modify the schema generation structure in this cell.**
@@ -133,36 +172,45 @@ submission.to_parquet("submission.parquet", index=False)
 
 ---
 
-## 4. Notebook Submission Workflow and AST Pre-Validation
+## 4. Notebook Submission Workflow and AST Rule Checks
 
 ### Step-by-Step Submission Process
 
-1. Download task datasets and the starter baseline notebook.
-2. Develop your ML pipeline locally or in your Jupyter environment.
-3. In the **Submit Solution** panel of the task, click **Upload Jupyter Notebook (.ipynb)** (or drag the file onto it) and select your `.ipynb` file (max 16 MB, including saved outputs such as plots).
-4. **Cell Selection Workflow**:
-   - The cells of your notebook appear under the upload area (**Select Cells**). Cells marked `# SUBMIT` are selected automatically; **Select all code** selects every code cell.
-   - Check the selection boxes next to the cells required for model execution and `submission.parquet` export.
-   - Omit exploratory visualization cells, print statements, or unneeded training scratchpad cells.
-5. Click **Submit N cells for Evaluation**.
+The **Submit Solution** panel offers what the stage allows: in a workspace competition, the workspace button; otherwise, the upload. When the organisers allow an emergency upload during a workspace outage, both appear, with a notice above the upload.
+
+**From your workspace** (see [section 8](#8-your-workspace-nanocolab)):
+
+1. In JupyterLab, save `solution.ipynb` (**Ctrl+S**).
+2. On the task page, click **Review solution.ipynb from your workspace**. The cells of the notebook appear in the cell picker.
+3. Every code cell is selected; markdown cells are never sent. Untick the cells you do not want to send, for example exploratory plots.
+4. Click **Submit N cells for Evaluation**.
+
+If you change and save the notebook after reviewing it, the submit is refused with "solution.ipynb changed since you reviewed it; load it again." Click **Load solution.ipynb again**, check the cells and submit again.
+
+**By upload**:
+
+1. Download the task's data and `solution.ipynb`, and develop your solution in your own Jupyter environment.
+2. In the **Submit Solution** panel, click **Upload Jupyter Notebook (.ipynb)** (or drag the file onto it) and select your `.ipynb` file (max 16 MB, including saved outputs such as plots).
+3. Every code cell is selected. **Select all code** and **Clear** change the whole selection; untick the cells you do not want to send.
+4. Click **Submit N cells for Evaluation**.
+
+After a submit, the **Submissions** page opens on your new run and shows its place in the queue (see [section 5](#5-submission-pipeline-and-live-streaming-logs)). A refusal shows in red under the cell picker, next to the button, with a countdown when you have to wait before trying again.
 
 ```
-[ Upload .ipynb ] ➔ [ Parse Cells ] ➔ [ Select Code Cells ] ➔ [ AST Check ] ➔ [ Queue Job ]
+[ Load or upload .ipynb ] ➔ [ Review code cells ] ➔ [ AST rule checks ] ➔ [ Queue ]
 ```
 
-### AST Pre-Validation & Quota Preservation
+### AST Rule Checks
 
-Before your code is dispatched to execution workers, it undergoes server-side Static Application Security Testing (AST):
+Before your code is queued, the server checks it against the task's rules by reading its syntax tree (AST); nothing runs yet:
 
-- **IPython Magic Stripping**: Shell commands (`!pip install`, `%matplotlib inline`, `%timeit`) are automatically stripped.
-- **Security Inspection**: Validates syntax and checks against `banned_imports` or `whitelisted_imports`.
+- **IPython magics**: shell commands and magics (`!pip install`, `%matplotlib inline`, `%timeit`) are removed or refused, as the task's rules say.
+- **Rules**: the code must parse, must not import banned modules or call forbidden functions or attributes, and in a task with a list of allowed libraries may import only those.
+
+A refusal names the rule, for example "Your code breaks a rule of this task: Importing requests is not on the task's list of allowed libraries."
 
 > [!IMPORTANT]
-> **Quota Preservation**: If code fails AST pre-validation (for example, a syntax error or
-> forbidden import), the request is rejected immediately with diagnostics. **No submission entry
-> is created and your submission limits are not consumed.** A submission that fails because of
-> the platform (shown as **Platform error**) does not count either. The daily count resets at
-> midnight in the competition's timezone.
+> **No run is used**: code refused by the AST rule checks creates no submission and does not count toward your limits. A run that fails because of the platform (shown as **Platform error**) does not count either.
 
 ---
 
@@ -185,12 +233,32 @@ Track your submission progress on the **Submissions** tab:
 
 | Status | Meaning |
 | :--- | :--- |
-| **Queued** | Job waiting for an available evaluation worker node slot. A submission sent before the deadline is scored even if its turn comes after the deadline. |
+| **Queued** | Waiting for a free evaluation worker. The list and the viewer show your place: "About N runs ahead of you" or "Next in the queue". A submission sent before the deadline is scored even if its turn comes after the deadline. |
 | **Running** | Code executing inside the isolated Docker sandbox environment. |
 | **Evaluating** | `submission.parquet` generated; server evaluating public & private metrics against ground-truth labels. |
 | **Completed** | Pipeline finished successfully; public score calculated and displayed. |
-| **Failed** | Execution error or missing output; click entry to inspect full log traceback. |
+| **Failed** | The run failed. The viewer shows a one-line verdict above the log (see below). |
+| **Stopped** | You or an organiser stopped the run with **Stop run**. It counts toward your limits. |
 | **Platform error** | The platform could not run the submission (for example, no worker took it or the environment could not be prepared). It is shown as failed but does not count toward your submission limits; submit again. |
+
+### Why a Run Failed
+
+A failed run shows one line that says why:
+
+| Verdict | What to do |
+| :--- | :--- |
+| Time limit exceeded | Make the code faster, for example with smaller batches or a lighter model. |
+| Memory limit exceeded | Free intermediate data, or process the test data in smaller batches. |
+| Your code raised an error | The log below shows where; fix that line. |
+| Your code did not write the expected output file | Save `submission.parquet` at the end of the selected cells. |
+| The output file does not have the expected format | Compare its columns and ids with the task description. |
+| A required metric could not be computed | Check the prediction columns the task asks for. |
+
+A platform failure has its own notice and does not count.
+
+### Stopping a Run
+
+While your run waits or runs, **Stop run** in the viewer ends it. A stopped run still counts toward your limits.
 
 ### Live Streaming Logs
 
@@ -198,7 +266,7 @@ Click any submission to show it in the submission viewer, with its log. The page
 - While the submission is running, stdout and stderr stream live from the Docker container. Use them to monitor iteration progress, memory warnings and debugging prints.
 - A finished submission shows its stored log.
 - The Submissions list refreshes by itself every 15 to 30 seconds while one of your submissions is queued or running; the open submission's status updates as soon as its run ends.
-- You can have at most 2 submissions queued or running at once, across all tasks. Submit the next one when one of them finishes.
+- You can have at most 2 submissions queued or running at once, across all tasks. Submit the next one when one of them finishes. **Runs left** in the **Submit Solution** panel updates as your runs start and end.
 - Students who have used fewer runs today on a task are scored first, so your first tries of the day wait less than later ones.
 - Your submissions, their logs and their results stay viewable until the competition is finalised, including submissions sent during the grace period.
 
@@ -217,37 +285,44 @@ Click any submission to show it in the submission viewer, with its log. The page
 - **Public Score**: Calculated on a subset split of test labels (`public_eval_percentage`). Visible on the live leaderboard during the competition.
 - **Private Score**: Calculated on the remaining hidden test split. It stays hidden until the results are finalised and revealed. After finalisation, the leaderboard ranks competitors by the points the jury awards for each task.
 
-### Star Icon Final Submission Selection (☆ ➔ ★)
+### Your Row
 
-You can submit multiple solutions during a competition stage. To designate which completed submission should be evaluated for final private standings:
+Your own row shows your name to you, with "Others see you as" and your pseudonym under it: that is how the other competitors see you until the results are published.
+
+### Choosing Your Final Submission
+
+Without a choice, your best public score counts. When you have **two or more scored runs** on a task, you can choose which one counts instead:
 
 1. Open the **Submissions** tab.
-2. Click your desired completed submission to show it in the submission viewer.
+2. Click the completed run you want, to show it in the submission viewer.
 3. Turn on **Select as final submission (enforces anti-overfitting rules).**
-4. The viewer shows **FINAL SELECTION** and the list marks the submission with a star and **Final**. A submission created after the stage deadline cannot be selected.
+4. The viewer shows **FINAL SELECTION** and the list marks the run with a star and **Final**.
+
+With a single scored run there is nothing to choose, and the switch does not appear. A run sent after the deadline and its grace period cannot be chosen.
 
 > [!IMPORTANT]
-> **Which submission counts**: select your final submission; otherwise your best public score
-> counts. Only completed submissions sent before the deadline and its grace period count. A
-> selected submission always counts. Without a selection, the one with the best public score
-> counts, before and after the private results are revealed (private scores never decide it);
-> equal public scores go to the faster run, then to the earlier submission. You can change the
-> selection until 5 minutes after the deadline, or after your last run sent before it finished,
-> whichever is later, so you always see that run's result before the selection closes; the
-> **Submissions** page shows the time left and the submission that counts now.
+> **Which submission counts**: only completed runs sent before the deadline and its grace period
+> count. A chosen run always counts. Without a choice, the run with the best public score counts,
+> before and after the private results are revealed (private scores never decide it); equal
+> public scores go to the faster run, then to the earlier one. You can change the choice until a
+> few minutes after the deadline and its grace period, or after your last run sent before it
+> finished, whichever is later, so you always see that run's result first. **How this stage
+> works** says how many minutes and when the grace period ends; the **Submissions** page shows
+> the time left and the run that counts now.
 
-### Tie-Breaking Rules
+### Ties
 
-When two competitors achieve identical score values (or, after finalisation, identical points),
-they share the same rank number on the leaderboard (e.g. 1, 1, 3) and are listed alphabetically by
-pseudonym. Execution runtime matters only when the platform picks which of your own submissions
-counts (see **Automatic Selection** above).
+Competitors with equal scores (or, after finalisation, equal points) share a rank, for example 1, 1, 3, and are listed alphabetically. Execution runtime matters only when the platform picks which of your own runs counts (see above).
 
 Competitors without a scored submission have no rank; after finalisation, a competitor with jury
 points is ranked. Each task's tab also shows a **Baseline** row with the score of the organisers'
 baseline notebook. It has no rank and sits where its score falls, so the best competitor is always
 #1. It does not appear on the general or stage tabs and is hidden once the results are finalised
 and revealed.
+
+### Results Pending and Published
+
+When a stage closes, its state turns to **Results pending** while the jury checks the runs and awards points. The leaderboard keeps showing public scores. When the jury publishes the results, the state turns to **Results published** and the leaderboard shows the final ranks.
 
 ---
 
@@ -259,15 +334,16 @@ and revealed.
 | `Submission schema validation failed` | Output file exists but has incorrect columns, missing `id` column, or bad dtypes. | Compare your output DataFrame schema against task description specifications and baseline starter code. |
 | `TIMEOUT EXPIRED` | Wall-clock execution exceeded task time limit. | Optimize inference code, reduce batch overhead, or switch to lighter pre-trained backbone models. |
 | `Out of Memory (OOM)` | Memory footprint exceeded container RAM cap. | Free intermediate tensors, invoke `gc.collect()`, or process test data in smaller batches. |
-| `ERR_AST_RULE_FAILED`: banned import | Code imported a restricted library (e.g., `os`, `subprocess`). No submission is created. | Remove forbidden module calls. Use standard scientific Python libraries (numpy, pandas, torch, scikit-learn). |
+| "Your code breaks a rule of this task: ..." (banned import, forbidden call or attribute, library not allowed) | The AST rule checks refused the code. No submission is created. | Remove what the message names. Use the libraries the task allows. |
 | `ImportError: No module named 'X'` | Library requested is not pre-installed in container image. | Check task description for available image libraries. Package installation inside container is disabled (`--network none`). |
-| `ERR_AST_RULE_FAILED`: syntax error | Selected notebook cells contain invalid Python syntax. No submission is created. | Verify notebook executes cleanly locally before uploading. |
-| `ERR_DAILY_LIMIT_REACHED` / `ERR_TASK_LIMIT_REACHED` | Reached the daily limit, or the task's limit for its period of hours. | Wait for the reset: midnight in the competition's timezone for the daily limit. |
+| "Your code breaks a rule of this task: The code has a syntax error ..." | Selected cells contain invalid Python. No submission is created. | Run the notebook cleanly before submitting. |
+| "You have used all N runs for this task today. You can submit again from DATE, HH:MM (timezone)." / "... of this task's period ..." | The daily limit of the task, or its limit over a period of hours, is used up. | Wait until the date and time the message gives, in the competition's timezone. |
 | `ERR_TASK_NOT_READY` | The organisers' setup for this task has a recorded problem (for example, its reference solution failed). | Wait; the organisers fix the task and submissions open again. |
 | `ERR_TOO_MANY_ACTIVE_RUNS` | You already have 2 submissions waiting or running. No submission is created and nothing counts toward your limits. | Submit again when one of them finishes. |
+| "solution.ipynb changed since you reviewed it; load it again." | You saved the notebook after reviewing it. Nothing is submitted. | Click **Load solution.ipynb again**, check the cells, submit again. |
 | `ERR_QUEUE_FULL` | Too many evaluations are waiting. | Try again in a few minutes. |
 | `ERR_SERVICE_BUSY` | The server is busy for a moment. Nothing is created. | Try again in a few seconds. |
-| `ERR_STAGE_DEADLINE_PASSED` / `ERR_COMPETITION_ENDED` | The deadline and its 3-minute grace period are over. | Submissions are closed for this stage or competition. |
+| `ERR_STAGE_DEADLINE_PASSED` / `ERR_COMPETITION_ENDED` | The deadline and its grace period are over. | Submissions are closed for this stage or competition. The **Submit Solution** panel says so before you try. |
 | **Platform error** (failed) | The platform could not run the submission. | Submit again; it did not count toward your limits. |
 | "The workspace is being prepared. Please try again shortly." | Your workspace is still starting. | Wait until **Open workspace** is available again, then click it. |
 | "The workspaces have no free places left." | Every workspace place is taken. | Tell an organiser. |
@@ -316,7 +392,7 @@ Some tasks come with Hugging Face models or datasets. The task page then shows *
 
 How you submit depends on the task:
 
-- **Notebook task** (the task page shows **Upload Jupyter Notebook (.ipynb)**): save `solution.ipynb` in JupyterLab, then on the task page click **Load from workspace**. Its cells appear in the cell picker; select them and click **Submit N cells for Evaluation**, as in [section 4](#4-notebook-submission-workflow-and-ast-pre-validation). Uploading a downloaded notebook still works.
+- **Notebook task** (the task page shows **Review solution.ipynb from your workspace**): save `solution.ipynb` in JupyterLab, then on the task page click that button. Every code cell is selected; check them and click **Submit N cells for Evaluation**, as in [section 4](#4-notebook-submission-workflow-and-ast-rule-checks). An upload appears only while the organisers allow an emergency upload.
 - **File task** (the task page shows **Submit from workspace**): see [section 9](#9-file-tasks-submitting-from-the-workspace).
 
 ---
@@ -349,7 +425,7 @@ The reason appears next to the button. Nothing is submitted and no attempt is us
 
 ### Emergency Upload During an Outage
 
-If the workspaces are down, the organisers can allow an emergency upload for the task. A notice then appears under **Submit from workspace**:
+If the workspaces are down, the organisers can allow an emergency upload for the task. In a notebook task, the notebook upload then appears under the workspace button with a notice (see [section 4](#4-notebook-submission-workflow-and-ast-rule-checks)). In a file task, a notice appears under **Submit from workspace**:
 
 1. Choose your `submission.parquet` and your `solution.ipynb` in the two upload areas (or drag them there).
 2. Click **Upload and submit**. The same checks and limits apply, and the **Submissions** page opens as above.

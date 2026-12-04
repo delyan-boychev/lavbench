@@ -688,18 +688,19 @@ class TestSubmitCode:
         assert resp.status_code == 403
         assert resp.get_json()["code"] == "ERR_NOT_REGISTERED"
 
-    @patch(
-        "services.submission_service.check_execution_rules",
-        return_value=(False, "Custom rule failed"),
-    )
-    def test_ast_rule_failed(self, mock_check):
+    def test_ast_rule_failed(self):
+        self.task.banned_imports = "os"
+        db.session.commit()
         resp = self.client.post(
             f"/api/tasks/{self.task.id}/submit",
-            json={"selected_cells": self.valid_cells},
+            json={"selected_cells": [{"source": "import os.path"}]},
             headers=self._auth(self.comp_token),
         )
         assert resp.status_code == 400
-        assert resp.get_json()["code"] == "ERR_AST_RULE_FAILED"
+        body = resp.get_json()
+        assert body["code"] == "ERR_AST_RULE_FAILED"
+        # The client words the refusal from the reason; detail names what broke the rule
+        assert (body["reason"], body["detail"]) == ("banned_import", "os.path")
         # A rejected notebook creates no row (Q21)
         assert Submission.query.filter_by(task_id=self.task.id).count() == 0
 
@@ -815,7 +816,81 @@ class TestSubmitCode:
             headers=self._auth(self.comp_token),
         )
         assert resp.status_code == 429
-        assert resp.get_json()["code"] == "ERR_DAILY_LIMIT_REACHED"
+        body = resp.get_json()
+        assert body["code"] == "ERR_DAILY_LIMIT_REACHED"
+        assert body["limit"] == 0
+        assert body["error"] == "Daily limit for this task reached. Max 0 runs per task per day."
+
+    @patch("tasks.evaluate_submission.apply_async")
+    def test_each_task_gets_the_full_daily_limit(self, mock_apply):
+        self.challenge.max_eval_requests = 1
+        other = Task(
+            title="Submit T2",
+            challenge_id=self.challenge.id,
+            base_docker_image="python:3.10-slim",
+            metrics_config='{"accuracy": {"weight": 1.0}}',
+            files=LABELLED,
+        )
+        db.session.add(other)
+        db.session.commit()
+        self._past_submission(self.competitor)
+        resp = self.client.post(
+            f"/api/tasks/{other.id}/submit",
+            json={"selected_cells": self.valid_cells},
+            headers=self._auth(self.comp_token),
+        )
+        assert resp.status_code == 202
+        resp = self.client.post(
+            f"/api/tasks/{self.task.id}/submit",
+            json={"selected_cells": self.valid_cells},
+            headers=self._auth(self.comp_token),
+        )
+        assert resp.status_code == 429
+
+    def test_killed_runs_count_toward_the_quota(self):
+        self.challenge.max_eval_requests = 1
+        db.session.commit()
+        self._past_submission(self.competitor, detailed_status="killed", status="failed")
+        resp = self.client.post(
+            f"/api/tasks/{self.task.id}/submit",
+            json={"selected_cells": self.valid_cells},
+            headers=self._auth(self.comp_token),
+        )
+        assert resp.status_code == 429
+
+    def test_daily_limit_retry_after_is_the_time_to_the_local_midnight(self):
+        from utils.dates import next_local_midnight_utc
+
+        self.challenge.timezone = "Europe/Sofia"
+        self.challenge.max_eval_requests = 0
+        db.session.commit()
+        resp = self.client.post(
+            f"/api/tasks/{self.task.id}/submit",
+            json={"selected_cells": self.valid_cells},
+            headers=self._auth(self.comp_token),
+        )
+        midnight = next_local_midnight_utc("Europe/Sofia")
+        expected = (midnight - utcnow()).total_seconds()
+        assert abs(int(resp.headers["Retry-After"]) - expected) <= 5
+        assert resp.get_json()["resets_at"] == midnight.isoformat() + "Z"
+
+    def test_rolling_task_limit_reports_when_a_run_frees(self):
+        self.task.max_submissions_per_period = 1
+        self.task.submission_period_hours = 2
+        db.session.commit()
+        sent = utcnow() - timedelta(minutes=30)
+        self._past_submission(self.competitor, created_at=sent)
+        resp = self.client.post(
+            f"/api/tasks/{self.task.id}/submit",
+            json={"selected_cells": self.valid_cells},
+            headers=self._auth(self.comp_token),
+        )
+        assert resp.status_code == 429
+        body = resp.get_json()
+        assert body["code"] == "ERR_TASK_LIMIT_REACHED"
+        assert body["limit"] == 1
+        assert body["resets_at"] == (sent + timedelta(hours=2)).isoformat() + "Z"
+        assert 5390 <= int(resp.headers["Retry-After"]) <= 5401
 
     @patch("tasks.evaluate_submission.apply_async")
     def test_admin_submit_skips_time_checks(self, mock_apply):

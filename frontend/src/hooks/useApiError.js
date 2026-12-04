@@ -1,7 +1,7 @@
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNotifications } from '../context/NotificationsContext';
-import { formatLocalizedDate } from '../utils/formatDate';
+import { formatDateTime } from '../utils/formatDate';
 
 // Response fields an `api.ERR_*` translation may interpolate (for example {{limit}} = "50 MB")
 const INTERPOLATED_FIELDS = [
@@ -23,8 +23,12 @@ const INTERPOLATED_FIELDS = [
   'unexpected_ids',
 ];
 
-/** Translate an API error body the way every toast does, with its extra fields filled in. */
-export function useApiErrorText() {
+/**
+ * Translate an API error body the way every toast does, with its extra fields filled in.
+ * Times read in `timeZone`, the competition's, with its name, as the header clock does.
+ * @param {{ timeZone?: string }} [options]
+ */
+export function useApiErrorText({ timeZone = undefined } = {}) {
   const { t } = useTranslation();
   return useCallback(
     (data, fallbackKey = '', defaultText = '') => {
@@ -35,8 +39,8 @@ export function useApiErrorText() {
       for (const field of INTERPOLATED_FIELDS) {
         if (body[field] != null) options[field] = body[field];
       }
-      // A time from the server reads in the viewer's language and time zone
-      if (body.available_at) options.available_at = formatLocalizedDate(body.available_at);
+      if (body.available_at) options.available_at = formatDateTime(body.available_at, timeZone);
+      if (body.resets_at) options.resets_at = formatDateTime(body.resets_at, timeZone);
       // A machine reason has its own text, filled from the same fields; detail is English
       if (body.reason) {
         options.reason = t(`api_reasons.${body.reason}`, {
@@ -48,7 +52,7 @@ export function useApiErrorText() {
       }
       return t(`api.${data.code}`, options);
     },
-    [t],
+    [t, timeZone],
   );
 }
 
@@ -61,9 +65,10 @@ export function useTaskProblemText() {
   );
 }
 
-export function useApiError() {
+/** @param {{ timeZone?: string }} [options] */
+export function useApiError({ timeZone = undefined } = {}) {
   const { showToast } = useNotifications();
-  const formatApiError = useApiErrorText();
+  const formatApiError = useApiErrorText({ timeZone });
 
   const showApiError = useCallback(
     (data, fallbackKey, defaultText = '') => {

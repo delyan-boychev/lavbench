@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
 
 from schemas.responses._base import RESPONSE_CONFIG
 
@@ -12,7 +14,8 @@ class ErrorResponse(BaseModel):
     error: str = Field(..., description="Human-readable error message")
     field: str | None = Field(default=None, description="Request field the error is about")
 
-    model_config = RESPONSE_CONFIG
+    # Errors carry values the message names, such as limit, resets_at, reason or detail
+    model_config = ConfigDict(from_attributes=True, extra="allow")
 
 
 class MessageResponse(BaseModel):
@@ -56,6 +59,7 @@ class FileInfo(BaseModel):
     filename: str
     saved_name: str | None = None
     size_bytes: int | None = None
+    sha256: str | None = None
     type: str | None = None
     visibility: str | None = None
 
@@ -70,5 +74,25 @@ class DeleteResponse(BaseModel):
 
 class TokenResponse(BaseModel):
     csrf_token: str
+
+    model_config = RESPONSE_CONFIG
+
+
+class WindowState(BaseModel):
+    """Where a competition, stage or task stands for submissions, computed by the server."""
+
+    state: Literal["not_started", "open", "grace", "frozen", "closed"]
+    opens_at: str | None = None
+    ends_at: str | None = Field(None, description="The published end, without the grace")
+    closes_at: str | None = Field(
+        None, description="ends_at plus the grace; submissions are accepted until then"
+    )
+    grace_seconds: int
+    results: Literal["pending", "final", "published"] = Field(
+        ..., description="Competitors get pending or published only"
+    )
+    changes_at: str | None = Field(
+        None, description="The next time the state changes; clients refetch then"
+    )
 
     model_config = RESPONSE_CONFIG

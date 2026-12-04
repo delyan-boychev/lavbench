@@ -8,6 +8,12 @@ x-app-env-file: &app-env-file
   - path: .env
     required: false
 
+# Every backend image carries the build id (the git commit) the status page compares
+x-backend-build: &backend-build
+  context: ./backend
+  args:
+    LAVBENCH_BUILD: "${LAVBENCH_BUILD:-}"
+
 # Settings both internal workers receive (an explicit allowlist, see the top)
 x-internal-env: &internal-env
   # In-network URLs only — .env's localhost URLs are for `make dev` and
@@ -61,7 +67,7 @@ x-dispatch-env: &dispatch-env
 
 # Both internal workers share this definition; only the queues they consume differ
 x-internal-worker: &internal-worker
-  build: ./backend
+  build: *backend-build
   restart: always
   init: true
   cap_drop: ["ALL"]
@@ -226,7 +232,7 @@ services:
 
   # 3. One-shot database schema upgrade
   migrate:
-    build: ./backend
+    build: *backend-build
     restart: "no"
     command: python scripts/migrate.py
     # No env_file: migrate.py reads only DATABASE_URL (plus the secrets the
@@ -246,7 +252,7 @@ services:
 
   # 4. Flask API Backend
   backend:
-    build: ./backend
+    build: *backend-build
     container_name: lavbench_backend
     restart: always
     # CPU cap as a CFS quota, Docker's documented equivalent of `cpus` (period
@@ -322,7 +328,7 @@ services:
 
   # 5. Celery Beat (watchdog + backup scheduler)
   celery_beat:
-    build: ./backend
+    build: *backend-build
     container_name: lavbench_beat
     restart: always
     command: celery -A tasks.celery beat --loglevel=info -s /app/run/celerybeat-schedule.db

@@ -67,6 +67,7 @@ const sampleItems = [
     status: 'queued',
     user_alias: 'Alias-1',
     task_title: 'Task A',
+    challenge_id: 'c-1',
     created_at: '2026-07-20T10:00:00Z',
   },
   {
@@ -122,6 +123,19 @@ describe('SubmissionQueue — table rendering', () => {
     expect(screen.getByText('Task B')).toBeInTheDocument();
     expect(screen.getByText('Alias-1')).toBeInTheDocument();
     expect(screen.getByText('Alias-2')).toBeInTheDocument();
+  });
+
+  it("shows when each run was sent in its competition's time zone, with the zone's name", () => {
+    useApp.mockReturnValue({
+      showToast: mockShowToast,
+      confirm: mockConfirm,
+      challenges: [{ id: 'c-1', timezone: 'Europe/Sofia' }],
+    });
+    renderWithProviders(<SubmissionQueue />);
+
+    expect(screen.getByText('Jul 20, 2026, 13:00 (Europe/Sofia)')).toBeInTheDocument();
+    // A run of a competition the list does not hold still names its zone
+    expect(screen.getByText('Jul 20, 2026, 11:00 (UTC)')).toBeInTheDocument();
   });
 
   it('shows status badges for each item', () => {

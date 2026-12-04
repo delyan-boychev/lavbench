@@ -513,6 +513,9 @@ body {
 .file-drop-zone.is-dragging {
   @apply border-indigo-500 bg-indigo-500/5;
 }
+.file-drop-zone.is-disabled {
+  @apply opacity-50 cursor-not-allowed hover:border-slate-700 hover:bg-slate-900/50;
+}
 
 .toast {
   @apply fixed bottom-6 right-6 flex items-center gap-3 bg-slate-900 border border-slate-800 p-4 rounded-lg shadow-2xl z-50 transition-all duration-300;
@@ -582,38 +585,6 @@ body {
 
 .animate-fadein {
   animation: fadeIn 400ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-@keyframes flashRed {
-  0%,
-  100% {
-    opacity: 1;
-    text-shadow: 0 0 4px rgba(239, 68, 68, 0.4);
-  }
-  50% {
-    opacity: 0.4;
-    text-shadow: none;
-  }
-}
-
-.animate-flash-red {
-  animation: flashRed 1s infinite;
-}
-
-@keyframes flashPurple {
-  0%,
-  100% {
-    opacity: 1;
-    text-shadow: 0 0 4px rgba(168, 85, 247, 0.4);
-  }
-  50% {
-    opacity: 0.4;
-    text-shadow: none;
-  }
-}
-
-.animate-flash-purple {
-  animation: flashPurple 1s infinite;
 }
 
 @keyframes pulseHighlight {

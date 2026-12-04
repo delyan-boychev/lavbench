@@ -23,6 +23,7 @@ import { finalizeReasonCode } from '../../hooks/useFinalizeStatusQuery';
  *   onClose: () => void,
  *   readiness?: { ready: boolean, reason?: string | null, available_at?: string | null, pending_runs?: number } | null,
  *   isStage?: boolean,
+ *   timeZone?: string,
  * }} props
  */
 export default function FinalizeDialog({
@@ -38,9 +39,10 @@ export default function FinalizeDialog({
   onClose,
   readiness = null,
   isStage = false,
+  timeZone = undefined,
 }) {
   const { t } = useTranslation();
-  const formatApiError = useApiErrorText();
+  const formatApiError = useApiErrorText({ timeZone });
   // The server decides when finalising is possible; the dialog only says why not yet
   const blocked = readiness ? !readiness.ready : false;
   const blockedText = blocked

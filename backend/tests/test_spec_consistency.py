@@ -27,6 +27,7 @@ REMOVED_PATHS = (
 STATUS_PATHS = (
     "/api/status",
     "/api/admin/system-status",
+    "/api/jury/system-status",
 )
 
 QUEUE_KILL_PATHS = (
@@ -116,3 +117,85 @@ def test_audit_log_response_nullable_fields(client: Any) -> None:
         assert any(entry.get("type") == "null" for entry in any_of), (
             f"AuditLogResponse.{field} must be nullable"
         )
+
+
+def _dropped(model: Any, payload: Any) -> list[str]:
+    """Keys of ``payload`` that serialising it through ``model`` would drop."""
+    import json
+
+    dumped = json.loads(model.model_validate(payload).model_dump_json())
+    missing: list[str] = []
+
+    def walk(raw: Any, kept: Any, path: str) -> None:
+        if isinstance(raw, dict) and isinstance(kept, dict):
+            for key, value in raw.items():
+                if key in kept:
+                    walk(value, kept[key], f"{path}.{key}")
+                else:
+                    missing.append(f"{path}.{key}")
+        elif isinstance(raw, list) and isinstance(kept, list):
+            for raw_item, kept_item in zip(raw, kept, strict=False):
+                walk(raw_item, kept_item, f"{path}[]")
+
+    walk(payload, dumped, "")
+    return missing
+
+
+def test_responses_are_serialised_through_their_models() -> None:
+    from unittest.mock import patch
+
+    from spectree import SpecTree
+
+    from utils.spec import api
+
+    with patch.object(SpecTree, "validate") as validate:
+        api.validate(tags=["x"])
+    assert validate.call_args.kwargs["force_resp_serialize"] is True
+
+
+def test_reserialised_responses_carry_their_true_length(
+    client: Any, tokens: Any, auth_headers: Any, sample_challenge: Any
+) -> None:
+    """Spectree copies the handler's Content-Length; a stale one truncates the body."""
+    import json as jsonlib
+
+    responses = [
+        client.post("/api/auth/login", json={"username": "nobody", "password": "wrong"}),
+        client.get("/api/auth/csrf-token"),
+        client.get(f"/api/challenges/{sample_challenge.id}", headers=auth_headers(tokens.admin)),
+    ]
+    for resp in responses:
+        body = resp.get_data()
+        assert int(resp.headers["Content-Length"]) == len(body), resp.request.path
+        jsonlib.loads(body)
+
+
+def test_error_response_keeps_the_values_its_message_names() -> None:
+    from schemas.responses.common import ErrorResponse
+
+    body = {"code": "ERR_X", "error": "x", "limit": "5 MB", "reason": "r", "resets_at": "t"}
+    assert _dropped(ErrorResponse, body) == []
+
+
+def test_models_declare_every_key_the_serialisers_send(
+    db_session: Any, sample_task: Any, sample_submission: Any, sample_stage: Any
+) -> None:
+    """The response models list every key ``to_dict`` sends, for every audience."""
+    from schemas.responses.challenge import ChallengeResponse, StageResponse
+    from schemas.responses.submission import SubmissionResponse
+    from schemas.responses.task import TaskAdminResponse
+
+    challenge = sample_task.challenge
+    owner = sample_submission.user_id
+    cases = [
+        (TaskAdminResponse, sample_task.to_dict("competitor")),
+        (TaskAdminResponse, sample_task.to_dict("admin")),
+        (ChallengeResponse, challenge.to_dict("competitor")),
+        (ChallengeResponse, challenge.to_dict("admin")),
+        (StageResponse, sample_stage.to_dict()),
+        (SubmissionResponse, sample_submission.to_dict("competitor", owner)),
+        (SubmissionResponse, sample_submission.to_dict("admin")),
+        (SubmissionResponse, sample_submission.to_dict("jury")),
+    ]
+    for model, payload in cases:
+        assert _dropped(model, payload) == [], model.__name__

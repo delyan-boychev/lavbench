@@ -1,0 +1,66 @@
+import React from 'react';
+import { describe, it, expect, vi } from 'vitest';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import StatusAlerts from '../StatusAlerts';
+import { ALERTS } from './fixtures';
+
+function renderAlerts(alerts = ALERTS, onOpenLink = vi.fn()) {
+  render(<StatusAlerts alerts={alerts} timeZone="UTC" onOpenLink={onOpenLink} />);
+  return onOpenLink;
+}
+
+describe('StatusAlerts', () => {
+  it('is a polite status region with the counts in its heading', () => {
+    renderAlerts();
+    const region = screen.getByRole('status');
+    expect(region).toHaveAccessibleName('Alerts Errors: 2, warnings: 1');
+  });
+
+  it('says so in one line when there is nothing to do', () => {
+    renderAlerts([]);
+    expect(screen.getByRole('status')).toHaveTextContent('No alerts');
+    expect(screen.queryByRole('listitem')).not.toBeInTheDocument();
+  });
+
+  it('keeps the server order and fills each text from its params', () => {
+    renderAlerts();
+    const items = screen.getAllByRole('listitem').map((item) => item.textContent);
+    expect(items[0]).toContain('Task Sentiment in Spring round: The task has no labels.parquet.');
+    expect(items[1]).toContain(
+      'No periodic job has run for 11 min. Check celery_beat and the internal worker.',
+    );
+    expect(items[1]).toContain('since');
+    expect(items[2]).toContain('Worker cpu@w3 runs version 1.4.0; the server runs 1.5.0+abc123.');
+  });
+
+  it('uses the variant for an event that never happened', () => {
+    renderAlerts([{ ...ALERTS[1], params: { minutes: null } }]);
+    expect(
+      screen.getByText('No periodic job has run yet. Check celery_beat and the internal worker.'),
+    ).toBeInTheDocument();
+  });
+
+  it('counts with plurals', () => {
+    renderAlerts([
+      {
+        key: 'DEAD_LETTERS',
+        severity: 'warning',
+        code: 'DEAD_LETTERS',
+        params: { count: 1 },
+        since: null,
+        link: { section: 'submission-queue', challenge_id: null, task_id: null },
+      },
+    ]);
+    expect(
+      screen.getByText('1 message could not be delivered and waits in the dead-letter list.'),
+    ).toBeInTheDocument();
+  });
+
+  it('links to the section to act in, but not to this page', () => {
+    const onOpenLink = renderAlerts();
+    const [task, scheduler] = screen.getAllByRole('listitem');
+    expect(within(scheduler).queryByRole('button')).not.toBeInTheDocument();
+    fireEvent.click(within(task).getByRole('button', { name: 'Open the competition' }));
+    expect(onOpenLink).toHaveBeenCalledWith(ALERTS[0].link);
+  });
+});

@@ -209,14 +209,15 @@ class TestBuildAndCacheLeaderboard:
         assert len(result) == 1
         assert result[0]["has_submitted"] is False
 
-    def test_tie_broken_by_execution_time(self):
-        alice = self._create_competitor("alice")
-        bob = self._create_competitor("bob")
-        self._create_submission(alice.id, self.task.id, 0.9, 0.8, execution_time_ms=100)
+    def test_equal_scores_share_a_rank_listed_alphabetically(self):
+        # The faster run no longer orders rows: zoe is listed after bob by name
+        zoe = self._create_competitor("zoe", name="Zoe", surname="Adams")
+        bob = self._create_competitor("bob", name="bob", surname="Young")
+        self._create_submission(zoe.id, self.task.id, 0.9, 0.8, execution_time_ms=100)
         self._create_submission(bob.id, self.task.id, 0.9, 0.8, execution_time_ms=200)
         result = build_and_cache_leaderboard(self.challenge.id)
-        assert len(result) == 2
-        assert result[0]["user"]["username"] == "alice"
+        assert [row["user"]["username"] for row in result] == ["bob", "zoe"]
+        assert [row["rank"] for row in result] == [1, 1]
 
     def test_finalized_leaderboard_uses_total_points(self):
         self.challenge.scores_finalized = True

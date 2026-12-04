@@ -2,21 +2,57 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import time
 import uuid
+from dataclasses import dataclass, replace
 from datetime import datetime
-from functools import cmp_to_key
 from typing import Any
 
 from sqlalchemy import and_, or_
 from sqlalchemy.orm import joinedload
 
-from models import Challenge, Stage, Submission, Task, User, db
-from services.contest_rules import counted_run, counted_run_order, submission_deadline
+from models import (
+    Challenge,
+    ResultSnapshot,
+    Stage,
+    Submission,
+    Task,
+    User,
+    db,
+    is_metric_lower_better,
+)
+from schemas.responses import LeaderboardResponse, TaskResponse
+from schemas.responses.leaderboard import CompetitorLeaderboardEntry, StaffLeaderboardEntry
+from services.contest_rules import (
+    assign_overall_ranks,
+    attach_windows,
+    counted_run,
+    counted_run_order,
+    holds_rank,
+    ranked_by_points,
+    ranking_key,
+    submission_deadline,
+    task_window,
+    window_state,
+)
 from services.submission_status import COMPLETED
-from utils.cache_utils import cache_lock, get_cached, leaderboard_cache_key, set_cached
+from services.task_locks import task_locks
+from utils.cache_utils import (
+    bump_leaderboard_version,
+    cache_lock,
+    get_cached,
+    get_redis_client,
+    leaderboard_cache_key,
+    set_cached,
+)
+from utils.dates import utcnow
+from utils.identity import NAMES, identity_view, is_blind, jury_sees_alias, shows_alias
+from utils.json_utils import safe_json_loads
+from utils.score_visibility import can_view_private_scores, private_scores_revealed
+from utils.task_visibility import competitor_visible_tasks
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +102,7 @@ def rebuild_leaderboard(challenge_id: uuid.UUID | str) -> bool:
         entries = _compute_leaderboard_entries(challenge_id)
         if entries is not None:
             set_cached(cache_key, entries, timeout=LEADERBOARD_CACHE_SECONDS)
+            bump_leaderboard_version(challenge_id)
         return True
 
 
@@ -246,7 +283,6 @@ def _compute_leaderboard_entries(challenge_id: uuid.UUID | str) -> list[dict[str
         entry_dict = {
             "user": comp.to_dict(
                 view_role="admin",
-                scores_finalized=False,
                 current_user_id=None,
                 challenge_cache=challenge_cache,
             ),
@@ -294,54 +330,10 @@ def _compute_leaderboard_entries(challenge_id: uuid.UUID | str) -> list[dict[str
         }
         leaderboard_entries.append(baseline_entry)
 
-    def compare_entries(a: dict[str, Any], b: dict[str, Any]) -> int:
-        if challenge_finalized:
-            pa = a["total_points"]
-            pb = b["total_points"]
-            if pa != pb:
-                return -1 if pa > pb else 1
-            # Within equal points a scored entry holds a rank, so it is listed first
-            if a["has_submitted"] != b["has_submitted"]:
-                return -1 if a["has_submitted"] else 1
-        else:
-            if a["has_submitted"] != b["has_submitted"]:
-                return -1 if a["has_submitted"] else 1
-
-            if not a["has_submitted"]:
-                name_a = _entry_sort_name(a)
-                name_b = _entry_sort_name(b)
-                if name_a != name_b:
-                    return -1 if name_a < name_b else 1
-                return 0
-
-            score_a = a["public_score"]
-            score_b = b["public_score"]
-            if score_a is None and score_b is None:
-                pass
-            elif score_a is None:
-                return 1
-            elif score_b is None:
-                return -1
-            elif score_a != score_b:
-                return -1 if score_a > score_b else 1
-
-        eta = a.get("total_execution_time_ms", 0)
-        etb = b.get("total_execution_time_ms", 0)
-        if eta != etb:
-            return -1 if eta < etb else 1
-
-        cda = a.get("earliest_submission_time", datetime.max)
-        cdb = b.get("earliest_submission_time", datetime.max)
-        if cda != cdb:
-            return -1 if cda < cdb else 1
-
-        name_a = _entry_sort_name(a)
-        name_b = _entry_sort_name(b)
-        if name_a != name_b:
-            return -1 if name_a < name_b else 1
-        return 0
-
-    cached_entries = sorted(leaderboard_entries, key=cmp_to_key(compare_entries))
+    cached_entries = sorted(
+        leaderboard_entries,
+        key=lambda e: ranking_key(e, challenge_finalized, _shown_name(e)),
+    )
     assign_overall_ranks(cached_entries, by_points=challenge_finalized)
 
     # Convert datetime objects to string for JSON serialization
@@ -359,32 +351,410 @@ def _compute_leaderboard_entries(challenge_id: uuid.UUID | str) -> list[dict[str
     return cached_entries
 
 
-def _entry_sort_name(entry: dict[str, Any]) -> str:
-    """Return the name that breaks ties between entries; the label for the Baseline row."""
+def _shown_name(entry: dict[str, Any]) -> str:
+    """The name a row shows its viewer: the full name, else the alias; the Baseline's label."""
     user = entry.get("user") or {}
     full_name = f"{user.get('name') or ''} {user.get('surname') or ''}".strip()
-    return str(full_name or user.get("username") or entry.get("label") or "").lower()
+    return str(full_name or user.get("alias_id") or entry.get("label") or "")
 
 
-def holds_rank(entry: dict[str, Any], has_score: bool, points: float = 0) -> bool:
-    """Return whether a row takes a rank: a scored run, or points on a tab ranked by points."""
-    return not entry.get("is_baseline_entry") and (has_score or points > 0)
+# ── Per-audience bytes ──
+# Viewers with equal visibility inputs share one variant, so no variant holds one student's data
+
+VARIANT_SECONDS = 300
+_VARIANT_WAIT_SECONDS = 2.0
+_VARIANT_POLL_SECONDS = 0.1
 
 
-def assign_overall_ranks(entries: list[dict[str, Any]], by_points: bool) -> None:
-    """Rank entries already sorted by points or score; equal values share a rank."""
-    key = "total_points" if by_points else "public_score"
-    position = 0
-    rank: int | None = None
-    previous: Any = None
-    for entry in entries:
-        points = (entry.get("total_points") or 0) if by_points else 0
-        if not holds_rank(entry, bool(entry.get("has_submitted")), points):
-            entry["rank"] = None
+@dataclass(frozen=True)
+class Audience:
+    """Everything a leaderboard variant depends on besides the leaderboard data itself."""
+
+    role: str
+    task_ids: tuple[str, ...]
+    private_task_ids: tuple[str, ...]
+    points_task_ids: tuple[str, ...]
+    by_points: bool
+    # A stage can be final, and revealed, before its competition
+    points_stage_ids: tuple[str, ...]
+    blind: bool
+    jury_alias: bool
+    show_alias: bool
+    windows: str
+
+    @property
+    def key(self) -> str:
+        digest = hashlib.sha256(repr(self).encode()).hexdigest()[:16]
+        return f"{self.role}-{digest}"
+
+
+def _role_class(role: str) -> str:
+    return role if role in ("admin", "jury") else "competitor"
+
+
+def leaderboard_audience(
+    viewer_role: str, challenge: Challenge, now: datetime | None = None
+) -> Audience:
+    """The audience of one viewer, built only from the visibility rules."""
+    now = now or utcnow()
+    role = _role_class(viewer_role)
+    tasks = Task.query.filter_by(challenge_id=challenge.id).order_by(Task.id.asc()).all()
+    stage_list: list[Stage] = list(challenge.stages)
+    stages = {s.id: s for s in stage_list}
+    if role == "competitor":
+        visible = {t.id for t in competitor_visible_tasks(challenge, now)}
+        tasks = [t for t in tasks if t.id in visible]
+
+    def stage_of(task: Task) -> Stage | None:
+        return stages.get(task.stage_id) if task.stage_id else None
+
+    windows = {"": window_state(challenge, None, now).to_dict(role)}
+    windows.update({str(t.id): task_window(t, challenge, now).to_dict(role) for t in tasks})
+    if role == "competitor":
+        windows[""] = attach_windows({}, challenge, role, now)["window"]
+        points = tuple(str(t.id) for t in tasks if private_scores_revealed(challenge, stage_of(t)))
+    else:
+        points = tuple(str(t.id) for t in tasks)
+    return Audience(
+        role=role,
+        task_ids=tuple(str(t.id) for t in tasks),
+        private_task_ids=tuple(
+            str(t.id) for t in tasks if can_view_private_scores(role, challenge, stage_of(t))
+        ),
+        points_task_ids=points,
+        by_points=ranked_by_points(role, challenge),
+        points_stage_ids=tuple(
+            str(s.id) for s in stage_list if ranked_by_points(role, challenge, s)
+        ),
+        blind=is_blind(challenge),
+        jury_alias=role == "jury" and jury_sees_alias(challenge, now),
+        show_alias=shows_alias(role, challenge, now),
+        windows=json.dumps(windows, sort_keys=True),
+    )
+
+
+def _variant_key(challenge_id: Any, version: int, audience: Audience) -> str:
+    return f"leaderboard:{challenge_id}:{version}:{audience.key}"
+
+
+def _get_bytes(key: str) -> bytes | None:
+    r = get_redis_client()
+    if r is None:
+        return None
+    try:
+        data = r.get(key)
+    except Exception:
+        logger.exception("Cache get error for %s", key)
+        return None
+    return data if isinstance(data, bytes) else None
+
+
+def _set_bytes(key: str, body: bytes) -> None:
+    r = get_redis_client()
+    if r is None:
+        return
+    try:
+        r.set(key, body, ex=VARIANT_SECONDS)
+    except Exception:
+        logger.exception("Cache set error for %s", key)
+
+
+def leaderboard_bytes(challenge: Challenge, version: int, audience: Audience) -> bytes:
+    """The variant's JSON, built once per version and audience (single flight)."""
+    key = _variant_key(challenge.id, version, audience)
+    cached = _get_bytes(key)
+    if cached is not None:
+        return cached
+    with cache_lock(f"lock:{key}", ttl=_REBUILD_LOCK_SECONDS) as got_lock:
+        if not got_lock:
+            # Another process builds it; past the wait this one builds too (fail open)
+            deadline = time.monotonic() + _VARIANT_WAIT_SECONDS
+            while time.monotonic() < deadline:
+                time.sleep(_VARIANT_POLL_SECONDS)
+                cached = _get_bytes(key)
+                if cached is not None:
+                    return cached
+        # Unset fields stay out, so a row carries only what its audience may see
+        variant = build_variant(challenge, version, audience)
+        body = variant.model_dump_json(exclude_unset=True).encode()
+        _set_bytes(key, body)
+        return body
+
+
+def _task_score(entry: dict[str, Any], tid: str) -> float | None:
+    """A row's public score on one task; None without a scored run."""
+    score = entry.get("task_scores", {}).get(tid, {}).get("public_score")
+    return None if score is None else float(score)
+
+
+def _task_points(entry: dict[str, Any], tid: str) -> float:
+    """The manual points a row's user holds on one task."""
+    manual_points = (entry.get("user") or {}).get("manual_points") or {}
+    return float(manual_points.get(tid) or 0)
+
+
+def _compute_task_ranks(
+    entries: list[dict[str, Any]], task_ids: list[str], by_points: bool
+) -> None:
+    """Rank each task tab and place its Baseline row; stored scores are higher-is-better."""
+    baselines = [e for e in entries if e.get("is_baseline_entry")]
+    for baseline in baselines:
+        baseline.setdefault("task_rows_before", {})
+    for tid in task_ids:
+        ranked: list[tuple[dict[str, Any], float]] = []
+        for e in entries:
+            score = _task_score(e, tid)
+            points = _task_points(e, tid) if by_points else 0.0
+            value = points if by_points else score
+            if value is not None and holds_rank(e, score is not None, points):
+                ranked.append((e, value))
+        ranked.sort(key=lambda item: item[1], reverse=True)
+        rank = 0
+        for idx, (e, value) in enumerate(ranked):
+            if idx == 0 or value != ranked[idx - 1][1]:
+                rank = idx + 1
+            e.setdefault("task_ranks", {})[tid] = rank
+        for e in entries:
+            e.setdefault("task_ranks", {}).setdefault(tid, None)
+        # Points and scores do not compare, so a tab ranked by points has no Baseline row
+        if by_points:
             continue
-        position += 1
-        value = entry.get(key)
-        if position == 1 or value != previous:
-            rank = position
-        entry["rank"] = rank
-        previous = value
+        for baseline in baselines:
+            baseline_score = _task_score(baseline, tid)
+            if baseline_score is not None:
+                # A competitor tied with the baseline is listed before it
+                baseline["task_rows_before"][tid] = sum(
+                    1 for _, row_score in ranked if row_score >= baseline_score
+                )
+
+
+def _compute_stage_ranks(
+    entries: list[dict[str, Any]], tasks: list[Task], points_stage_ids: tuple[str, ...]
+) -> None:
+    """Rank each stage tab by the ranking key on its own points, else its summed public scores."""
+    stage_tasks: dict[str, list[str]] = {}
+    for t in tasks:
+        if t.stage_id:
+            stage_tasks.setdefault(str(t.stage_id), []).append(str(t.id))
+    for sid, tids in stage_tasks.items():
+        by_points = sid in points_stage_ids
+        totals: list[dict[str, Any]] = []
+        for e in entries:
+            scores = [s for s in (_task_score(e, tid) for tid in tids) if s is not None]
+            totals.append(
+                {
+                    "entry": e,
+                    "user": e.get("user"),
+                    "label": e.get("label"),
+                    "is_baseline_entry": e.get("is_baseline_entry"),
+                    "public_score": sum(scores) if scores else None,
+                    "total_points": round(sum(_task_points(e, tid) for tid in tids), 2),
+                    "has_submitted": bool(scores),
+                }
+            )
+        totals.sort(key=lambda row: ranking_key(row, by_points, _shown_name(row["entry"])))
+        assign_overall_ranks(totals, by_points)
+        for row in totals:
+            row["entry"].setdefault("stage_ranks", {})[sid] = row["rank"]
+
+
+_COMPETITOR_USER_FIELDS = ("id", "alias_id", "is_anonymous")
+_NAME_FIELDS = ("name", "surname")
+
+
+def _project_user(
+    user: dict[str, Any], audience: Audience, challenge: Challenge, points: dict[str, Any]
+) -> dict[str, Any]:
+    """The part of a competitor's record this audience may see; never one student's own view."""
+    if audience.role == "admin":
+        return {**user, "manual_points": points}
+    if audience.role == "jury":
+        if audience.jury_alias:
+            return {
+                "alias_id": user.get("alias_id"),
+                "is_anonymous": bool(user.get("is_anonymous")),
+                "role": user.get("role"),
+                "challenge_id": user.get("challenge_id"),
+                "manual_points": points,
+            }
+        projected = {**user, "manual_points": points}
+        if not audience.show_alias:
+            projected["alias_id"] = None
+        return projected
+    view = {field: user.get(field) for field in _COMPETITOR_USER_FIELDS}
+    view["is_anonymous"] = bool(view["is_anonymous"])
+    if identity_view("competitor", None, view, challenge) == NAMES:
+        view.update({field: user.get(field) for field in _NAME_FIELDS})
+    view["manual_points"] = points
+    return view
+
+
+def _audience_rows(
+    raw: list[dict[str, Any]], audience: Audience, challenge: Challenge
+) -> list[dict[str, Any]]:
+    """The raw rows re-summed over the audience's tasks, with what it may not see removed."""
+    task_ids = list(audience.task_ids)
+    private = set(audience.private_task_ids)
+    shown_points = set(audience.points_task_ids)
+    rows = []
+    for entry in raw:
+        is_baseline = bool(entry.get("is_baseline_entry"))
+        user = entry.get("user") or {}
+        manual_points = safe_json_loads(user.get("manual_points"), {}) or {}
+        scores: dict[str, Any] = {}
+        public: list[float] = []
+        hidden: list[float] = []
+        for tid in task_ids:
+            score = dict(entry.get("task_scores", {}).get(tid) or {})
+            if tid not in private:
+                score["private_score"] = None
+            if score.get("public_score") is not None:
+                public.append(score["public_score"])
+            if score.get("private_score") is not None:
+                hidden.append(score["private_score"])
+            scores[tid] = score
+        if is_baseline and not public:
+            # A baseline for a task this audience cannot see has nothing to show
+            continue
+        points = {
+            tid: manual_points[tid]
+            for tid in task_ids
+            if tid in shown_points and tid in manual_points
+        }
+        row = {
+            **entry,
+            "task_scores": scores,
+            "public_score": sum(public) if public else None,
+            "private_score": sum(hidden) if hidden else None,
+            "total_points": round(sum(points.values()), 2),
+            "has_submitted": bool(public),
+            "user": None if is_baseline else _project_user(user, audience, challenge, points),
+        }
+        rows.append(row)
+    return rows
+
+
+def _metric(tasks: list[Task]) -> tuple[str, bool]:
+    """The first task's metric name and whether it is normalised (lower is better)."""
+    for task in tasks:
+        cfg = safe_json_loads(task.metrics_config, {}) if task.metrics_config else {}
+        keys = [k for k in cfg or {} if not k.startswith("_")]
+        if keys:
+            return keys[0].replace("_", " ").title(), is_metric_lower_better(keys[0])
+    return "Score", False
+
+
+def _ranked_rows(
+    raw: list[dict[str, Any]], audience: Audience, challenge: Challenge
+) -> list[dict[str, Any]]:
+    """The audience's rows in ranking order, with their overall ranks."""
+    rows = _audience_rows(raw, audience, challenge)
+    rows.sort(key=lambda e: ranking_key(e, audience.by_points, _shown_name(e)))
+    assign_overall_ranks(rows, by_points=audience.by_points)
+    return rows
+
+
+def build_variant(challenge: Challenge, version: int, audience: Audience) -> LeaderboardResponse:
+    """One audience's leaderboard as a response model, serialised once by the caller."""
+    raw = build_and_cache_leaderboard(challenge.id) or []
+    all_tasks = Task.query.filter_by(challenge_id=challenge.id).order_by(Task.id.asc()).all()
+    by_id = {str(t.id): t for t in all_tasks}
+    tasks = [by_id[tid] for tid in audience.task_ids if tid in by_id]
+    rows = _ranked_rows(raw, audience, challenge)
+    # Task tabs rank by points only once the points are shown to everyone
+    _compute_task_ranks(
+        rows,
+        list(audience.task_ids),
+        bool(challenge.scores_finalized and challenge.reveal_results),
+    )
+    _compute_stage_ranks(rows, tasks, audience.points_stage_ids)
+    locks = task_locks(tasks, audience.role)
+    entry_model = (
+        CompetitorLeaderboardEntry if audience.role == "competitor" else StaffLeaderboardEntry
+    )
+    metric_name, is_normalized = _metric(all_tasks)
+    windows = json.loads(audience.windows)
+    return LeaderboardResponse(
+        challenge_id=challenge.id,
+        challenge_title=challenge.title,
+        metric_name=metric_name,
+        is_normalized=is_normalized,
+        is_finalized=bool(challenge.scores_finalized),
+        reveal_results=bool(challenge.reveal_results),
+        version=version,
+        window=windows[""],
+        tasks=[
+            TaskResponse.model_validate(
+                {
+                    **t.to_dict(view_role=audience.role, locks=locks[str(t.id)]),
+                    "window": windows[str(t.id)],
+                }
+            )
+            for t in tasks
+        ],
+        leaderboard=[entry_model.model_validate(row) for row in rows],
+    )
+
+
+# ── Official results ──
+
+
+def build_official_ranking(
+    challenge: Challenge, stage: Stage | None = None
+) -> list[dict[str, Any]]:
+    """The ranking by points, from the database rather than the cache, without names."""
+    audience = leaderboard_audience("admin", challenge)
+    task_ids = audience.task_ids
+    if stage is not None:
+        in_stage = {str(t.id) for t in Task.query.filter_by(stage_id=stage.id)}
+        task_ids = tuple(tid for tid in task_ids if tid in in_stage)
+    audience = replace(
+        audience,
+        task_ids=task_ids,
+        private_task_ids=task_ids,
+        points_task_ids=task_ids,
+        by_points=True,
+    )
+    raw = _compute_leaderboard_entries(challenge.id) or []
+    return [
+        {
+            "user_id": str(row["user"]["id"]),
+            "rank": row["rank"],
+            "total_points": row["total_points"],
+            "public_score": row["public_score"],
+            "private_score": row["private_score"],
+            "tasks": {
+                tid: {
+                    "points": row["user"]["manual_points"].get(tid),
+                    "public_score": row["task_scores"][tid].get("public_score"),
+                    "private_score": row["task_scores"][tid].get("private_score"),
+                }
+                for tid in task_ids
+            },
+        }
+        for row in _ranked_rows(raw, audience, challenge)
+        if row.get("user") and not row.get("is_baseline_entry")
+    ]
+
+
+def record_result_snapshot(challenge: Challenge, stage: Stage | None, created_by: Any) -> None:
+    """Append the official ranking to the session; the caller commits it with its change."""
+    db.session.add(
+        ResultSnapshot(
+            challenge_id=challenge.id,
+            stage_id=stage.id if stage is not None else None,
+            created_by=created_by,
+            ranked_by="points",
+            payload=build_official_ranking(challenge, stage),
+        )
+    )
+
+
+def latest_result_snapshot(challenge: Challenge) -> ResultSnapshot | None:
+    """The competition's newest official ranking."""
+    snapshot: ResultSnapshot | None = (
+        ResultSnapshot.query.filter_by(challenge_id=challenge.id, stage_id=None)
+        .order_by(ResultSnapshot.created_at.desc())
+        .first()
+    )
+    return snapshot

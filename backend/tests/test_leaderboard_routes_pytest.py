@@ -81,7 +81,7 @@ class TestChallengeLeaderboardGetEndpoint:
     def _auth(self, token):
         return {"Authorization": f"Bearer {token}"}
 
-    @patch("routes.leaderboard.build_and_cache_leaderboard")
+    @patch("services.leaderboard_service.build_and_cache_leaderboard")
     def test_competitor_registered_can_access(self, mock_build, client):
         mock_build.return_value = []
         res = client.get(
@@ -124,7 +124,7 @@ class TestChallengeLeaderboardGetEndpoint:
         assert res.status_code == 403
         assert "not registered" in res.get_json()["error"].lower()
 
-    @patch("routes.leaderboard.build_and_cache_leaderboard")
+    @patch("services.leaderboard_service.build_and_cache_leaderboard")
     def test_admin_can_access_any_leaderboard(self, mock_build, client):
         mock_build.return_value = []
         res = client.get(
@@ -139,7 +139,7 @@ class TestChallengeLeaderboardGetEndpoint:
         res = client.get("/api/challenges/99999/leaderboard", headers=self._auth(self.admin_token))
         assert res.status_code == 404
 
-    @patch("routes.leaderboard.build_and_cache_leaderboard")
+    @patch("services.leaderboard_service.build_and_cache_leaderboard")
     def test_frozen_challenge_competitor_reads_the_single_leaderboard(
         self, mock_build, client, db_session
     ):
@@ -154,7 +154,7 @@ class TestChallengeLeaderboardGetEndpoint:
         assert res.status_code == 200
         mock_build.assert_called_once_with(self.challenge.id)
 
-    @patch("routes.leaderboard.build_and_cache_leaderboard")
+    @patch("services.leaderboard_service.build_and_cache_leaderboard")
     def test_frozen_challenge_admin_reads_the_single_leaderboard(
         self, mock_build, client, db_session
     ):
@@ -175,7 +175,7 @@ class TestChallengeLeaderboardGetEndpoint:
 
         entry = {
             "user": {
-                "id": 1,
+                "id": "01a23d3e-8659-7267-b184-3b05ab78b4dc",
                 "alias_id": "Alpha",
                 "role": "competitor",
                 "is_anonymous": False,
@@ -196,7 +196,7 @@ class TestChallengeLeaderboardGetEndpoint:
         assert res.get_json()["leaderboard"][0]["user"]["alias_id"] == "Alpha"
         mock_compute.assert_not_called()
 
-    @patch("routes.leaderboard.build_and_cache_leaderboard")
+    @patch("services.leaderboard_service.build_and_cache_leaderboard")
     def test_double_blind_hides_details_for_competitors(self, mock_build, client, db_session):
         self.challenge.double_blind = True
         db_session.flush()
@@ -245,14 +245,15 @@ class TestChallengeLeaderboardGetEndpoint:
         other_item = next(
             item for item in leaderboard if item["user"]["id"] == self.other_competitor.id
         )
-        assert "name" not in other_item["user"]
+        assert other_item["user"].get("name") is None
         assert other_item["user"]["alias_id"] == "Beta-Comp"
 
+        # The bytes are shared by every competitor, so the own row is not named either;
+        # the client takes the own name from /auth/me
         self_item = next(item for item in leaderboard if item["user"]["id"] == self.competitor.id)
-        assert "name" in self_item["user"]
-        assert self_item["user"]["name"] == "Alice"
+        assert self_item["user"].get("name") is None
 
-    @patch("routes.leaderboard.build_and_cache_leaderboard")
+    @patch("services.leaderboard_service.build_and_cache_leaderboard")
     def test_scores_finalized_shows_all_details(self, mock_build, client, db_session):
         self.challenge.scores_finalized = True
         self.challenge.reveal_results = True
@@ -285,7 +286,7 @@ class TestChallengeLeaderboardGetEndpoint:
         data = res.get_json()
         assert data["is_finalized"] is True
 
-    @patch("routes.leaderboard.build_and_cache_leaderboard")
+    @patch("services.leaderboard_service.build_and_cache_leaderboard")
     def test_scores_finalized_results_hidden_shows_only_public_and_ranks_by_public(
         self, mock_build, client, db_session
     ):
@@ -367,7 +368,7 @@ class TestChallengeLeaderboardGetEndpoint:
         assert leaderboard[1]["private_score"] is None
         assert leaderboard[1]["total_points"] == 0
 
-    @patch("routes.leaderboard.build_and_cache_leaderboard")
+    @patch("services.leaderboard_service.build_and_cache_leaderboard")
     def test_leaderboard_response_shape(self, mock_build, client):
         mock_build.return_value = []
         res = client.get(
@@ -384,12 +385,12 @@ class TestChallengeLeaderboardGetEndpoint:
         assert "tasks" in data
         assert "leaderboard" in data
 
-    @patch("routes.leaderboard.build_and_cache_leaderboard")
+    @patch("services.leaderboard_service.build_and_cache_leaderboard")
     def test_competitor_sorting_by_has_submitted(self, mock_build, client):
         mock_build.return_value = [
             {
                 "user": {
-                    "id": "1",
+                    "id": "01a23d3e-8659-7267-b184-000000000001",
                     "username": "alice",
                     "alias_id": "Alice",
                     "role": "competitor",
@@ -402,7 +403,7 @@ class TestChallengeLeaderboardGetEndpoint:
             },
             {
                 "user": {
-                    "id": "2",
+                    "id": "01a23d3e-8659-7267-b184-000000000002",
                     "username": "bob",
                     "alias_id": "Bob",
                     "role": "competitor",
@@ -421,7 +422,7 @@ class TestChallengeLeaderboardGetEndpoint:
             },
             {
                 "user": {
-                    "id": "3",
+                    "id": "01a23d3e-8659-7267-b184-000000000003",
                     "username": "charlie",
                     "alias_id": "Charlie",
                     "role": "competitor",
@@ -452,13 +453,8 @@ class TestChallengeLeaderboardGetEndpoint:
     def test_compute_task_ranks_always_sorts_descending(self):
         """Even with a lower-is-better metric config, _compute_task_ranks
         sorts by public_score descending (scores are already normalized)."""
-        from unittest.mock import MagicMock
+        from services.leaderboard_service import _compute_task_ranks
 
-        from routes.leaderboard import _compute_task_ranks
-
-        task = MagicMock()
-        task.id = 999
-        task.metrics_config = {"mae": {"weight": 1.0}}
         task_id = "999"
 
         entries = [
@@ -476,7 +472,7 @@ class TestChallengeLeaderboardGetEndpoint:
             },
         ]
 
-        _compute_task_ranks(entries, [task], False, False)
+        _compute_task_ranks(entries, [task_id], False)
 
         alice_rank = next(e["task_ranks"][task_id] for e in entries if e["user"]["id"] == "1")
         bob_rank = next(e["task_ranks"][task_id] for e in entries if e["user"]["id"] == "2")
@@ -573,7 +569,7 @@ class TestManualPointsEndpoint:
     def test_jury_saves_manual_points_with_details(self, client, db_session):
         self._seed_completed_submission(db_session)
         payload = {
-            "user_id": self.competitor.id,
+            "user_id": self.competitor.alias_id,
             "points": {str(self.task.id): 85},
             "reason": "Good performance",
         }
@@ -585,13 +581,14 @@ class TestManualPointsEndpoint:
         assert res.status_code == 200
         data = res.get_json()
         assert "message" in data
-        assert data["user_id"] == self.competitor.id
+        # Judging by alias, the jury gets no id back
+        assert data["user_id"] is None
         assert data["manual_points"][str(self.task.id)] == 85
 
     def test_jury_saves_manual_points(self, client, db_session):
         self._seed_completed_submission(db_session)
         payload = {
-            "user_id": self.competitor.id,
+            "user_id": self.competitor.alias_id,
             "points": {str(self.task.id): 75},
             "reason": "Decent solution",
         }
@@ -605,7 +602,7 @@ class TestManualPointsEndpoint:
     @pytest.mark.parametrize(("value", "stored"), [(87.5, 87.5), (12.34, 12.34), (40.0, 40)])
     def test_jury_saves_decimal_manual_points(self, client, db_session, value, stored):
         self._seed_completed_submission(db_session)
-        payload = {"user_id": self.competitor.id, "points": {str(self.task.id): value}}
+        payload = {"user_id": self.competitor.alias_id, "points": {str(self.task.id): value}}
         res = client.post(
             f"/api/challenges/{self.challenge.id}/manual-points",
             headers=self._auth(self.jury_token),
@@ -614,8 +611,37 @@ class TestManualPointsEndpoint:
         assert res.status_code == 200
         assert res.get_json()["manual_points"][str(self.task.id)] == stored
 
+    def test_jury_judging_by_alias_cannot_name_a_competitor_by_id(self, client):
+        payload = {"user_id": str(self.competitor.id), "points": {str(self.task.id): 5}}
+        res = client.post(
+            f"/api/challenges/{self.challenge.id}/manual-points",
+            json=payload,
+            headers=self._auth(self.jury_token),
+        )
+        assert res.status_code == 404
+        assert res.get_json()["code"] == "ERR_USER_NOT_FOUND"
+
+    def test_admin_names_a_competitor_by_id(self, client, db_session):
+        db_session.add(
+            Submission(
+                user_id=self.competitor.id,
+                challenge_id=self.challenge.id,
+                task_id=self.task.id,
+                status="completed",
+            )
+        )
+        db_session.commit()
+        payload = {"user_id": str(self.competitor.id), "points": {str(self.task.id): 5}}
+        res = client.post(
+            f"/api/challenges/{self.challenge.id}/manual-points",
+            json=payload,
+            headers=self._auth(self.admin_token),
+        )
+        assert res.status_code == 200
+        assert res.get_json()["user_id"] == str(self.competitor.id)
+
     def test_competitor_cannot_save_manual_points(self, client):
-        payload = {"user_id": self.competitor.id, "points": {str(self.task.id): 50}}
+        payload = {"user_id": self.competitor.alias_id, "points": {str(self.task.id): 50}}
         res = client.post(
             f"/api/challenges/{self.challenge.id}/manual-points",
             headers=self._auth(self.competitor_token),
@@ -634,7 +660,7 @@ class TestManualPointsEndpoint:
         assert res.get_json()["code"] == "ERR_VALIDATION"
 
     def test_missing_points_dict_returns_400(self, client):
-        payload = {"user_id": self.competitor.id}
+        payload = {"user_id": self.competitor.alias_id}
         res = client.post(
             f"/api/challenges/{self.challenge.id}/manual-points",
             headers=self._auth(self.jury_token),
@@ -667,7 +693,7 @@ class TestManualPointsEndpoint:
         self.challenge.reveal_results = False
         db_session.flush()
 
-        payload = {"user_id": self.competitor.id, "points": {str(self.task.id): 50}}
+        payload = {"user_id": str(self.competitor.id), "points": {str(self.task.id): 50}}
         res = client.post(
             f"/api/challenges/{self.challenge.id}/manual-points",
             headers=self._auth(self.jury_token),
@@ -677,7 +703,7 @@ class TestManualPointsEndpoint:
         assert "reason" in res.get_json()["error"].lower()
 
     def test_invalid_task_id_returns_400(self, client):
-        payload = {"user_id": self.competitor.id, "points": {"invalid": 50}}
+        payload = {"user_id": self.competitor.alias_id, "points": {"invalid": 50}}
         res = client.post(
             f"/api/challenges/{self.challenge.id}/manual-points",
             headers=self._auth(self.jury_token),
@@ -696,7 +722,7 @@ class TestManualPointsEndpoint:
         db_session.add(other_task)
         db_session.commit()
 
-        payload = {"user_id": self.competitor.id, "points": {str(other_task.id): 50}}
+        payload = {"user_id": self.competitor.alias_id, "points": {str(other_task.id): 50}}
         res = client.post(
             f"/api/challenges/{self.challenge.id}/manual-points",
             headers=self._auth(self.jury_token),
@@ -707,7 +733,7 @@ class TestManualPointsEndpoint:
 
     @pytest.mark.parametrize("value", [50.555, "50", True, None])
     def test_points_must_be_number_with_two_decimals(self, client, value):
-        payload = {"user_id": self.competitor.id, "points": {str(self.task.id): value}}
+        payload = {"user_id": self.competitor.alias_id, "points": {str(self.task.id): value}}
         res = client.post(
             f"/api/challenges/{self.challenge.id}/manual-points",
             headers=self._auth(self.jury_token),
@@ -717,7 +743,7 @@ class TestManualPointsEndpoint:
         assert res.get_json()["code"] == "ERR_POINTS_INVALID"
 
     def test_points_out_of_bounds_returns_400(self, client):
-        payload = {"user_id": self.competitor.id, "points": {str(self.task.id): 150}}
+        payload = {"user_id": self.competitor.alias_id, "points": {str(self.task.id): 150}}
         res = client.post(
             f"/api/challenges/{self.challenge.id}/manual-points",
             headers=self._auth(self.jury_token),
@@ -728,7 +754,7 @@ class TestManualPointsEndpoint:
 
     def test_no_submissions_returns_400(self, client):
         payload = {
-            "user_id": self.competitor.id,
+            "user_id": self.competitor.alias_id,
             "points": {str(self.task.id): 50},
             "reason": "Testing",
         }
@@ -752,7 +778,7 @@ class TestManualPointsEndpoint:
         db_session.commit()
 
         payload = {
-            "user_id": self.competitor.id,
+            "user_id": self.competitor.alias_id,
             "points": {str(self.task.id): 45},
             "reason": "Testing failed submissions",
         }
@@ -768,7 +794,7 @@ class TestManualPointsEndpoint:
         self._seed_completed_submission(db_session)
 
         payload = {
-            "user_id": self.competitor.id,
+            "user_id": self.competitor.alias_id,
             "points": {str(self.task.id): 85},
             "reason": "Initial scoring",
         }
@@ -785,7 +811,7 @@ class TestManualPointsEndpoint:
         self._seed_completed_submission(db_session)
 
         payload = {
-            "user_id": self.competitor.id,
+            "user_id": self.competitor.alias_id,
             "points": {str(self.task.id): 70},
             "reason": "First",
         }
@@ -809,7 +835,7 @@ class TestManualPointsEndpoint:
     def test_cache_invalidated_on_manual_points_save(self, mock_invalidate, client, db_session):
         self._seed_completed_submission(db_session)
         payload = {
-            "user_id": self.competitor.id,
+            "user_id": self.competitor.alias_id,
             "points": {str(self.task.id): 80},
             "reason": "Cache test",
         }
@@ -823,7 +849,7 @@ class TestManualPointsEndpoint:
         assert str(mock_invalidate.call_args[0][0]) == str(self.challenge.id)
 
     def test_challenge_not_found_returns_404(self, client):
-        payload = {"user_id": self.competitor.id, "points": {str(self.task.id): 50}}
+        payload = {"user_id": self.competitor.alias_id, "points": {str(self.task.id): 50}}
         res = client.post(
             "/api/challenges/99999/manual-points",
             headers=self._auth(self.jury_token),

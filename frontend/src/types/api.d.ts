@@ -306,7 +306,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Per-queue consumers, worker heartbeats and submission counts (admin and jury). */
+        /** Components, checks, alerts, queues, worker heartbeats and submission counts. */
         get: operations["get__api_admin_system-status"];
         put?: never;
         post?: never;
@@ -599,7 +599,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List every student with their workspace and latest submission; aliases while blind. */
+        /** List every student with their workspace and latest submission, as ``utils.identity`` lets this viewer see them. */
         get: operations["get__api_challenges_{challenge_id}_environments_{environment_id}_workspaces"];
         put?: never;
         post?: never;
@@ -667,7 +667,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get the leaderboard for a specific challenge. */
+        /** The leaderboard as this viewer's audience sees it; 304 while the ETag still matches. */
         get: operations["get__api_challenges_{challenge_id}_leaderboard"];
         put?: never;
         post?: never;
@@ -708,6 +708,23 @@ export interface paths {
         put?: never;
         /** Save manual points for a user in a challenge (admin or jury); each change is audited. */
         post: operations["post__api_challenges_{challenge_id}_manual-points"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/challenges/{challenge_id}/my-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The competitor's runs left per task, active runs and queue places; staff use the queue. */
+        get: operations["get__api_challenges_{challenge_id}_my-status"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -851,15 +868,15 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/challenges/{challenge_id}/tasks/{task_id}/users/{user_id}/download": {
+    "/api/challenges/{challenge_id}/tasks/{task_id}/users/{competitor_key}/download": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Download a competitor's final selection or highest-scoring submission. */
-        get: operations["get__api_challenges_{challenge_id}_tasks_{task_id}_users_{user_id}_download"];
+        /** Download a competitor's counted run; the key is the id or alias the viewer sees. */
+        get: operations["get__api_challenges_{challenge_id}_tasks_{task_id}_users_{competitor_key}_download"];
         put?: never;
         post?: never;
         delete?: never;
@@ -868,15 +885,15 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/challenges/{challenge_id}/users/{user_id}/best-submissions": {
+    "/api/challenges/{challenge_id}/users/{competitor_key}/best-submissions": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Get the canonical best submission for each challenge task. */
-        get: operations["get__api_challenges_{challenge_id}_users_{user_id}_best-submissions"];
+        /** The counted run of one competitor per task; the key is the id or alias the viewer sees. */
+        get: operations["get__api_challenges_{challenge_id}_users_{competitor_key}_best-submissions"];
         put?: never;
         post?: never;
         delete?: never;
@@ -973,6 +990,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/jury/system-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The jury's view of the same snapshot: symptoms and its own competitions' workspaces. */
+        get: operations["get__api_jury_system-status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/status": {
         parameters: {
             query?: never;
@@ -980,7 +1014,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Coarse service status in Statuspage component words. No login required. */
+        /** Coarse service status in Statuspage component words and the server clock. No login. */
         get: operations["get__api_status"];
         put?: never;
         post?: never;
@@ -1119,7 +1153,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Let a file task take direct uploads during a nanoColab outage; off by default. */
+        /** Let a task of a workspace round take direct uploads during a nanoColab outage. */
         put: operations["put__api_tasks_{task_id}_emergency-upload"];
         post?: never;
         delete?: never;
@@ -1258,7 +1292,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Submit submission.parquet and solution.ipynb from the task folder of the workspace. */
+        /** Submit from the task folder of the workspace: the reviewed solution.ipynb of a notebook task, or submission.parquet and solution.ipynb of a file task. */
         post: operations["post__api_tasks_{task_id}_submit-workspace"];
         delete?: never;
         options?: never;
@@ -1538,9 +1572,9 @@ export interface components {
             status: string | null;
             /**
              * Tasks
-             * @default []
+             * @description The staff-only task fields are null for competitors
              */
-            tasks: components["schemas"]["ArchiveResponse.7ed3705.TaskResponse"][];
+            tasks?: components["schemas"]["ArchiveResponse.7ed3705.TaskAdminResponse"][];
             /**
              * Time Limit Sec
              * @default null
@@ -1553,6 +1587,8 @@ export interface components {
             timezone: string;
             /** Title */
             title: string;
+            /** @default null */
+            window: components["schemas"]["ArchiveResponse.7ed3705.WindowState"] | null;
             /** @default null */
             workspace: components["schemas"]["ArchiveResponse.7ed3705.WorkspaceSettingResponse"] | null;
             /**
@@ -1570,6 +1606,11 @@ export interface components {
              * @default null
              */
             saved_name: string | null;
+            /**
+             * Sha256
+             * @default null
+             */
+            sha256: string | null;
             /**
              * Size Bytes
              * @default null
@@ -1627,12 +1668,14 @@ export interface components {
             start_time: string | null;
             /** Title */
             title: string;
+            /** @default null */
+            window: components["schemas"]["ArchiveResponse.7ed3705.WindowState"] | null;
         };
         /**
-         * TaskResponse
-         * @description Fields visible to competitors.
+         * TaskAdminResponse
+         * @description All fields — visible to admin/jury only.
          */
-        "ArchiveResponse.7ed3705.TaskResponse": {
+        "ArchiveResponse.7ed3705.TaskAdminResponse": {
             /**
              * Apt Packages
              * @default null
@@ -1729,10 +1772,30 @@ export interface components {
              */
             hf_folders: string[];
             /**
+             * Hf Skipped Count
+             * @default null
+             */
+            hf_skipped_count: number | null;
+            /**
              * Hf Unpacked Bytes
              * @default null
              */
             hf_unpacked_bytes: number | null;
+            /**
+             * Hf Zip Not Imported
+             * @default false
+             */
+            hf_zip_not_imported: boolean;
+            /**
+             * Hf Zip Sha256
+             * @default null
+             */
+            hf_zip_sha256: string | null;
+            /**
+             * Hf Zip Size
+             * @default null
+             */
+            hf_zip_size: number | null;
             /**
              * Id
              * Format: uuid
@@ -1761,6 +1824,21 @@ export interface components {
              */
             pip_requirements: string | null;
             /**
+             * Problem Codes
+             * @default null
+             */
+            problem_codes: string[] | null;
+            /**
+             * Problem Fields
+             * @description Message fields stored with some problem codes, by code
+             * @default null
+             */
+            problem_fields: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            } | null;
+            /**
              * Public Eval Percentage
              * @default null
              */
@@ -1770,6 +1848,12 @@ export interface components {
              * @default null
              */
             ram_limit_mb: number | null;
+            /**
+             * Scoring Locked
+             * @description Metrics, evaluator, public split and labels can no longer change
+             * @default false
+             */
+            scoring_locked: boolean;
             /**
              * Solution Notebook Path
              * @default null
@@ -1792,6 +1876,11 @@ export interface components {
              */
             submission_period_hours: number | null;
             /**
+             * Submit Paths
+             * @description How the viewer may submit: workspace, upload or both
+             */
+            submit_paths?: ("workspace" | "upload")[];
+            /**
              * Time Limit Sec
              * @default null
              */
@@ -1803,6 +1892,50 @@ export interface components {
              * @default null
              */
             whitelisted_imports: string | null;
+            /** @default null */
+            window: components["schemas"]["ArchiveResponse.7ed3705.WindowState"] | null;
+        };
+        /**
+         * WindowState
+         * @description Where a competition, stage or task stands for submissions, computed by the server.
+         */
+        "ArchiveResponse.7ed3705.WindowState": {
+            /**
+             * Changes At
+             * @description The next time the state changes; clients refetch then
+             * @default null
+             */
+            changes_at: string | null;
+            /**
+             * Closes At
+             * @description ends_at plus the grace; submissions are accepted until then
+             * @default null
+             */
+            closes_at: string | null;
+            /**
+             * Ends At
+             * @description The published end, without the grace
+             * @default null
+             */
+            ends_at: string | null;
+            /** Grace Seconds */
+            grace_seconds: number;
+            /**
+             * Opens At
+             * @default null
+             */
+            opens_at: string | null;
+            /**
+             * Results
+             * @description Competitors get pending or published only
+             * @enum {string}
+             */
+            results: "pending" | "final" | "published";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "not_started" | "open" | "grace" | "frozen" | "closed";
         };
         /** WorkspaceSettingResponse */
         "ArchiveResponse.7ed3705.WorkspaceSettingResponse": {
@@ -2017,6 +2150,12 @@ export interface components {
              */
             evaluation_time_ms: number | null;
             /**
+             * Evaluator Env Sha256
+             * @description sha256 of the evaluator-requirements.txt a custom evaluator scored with; admin and jury only.
+             * @default null
+             */
+            evaluator_env_sha256: string | null;
+            /**
              * Executed At
              * @default null
              */
@@ -2026,6 +2165,12 @@ export interface components {
              * @default null
              */
             execution_time_ms: number | null;
+            /**
+             * Failure Code
+             * @description Why a failed run failed (FAILURE_CODES); null otherwise or unknown
+             * @default null
+             */
+            failure_code: string | null;
             /**
              * Final Weighted Score Private
              * @default null
@@ -2101,6 +2246,18 @@ export interface components {
              * @default null
              */
             public_score: number | null;
+            /**
+             * Queue Position
+             * @description Own queued runs only: approximate place in the queue, 1 = next
+             * @default null
+             */
+            queue_position: number | null;
+            /**
+             * Selectable
+             * @description Own runs only: whether the final-selection switch may choose it
+             * @default null
+             */
+            selectable: boolean | null;
             /** Status */
             status: string;
             /**
@@ -2140,9 +2297,9 @@ export interface components {
             challenge_id: string | null;
             /**
              * Id
-             * Format: uuid
+             * @default null
              */
-            id: string;
+            id: string | null;
             /**
              * Is Anonymous
              * @default null
@@ -2195,9 +2352,9 @@ export interface components {
             grade: string | null;
             /**
              * Id
-             * Format: uuid
+             * @default null
              */
-            id: string;
+            id: string | null;
             /**
              * Is Anonymous
              * @default null
@@ -2379,9 +2536,9 @@ export interface components {
             status: string | null;
             /**
              * Tasks
-             * @default []
+             * @description The staff-only task fields are null for competitors
              */
-            tasks: components["schemas"]["ChallengeResponse.7ed3705.TaskResponse"][];
+            tasks?: components["schemas"]["ChallengeResponse.7ed3705.TaskAdminResponse"][];
             /**
              * Time Limit Sec
              * @default null
@@ -2394,6 +2551,8 @@ export interface components {
             timezone: string;
             /** Title */
             title: string;
+            /** @default null */
+            window: components["schemas"]["ChallengeResponse.7ed3705.WindowState"] | null;
             /** @default null */
             workspace: components["schemas"]["ChallengeResponse.7ed3705.WorkspaceSettingResponse"] | null;
             /**
@@ -2411,6 +2570,11 @@ export interface components {
              * @default null
              */
             saved_name: string | null;
+            /**
+             * Sha256
+             * @default null
+             */
+            sha256: string | null;
             /**
              * Size Bytes
              * @default null
@@ -2468,12 +2632,14 @@ export interface components {
             start_time: string | null;
             /** Title */
             title: string;
+            /** @default null */
+            window: components["schemas"]["ChallengeResponse.7ed3705.WindowState"] | null;
         };
         /**
-         * TaskResponse
-         * @description Fields visible to competitors.
+         * TaskAdminResponse
+         * @description All fields — visible to admin/jury only.
          */
-        "ChallengeResponse.7ed3705.TaskResponse": {
+        "ChallengeResponse.7ed3705.TaskAdminResponse": {
             /**
              * Apt Packages
              * @default null
@@ -2570,10 +2736,30 @@ export interface components {
              */
             hf_folders: string[];
             /**
+             * Hf Skipped Count
+             * @default null
+             */
+            hf_skipped_count: number | null;
+            /**
              * Hf Unpacked Bytes
              * @default null
              */
             hf_unpacked_bytes: number | null;
+            /**
+             * Hf Zip Not Imported
+             * @default false
+             */
+            hf_zip_not_imported: boolean;
+            /**
+             * Hf Zip Sha256
+             * @default null
+             */
+            hf_zip_sha256: string | null;
+            /**
+             * Hf Zip Size
+             * @default null
+             */
+            hf_zip_size: number | null;
             /**
              * Id
              * Format: uuid
@@ -2602,6 +2788,21 @@ export interface components {
              */
             pip_requirements: string | null;
             /**
+             * Problem Codes
+             * @default null
+             */
+            problem_codes: string[] | null;
+            /**
+             * Problem Fields
+             * @description Message fields stored with some problem codes, by code
+             * @default null
+             */
+            problem_fields: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            } | null;
+            /**
              * Public Eval Percentage
              * @default null
              */
@@ -2611,6 +2812,12 @@ export interface components {
              * @default null
              */
             ram_limit_mb: number | null;
+            /**
+             * Scoring Locked
+             * @description Metrics, evaluator, public split and labels can no longer change
+             * @default false
+             */
+            scoring_locked: boolean;
             /**
              * Solution Notebook Path
              * @default null
@@ -2633,6 +2840,11 @@ export interface components {
              */
             submission_period_hours: number | null;
             /**
+             * Submit Paths
+             * @description How the viewer may submit: workspace, upload or both
+             */
+            submit_paths?: ("workspace" | "upload")[];
+            /**
              * Time Limit Sec
              * @default null
              */
@@ -2644,6 +2856,50 @@ export interface components {
              * @default null
              */
             whitelisted_imports: string | null;
+            /** @default null */
+            window: components["schemas"]["ChallengeResponse.7ed3705.WindowState"] | null;
+        };
+        /**
+         * WindowState
+         * @description Where a competition, stage or task stands for submissions, computed by the server.
+         */
+        "ChallengeResponse.7ed3705.WindowState": {
+            /**
+             * Changes At
+             * @description The next time the state changes; clients refetch then
+             * @default null
+             */
+            changes_at: string | null;
+            /**
+             * Closes At
+             * @description ends_at plus the grace; submissions are accepted until then
+             * @default null
+             */
+            closes_at: string | null;
+            /**
+             * Ends At
+             * @description The published end, without the grace
+             * @default null
+             */
+            ends_at: string | null;
+            /** Grace Seconds */
+            grace_seconds: number;
+            /**
+             * Opens At
+             * @default null
+             */
+            opens_at: string | null;
+            /**
+             * Results
+             * @description Competitors get pending or published only
+             * @enum {string}
+             */
+            results: "pending" | "final" | "published";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "not_started" | "open" | "grace" | "frozen" | "closed";
         };
         /** WorkspaceSettingResponse */
         "ChallengeResponse.7ed3705.WorkspaceSettingResponse": {
@@ -2954,6 +3210,11 @@ export interface components {
         };
         /** CurrentUserResponse */
         "CurrentUserResponse.bfffb0d": {
+            /**
+             * Session Expires At
+             * @description RFC 3339 UTC end of this session
+             */
+            session_expires_at: string;
             user: components["schemas"]["CurrentUserResponse.bfffb0d.UserResponse"];
         };
         /** UserResponse */
@@ -2995,9 +3256,9 @@ export interface components {
             grade: string | null;
             /**
              * Id
-             * Format: uuid
+             * @default null
              */
-            id: string;
+            id: string | null;
             /**
              * Is Anonymous
              * @default null
@@ -3417,6 +3678,8 @@ export interface components {
              * @default null
              */
             field: string | null;
+        } & {
+            [key: string]: unknown;
         };
         /** ExtendEnvironmentSchema */
         "ExtendEnvironmentSchema.7706a86": {
@@ -3526,9 +3789,9 @@ export interface components {
             status: string | null;
             /**
              * Tasks
-             * @default []
+             * @description The staff-only task fields are null for competitors
              */
-            tasks: components["schemas"]["FinalizeChallengeResponse.7ed3705.TaskResponse"][];
+            tasks?: components["schemas"]["FinalizeChallengeResponse.7ed3705.TaskAdminResponse"][];
             /**
              * Time Limit Sec
              * @default null
@@ -3541,6 +3804,8 @@ export interface components {
             timezone: string;
             /** Title */
             title: string;
+            /** @default null */
+            window: components["schemas"]["FinalizeChallengeResponse.7ed3705.WindowState"] | null;
             /** @default null */
             workspace: components["schemas"]["FinalizeChallengeResponse.7ed3705.WorkspaceSettingResponse"] | null;
             /**
@@ -3558,6 +3823,11 @@ export interface components {
              * @default null
              */
             saved_name: string | null;
+            /**
+             * Sha256
+             * @default null
+             */
+            sha256: string | null;
             /**
              * Size Bytes
              * @default null
@@ -3615,12 +3885,14 @@ export interface components {
             start_time: string | null;
             /** Title */
             title: string;
+            /** @default null */
+            window: components["schemas"]["FinalizeChallengeResponse.7ed3705.WindowState"] | null;
         };
         /**
-         * TaskResponse
-         * @description Fields visible to competitors.
+         * TaskAdminResponse
+         * @description All fields — visible to admin/jury only.
          */
-        "FinalizeChallengeResponse.7ed3705.TaskResponse": {
+        "FinalizeChallengeResponse.7ed3705.TaskAdminResponse": {
             /**
              * Apt Packages
              * @default null
@@ -3717,10 +3989,30 @@ export interface components {
              */
             hf_folders: string[];
             /**
+             * Hf Skipped Count
+             * @default null
+             */
+            hf_skipped_count: number | null;
+            /**
              * Hf Unpacked Bytes
              * @default null
              */
             hf_unpacked_bytes: number | null;
+            /**
+             * Hf Zip Not Imported
+             * @default false
+             */
+            hf_zip_not_imported: boolean;
+            /**
+             * Hf Zip Sha256
+             * @default null
+             */
+            hf_zip_sha256: string | null;
+            /**
+             * Hf Zip Size
+             * @default null
+             */
+            hf_zip_size: number | null;
             /**
              * Id
              * Format: uuid
@@ -3749,6 +4041,21 @@ export interface components {
              */
             pip_requirements: string | null;
             /**
+             * Problem Codes
+             * @default null
+             */
+            problem_codes: string[] | null;
+            /**
+             * Problem Fields
+             * @description Message fields stored with some problem codes, by code
+             * @default null
+             */
+            problem_fields: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            } | null;
+            /**
              * Public Eval Percentage
              * @default null
              */
@@ -3758,6 +4065,12 @@ export interface components {
              * @default null
              */
             ram_limit_mb: number | null;
+            /**
+             * Scoring Locked
+             * @description Metrics, evaluator, public split and labels can no longer change
+             * @default false
+             */
+            scoring_locked: boolean;
             /**
              * Solution Notebook Path
              * @default null
@@ -3780,6 +4093,11 @@ export interface components {
              */
             submission_period_hours: number | null;
             /**
+             * Submit Paths
+             * @description How the viewer may submit: workspace, upload or both
+             */
+            submit_paths?: ("workspace" | "upload")[];
+            /**
              * Time Limit Sec
              * @default null
              */
@@ -3791,6 +4109,50 @@ export interface components {
              * @default null
              */
             whitelisted_imports: string | null;
+            /** @default null */
+            window: components["schemas"]["FinalizeChallengeResponse.7ed3705.WindowState"] | null;
+        };
+        /**
+         * WindowState
+         * @description Where a competition, stage or task stands for submissions, computed by the server.
+         */
+        "FinalizeChallengeResponse.7ed3705.WindowState": {
+            /**
+             * Changes At
+             * @description The next time the state changes; clients refetch then
+             * @default null
+             */
+            changes_at: string | null;
+            /**
+             * Closes At
+             * @description ends_at plus the grace; submissions are accepted until then
+             * @default null
+             */
+            closes_at: string | null;
+            /**
+             * Ends At
+             * @description The published end, without the grace
+             * @default null
+             */
+            ends_at: string | null;
+            /** Grace Seconds */
+            grace_seconds: number;
+            /**
+             * Opens At
+             * @default null
+             */
+            opens_at: string | null;
+            /**
+             * Results
+             * @description Competitors get pending or published only
+             * @enum {string}
+             */
+            results: "pending" | "final" | "published";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "not_started" | "open" | "grace" | "frozen" | "closed";
         };
         /** WorkspaceSettingResponse */
         "FinalizeChallengeResponse.7ed3705.WorkspaceSettingResponse": {
@@ -3952,6 +4314,161 @@ export interface components {
             /** Surname */
             surname: string;
         };
+        /** JurySystemStatusResponse */
+        "JurySystemStatusResponse.a74769c": {
+            /**
+             * Alerts
+             * @description Scoring alerts plus those of the jury's own competitions
+             */
+            alerts: components["schemas"]["JurySystemStatusResponse.a74769c.StatusAlert"][];
+            components: components["schemas"]["JurySystemStatusResponse.a74769c.StatusComponents"];
+            /** Gpu Worker Online */
+            gpu_worker_online: boolean;
+            /** Reasons */
+            reasons: {
+                [key: string]: string[];
+            };
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "operational" | "degraded_performance" | "partial_outage" | "major_outage" | "under_maintenance";
+            submissions: components["schemas"]["JurySystemStatusResponse.a74769c.SubmissionCounts"];
+            /** Updated At */
+            updated_at: string;
+            /**
+             * Workspaces
+             * @description Workspaces of the jury's own competitions
+             */
+            workspaces: components["schemas"]["JurySystemStatusResponse.a74769c.WorkspaceStatusRow"][];
+        };
+        /** AlertLink */
+        "JurySystemStatusResponse.a74769c.AlertLink": {
+            /**
+             * Challenge Id
+             * @default null
+             */
+            challenge_id: string | null;
+            /**
+             * Section
+             * @enum {string}
+             */
+            section: "system-status" | "submission-queue" | "backups" | "competition-mgmt";
+            /**
+             * Task Id
+             * @default null
+             */
+            task_id: string | null;
+        };
+        /** StatusAlert */
+        "JurySystemStatusResponse.a74769c.StatusAlert": {
+            /**
+             * Code
+             * @description Text key status.alert.<code> in the frontend
+             */
+            code: string;
+            /**
+             * Key
+             * @description Stable identity of the alert across snapshots
+             */
+            key: string;
+            link: components["schemas"]["JurySystemStatusResponse.a74769c.AlertLink"];
+            /** Params */
+            params: {
+                [key: string]: string | number | null;
+            };
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "error" | "warning";
+            /**
+             * Since
+             * @description RFC 3339 UTC time the alert started
+             * @default null
+             */
+            since: string | null;
+        };
+        /** StatusComponents */
+        "JurySystemStatusResponse.a74769c.StatusComponents": {
+            /**
+             * Api
+             * @description Database and broker reachable
+             * @enum {string}
+             */
+            api: "operational" | "degraded_performance" | "partial_outage" | "major_outage" | "under_maintenance";
+            /**
+             * Scoring
+             * @description Live consumers on the evaluation queues and queue age
+             * @enum {string}
+             */
+            scoring: "operational" | "degraded_performance" | "partial_outage" | "major_outage" | "under_maintenance";
+            /**
+             * Workspaces
+             * @description nanoColab workspaces; null when no workspace window is open
+             * @default null
+             */
+            workspaces: ("operational" | "degraded_performance" | "partial_outage" | "major_outage" | "under_maintenance") | null;
+        };
+        /** SubmissionCounts */
+        "JurySystemStatusResponse.a74769c.SubmissionCounts": {
+            /** Completed Last 15M */
+            completed_last_15m: number;
+            /**
+             * Failed Infra Last 15M
+             * @description Platform failures, part of failed
+             */
+            failed_infra_last_15m: number;
+            /** Failed Last 15M */
+            failed_last_15m: number;
+            /**
+             * Oldest Queued Seconds
+             * @description Age of the oldest queued submission, or null when none is queued
+             * @default null
+             */
+            oldest_queued_seconds: number | null;
+            /** Queued */
+            queued: number;
+            /** Running */
+            running: number;
+            /**
+             * Slots
+             * @description Concurrency of the online cpu_queue workers
+             */
+            slots: number;
+        };
+        /** WorkspaceStatusRow */
+        "JurySystemStatusResponse.a74769c.WorkspaceStatusRow": {
+            /**
+             * Alert
+             * @description Published and preparing for too long
+             */
+            alert: boolean;
+            /** Challenge Id */
+            challenge_id: string;
+            /** Challenge Title */
+            challenge_title: string;
+            /**
+             * Fetched At
+             * @description When nanoColab readiness was read
+             * @default null
+             */
+            fetched_at: string | null;
+            /**
+             * Phase
+             * @description unpublished, overdue, published or open
+             */
+            phase: string;
+            /** Stage Id */
+            stage_id: string | null;
+            /** Stage Title */
+            stage_title: string | null;
+            /**
+             * State
+             * @description uploading, preparing, ready, problem or unknown
+             */
+            state: string;
+        };
         /** LeaderboardResponse */
         "LeaderboardResponse.cc8acb7": {
             /**
@@ -3975,9 +4492,7 @@ export interface components {
              */
             is_normalized: boolean;
             /** Leaderboard */
-            leaderboard: {
-                [key: string]: unknown;
-            }[];
+            leaderboard: (components["schemas"]["LeaderboardResponse.cc8acb7.StaffLeaderboardEntry"] | components["schemas"]["LeaderboardResponse.cc8acb7.CompetitorLeaderboardEntry"])[];
             /**
              * Metric Name
              * @default Score
@@ -3990,6 +4505,85 @@ export interface components {
             reveal_results: boolean;
             /** Tasks */
             tasks: components["schemas"]["LeaderboardResponse.cc8acb7.TaskResponse"][];
+            /**
+             * Version
+             * @description The leaderboard version these bytes were built from
+             * @default 0
+             */
+            version: number;
+            /** @default null */
+            window: components["schemas"]["LeaderboardResponse.cc8acb7.WindowState"] | null;
+        };
+        /**
+         * CompetitorLeaderboardEntry
+         * @description A row as competitors get it: no submission ids, no times, no other student's data.
+         */
+        "LeaderboardResponse.cc8acb7.CompetitorLeaderboardEntry": {
+            /**
+             * Has Submitted
+             * @default false
+             */
+            has_submitted: boolean;
+            /**
+             * Is Baseline Entry
+             * @default false
+             */
+            is_baseline_entry: boolean;
+            /**
+             * Label
+             * @default null
+             */
+            label: string | null;
+            /**
+             * Private Score
+             * @default null
+             */
+            private_score: number | null;
+            /**
+             * Public Score
+             * @default null
+             */
+            public_score: number | null;
+            /**
+             * Rank
+             * @default null
+             */
+            rank: number | null;
+            /**
+             * Stage Ranks
+             * @default {}
+             */
+            stage_ranks: {
+                [key: string]: number | null;
+            };
+            /**
+             * Task Ranks
+             * @default {}
+             */
+            task_ranks: {
+                [key: string]: number | null;
+            };
+            /**
+             * Task Rows Before
+             * @default null
+             */
+            task_rows_before: {
+                [key: string]: number;
+            } | null;
+            /**
+             * Task Scores
+             * @default {}
+             */
+            task_scores: {
+                [key: string]: components["schemas"]["LeaderboardResponse.cc8acb7.LeaderboardTaskScore"];
+            };
+            /**
+             * Total Points
+             * @default 0
+             */
+            total_points: number;
+            /** @default null */
+            user: components["schemas"]["LeaderboardResponse.cc8acb7.LeaderboardUser"] | null;
         };
         /** FileInfo */
         "LeaderboardResponse.cc8acb7.FileInfo": {
@@ -4000,6 +4594,11 @@ export interface components {
              * @default null
              */
             saved_name: string | null;
+            /**
+             * Sha256
+             * @default null
+             */
+            sha256: string | null;
             /**
              * Size Bytes
              * @default null
@@ -4015,6 +4614,248 @@ export interface components {
              * @default null
              */
             visibility: string | null;
+        };
+        /** LeaderboardTaskScore */
+        "LeaderboardResponse.cc8acb7.LeaderboardTaskScore": {
+            /**
+             * Private Score
+             * @default null
+             */
+            private_score: number | null;
+            /**
+             * Public Score
+             * @default null
+             */
+            public_score: number | null;
+        };
+        /**
+         * LeaderboardUser
+         * @description The part of a competitor's record every leaderboard viewer may get.
+         */
+        "LeaderboardResponse.cc8acb7.LeaderboardUser": {
+            /**
+             * Alias Id
+             * @default null
+             */
+            alias_id: string | null;
+            /**
+             * Id
+             * @description Null in the jury's alias views
+             * @default null
+             */
+            id: string | null;
+            /**
+             * Is Anonymous
+             * @default false
+             */
+            is_anonymous: boolean;
+            /**
+             * Manual Points
+             * @default {}
+             */
+            manual_points: {
+                [key: string]: number;
+            };
+            /**
+             * Name
+             * @default null
+             */
+            name: string | null;
+            /**
+             * Surname
+             * @default null
+             */
+            surname: string | null;
+        };
+        /**
+         * StaffLeaderboardEntry
+         * @description A row as admins and the jury get it: adds the counted runs and their times.
+         */
+        "LeaderboardResponse.cc8acb7.StaffLeaderboardEntry": {
+            /**
+             * Earliest Submission Time
+             * @default null
+             */
+            earliest_submission_time: string | null;
+            /**
+             * Has Submitted
+             * @default false
+             */
+            has_submitted: boolean;
+            /**
+             * Is Baseline Entry
+             * @default false
+             */
+            is_baseline_entry: boolean;
+            /**
+             * Label
+             * @default null
+             */
+            label: string | null;
+            /**
+             * Private Score
+             * @default null
+             */
+            private_score: number | null;
+            /**
+             * Public Score
+             * @default null
+             */
+            public_score: number | null;
+            /**
+             * Rank
+             * @default null
+             */
+            rank: number | null;
+            /**
+             * Stage Ranks
+             * @default {}
+             */
+            stage_ranks: {
+                [key: string]: number | null;
+            };
+            /**
+             * Task Ranks
+             * @default {}
+             */
+            task_ranks: {
+                [key: string]: number | null;
+            };
+            /**
+             * Task Rows Before
+             * @default null
+             */
+            task_rows_before: {
+                [key: string]: number;
+            } | null;
+            /**
+             * Task Scores
+             * @default {}
+             */
+            task_scores: {
+                [key: string]: components["schemas"]["LeaderboardResponse.cc8acb7.StaffLeaderboardTaskScore"];
+            };
+            /**
+             * Total Execution Time Ms
+             * @default null
+             */
+            total_execution_time_ms: number | null;
+            /**
+             * Total Points
+             * @default 0
+             */
+            total_points: number;
+            /** @default null */
+            user: components["schemas"]["LeaderboardResponse.cc8acb7.StaffLeaderboardUser"] | null;
+        };
+        /** StaffLeaderboardTaskScore */
+        "LeaderboardResponse.cc8acb7.StaffLeaderboardTaskScore": {
+            /**
+             * Created At
+             * @default null
+             */
+            created_at: string | null;
+            /**
+             * Execution Time Ms
+             * @default null
+             */
+            execution_time_ms: number | null;
+            /**
+             * Private Score
+             * @default null
+             */
+            private_score: number | null;
+            /**
+             * Public Score
+             * @default null
+             */
+            public_score: number | null;
+            /**
+             * Submission Id
+             * @default null
+             */
+            submission_id: string | null;
+        };
+        /** StaffLeaderboardUser */
+        "LeaderboardResponse.cc8acb7.StaffLeaderboardUser": {
+            /**
+             * Alias Id
+             * @default null
+             */
+            alias_id: string | null;
+            /**
+             * Birth Date
+             * @default null
+             */
+            birth_date: string | null;
+            /**
+             * Challenge Id
+             * @default null
+             */
+            challenge_id: string | null;
+            /**
+             * City
+             * @default null
+             */
+            city: string | null;
+            /**
+             * Email
+             * @default null
+             */
+            email: string | null;
+            /**
+             * Grade
+             * @default null
+             */
+            grade: string | null;
+            /**
+             * Id
+             * @description Null in the jury's alias views
+             * @default null
+             */
+            id: string | null;
+            /**
+             * Is Anonymous
+             * @default false
+             */
+            is_anonymous: boolean;
+            /**
+             * Manual Points
+             * @default {}
+             */
+            manual_points: {
+                [key: string]: number;
+            };
+            /**
+             * Middle Name
+             * @default null
+             */
+            middle_name: string | null;
+            /**
+             * Name
+             * @default null
+             */
+            name: string | null;
+            /**
+             * Role
+             * @default null
+             */
+            role: string | null;
+            /**
+             * School
+             * @default null
+             */
+            school: string | null;
+            /**
+             * Surname
+             * @default null
+             */
+            surname: string | null;
+            /**
+             * Username
+             * @default null
+             */
+            username: string | null;
         };
         /**
          * TaskResponse
@@ -4159,6 +5000,12 @@ export interface components {
              */
             ram_limit_mb: number | null;
             /**
+             * Scoring Locked
+             * @description Metrics, evaluator, public split and labels can no longer change
+             * @default false
+             */
+            scoring_locked: boolean;
+            /**
              * Solution Notebook Path
              * @default null
              */
@@ -4180,6 +5027,11 @@ export interface components {
              */
             submission_period_hours: number | null;
             /**
+             * Submit Paths
+             * @description How the viewer may submit: workspace, upload or both
+             */
+            submit_paths?: ("workspace" | "upload")[];
+            /**
              * Time Limit Sec
              * @default null
              */
@@ -4191,11 +5043,60 @@ export interface components {
              * @default null
              */
             whitelisted_imports: string | null;
+            /** @default null */
+            window: components["schemas"]["LeaderboardResponse.cc8acb7.WindowState"] | null;
+        };
+        /**
+         * WindowState
+         * @description Where a competition, stage or task stands for submissions, computed by the server.
+         */
+        "LeaderboardResponse.cc8acb7.WindowState": {
+            /**
+             * Changes At
+             * @description The next time the state changes; clients refetch then
+             * @default null
+             */
+            changes_at: string | null;
+            /**
+             * Closes At
+             * @description ends_at plus the grace; submissions are accepted until then
+             * @default null
+             */
+            closes_at: string | null;
+            /**
+             * Ends At
+             * @description The published end, without the grace
+             * @default null
+             */
+            ends_at: string | null;
+            /** Grace Seconds */
+            grace_seconds: number;
+            /**
+             * Opens At
+             * @default null
+             */
+            opens_at: string | null;
+            /**
+             * Results
+             * @description Competitors get pending or published only
+             * @enum {string}
+             */
+            results: "pending" | "final" | "published";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "not_started" | "open" | "grace" | "frozen" | "closed";
         };
         /** LoginResponse */
         "LoginResponse.bfffb0d": {
             /** Message */
             message: string;
+            /**
+             * Session Expires At
+             * @description RFC 3339 UTC end of this session
+             */
+            session_expires_at: string;
             user: components["schemas"]["LoginResponse.bfffb0d.UserResponse"];
         };
         /** UserResponse */
@@ -4237,9 +5138,9 @@ export interface components {
             grade: string | null;
             /**
              * Id
-             * Format: uuid
+             * @default null
              */
-            id: string;
+            id: string | null;
             /**
              * Is Anonymous
              * @default null
@@ -4307,9 +5208,9 @@ export interface components {
             message: string;
             /**
              * User Id
-             * Format: uuid
+             * @default null
              */
-            user_id: string;
+            user_id: string | null;
         };
         /** ManualPointsSchema */
         "ManualPointsSchema.448b425": {
@@ -4329,6 +5230,84 @@ export interface components {
         "MessageResponse.c6e31f5": {
             /** Message */
             message: string;
+        };
+        /**
+         * MyStatusResponse
+         * @description A competitor's own limits and runs in one competition.
+         */
+        "MyStatusResponse.7ed3705": {
+            /** Active Runs */
+            active_runs: number;
+            /** Final Selection Window Seconds */
+            final_selection_window_seconds: number;
+            /** Grace Seconds */
+            grace_seconds: number;
+            /** Max Active Runs */
+            max_active_runs: number;
+            /** Queued */
+            queued: components["schemas"]["MyStatusResponse.7ed3705.MyQueuedRun"][];
+            /** Server Time */
+            server_time: string;
+            /** Tasks */
+            tasks: components["schemas"]["MyStatusResponse.7ed3705.MyTaskStatus"][];
+        };
+        /** MyQueuedRun */
+        "MyStatusResponse.7ed3705.MyQueuedRun": {
+            /**
+             * Queue Position
+             * @description Approximate place in the queue, 1 = next
+             * @default null
+             */
+            queue_position: number | null;
+            /**
+             * Submission Id
+             * Format: uuid
+             */
+            submission_id: string;
+            /**
+             * Task Id
+             * @default null
+             */
+            task_id: string | null;
+        };
+        /** MyTaskStatus */
+        "MyStatusResponse.7ed3705.MyTaskStatus": {
+            /** Daily Limit */
+            daily_limit: number;
+            /**
+             * Period Limit
+             * @default null
+             */
+            period_limit: number | null;
+            /**
+             * Period Resets At
+             * @description When the oldest run in the rolling window stops counting
+             * @default null
+             */
+            period_resets_at: string | null;
+            /**
+             * Period Used
+             * @default null
+             */
+            period_used: number | null;
+            /**
+             * Resets At
+             * @description Next local midnight in the competition's timezone
+             */
+            resets_at: string;
+            /** Runs Left Today */
+            runs_left_today: number;
+            /** Runs Used Today */
+            runs_used_today: number;
+            /** Scored Runs */
+            scored_runs: number;
+            /** Submit Paths */
+            submit_paths: ("workspace" | "upload")[];
+            /**
+             * Task Id
+             * Format: uuid
+             */
+            task_id: string;
         };
         /** PaginatedResponse[ChallengeResponse] */
         "PaginatedResponse[ChallengeResponse].3f28e93": {
@@ -4430,9 +5409,9 @@ export interface components {
             status: string | null;
             /**
              * Tasks
-             * @default []
+             * @description The staff-only task fields are null for competitors
              */
-            tasks: components["schemas"]["PaginatedResponse[ChallengeResponse].3f28e93.TaskResponse"][];
+            tasks?: components["schemas"]["PaginatedResponse[ChallengeResponse].3f28e93.TaskAdminResponse"][];
             /**
              * Time Limit Sec
              * @default null
@@ -4445,6 +5424,8 @@ export interface components {
             timezone: string;
             /** Title */
             title: string;
+            /** @default null */
+            window: components["schemas"]["PaginatedResponse[ChallengeResponse].3f28e93.WindowState"] | null;
             /** @default null */
             workspace: components["schemas"]["PaginatedResponse[ChallengeResponse].3f28e93.WorkspaceSettingResponse"] | null;
             /**
@@ -4462,6 +5443,11 @@ export interface components {
              * @default null
              */
             saved_name: string | null;
+            /**
+             * Sha256
+             * @default null
+             */
+            sha256: string | null;
             /**
              * Size Bytes
              * @default null
@@ -4519,12 +5505,14 @@ export interface components {
             start_time: string | null;
             /** Title */
             title: string;
+            /** @default null */
+            window: components["schemas"]["PaginatedResponse[ChallengeResponse].3f28e93.WindowState"] | null;
         };
         /**
-         * TaskResponse
-         * @description Fields visible to competitors.
+         * TaskAdminResponse
+         * @description All fields — visible to admin/jury only.
          */
-        "PaginatedResponse[ChallengeResponse].3f28e93.TaskResponse": {
+        "PaginatedResponse[ChallengeResponse].3f28e93.TaskAdminResponse": {
             /**
              * Apt Packages
              * @default null
@@ -4621,10 +5609,30 @@ export interface components {
              */
             hf_folders: string[];
             /**
+             * Hf Skipped Count
+             * @default null
+             */
+            hf_skipped_count: number | null;
+            /**
              * Hf Unpacked Bytes
              * @default null
              */
             hf_unpacked_bytes: number | null;
+            /**
+             * Hf Zip Not Imported
+             * @default false
+             */
+            hf_zip_not_imported: boolean;
+            /**
+             * Hf Zip Sha256
+             * @default null
+             */
+            hf_zip_sha256: string | null;
+            /**
+             * Hf Zip Size
+             * @default null
+             */
+            hf_zip_size: number | null;
             /**
              * Id
              * Format: uuid
@@ -4653,6 +5661,21 @@ export interface components {
              */
             pip_requirements: string | null;
             /**
+             * Problem Codes
+             * @default null
+             */
+            problem_codes: string[] | null;
+            /**
+             * Problem Fields
+             * @description Message fields stored with some problem codes, by code
+             * @default null
+             */
+            problem_fields: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            } | null;
+            /**
              * Public Eval Percentage
              * @default null
              */
@@ -4662,6 +5685,12 @@ export interface components {
              * @default null
              */
             ram_limit_mb: number | null;
+            /**
+             * Scoring Locked
+             * @description Metrics, evaluator, public split and labels can no longer change
+             * @default false
+             */
+            scoring_locked: boolean;
             /**
              * Solution Notebook Path
              * @default null
@@ -4684,6 +5713,11 @@ export interface components {
              */
             submission_period_hours: number | null;
             /**
+             * Submit Paths
+             * @description How the viewer may submit: workspace, upload or both
+             */
+            submit_paths?: ("workspace" | "upload")[];
+            /**
              * Time Limit Sec
              * @default null
              */
@@ -4695,6 +5729,50 @@ export interface components {
              * @default null
              */
             whitelisted_imports: string | null;
+            /** @default null */
+            window: components["schemas"]["PaginatedResponse[ChallengeResponse].3f28e93.WindowState"] | null;
+        };
+        /**
+         * WindowState
+         * @description Where a competition, stage or task stands for submissions, computed by the server.
+         */
+        "PaginatedResponse[ChallengeResponse].3f28e93.WindowState": {
+            /**
+             * Changes At
+             * @description The next time the state changes; clients refetch then
+             * @default null
+             */
+            changes_at: string | null;
+            /**
+             * Closes At
+             * @description ends_at plus the grace; submissions are accepted until then
+             * @default null
+             */
+            closes_at: string | null;
+            /**
+             * Ends At
+             * @description The published end, without the grace
+             * @default null
+             */
+            ends_at: string | null;
+            /** Grace Seconds */
+            grace_seconds: number;
+            /**
+             * Opens At
+             * @default null
+             */
+            opens_at: string | null;
+            /**
+             * Results
+             * @description Competitors get pending or published only
+             * @enum {string}
+             */
+            results: "pending" | "final" | "published";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "not_started" | "open" | "grace" | "frozen" | "closed";
         };
         /** WorkspaceSettingResponse */
         "PaginatedResponse[ChallengeResponse].3f28e93.WorkspaceSettingResponse": {
@@ -4775,9 +5853,9 @@ export interface components {
             user_alias: string | null;
             /**
              * User Id
-             * Format: uuid
+             * @default null
              */
-            user_id: string;
+            user_id: string | null;
         };
         /** PaginatedResponse[UserResponse] */
         "PaginatedResponse[UserResponse].1e7847f": {
@@ -4829,9 +5907,9 @@ export interface components {
             grade: string | null;
             /**
              * Id
-             * Format: uuid
+             * @default null
              */
-            id: string;
+            id: string | null;
             /**
              * Is Anonymous
              * @default null
@@ -4883,6 +5961,12 @@ export interface components {
             cells: components["schemas"]["ParseNotebookResponse.7ed3705.CellResponse"][];
             /** Filename */
             filename: string;
+            /**
+             * Notebook Sha256
+             * @description Workspace notebooks: send it back to submit the reviewed version
+             * @default null
+             */
+            notebook_sha256: string | null;
         };
         /** CellResponse */
         "ParseNotebookResponse.7ed3705.CellResponse": {
@@ -4896,6 +5980,11 @@ export interface components {
         /** PublicStatusResponse */
         "PublicStatusResponse.a74769c": {
             components: components["schemas"]["PublicStatusResponse.a74769c.StatusComponents"];
+            /**
+             * Server Time
+             * @description RFC 3339 UTC server clock with milliseconds, read per request
+             */
+            server_time: string;
             /**
              * Status
              * @description Worst status across components
@@ -4922,6 +6011,12 @@ export interface components {
              * @enum {string}
              */
             scoring: "operational" | "degraded_performance" | "partial_outage" | "major_outage" | "under_maintenance";
+            /**
+             * Workspaces
+             * @description nanoColab workspaces; null when no workspace window is open
+             * @default null
+             */
+            workspaces: ("operational" | "degraded_performance" | "partial_outage" | "major_outage" | "under_maintenance") | null;
         };
         /** RegisterCompetitorSchema */
         "RegisterCompetitorSchema.e1ac751": {
@@ -4996,9 +6091,9 @@ export interface components {
             grade: string | null;
             /**
              * Id
-             * Format: uuid
+             * @default null
              */
-            id: string;
+            id: string | null;
             /**
              * Is Anonymous
              * @default null
@@ -5148,9 +6243,9 @@ export interface components {
             status: string | null;
             /**
              * Tasks
-             * @default []
+             * @description The staff-only task fields are null for competitors
              */
-            tasks: components["schemas"]["RevealResultsResponse.7ed3705.TaskResponse"][];
+            tasks?: components["schemas"]["RevealResultsResponse.7ed3705.TaskAdminResponse"][];
             /**
              * Time Limit Sec
              * @default null
@@ -5163,6 +6258,8 @@ export interface components {
             timezone: string;
             /** Title */
             title: string;
+            /** @default null */
+            window: components["schemas"]["RevealResultsResponse.7ed3705.WindowState"] | null;
             /** @default null */
             workspace: components["schemas"]["RevealResultsResponse.7ed3705.WorkspaceSettingResponse"] | null;
             /**
@@ -5180,6 +6277,11 @@ export interface components {
              * @default null
              */
             saved_name: string | null;
+            /**
+             * Sha256
+             * @default null
+             */
+            sha256: string | null;
             /**
              * Size Bytes
              * @default null
@@ -5237,12 +6339,14 @@ export interface components {
             start_time: string | null;
             /** Title */
             title: string;
+            /** @default null */
+            window: components["schemas"]["RevealResultsResponse.7ed3705.WindowState"] | null;
         };
         /**
-         * TaskResponse
-         * @description Fields visible to competitors.
+         * TaskAdminResponse
+         * @description All fields — visible to admin/jury only.
          */
-        "RevealResultsResponse.7ed3705.TaskResponse": {
+        "RevealResultsResponse.7ed3705.TaskAdminResponse": {
             /**
              * Apt Packages
              * @default null
@@ -5339,10 +6443,30 @@ export interface components {
              */
             hf_folders: string[];
             /**
+             * Hf Skipped Count
+             * @default null
+             */
+            hf_skipped_count: number | null;
+            /**
              * Hf Unpacked Bytes
              * @default null
              */
             hf_unpacked_bytes: number | null;
+            /**
+             * Hf Zip Not Imported
+             * @default false
+             */
+            hf_zip_not_imported: boolean;
+            /**
+             * Hf Zip Sha256
+             * @default null
+             */
+            hf_zip_sha256: string | null;
+            /**
+             * Hf Zip Size
+             * @default null
+             */
+            hf_zip_size: number | null;
             /**
              * Id
              * Format: uuid
@@ -5371,6 +6495,21 @@ export interface components {
              */
             pip_requirements: string | null;
             /**
+             * Problem Codes
+             * @default null
+             */
+            problem_codes: string[] | null;
+            /**
+             * Problem Fields
+             * @description Message fields stored with some problem codes, by code
+             * @default null
+             */
+            problem_fields: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            } | null;
+            /**
              * Public Eval Percentage
              * @default null
              */
@@ -5380,6 +6519,12 @@ export interface components {
              * @default null
              */
             ram_limit_mb: number | null;
+            /**
+             * Scoring Locked
+             * @description Metrics, evaluator, public split and labels can no longer change
+             * @default false
+             */
+            scoring_locked: boolean;
             /**
              * Solution Notebook Path
              * @default null
@@ -5402,6 +6547,11 @@ export interface components {
              */
             submission_period_hours: number | null;
             /**
+             * Submit Paths
+             * @description How the viewer may submit: workspace, upload or both
+             */
+            submit_paths?: ("workspace" | "upload")[];
+            /**
              * Time Limit Sec
              * @default null
              */
@@ -5413,6 +6563,50 @@ export interface components {
              * @default null
              */
             whitelisted_imports: string | null;
+            /** @default null */
+            window: components["schemas"]["RevealResultsResponse.7ed3705.WindowState"] | null;
+        };
+        /**
+         * WindowState
+         * @description Where a competition, stage or task stands for submissions, computed by the server.
+         */
+        "RevealResultsResponse.7ed3705.WindowState": {
+            /**
+             * Changes At
+             * @description The next time the state changes; clients refetch then
+             * @default null
+             */
+            changes_at: string | null;
+            /**
+             * Closes At
+             * @description ends_at plus the grace; submissions are accepted until then
+             * @default null
+             */
+            closes_at: string | null;
+            /**
+             * Ends At
+             * @description The published end, without the grace
+             * @default null
+             */
+            ends_at: string | null;
+            /** Grace Seconds */
+            grace_seconds: number;
+            /**
+             * Opens At
+             * @default null
+             */
+            opens_at: string | null;
+            /**
+             * Results
+             * @description Competitors get pending or published only
+             * @enum {string}
+             */
+            results: "pending" | "final" | "published";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "not_started" | "open" | "grace" | "frozen" | "closed";
         };
         /** WorkspaceSettingResponse */
         "RevealResultsResponse.7ed3705.WorkspaceSettingResponse": {
@@ -5494,6 +6688,12 @@ export interface components {
              */
             evaluation_time_ms: number | null;
             /**
+             * Evaluator Env Sha256
+             * @description sha256 of the evaluator-requirements.txt a custom evaluator scored with; admin and jury only.
+             * @default null
+             */
+            evaluator_env_sha256: string | null;
+            /**
              * Executed At
              * @default null
              */
@@ -5503,6 +6703,12 @@ export interface components {
              * @default null
              */
             execution_time_ms: number | null;
+            /**
+             * Failure Code
+             * @description Why a failed run failed (FAILURE_CODES); null otherwise or unknown
+             * @default null
+             */
+            failure_code: string | null;
             /**
              * Final Weighted Score Private
              * @default null
@@ -5578,6 +6784,18 @@ export interface components {
              * @default null
              */
             public_score: number | null;
+            /**
+             * Queue Position
+             * @description Own queued runs only: approximate place in the queue, 1 = next
+             * @default null
+             */
+            queue_position: number | null;
+            /**
+             * Selectable
+             * @description Own runs only: whether the final-selection switch may choose it
+             * @default null
+             */
+            selectable: boolean | null;
             /** Status */
             status: string;
             /**
@@ -5617,9 +6835,9 @@ export interface components {
             challenge_id: string | null;
             /**
              * Id
-             * Format: uuid
+             * @default null
              */
-            id: string;
+            id: string | null;
             /**
              * Is Anonymous
              * @default null
@@ -5672,9 +6890,9 @@ export interface components {
             grade: string | null;
             /**
              * Id
-             * Format: uuid
+             * @default null
              */
-            id: string;
+            id: string | null;
             /**
              * Is Anonymous
              * @default null
@@ -5768,6 +6986,50 @@ export interface components {
             start_time: string | null;
             /** Title */
             title: string;
+            /** @default null */
+            window: components["schemas"]["StageResponse.7ed3705.WindowState"] | null;
+        };
+        /**
+         * WindowState
+         * @description Where a competition, stage or task stands for submissions, computed by the server.
+         */
+        "StageResponse.7ed3705.WindowState": {
+            /**
+             * Changes At
+             * @description The next time the state changes; clients refetch then
+             * @default null
+             */
+            changes_at: string | null;
+            /**
+             * Closes At
+             * @description ends_at plus the grace; submissions are accepted until then
+             * @default null
+             */
+            closes_at: string | null;
+            /**
+             * Ends At
+             * @description The published end, without the grace
+             * @default null
+             */
+            ends_at: string | null;
+            /** Grace Seconds */
+            grace_seconds: number;
+            /**
+             * Opens At
+             * @default null
+             */
+            opens_at: string | null;
+            /**
+             * Results
+             * @description Competitors get pending or published only
+             * @enum {string}
+             */
+            results: "pending" | "final" | "published";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "not_started" | "open" | "grace" | "frozen" | "closed";
         };
         /** SubmissionResponse */
         "SubmissionResponse.aad2a03": {
@@ -5813,6 +7075,12 @@ export interface components {
              */
             evaluation_time_ms: number | null;
             /**
+             * Evaluator Env Sha256
+             * @description sha256 of the evaluator-requirements.txt a custom evaluator scored with; admin and jury only.
+             * @default null
+             */
+            evaluator_env_sha256: string | null;
+            /**
              * Executed At
              * @default null
              */
@@ -5822,6 +7090,12 @@ export interface components {
              * @default null
              */
             execution_time_ms: number | null;
+            /**
+             * Failure Code
+             * @description Why a failed run failed (FAILURE_CODES); null otherwise or unknown
+             * @default null
+             */
+            failure_code: string | null;
             /**
              * Final Weighted Score Private
              * @default null
@@ -5897,6 +7171,18 @@ export interface components {
              * @default null
              */
             public_score: number | null;
+            /**
+             * Queue Position
+             * @description Own queued runs only: approximate place in the queue, 1 = next
+             * @default null
+             */
+            queue_position: number | null;
+            /**
+             * Selectable
+             * @description Own runs only: whether the final-selection switch may choose it
+             * @default null
+             */
+            selectable: boolean | null;
             /** Status */
             status: string;
             /**
@@ -5936,9 +7222,9 @@ export interface components {
             challenge_id: string | null;
             /**
              * Id
-             * Format: uuid
+             * @default null
              */
-            id: string;
+            id: string | null;
             /**
              * Is Anonymous
              * @default null
@@ -5991,9 +7277,9 @@ export interface components {
             grade: string | null;
             /**
              * Id
-             * Format: uuid
+             * @default null
              */
-            id: string;
+            id: string | null;
             /**
              * Is Anonymous
              * @default null
@@ -6103,6 +7389,12 @@ export interface components {
              */
             evaluation_time_ms: number | null;
             /**
+             * Evaluator Env Sha256
+             * @description sha256 of the evaluator-requirements.txt a custom evaluator scored with; admin and jury only.
+             * @default null
+             */
+            evaluator_env_sha256: string | null;
+            /**
              * Executed At
              * @default null
              */
@@ -6112,6 +7404,12 @@ export interface components {
              * @default null
              */
             execution_time_ms: number | null;
+            /**
+             * Failure Code
+             * @description Why a failed run failed (FAILURE_CODES); null otherwise or unknown
+             * @default null
+             */
+            failure_code: string | null;
             /**
              * Final Weighted Score Private
              * @default null
@@ -6187,6 +7485,18 @@ export interface components {
              * @default null
              */
             public_score: number | null;
+            /**
+             * Queue Position
+             * @description Own queued runs only: approximate place in the queue, 1 = next
+             * @default null
+             */
+            queue_position: number | null;
+            /**
+             * Selectable
+             * @description Own runs only: whether the final-selection switch may choose it
+             * @default null
+             */
+            selectable: boolean | null;
             /** Status */
             status: string;
             /**
@@ -6226,9 +7536,9 @@ export interface components {
             challenge_id: string | null;
             /**
              * Id
-             * Format: uuid
+             * @default null
              */
-            id: string;
+            id: string | null;
             /**
              * Is Anonymous
              * @default null
@@ -6281,9 +7591,9 @@ export interface components {
             grade: string | null;
             /**
              * Id
-             * Format: uuid
+             * @default null
              */
-            id: string;
+            id: string | null;
             /**
              * Is Anonymous
              * @default null
@@ -6346,9 +7656,23 @@ export interface components {
         };
         /** SystemStatusResponse */
         "SystemStatusResponse.a74769c": {
+            /** Alerts */
+            alerts: components["schemas"]["SystemStatusResponse.a74769c.StatusAlert"][];
+            checks: components["schemas"]["SystemStatusResponse.a74769c.StatusChecks"];
             components: components["schemas"]["SystemStatusResponse.a74769c.StatusComponents"];
+            /** Gpu Worker Online */
+            gpu_worker_online: boolean;
             /** Queues */
             queues: components["schemas"]["SystemStatusResponse.a74769c.QueueStatus"][];
+            /**
+             * Reasons
+             * @description Reason codes per component
+             */
+            reasons: {
+                [key: string]: string[];
+            };
+            /** Server Version */
+            server_version: string;
             /**
              * Status
              * @enum {string}
@@ -6359,6 +7683,26 @@ export interface components {
             updated_at: string;
             /** Workers */
             workers: components["schemas"]["SystemStatusResponse.a74769c.WorkerHeartbeat"][];
+            /** Workspaces */
+            workspaces: components["schemas"]["SystemStatusResponse.a74769c.WorkspaceStatusRow"][];
+        };
+        /** AlertLink */
+        "SystemStatusResponse.a74769c.AlertLink": {
+            /**
+             * Challenge Id
+             * @default null
+             */
+            challenge_id: string | null;
+            /**
+             * Section
+             * @enum {string}
+             */
+            section: "system-status" | "submission-queue" | "backups" | "competition-mgmt";
+            /**
+             * Task Id
+             * @default null
+             */
+            task_id: string | null;
         };
         /** QueueStatus */
         "SystemStatusResponse.a74769c.QueueStatus": {
@@ -6371,9 +7715,74 @@ export interface components {
             name: string;
             /**
              * Queued
-             * @description Messages pending on the broker queue
+             * @description Messages pending on the broker queue; null when the broker is down
              */
-            queued: number;
+            queued: number | null;
+        };
+        /** StatusAlert */
+        "SystemStatusResponse.a74769c.StatusAlert": {
+            /**
+             * Code
+             * @description Text key status.alert.<code> in the frontend
+             */
+            code: string;
+            /**
+             * Key
+             * @description Stable identity of the alert across snapshots
+             */
+            key: string;
+            link: components["schemas"]["SystemStatusResponse.a74769c.AlertLink"];
+            /** Params */
+            params: {
+                [key: string]: string | number | null;
+            };
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "error" | "warning";
+            /**
+             * Since
+             * @description RFC 3339 UTC time the alert started
+             * @default null
+             */
+            since: string | null;
+        };
+        /** StatusCheck */
+        "SystemStatusResponse.a74769c.StatusCheck": {
+            /**
+             * At
+             * @description RFC 3339 UTC time of the reading
+             * @default null
+             */
+            at: string | null;
+            /**
+             * Observed
+             * @description Named readings, such as age_seconds or free_bytes
+             */
+            observed?: {
+                [key: string]: string | number | null;
+            };
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "warning" | "error" | "unknown";
+        };
+        /** StatusChecks */
+        "SystemStatusResponse.a74769c.StatusChecks": {
+            backups: components["schemas"]["SystemStatusResponse.a74769c.StatusCheck"];
+            broker_redis: components["schemas"]["SystemStatusResponse.a74769c.StatusCheck"];
+            cache_redis: components["schemas"]["SystemStatusResponse.a74769c.StatusCheck"];
+            database: components["schemas"]["SystemStatusResponse.a74769c.StatusCheck"];
+            /**
+             * @description Null when nanoColab is off
+             * @default null
+             */
+            nanocolab: components["schemas"]["SystemStatusResponse.a74769c.StatusCheck"] | null;
+            scheduler: components["schemas"]["SystemStatusResponse.a74769c.StatusCheck"];
+            server_disk: components["schemas"]["SystemStatusResponse.a74769c.StatusCheck"];
+            workers: components["schemas"]["SystemStatusResponse.a74769c.StatusCheck"];
         };
         /** StatusComponents */
         "SystemStatusResponse.a74769c.StatusComponents": {
@@ -6389,11 +7798,22 @@ export interface components {
              * @enum {string}
              */
             scoring: "operational" | "degraded_performance" | "partial_outage" | "major_outage" | "under_maintenance";
+            /**
+             * Workspaces
+             * @description nanoColab workspaces; null when no workspace window is open
+             * @default null
+             */
+            workspaces: ("operational" | "degraded_performance" | "partial_outage" | "major_outage" | "under_maintenance") | null;
         };
         /** SubmissionCounts */
         "SystemStatusResponse.a74769c.SubmissionCounts": {
             /** Completed Last 15M */
             completed_last_15m: number;
+            /**
+             * Failed Infra Last 15M
+             * @description Platform failures, part of failed
+             */
+            failed_infra_last_15m: number;
             /** Failed Last 15M */
             failed_last_15m: number;
             /**
@@ -6406,6 +7826,11 @@ export interface components {
             queued: number;
             /** Running */
             running: number;
+            /**
+             * Slots
+             * @description Concurrency of the online cpu_queue workers
+             */
+            slots: number;
         };
         /** WorkerHeartbeat */
         "SystemStatusResponse.a74769c.WorkerHeartbeat": {
@@ -6420,10 +7845,20 @@ export interface components {
              */
             cpu_cores: number | null;
             /**
+             * Disk Free Bytes
+             * @default null
+             */
+            disk_free_bytes: number | null;
+            /**
              * Gpu Type
              * @default null
              */
             gpu_type: string | null;
+            /**
+             * @description The last platform failure on this worker within the hour
+             * @default null
+             */
+            last_problem: components["schemas"]["SystemStatusResponse.a74769c.WorkerProblem"] | null;
             /**
              * Last Seen
              * @description RFC 3339 UTC time of the last heartbeat
@@ -6456,10 +7891,63 @@ export interface components {
              */
             type: string;
             /**
+             * Version
+             * @description Package version and build id of the worker
+             * @default null
+             */
+            version: string | null;
+            /**
+             * Version Match
+             * @description The worker runs the server's version
+             */
+            version_match: boolean;
+            /**
              * Vram Gb
              * @default null
              */
             vram_gb: number | null;
+        };
+        /** WorkerProblem */
+        "SystemStatusResponse.a74769c.WorkerProblem": {
+            /** At */
+            at: string | null;
+            /**
+             * Code
+             * @description hf_cache, sync or platform
+             */
+            code: string;
+        };
+        /** WorkspaceStatusRow */
+        "SystemStatusResponse.a74769c.WorkspaceStatusRow": {
+            /**
+             * Alert
+             * @description Published and preparing for too long
+             */
+            alert: boolean;
+            /** Challenge Id */
+            challenge_id: string;
+            /** Challenge Title */
+            challenge_title: string;
+            /**
+             * Fetched At
+             * @description When nanoColab readiness was read
+             * @default null
+             */
+            fetched_at: string | null;
+            /**
+             * Phase
+             * @description unpublished, overdue, published or open
+             */
+            phase: string;
+            /** Stage Id */
+            stage_id: string | null;
+            /** Stage Title */
+            stage_title: string | null;
+            /**
+             * State
+             * @description uploading, preparing, ready, problem or unknown
+             */
+            state: string;
         };
         /**
          * TaskAdminResponse
@@ -6639,6 +8127,12 @@ export interface components {
              */
             ram_limit_mb: number | null;
             /**
+             * Scoring Locked
+             * @description Metrics, evaluator, public split and labels can no longer change
+             * @default false
+             */
+            scoring_locked: boolean;
+            /**
              * Solution Notebook Path
              * @default null
              */
@@ -6660,6 +8154,11 @@ export interface components {
              */
             submission_period_hours: number | null;
             /**
+             * Submit Paths
+             * @description How the viewer may submit: workspace, upload or both
+             */
+            submit_paths?: ("workspace" | "upload")[];
+            /**
              * Time Limit Sec
              * @default null
              */
@@ -6671,6 +8170,8 @@ export interface components {
              * @default null
              */
             whitelisted_imports: string | null;
+            /** @default null */
+            window: components["schemas"]["TaskAdminResponse.c8dc413.WindowState"] | null;
         };
         /** FileInfo */
         "TaskAdminResponse.c8dc413.FileInfo": {
@@ -6681,6 +8182,11 @@ export interface components {
              * @default null
              */
             saved_name: string | null;
+            /**
+             * Sha256
+             * @default null
+             */
+            sha256: string | null;
             /**
              * Size Bytes
              * @default null
@@ -6696,6 +8202,48 @@ export interface components {
              * @default null
              */
             visibility: string | null;
+        };
+        /**
+         * WindowState
+         * @description Where a competition, stage or task stands for submissions, computed by the server.
+         */
+        "TaskAdminResponse.c8dc413.WindowState": {
+            /**
+             * Changes At
+             * @description The next time the state changes; clients refetch then
+             * @default null
+             */
+            changes_at: string | null;
+            /**
+             * Closes At
+             * @description ends_at plus the grace; submissions are accepted until then
+             * @default null
+             */
+            closes_at: string | null;
+            /**
+             * Ends At
+             * @description The published end, without the grace
+             * @default null
+             */
+            ends_at: string | null;
+            /** Grace Seconds */
+            grace_seconds: number;
+            /**
+             * Opens At
+             * @default null
+             */
+            opens_at: string | null;
+            /**
+             * Results
+             * @description Competitors get pending or published only
+             * @enum {string}
+             */
+            results: "pending" | "final" | "published";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "not_started" | "open" | "grace" | "frozen" | "closed";
         };
         /** TaskEnvironmentResponse */
         "TaskEnvironmentResponse.0a78ff8": {
@@ -6780,6 +8328,12 @@ export interface components {
              * @description Whether the final submission can still be chosen
              */
             open: boolean;
+            /**
+             * Scored Runs
+             * @description Selectable runs on the task; the switch matters only from two
+             * @default 0
+             */
+            scored_runs: number;
         };
         /** SubmissionLightResponse */
         "TaskSubmissionsResponse.aad2a03.SubmissionLightResponse": {
@@ -6825,6 +8379,12 @@ export interface components {
              */
             evaluation_time_ms: number | null;
             /**
+             * Evaluator Env Sha256
+             * @description sha256 of the evaluator-requirements.txt a custom evaluator scored with; admin and jury only.
+             * @default null
+             */
+            evaluator_env_sha256: string | null;
+            /**
              * Executed At
              * @default null
              */
@@ -6834,6 +8394,12 @@ export interface components {
              * @default null
              */
             execution_time_ms: number | null;
+            /**
+             * Failure Code
+             * @description Why a failed run failed (FAILURE_CODES); null otherwise or unknown
+             * @default null
+             */
+            failure_code: string | null;
             /**
              * Final Weighted Score Private
              * @default null
@@ -6909,6 +8475,18 @@ export interface components {
              * @default null
              */
             public_score: number | null;
+            /**
+             * Queue Position
+             * @description Own queued runs only: approximate place in the queue, 1 = next
+             * @default null
+             */
+            queue_position: number | null;
+            /**
+             * Selectable
+             * @description Own runs only: whether the final-selection switch may choose it
+             * @default null
+             */
+            selectable: boolean | null;
             /** Status */
             status: string;
             /**
@@ -6948,9 +8526,9 @@ export interface components {
             challenge_id: string | null;
             /**
              * Id
-             * Format: uuid
+             * @default null
              */
-            id: string;
+            id: string | null;
             /**
              * Is Anonymous
              * @default null
@@ -7003,9 +8581,9 @@ export interface components {
             grade: string | null;
             /**
              * Id
-             * Format: uuid
+             * @default null
              */
-            id: string;
+            id: string | null;
             /**
              * Is Anonymous
              * @default null
@@ -7335,9 +8913,9 @@ export interface components {
             grade: string | null;
             /**
              * Id
-             * Format: uuid
+             * @default null
              */
-            id: string;
+            id: string | null;
             /**
              * Is Anonymous
              * @default null
@@ -7510,6 +9088,11 @@ export interface components {
              * @default
              */
             description: string;
+            /**
+             * Digest
+             * @default null
+             */
+            digest: string | null;
             /** Image Id */
             image_id: string;
             /** Name */
@@ -7554,8 +9137,12 @@ export interface components {
         };
         /** WorkspaceRowResponse */
         "WorkspaceListResponse.0a78ff8.WorkspaceRowResponse": {
-            /** Alias */
-            alias: string;
+            /**
+             * Alias
+             * @description Null for the jury before a blind start
+             * @default null
+             */
+            alias: string | null;
             /**
              * Created At
              * @default null
@@ -7580,14 +9167,28 @@ export interface components {
             opened: boolean;
             /**
              * User Id
-             * Format: uuid
+             * @description Null in the jury's alias views
+             * @default null
              */
-            user_id: string;
+            user_id: string | null;
             /**
              * Username
              * @default null
              */
             username: string | null;
+        };
+        /**
+         * WorkspaceSubmitSchema
+         * @description Notebook tasks name the reviewed solution.ipynb and the code cells left out.
+         */
+        "WorkspaceSubmitSchema.59fcbab": {
+            /** Excluded Cell Indexes */
+            excluded_cell_indexes?: number[];
+            /**
+             * Notebook Sha256
+             * @default null
+             */
+            notebook_sha256: string | null;
         };
     };
     responses: never;
@@ -9261,6 +10862,13 @@ export interface operations {
                     "application/json": components["schemas"]["LeaderboardResponse.cc8acb7"];
                 };
             };
+            /** @description Not Modified */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Forbidden */
             403: {
                 headers: {
@@ -9350,6 +10958,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ManualPointsResponse.cc8acb7"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+        };
+    };
+    "get__api_challenges_{challenge_id}_my-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                challenge_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyStatusResponse.7ed3705"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
                 };
             };
             /** @description Unprocessable Content */
@@ -9787,14 +11444,14 @@ export interface operations {
             };
         };
     };
-    "get__api_challenges_{challenge_id}_tasks_{task_id}_users_{user_id}_download": {
+    "get__api_challenges_{challenge_id}_tasks_{task_id}_users_{competitor_key}_download": {
         parameters: {
             query?: never;
             header?: never;
             path: {
                 challenge_id: string;
                 task_id: string;
-                user_id: string;
+                competitor_key: string;
             };
             cookie?: never;
         };
@@ -9827,13 +11484,13 @@ export interface operations {
             };
         };
     };
-    "get__api_challenges_{challenge_id}_users_{user_id}_best-submissions": {
+    "get__api_challenges_{challenge_id}_users_{competitor_key}_best-submissions": {
         parameters: {
             query?: never;
             header?: never;
             path: {
                 challenge_id: string;
-                user_id: string;
+                competitor_key: string;
             };
             cookie?: never;
         };
@@ -10036,6 +11693,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthResponse.c6e31f5"];
+                };
+            };
+        };
+    };
+    "get__api_jury_system-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JurySystemStatusResponse.a74769c"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
                 };
             };
         };
@@ -11348,7 +13052,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspaceSubmitSchema.59fcbab"];
+            };
+        };
         responses: {
             /** @description Accepted */
             202: {

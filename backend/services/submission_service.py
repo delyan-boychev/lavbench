@@ -6,18 +6,20 @@ import ast
 import contextlib
 import json
 import logging
+import math
 from bisect import bisect_right
-from datetime import timedelta
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from flask import Response
-from sqlalchemy import case, func, or_
+from sqlalchemy import func, or_
 
 from config import Config
 from models import Challenge, Stage, Submission, Task, db
 from models.base import uuid7
 from models.submission import ORIGINS
-from services.contest_rules import submission_deadline
+from services.contest_rules import CLOSED, FROZEN, NOT_STARTED, is_selectable, window_state
 from services.submission_status import (
     ACTIVE_STATUSES,
     FAILED,
@@ -28,7 +30,7 @@ from services.submission_status import (
 )
 from services.task_data import problem_fields, readiness_problems
 from utils.access import ensure_registered
-from utils.dates import local_day_start_utc, utcnow
+from utils.dates import iso_z, local_day_start_utc, next_local_midnight_utc, utcnow
 from utils.error_utils import (
     DEFAULT_ERROR_MESSAGES,
     SERVICE_BUSY_RETRY_SECONDS,
@@ -36,6 +38,7 @@ from utils.error_utils import (
     service_busy,
     with_retry_after,
 )
+from utils.task_visibility import competitor_task_access
 
 logger = logging.getLogger(__name__)
 
@@ -58,34 +61,31 @@ def validate_submission_allowed(
         return err("ERR_CHALLENGE_INACTIVE", 400)
     if challenge.is_archived:
         return err("ERR_CHALLENGE_ARCHIVED", 400)
-    if challenge.is_frozen:
+    stage = db.session.get(Stage, task.stage_id) if task and task.stage_id else None
+    window = window_state(challenge, stage)
+    if window.state == FROZEN:
         return err("ERR_COMPETITION_FROZEN", 403)
 
     if user_role == "competitor":
         if challenge.scores_finalized:
             return err("ERR_COMPETITION_FINALIZED", 403)
-
-        now = utcnow()
-        deadline = submission_deadline(task, challenge) if task else None
-        if task and task.stage_id:
-            stage = db.session.get(Stage, task.stage_id)
-            if stage:
-                if now < stage.start_time:
-                    return err(
-                        "ERR_STAGE_NOT_STARTED",
-                        400,
-                        message=f"The stage '{stage.title}' has not started yet.",
-                    )
-                if deadline is not None and now > deadline:
-                    return err(
-                        "ERR_STAGE_DEADLINE_PASSED",
-                        400,
-                        message=f"The deadline for the stage '{stage.title}' has passed.",
-                    )
+        if stage is not None:
+            if window.state == NOT_STARTED:
+                return err(
+                    "ERR_STAGE_NOT_STARTED",
+                    400,
+                    message=f"The stage '{stage.title}' has not started yet.",
+                )
+            if window.state == CLOSED:
+                return err(
+                    "ERR_STAGE_DEADLINE_PASSED",
+                    400,
+                    message=f"The deadline for the stage '{stage.title}' has passed.",
+                )
         else:
-            if challenge.start_time and now < challenge.start_time:
+            if window.state == NOT_STARTED:
                 return err("ERR_COMPETITION_NOT_STARTED", 400)
-            if deadline is not None and now > deadline:
+            if window.state == CLOSED:
                 return err("ERR_COMPETITION_ENDED", 400)
 
     codes = readiness_problems(task) if task else []
@@ -113,7 +113,10 @@ def submission_gate(
     """Registration, window and readiness: checked again before a workspace export starts."""
     if user_role == "competitor" and ensure_registered(user_id, challenge.id) is None:
         return err("ERR_NOT_REGISTERED", 403)
-    return validate_submission_allowed(user_id, user_role, task, challenge)
+    blocked = validate_submission_allowed(user_id, user_role, task, challenge)
+    if blocked is None and user_role == "competitor" and not competitor_task_access(user_id, task):
+        return err("ERR_NOT_AVAILABLE", 403)
+    return blocked
 
 
 def file_precheck(
@@ -164,17 +167,47 @@ def submission_priority(user_role: str, runs_today: int) -> int:
     return 1 + bisect_right(_RUNS_TODAY_GROUP_STARTS, runs_today)
 
 
-def _today_counts(user_id: Any, task: Task, challenge: Challenge) -> tuple[int, int]:
-    """Runs counting toward the quota sent today (the quota's local day): all, and on the task."""
-    on_task = func.count(case((Submission.task_id == task.id, 1)))
-    daily, task_today = quota_counted(
-        db.session.query(func.count(Submission.id), on_task).filter(
+def runs_today(
+    user_id: Any, challenge: Challenge, task_ids: list[Any], now: datetime | None = None
+) -> dict[str, int]:
+    """Runs counting toward the daily limit sent today (the challenge's local day), by task id."""
+    if not task_ids:
+        return {}
+    rows = quota_counted(
+        db.session.query(Submission.task_id, func.count(Submission.id)).filter(
             Submission.user_id == user_id,
             Submission.challenge_id == challenge.id,
-            Submission.created_at >= local_day_start_utc(challenge.timezone),
+            Submission.task_id.in_(task_ids),
+            Submission.created_at >= local_day_start_utc(challenge.timezone, now),
+        )
+    ).group_by(Submission.task_id)
+    counts = {str(task_id): int(count) for task_id, count in rows}
+    return {str(task_id): counts.get(str(task_id), 0) for task_id in task_ids}
+
+
+@dataclass(frozen=True)
+class PeriodUse:
+    """A competitor's use of a task's rolling quota: runs in the window and when one frees."""
+
+    used: int
+    resets_at: datetime | None
+
+
+def period_use(user_id: Any, task: Task, now: datetime | None = None) -> PeriodUse | None:
+    """The rolling per-task quota in use; None when the task sets none."""
+    if not (task.max_submissions_per_period and task.submission_period_hours):
+        return None
+    period = timedelta(hours=task.submission_period_hours)
+    used, oldest = (
+        quota_counted(
+            db.session.query(func.count(Submission.id), func.min(Submission.created_at)).filter(
+                Submission.user_id == user_id,
+                Submission.task_id == task.id,
+                Submission.created_at >= (now or utcnow()) - period,
+            )
         )
     ).one()
-    return int(daily), int(task_today)
+    return PeriodUse(int(used), oldest + period if oldest is not None else None)
 
 
 def _killed_runs_still_running(user_id: Any) -> int:
@@ -204,15 +237,21 @@ def _killed_runs_still_running(user_id: Any) -> int:
         return 0
 
 
+def active_runs(user_id: Any) -> int:
+    """Runs of a competitor holding an active-run slot, in every competition."""
+    queued_or_running: int = Submission.query.filter(
+        Submission.user_id == user_id,
+        Submission.is_baseline.is_(False),
+        Submission.status.in_(ACTIVE_STATUSES),
+    ).count()
+    return queued_or_running + _killed_runs_still_running(user_id)
+
+
 def _check_active_runs(user_id: Any, user_role: str) -> tuple[Response, int] | None:
     """Each competitor has at most ``MAX_ACTIVE_RUNS_PER_USER`` runs queued or running."""
     if user_role != "competitor":
         return None
-    active = Submission.query.filter(
-        Submission.user_id == user_id,
-        Submission.is_baseline.is_(False),
-        Submission.status.in_(ACTIVE_STATUSES),
-    ).count() + _killed_runs_still_running(user_id)
+    active = active_runs(user_id)
     limit = Config.MAX_ACTIVE_RUNS_PER_USER
     if active >= limit:
         return err(
@@ -225,33 +264,44 @@ def _check_active_runs(user_id: Any, user_role: str) -> tuple[Response, int] | N
     return None
 
 
+def _seconds_until(moment: datetime, now: datetime) -> int:
+    return max(1, math.ceil((moment - now).total_seconds()))
+
+
 def _check_quotas(
-    user_id: Any, task: Task, challenge: Challenge, daily: int | None = None
+    user_id: Any, task: Task, challenge: Challenge, used_today: int | None = None
 ) -> tuple[Response, int] | None:
-    if daily is None:
-        daily = _today_counts(user_id, task, challenge)[0]
-    if daily >= challenge.max_eval_requests:
-        return err(
-            "ERR_DAILY_LIMIT_REACHED",
-            429,
-            message=f"Daily limit reached. Max {challenge.max_eval_requests} submissions per day.",
+    """The per-task daily limit, then the task's rolling quota; 429 with Retry-After."""
+    now = utcnow()
+    if used_today is None:
+        used_today = runs_today(user_id, challenge, [task.id], now)[str(task.id)]
+    limit = challenge.max_eval_requests
+    if used_today >= limit:
+        resets_at = next_local_midnight_utc(challenge.timezone, now)
+        return with_retry_after(
+            err(
+                "ERR_DAILY_LIMIT_REACHED",
+                429,
+                message=f"Daily limit for this task reached. Max {limit} runs per task per day.",
+                limit=limit,
+                resets_at=iso_z(resets_at),
+            ),
+            _seconds_until(resets_at, now),
         )
-    if task.max_submissions_per_period and task.submission_period_hours:
-        period_start = utcnow() - timedelta(hours=task.submission_period_hours)
-        in_period = quota_counted(
-            Submission.query.filter(
-                Submission.user_id == user_id,
-                Submission.task_id == task.id,
-                Submission.created_at >= period_start,
-            )
-        ).count()
-        if in_period >= task.max_submissions_per_period:
-            return err(
+    period = period_use(user_id, task, now)
+    if period is not None and period.used >= task.max_submissions_per_period:
+        resets_at = period.resets_at or now
+        return with_retry_after(
+            err(
                 "ERR_TASK_LIMIT_REACHED",
                 429,
                 message=f"Task limit reached. Max {task.max_submissions_per_period} "
                 f"submissions per {task.submission_period_hours} hours.",
-            )
+                limit=task.max_submissions_per_period,
+                resets_at=iso_z(resets_at),
+            ),
+            _seconds_until(resets_at, now),
+        )
     return None
 
 
@@ -293,7 +343,7 @@ def _checks_under_lock(
     user_role: str,
     files: SubmissionFiles | None,
     queue_name: str,
-    daily: int,
+    used_today: int,
 ) -> tuple[Response, int] | None:
     """Duplicate, quota, active-run and ceiling checks, run under the submit lock."""
     from utils.cache_utils import get_queue_depth
@@ -303,7 +353,7 @@ def _checks_under_lock(
 
         if is_duplicate(user_id, task, files.artifact_sha256):
             return err("ERR_SUBMISSION_DUPLICATE", 409)
-    limited = _check_quotas(user_id, task, challenge, daily) or _check_active_runs(
+    limited = _check_quotas(user_id, task, challenge, used_today) or _check_active_runs(
         user_id, user_role
     )
     if limited:
@@ -359,8 +409,14 @@ def create_submission(
             return blocked
         if files is None:
             passed, rule_error = check_execution_rules(task, cells)
-            if not passed:
-                return err("ERR_AST_RULE_FAILED", 400, message=rule_error)
+            if not passed and rule_error is not None:
+                return err(
+                    "ERR_AST_RULE_FAILED",
+                    400,
+                    message=str(rule_error),
+                    reason=rule_error.reason,
+                    detail=rule_error.detail,
+                )
 
     gpu_required = resolve_gpu_required(task, challenge)
     queue_name = "gpu_queue" if gpu_required else "cpu_queue"
@@ -382,13 +438,13 @@ def create_submission(
             with cache_lock(f"submit_lock:user_{user_id}", ttl=10, strict=True) as got:
                 if not got:
                     return err("ERR_SUBMIT_LOCKED", 429)
-                daily, task_today = _today_counts(user_id, task, challenge)
+                used_today = runs_today(user_id, challenge, [task.id])[str(task.id)]
                 refused = _checks_under_lock(
-                    task, challenge, user_id, user_role, files, queue_name, daily
+                    task, challenge, user_id, user_role, files, queue_name, used_today
                 )
                 if refused:
                     return refused
-                priority = submission_priority(user_role, task_today)
+                priority = submission_priority(user_role, used_today)
                 from services.task_locks import mode_locked
 
                 # The first competitor submission locks the mode, so cached task views go stale
@@ -409,6 +465,8 @@ def create_submission(
 
     attempt_id = f"submission_{int(utcnow().timestamp() * 1000):016d}_{submission.id}"
     submission.celery_task_id = attempt_id
+    submission.queue_name = queue_name
+    submission.queue_priority = priority
     db.session.commit()
     from tasks import evaluate_submission
     from utils.metadata import hf_prep_seconds
@@ -453,6 +511,129 @@ def create_submission(
     return submission
 
 
+# ── Submit paths ──
+WORKSPACE_PATH = "workspace"
+UPLOAD_PATH = "upload"
+
+
+def submit_paths(task: Task, challenge: Challenge, role: str) -> list[str]:
+    """How the viewer may submit to the task: from the workspace, by upload, or both.
+
+    In a workspace round a competitor submits from the workspace, and uploads only while
+    the organisers allow emergency uploads; file tasks always need one of the two.
+    """
+    from services.environment_service import workspaces_on
+
+    in_workspace = workspaces_on(challenge)
+    if role in ("admin", "jury"):
+        return [WORKSPACE_PATH, UPLOAD_PATH] if in_workspace else [UPLOAD_PATH]
+    if not (in_workspace or task.is_file_mode):
+        return [UPLOAD_PATH]
+    paths = [WORKSPACE_PATH] if in_workspace else []
+    return paths + ([UPLOAD_PATH] if task.emergency_upload_enabled else [])
+
+
+# ── Queue positions ──
+QUEUE_POSITIONS_KEY = "queue_positions"
+QUEUE_POSITIONS_SECONDS = 5
+
+
+def queue_positions() -> dict[str, int]:
+    """Every queued run's place in its queue (1 = next), by submission id.
+
+    One query, cached for a few seconds and computed by one process at a time; it is
+    approximate, since staff runs and prefetching workers can move ahead.
+    """
+    from utils.cache_utils import cache_lock, get_cached, set_cached
+
+    cached = get_cached(QUEUE_POSITIONS_KEY)
+    if isinstance(cached, dict):
+        return cached
+    with cache_lock(f"lock:{QUEUE_POSITIONS_KEY}", ttl=10) as got:
+        if not got:
+            # Another process is counting; a missing position only shows as unknown
+            return {}
+        position = func.row_number().over(
+            partition_by=Submission.queue_name,
+            order_by=(Submission.queue_priority, Submission.created_at, Submission.id),
+        )
+        rows = db.session.query(Submission.id, position).filter(
+            Submission.status == QUEUED, Submission.queue_name.isnot(None)
+        )
+        positions = {str(submission_id): int(place) for submission_id, place in rows}
+        set_cached(QUEUE_POSITIONS_KEY, positions, timeout=QUEUE_POSITIONS_SECONDS)
+        return positions
+
+
+def own_run_fields(
+    submission: Submission, task: Task, challenge: Challenge, positions: dict[str, int]
+) -> dict[str, Any]:
+    """What a competitor's own run adds to its payload: selectable and the queue position."""
+    return {
+        "selectable": is_selectable(submission, task, challenge),
+        "queue_position": positions.get(str(submission.id)),
+    }
+
+
+def my_status(user_id: Any, challenge: Challenge, now: datetime | None = None) -> dict[str, Any]:
+    """A competitor's runs left, active runs and queue places, from the same rules as the gate."""
+    from services.contest_rules import FINAL_SELECTION_WINDOW, grace_period, scored_runs
+    from utils.task_visibility import competitor_visible_tasks
+
+    now = now or utcnow()
+    tasks = competitor_visible_tasks(challenge, now)
+    used = runs_today(user_id, challenge, [task.id for task in tasks], now)
+    scored = scored_runs(user_id, tasks, challenge)
+    resets_at = iso_z(next_local_midnight_utc(challenge.timezone, now))
+    limit = challenge.max_eval_requests
+    rows = []
+    for task in tasks:
+        period = period_use(user_id, task, now)
+        used_today = used[str(task.id)]
+        rows.append(
+            {
+                "task_id": task.id,
+                "runs_used_today": used_today,
+                "daily_limit": limit,
+                "runs_left_today": max(0, limit - used_today),
+                "resets_at": resets_at,
+                "period_limit": task.max_submissions_per_period if period else None,
+                "period_used": period.used if period else None,
+                "period_resets_at": iso_z(period.resets_at) if period else None,
+                "scored_runs": scored[str(task.id)],
+                "submit_paths": submit_paths(task, challenge, "competitor"),
+            }
+        )
+    queued = (
+        db.session.query(Submission.id, Submission.task_id)
+        .filter(
+            Submission.user_id == user_id,
+            Submission.challenge_id == challenge.id,
+            Submission.status == QUEUED,
+            Submission.is_baseline.is_(False),
+        )
+        .order_by(Submission.created_at)
+        .all()
+    )
+    positions = queue_positions() if queued else {}
+    return {
+        "server_time": iso_z(now),
+        "active_runs": active_runs(user_id),
+        "max_active_runs": Config.MAX_ACTIVE_RUNS_PER_USER,
+        "final_selection_window_seconds": int(FINAL_SELECTION_WINDOW.total_seconds()),
+        "grace_seconds": int(grace_period().total_seconds()),
+        "tasks": rows,
+        "queued": [
+            {
+                "submission_id": submission_id,
+                "task_id": task_id,
+                "queue_position": positions.get(str(submission_id)),
+            }
+            for submission_id, task_id in queued
+        ],
+    }
+
+
 def extract_code_from_cells(cells_list: list[Any]) -> list[str]:
     """Extract source code strings from a list of cell dicts (from notebook JSON)."""
     if not cells_list:
@@ -490,7 +671,22 @@ def extract_code_from_notebook(filepath: str) -> list[str]:
         return []
 
 
-def check_execution_rules(task: Task, cells_list: list[dict[str, Any]]) -> tuple[bool, str | None]:
+class RuleViolation(str):
+    """A rule refusal: the English message, with a machine ``reason`` and the offending name."""
+
+    reason: str
+    detail: str
+
+    def __new__(cls, message: str, reason: str, detail: str) -> RuleViolation:
+        violation = super().__new__(cls, message)
+        violation.reason = reason
+        violation.detail = detail
+        return violation
+
+
+def check_execution_rules(
+    task: Task, cells_list: list[dict[str, Any]]
+) -> tuple[bool, RuleViolation | None]:
     (
         """Validate competitor code against task rules: """
         """banned magic commands, banned/whitelisted imports."""
@@ -530,18 +726,20 @@ def check_execution_rules(task: Task, cells_list: list[dict[str, Any]]) -> tuple
         "__code__",
     }
 
-    def get_violation_message(name: str) -> str:
-        if name == "__import__":
-            return "Rule Violation: Dynamic imports via __import__() are not allowed."
-        if name == "exec":
-            return "Rule Violation: exec() is not allowed."
-        if name == "eval":
-            return "Rule Violation: eval() is not allowed."
-        if name == "compile":
-            return "Rule Violation: compile() is not allowed."
+    def get_violation_message(name: str) -> RuleViolation:
         if name in ("__globals__", "__subclasses__", "__code__"):
-            return f"Rule Violation: Access to meta-programming attribute '{name}' is banned."
-        return f"Rule Violation: Dynamic execution or import via '{name}' is not allowed."
+            return RuleViolation(
+                f"Rule Violation: Access to meta-programming attribute '{name}' is banned.",
+                "forbidden_attribute",
+                name,
+            )
+        if name == "__import__":
+            message = "Rule Violation: Dynamic imports via __import__() are not allowed."
+        elif name in ("exec", "eval", "compile"):
+            message = f"Rule Violation: {name}() is not allowed."
+        else:
+            message = f"Rule Violation: Dynamic execution or import via '{name}' is not allowed."
+        return RuleViolation(message, "forbidden_call", name)
 
     try:
         tree = ast.parse(combined_code)
@@ -594,9 +792,10 @@ def check_execution_rules(task: Task, cells_list: list[dict[str, Any]]) -> tuple
         for line in cleaned.splitlines():
             stripped = line.strip()
             if stripped.startswith("!") or stripped.startswith("%"):
-                return (
-                    False,
+                return False, RuleViolation(
                     "Rule Violation: Jupyter magic commands ('!' or '%') are banned.",
+                    "magic_command",
+                    stripped.split()[0],
                 )
 
     if task.banned_imports:
@@ -609,22 +808,25 @@ def check_execution_rules(task: Task, cells_list: list[dict[str, Any]]) -> tuple
                         for imp in node.names:
                             root_import = imp.name.split(".")[0].lower()
                             if root_import in banned:
-                                return (
-                                    False,
+                                return False, RuleViolation(
                                     f"Rule Violation: Import of library '{imp.name}' is banned.",
+                                    "banned_import",
+                                    imp.name,
                                 )
                     elif isinstance(node, ast.ImportFrom) and node.module:
                         root_import = node.module.split(".")[0].lower()
                         if root_import in banned:
-                            return (
-                                False,
-                                (f"Rule Violation: Import from library '{node.module}' is banned."),
+                            return False, RuleViolation(
+                                f"Rule Violation: Import from library '{node.module}' is banned.",
+                                "banned_import",
+                                node.module,
                             )
-            except SyntaxError:
-                return (
-                    False,
+            except SyntaxError as e:
+                return False, RuleViolation(
                     "Rule Violation: Code contains syntax errors "
                     "and could not be validated for banned imports.",
+                    "syntax_error",
+                    f"line {e.lineno}",
                 )
 
     if task.whitelisted_imports:
@@ -639,28 +841,27 @@ def check_execution_rules(task: Task, cells_list: list[dict[str, Any]]) -> tuple
                         for imp in node.names:
                             root_import = imp.name.split(".")[0].lower()
                             if root_import not in whitelisted:
-                                return (
-                                    False,
-                                    (
-                                        f"Rule Violation: Import of library "
-                                        f"'{imp.name}' is not allowed by whitelist."
-                                    ),
+                                return False, RuleViolation(
+                                    f"Rule Violation: Import of library "
+                                    f"'{imp.name}' is not allowed by whitelist.",
+                                    "import_not_allowed",
+                                    imp.name,
                                 )
                     elif isinstance(node, ast.ImportFrom) and node.module:
                         root_import = node.module.split(".")[0].lower()
                         if root_import not in whitelisted:
-                            return (
-                                False,
-                                (
-                                    f"Rule Violation: Import from library "
-                                    f"'{node.module}' is not allowed by whitelist."
-                                ),
+                            return False, RuleViolation(
+                                f"Rule Violation: Import from library "
+                                f"'{node.module}' is not allowed by whitelist.",
+                                "import_not_allowed",
+                                node.module,
                             )
-            except SyntaxError:
-                return (
-                    False,
+            except SyntaxError as e:
+                return False, RuleViolation(
                     "Rule Violation: Code contains syntax errors "
                     "and could not be validated for whitelisted imports.",
+                    "syntax_error",
+                    f"line {e.lineno}",
                 )
 
     return True, None

@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next';
 import { ChevronRight, Download, Pencil } from 'lucide-react';
 import { formatScore } from '../../utils/formatScore';
 import { roundPoints } from '../../utils/points';
+import { competitorKey } from '../../utils/competitorKey';
 
 const MEDAL_STYLES = [
   'bg-gradient-to-br from-amber-400 to-amber-600 text-amber-950 border-amber-300 shadow-[0_0_8px_rgba(251,191,36,0.3)]',
@@ -41,6 +42,11 @@ export default function Row({
   const isJury = currentUser?.role === 'jury';
   const isJuryOrAdmin = isAdmin || isJury;
   const showIdentity = isAdmin || isCurrentUser || !doubleBlind || isFinalized;
+  // The shared bytes carry no data of one student: their own name comes from their session
+  const ownName = isCurrentUser
+    ? `${currentUser?.name || ''} ${currentUser?.surname || ''}`.trim() || currentUser?.username
+    : null;
+  const othersSeeAlias = isCurrentUser && !entry.user?.name ? entry.user?.alias_id : null;
   const showDemographics =
     !!entry.user && showIdentity && (!entry.user.is_anonymous || isAdmin || isCurrentUser);
   // Only the fields the API sends for this viewer are shown (competitors never get these)
@@ -50,16 +56,15 @@ export default function Row({
     ? `${entry.user.name} ${entry.user.surname}`
     : entry.user?.username;
   const displayName =
-    (showIdentity ? identityName || entry.user?.alias_id : entry.user?.alias_id) || '—';
+    ownName || (showIdentity ? identityName || entry.user?.alias_id : entry.user?.alias_id) || '—';
   const isBaseline = entry.is_baseline_entry;
   const medalStyle = !isBaseline && rank >= 1 && rank <= 3 ? MEDAL_STYLES[rank - 1] : null;
 
   const isCompetitor = currentUser?.role === 'competitor';
   const challengeStages = challenge?.stages;
   const visibleStages = React.useMemo(() => {
-    const now = new Date();
     if (!isCompetitor) return challengeStages || [];
-    return challengeStages?.filter((st) => new Date(st.start_time) <= now) || [];
+    return challengeStages?.filter((st) => st.window?.state !== 'not_started') || [];
   }, [challengeStages, isCompetitor]);
 
   const isStageTab = visibleStages.some((st) => st.id === activeTab);
@@ -225,7 +230,11 @@ export default function Row({
     if (!entry.user) return;
     setDownloadingId(taskId);
     try {
-      const res = await ChallengeService.downloadSubmission(challengeId, taskId, entry.user.id);
+      const res = await ChallengeService.downloadSubmission(
+        challengeId,
+        taskId,
+        competitorKey(entry.user),
+      );
       if (!res.ok) {
         showToast(
           t('leaderboard.download_submission_failed', 'Download submission failed'),
@@ -295,11 +304,18 @@ export default function Row({
               </span>
             </div>
           ) : showIdentity ? (
-            <div className="flex items-center gap-2 text-sm font-bold text-slate-100">
-              <span className="truncate">{displayName}</span>
-              {isCurrentUser && (
-                <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-400 border border-indigo-500/30">
-                  {t('leaderboard.you_badge')}
+            <div className="flex flex-col gap-0.5 min-w-0">
+              <div className="flex items-center gap-2 text-sm font-bold text-slate-100">
+                <span className="truncate">{displayName}</span>
+                {isCurrentUser && (
+                  <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-400 border border-indigo-500/30">
+                    {t('leaderboard.you_badge')}
+                  </span>
+                )}
+              </div>
+              {othersSeeAlias && (
+                <span className="text-[11px] text-slate-400" data-testid="others-see-alias">
+                  {t('leaderboard.others_see_you_as', { alias: othersSeeAlias })}
                 </span>
               )}
             </div>

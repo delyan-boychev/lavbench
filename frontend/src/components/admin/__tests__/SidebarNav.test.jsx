@@ -10,7 +10,7 @@ const ADMIN_TABS = [
   'Database Backup',
   'User Management',
   'Audit Logs',
-  'Workers and queues',
+  'System status',
   'Submission Queue',
 ];
 
@@ -42,7 +42,7 @@ describe('SidebarNav', () => {
     expect(tabNames()).toEqual([
       'Manage Competitions & Tasks',
       'Competitor Registrations',
-      'Workers and queues',
+      'System status',
       'Submission Queue',
     ]);
   });
@@ -84,5 +84,35 @@ describe('SidebarNav', () => {
     expect(onSelectTab).toHaveBeenCalledWith('audit-logs');
     fireEvent.click(screen.getByRole('button', { name: 'Submission Queue' }));
     expect(onSelectTab).toHaveBeenLastCalledWith('submission-queue');
+  });
+
+  it('shows the alert count on the system status tab', () => {
+    const onSelectTab = vi.fn();
+    render(
+      <SidebarNav
+        adminSubTab="competition-mgmt"
+        onSelectTab={onSelectTab}
+        currentUser={{ role: 'jury' }}
+        statusAlerts={{ count: 2, severity: 'error' }}
+      />,
+    );
+    const tab = screen.getByRole('button', { name: 'System status 2 alerts' });
+    expect(screen.getByLabelText('2 alerts')).toHaveTextContent('2');
+    // A solid fill, so the count stays readable on the selected tab's indigo
+    expect(screen.getByLabelText('2 alerts')).toHaveClass('bg-rose-600', 'text-white');
+    fireEvent.click(tab);
+    expect(onSelectTab).toHaveBeenCalledWith('system-status');
+  });
+
+  it('shows no count without alerts', () => {
+    render(
+      <SidebarNav
+        adminSubTab="competition-mgmt"
+        onSelectTab={vi.fn()}
+        currentUser={{ role: 'admin' }}
+        statusAlerts={{ count: 0, severity: null }}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'System status' })).toBeInTheDocument();
   });
 });

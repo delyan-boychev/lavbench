@@ -9,7 +9,7 @@ describe('ChallengeOverview Component', () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it('renders challenge title, description, and active status badge', () => {
+  it('renders challenge title, description, window badge and limits', () => {
     const challenge = {
       title: 'Image Classification Benchmark',
       description: 'Classify images in a restricted RAM environment.',
@@ -19,6 +19,7 @@ describe('ChallengeOverview Component', () => {
       time_limit_sec: 60,
       gpu_required: false,
       tasks: [1, 2],
+      window: { state: 'open', results: 'pending' },
     };
 
     render(<ChallengeOverview challenge={challenge} />);
@@ -27,11 +28,12 @@ describe('ChallengeOverview Component', () => {
     expect(
       screen.getByText('Classify images in a restricted RAM environment.'),
     ).toBeInTheDocument();
-    expect(screen.getByText('Active')).toBeInTheDocument();
+    expect(screen.getByText('Open')).toBeInTheDocument();
+    expect(screen.queryByText('Active')).toBeNull();
 
     // Verify stats cards are rendered
-    expect(screen.getByText('Daily Limit')).toBeInTheDocument();
-    expect(screen.getByText('5 submissions')).toBeInTheDocument();
+    expect(screen.getByText('Daily limit per task')).toBeInTheDocument();
+    expect(screen.getByText('5 runs per task per day')).toBeInTheDocument();
 
     expect(screen.getByText('RAM Limit')).toBeInTheDocument();
     expect(screen.getByText('4 GB')).toBeInTheDocument(); // 4096 / 1024 = 4
@@ -46,11 +48,12 @@ describe('ChallengeOverview Component', () => {
     expect(screen.getByText('2')).toBeInTheDocument();
   });
 
-  it('renders archived status badge and GPU cluster hardware indicator', () => {
+  it('shows the results state of a closed competition and the GPU indicator', () => {
     const challenge = {
       title: 'GPU Task',
       description: 'Heavy models.',
       is_archived: true,
+      window: { state: 'closed', results: 'published' },
       max_eval_requests: 10,
       ram_limit_mb: 8192,
       time_limit_sec: 300,
@@ -59,12 +62,12 @@ describe('ChallengeOverview Component', () => {
 
     render(<ChallengeOverview challenge={challenge} />);
 
-    expect(screen.getByText('Archived')).toBeInTheDocument();
+    expect(screen.getByText('Results published')).toBeInTheDocument();
     expect(screen.getByText('8 GB')).toBeInTheDocument();
     expect(screen.getByText('GPU Cluster')).toBeInTheDocument();
   });
 
-  it('renders start/end dates and stage dates in the correct timezone', () => {
+  it('takes start and end from the window, and lists stages with their own window', () => {
     const challenge = {
       title: 'Timezone Challenge',
       description: 'Check dates and times.',
@@ -73,9 +76,15 @@ describe('ChallengeOverview Component', () => {
       ram_limit_mb: 2048,
       time_limit_sec: 30,
       gpu_required: false,
-      start_time: '2026-06-13T18:00:00Z',
-      end_time: '2026-06-14T18:00:00Z',
+      start_time: '2026-06-01T08:00:00Z',
+      end_time: '2026-06-30T08:00:00Z',
       timezone: 'Europe/Sofia',
+      window: {
+        state: 'open',
+        opens_at: '2026-06-13T18:00:00Z',
+        ends_at: '2026-06-14T18:00:00Z',
+        results: 'pending',
+      },
       stages: [
         {
           id: 1,
@@ -84,6 +93,15 @@ describe('ChallengeOverview Component', () => {
           start_time: '2026-06-13T18:00:00Z',
           end_time: '2026-06-13T20:00:00Z',
           is_finalized: false,
+          window: { state: 'closed', results: 'pending' },
+        },
+        {
+          id: 2,
+          stage_number: 2,
+          title: 'Stage Two',
+          start_time: '2026-06-14T06:00:00Z',
+          end_time: '2026-06-14T17:00:00Z',
+          window: { state: 'not_started', results: 'pending' },
         },
       ],
     };
@@ -96,5 +114,16 @@ describe('ChallengeOverview Component', () => {
     ).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/Jun 14, 2026, 21:00 \(Europe\/Sofia\)/)).toBeInTheDocument();
     expect(screen.getByText(/Jun 13, 2026, 23:00 \(Europe\/Sofia\)/)).toBeInTheDocument();
+    // The competition-wide times stay off the page
+    expect(screen.queryByText(/Jun 1, 2026/)).toBeNull();
+    expect(screen.queryByText(/Jun 30, 2026/)).toBeNull();
+    expect(screen.getByText('Results pending')).toBeInTheDocument();
+    expect(screen.getByText('Not started')).toBeInTheDocument();
+    expect(screen.getByText(/Stage Two/)).toBeInTheDocument();
+  });
+
+  it('shows no stage list without stages', () => {
+    render(<ChallengeOverview challenge={{ title: 'Solo', stages: [], ram_limit_mb: 1024 }} />);
+    expect(screen.queryByText('Competition Stages')).toBeNull();
   });
 });

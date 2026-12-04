@@ -11,6 +11,7 @@ from services.evaluation import (
     EvaluationError,
     derive_task_split_key,
     evaluate_predictions,
+    evaluator_env_sha256,
     read_parquet_bounded,
     split_evaluation_frames,
 )
@@ -154,6 +155,28 @@ def test_custom_evaluator_crash_fails() -> None:
         )
 
     assert exc_info.value.code == "EVALUATOR_EXECUTION_FAILED"
+
+
+def test_custom_evaluator_never_falls_back_to_the_worker_interpreter(tmp_path) -> None:
+    submission, labels = _classification_frames()
+    code = "def evaluate(df_sub, df_labels, options):\n    return {'required': 1.0}\n"
+
+    with (
+        patch("config.Config.CUSTOM_EVALUATOR_PYTHON", str(tmp_path / "bin" / "python")),
+        pytest.raises(EvaluationError) as exc_info,
+    ):
+        evaluate_predictions(submission, labels, {"required": {"weight": 1.0}}, code)
+
+    assert exc_info.value.code == "EVALUATOR_ENV_MISSING"
+
+
+@pytest.mark.parametrize(("content", "expected"), [("d" * 64 + "\n", "d" * 64), ("junk", None)])
+def test_evaluator_environment_hash_is_read_next_to_the_interpreter(
+    tmp_path, content: str, expected: str | None
+) -> None:
+    (tmp_path / "requirements.sha256").write_text(content)
+    with patch("config.Config.CUSTOM_EVALUATOR_PYTHON", str(tmp_path / "bin" / "python")):
+        assert evaluator_env_sha256() == expected
 
 
 def test_failed_required_metric_is_not_renormalized() -> None:

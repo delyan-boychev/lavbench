@@ -39,6 +39,7 @@ from services.task_data import (
     remove_hf_zip_if_unreferenced,
     remove_unreferenced_hf_zip,
 )
+from services.task_locks import scoring_refusal
 from utils.auth_utils import jury_access_required, rate_limit, role_required
 from utils.cache import invalidate_entity_cache
 from utils.error_utils import err, format_size
@@ -110,6 +111,10 @@ def _change_blocked(task: Task, visibilities: set[str], reason: str | None) -> E
     if not (reason or "").strip():
         return err("ERR_REASON_REQUIRED", 400)
     return None
+
+
+def _labels_locked(task: Task, filename: str) -> ErrorResult | None:
+    return scoring_refusal(task, LABELS_FILE) if filename == LABELS_FILE else None
 
 
 def _projected(task: Task, **change: Any) -> ErrorResult | None:
@@ -299,7 +304,7 @@ def upload_task_file(
     if previous is None and len(files) >= MAX_TASK_FILES:
         return err("ERR_TOO_MANY_FILES", 400)
     visibilities = {visibility} | ({task_file_visibility(previous)} if previous else set())
-    blocked = _change_blocked(task, visibilities, query.reason)
+    blocked = _change_blocked(task, visibilities, query.reason) or _labels_locked(task, filename)
     if blocked:
         return blocked
     received = receive_body(Config.TASK_FILE_MAX_BYTES, lambda: _file_too_large(filename))
@@ -345,7 +350,9 @@ def delete_task_file(
         if previous is None:
             return err("ERR_FILE_NOT_FOUND", 404)
         visibility = task_file_visibility(previous)
-        blocked = _change_blocked(task, {visibility}, query.reason)
+        blocked = _change_blocked(task, {visibility}, query.reason) or _labels_locked(
+            task, filename
+        )
         if blocked:
             return blocked
         old_labels = labels_sha256(task.files)

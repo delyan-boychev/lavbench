@@ -59,6 +59,11 @@ def worker_spec_key(hostname: str) -> str:
     return f"worker_spec:{hostname}"
 
 
+def worker_problem_key(hostname: str) -> str:
+    """The last platform failure on a worker; it expires an hour after the failure."""
+    return f"worker_problem:{hostname}"
+
+
 def submission_fallback_key(submission_id: Any) -> str:
     return f"submission:{submission_id}:fallback"
 
@@ -73,6 +78,33 @@ def submission_status_key(submission_id: Any) -> str:
 
 def leaderboard_cache_key(challenge_id: Any) -> str:
     return f"leaderboard:raw:{challenge_id}"
+
+
+def leaderboard_version_key(challenge_id: Any) -> str:
+    return f"leaderboard:version:{challenge_id}"
+
+
+def leaderboard_version(challenge_id: Any) -> int:
+    """The challenge's leaderboard version; 0 when none was recorded or Redis is down."""
+    r = get_coordination_client()
+    if r is None:
+        return 0
+    try:
+        return int(r.get(leaderboard_version_key(challenge_id)) or 0)
+    except Exception:
+        logger.exception("Failed to read the leaderboard version of %s", challenge_id)
+        return 0
+
+
+def bump_leaderboard_version(challenge_id: Any) -> None:
+    """Move the version on; it lives on the broker, which never evicts, so it never goes back."""
+    r = get_coordination_client()
+    if r is None:
+        return
+    try:
+        r.incr(leaderboard_version_key(challenge_id))
+    except Exception:
+        logger.exception("Failed to bump the leaderboard version of %s", challenge_id)
 
 
 def attempt_ended_key(attempt_id: Any) -> str:
@@ -528,10 +560,12 @@ def invalidate_challenge_cache(challenge_id: Any = None) -> None:
 
 
 def invalidate_leaderboard_cache(challenge_id: Any, delete_only: bool = False) -> None:
-    """Mark the challenge leaderboard cache as dirty for periodic Celery Beat rebuilding."""
+    """Mark the challenge leaderboard dirty for the beat rebuild, and move its version on now,
+    since a visibility flag may have changed even when no score did."""
     if not challenge_id:
         return
     challenge_id = str(challenge_id)
+    bump_leaderboard_version(challenge_id)
 
     if delete_only:
         delete_cached(leaderboard_cache_key(challenge_id))

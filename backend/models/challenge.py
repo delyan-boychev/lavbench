@@ -81,10 +81,12 @@ class Challenge(db.Model):  # type: ignore[misc, name-defined]
 
     def to_dict(self, view_role: str = "competitor") -> dict[str, Any]:
         from config import Config
+        from services.contest_rules import attach_windows
+        from services.environment_service import workspaces_on
 
         grace_period = Config.DEADLINE_GRACE_PERIOD_SECONDS
 
-        return {
+        payload = {
             "id": self.id,
             "title": self.title,
             "description": self.description,
@@ -110,9 +112,9 @@ class Challenge(db.Model):  # type: ignore[misc, name-defined]
             "deadline_grace_period_seconds": grace_period,
             "workspace": self.workspace_dict() if view_role in ("admin", "jury") else None,
             # Every role reads this, so students skip environment requests that would fail
-            "workspaces_enabled": bool(Config.NANOCOLAB_API_URL)
-            and bool(self.workspace_setting and self.workspace_setting.enabled),
+            "workspaces_enabled": workspaces_on(self),
         }
+        return attach_windows(payload, self, view_role)
 
     def workspace_dict(self) -> dict[str, Any] | None:
         """The competition's student workspace setting, or None until one is saved."""

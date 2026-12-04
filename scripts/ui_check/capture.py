@@ -67,10 +67,10 @@ ADMIN_TABS = [
     ("backups", "admin.database_backup"),
     ("user-management", "admin.user_management"),
     ("audit-logs", "admin.audit_logs"),
-    ("workers-stats", "admin.workers_resources"),
+    ("system-status", "admin.system_status"),
     ("submission-queue", "admin.submission_queue.title"),
 ]
-JURY_TABS = {"competition-mgmt", "competitor-reg", "workers-stats", "submission-queue"}
+JURY_TABS = {"competition-mgmt", "competitor-reg", "system-status", "submission-queue"}
 TASK_TABS = ["general", "evaluation", "sandbox", "environment", "files"]
 MGMT = ("button", "admin.manage_competitions")
 REG = ("button", "admin.competitor_registrations")
@@ -87,6 +87,9 @@ FILE_SUBMIT = {"element": "[data-testid=file-submit]"}
 DIALOG = {"element": "[role=dialog]"}
 HF_SECTION = {"element": "[data-testid=hf-data]"}
 HF_FOLDERS = {"element": "[data-testid=task-hf-folders]"}
+HEADER = {"element": "header"}
+NOTEBOOK_SUBMIT = {"element": "[data-testid=notebook-submit]"}
+SUBMIT_CLOSED = {"element": "[data-testid=submit-closed]"}
 # What the window shows after the steps, to check where a click scrolled to
 VIEWPORT = {"element": "viewport"}
 _notes: set[str] = set()
@@ -238,7 +241,6 @@ def hf_scenarios() -> list[tuple]:
             # Remove only marks the data; Save sends the removal to the upload list
             ("admin", "task-hf-remove-marked", "/admin", [*edit(hf_title), hf_remove], HF_SECTION),
             ("jury", "task-hf-remove-marked", "/admin", [*edit(hf_title), hf_remove], HF_SECTION),
-            ("competitor", "task-hf-folders", C, [("text", hf_title)], HF_FOLDERS),
         ]
     else:
         note_once("seed.json has no Hugging Face data: re-seed to capture the HF data scenarios")
@@ -269,6 +271,9 @@ def workspace_scenarios() -> list[tuple]:
 
     def edit(title: str) -> tuple:
         return ("button_in", title, "admin.stages.edit")
+
+    def edit_task(title: str) -> tuple:
+        return ("button_in", title, "admin.edit_config")
 
     trial = view(w["challenge_title"])
     stage_titles = w["stages"]
@@ -400,13 +405,42 @@ def workspace_scenarios() -> list[tuple]:
             [("text", tasks["closed"])],
             WORKSPACE_CARD,
         ),
-        # Notebook task: the cell picker filled from solution.ipynb in the workspace
+        # Notebook task: one button fills the cell picker from solution.ipynb, all code selected
         (
             "ws_competitor",
             "notebook-load-from-workspace",
             wc,
-            [("text", tasks["live"]), ("button", "challenge.load_from_workspace")],
+            [("text", tasks["live"]), ("button", "challenge.notebook.load_workspace")],
             {},
+        ),
+        # Submitting opens My submissions with the new run and its queue place
+        (
+            "ws_competitor",
+            "notebook-submit-from-workspace",
+            wc,
+            [
+                ("text", tasks["live"]),
+                ("button", "challenge.notebook.load_workspace"),
+                ("button_key_prefix", "challenge.submit_cells_for_evaluation"),
+                ("wait", 1500),
+            ],
+            {"variants": ONE},
+        ),
+        # The organisers allowed an upload next to the workspace button
+        (
+            "ws_competitor",
+            "notebook-emergency-upload",
+            wc,
+            [("text", w["emergency_task"])],
+            NOTEBOOK_SUBMIT,
+        ),
+        # Notebook tasks get the outage switch in workspace competitions
+        (
+            "admin",
+            "task-emergency-notebook",
+            "/admin",
+            [MGMT, edit_task(w["emergency_task"])],
+            {"element": "[data-testid=emergency-upload]"},
         ),
         (
             "ws_practice_competitor",
@@ -419,6 +453,43 @@ def workspace_scenarios() -> list[tuple]:
     if not w.get("launched"):
         note_once("nanoColab never accepted a launch during the seed: no launch row to show")
     return out
+
+
+def limit_scenarios() -> list[tuple]:
+    """Runs left, the daily limit, the final choice with two scored runs and a tie."""
+    lim = SEED.get("limits")
+    if not lim:
+        note_once("seed.json predates the limits drill: re-seed to capture its scenarios")
+        return []
+    lc = f"/challenges/{lim['cid']}"
+    return [
+        ("limit_competitor", "daily-limit-reached", lc, [], NOTEBOOK_SUBMIT),
+        (
+            "limit_competitor",
+            "final-toggle-two-runs",
+            f"{lc}/submissions",
+            [("sub", lim["submissions"][1])],
+            {},
+        ),
+        ("limit_competitor", "leaderboard-ties", f"{lc}/leaderboard", [], {}),
+        ("tied_competitor", "leaderboard-ties", f"{lc}/leaderboard", [], {}),
+    ]
+
+
+def final_choice_scenarios() -> list[tuple]:
+    """Choosing the final run, which needs two scored runs on a task (the limits drill)."""
+    lim = SEED.get("limits")
+    if not lim:
+        return []
+    return [
+        (
+            "limit_competitor",
+            "final-selection-saved",
+            f"/challenges/{lim['cid']}/submissions",
+            [("sub", lim["submissions"][0]), ("text_key", "submissions.select_final_label")],
+            {"variants": ONE},
+        )
+    ]
 
 
 def scenarios(phase: str) -> list[tuple]:
@@ -470,13 +541,15 @@ def scenarios(phase: str) -> list[tuple]:
         ]
     if phase == "actions":
         return [
+            # The new run takes the focus on My submissions, with its place in the queue
             (
-                "competitor",
-                "final-selection-saved",
-                f"{C}/submissions",
+                "competitor3",
+                "submit-success-queue-position",
+                C,
                 [
-                    ("sub", s["submissions"][0]),
-                    ("text_key", "submissions.final_selection_label"),
+                    ("upload", "notebook"),
+                    ("button_key_prefix", "challenge.submit_cells_for_evaluation"),
+                    ("wait", 1500),
                 ],
                 {"variants": ONE},
             ),
@@ -556,24 +629,18 @@ def scenarios(phase: str) -> list[tuple]:
                 [("api_submit", s["tid"]), ("wait", 45000)],
                 {"variants": ONE},
             ),
+            *final_choice_scenarios(),
         ]
     if phase == "frozen":
         return [
             ("competitor", "challenge-frozen", C, [], {}),
-            (
-                "competitor",
-                "submit-blocked-frozen",
-                C,
-                [
-                    ("upload", "notebook"),
-                    ("button_key_prefix", "challenge.submit_cells_for_evaluation"),
-                ],
-                {"variants": ONE},
-            ),
+            ("competitor", "header-clock-frozen", C, [], HEADER),
+            # The submit card explains the pause instead of offering an upload
+            ("competitor", "submit-blocked-frozen", C, [], SUBMIT_CLOSED),
         ]
     if phase == "grace":
         return [
-            ("competitor", "grace-timer", C, [], {"variants": QUICK}),
+            ("competitor", "grace-timer", C, [], {"variants": QUICK, **HEADER}),
             (
                 "competitor",
                 "grace-submission-listed",
@@ -593,6 +660,7 @@ def scenarios(phase: str) -> list[tuple]:
             ),
             # The upload is gone once the deadline and its grace window have passed
             ("competitor", "submission-closed-after-deadline", C, [], {}),
+            ("competitor", "results-pending", f"{C}/leaderboard", [], {}),
             # Finalize appears once the stage deadline has passed, for the jury only
             ("jury", "stage-finalize-modal", "/admin", [MGMT, STAGE_FINALIZE], {}),
             ("admin", "panel-competition-mgmt-no-finalize", "/admin", [MGMT], {}),
@@ -609,6 +677,7 @@ def scenarios(phase: str) -> list[tuple]:
                 {},
             ),
             ("competitor", "challenge-ended", C, [], {}),
+            ("competitor", "header-clock-ended", C, [], HEADER),
             (
                 "competitor",
                 "stage-results-revealed",
@@ -637,6 +706,7 @@ def scenarios(phase: str) -> list[tuple]:
     if phase == "final":
         return [
             ("competitor", "final-leaderboard", f"{C}/leaderboard", [], {}),
+            ("competitor", "header-clock-final", C, [], HEADER),
             ("competitor", "final-submissions", f"{C}/submissions", [], {}),
             ("jury", "final-leaderboard-private-visible", f"{C}/leaderboard", [], {}),
             ("admin", "final-leaderboard", f"{C}/leaderboard", [], {}),
@@ -653,14 +723,39 @@ def scenarios(phase: str) -> list[tuple]:
         ("anonymous", "login", "/login", [], {}),
         ("anonymous", "login-error", "/login", [("login_fail",)], {}),
         ("anonymous", "login-keyboard-focus", "/login", [("press", "Tab", 2)], {}),
+        ("anonymous", "login-lockout", "/login", [("login_lockout",)], {}),
+        (
+            "anonymous",
+            "login-show-password",
+            "/login",
+            [
+                ("fill_label", "auth.password", "correct horse battery"),
+                ("button", "auth.show_password"),
+            ],
+            {},
+        ),
         ("competitor", "challenges", "/challenges", [], {}),
         ("competitor", "challenge-task", C, [], {}),
-        ("competitor", "notebook-cell-picker", C, [("upload", "notebook")], {}),
-        ("competitor", "notebook-too-large", C, [("upload", "oversized")], {}),
-        ("competitor", "submissions", f"{C}/submissions", [], {}),
+        ("competitor", "header-clock", C, [], HEADER),
+        # The panel opens on the first visit; after Got it, the "?" in the bar reopens it
+        ("competitor", "howto-panel", C, [], {"element": "[data-testid=howto-panel]"}),
         (
             "competitor",
-            "submission-completed",
+            "howto-reopen",
+            C,
+            [("button", "challenge.howto.got_it"), ("title", "nav.howto_open")],
+            {},
+        ),
+        # Another student, so its uploads stay within the notebook-parse limit of the others
+        ("competitor3", "runs-left", C, [("upload", "notebook")], NOTEBOOK_SUBMIT),
+        ("competitor", "notebook-cell-picker", C, [("upload", "notebook")], {}),
+        ("competitor", "session-expiry-warning", C, [("session_ends_in", 300)], HEADER),
+        ("competitor", "notebook-too-large", C, [("upload", "oversized")], {}),
+        ("competitor", "submissions", f"{C}/submissions", [], {}),
+        # One scored run on the task, so there is no final choice to make
+        (
+            "competitor",
+            "final-toggle-hidden-one-run",
             f"{C}/submissions",
             [("sub", s["submissions"][0])],
             {},
@@ -673,9 +768,10 @@ def scenarios(phase: str) -> list[tuple]:
             {},
         ),
         ("competitor", "leaderboard", f"{C}/leaderboard", [], {}),
+        # The own row shows the alias the others see
         (
             "competitor",
-            "leaderboard-task-tab",
+            "leaderboard-own-row",
             f"{C}/leaderboard",
             [("text", s["task_title"])],
             {},
@@ -688,9 +784,10 @@ def scenarios(phase: str) -> list[tuple]:
             {},
         ),
         ("competitor", "docs-competitor-guide", C, [("button", "nav.docs")], {}),
+        # A one-line verdict above the traceback
         (
             "competitor3",
-            "submission-failed-traceback",
+            "failed-run-verdict",
             f"{C}/submissions",
             [("sub", s["submissions"][2])],
             {},
@@ -811,6 +908,18 @@ def scenarios(phase: str) -> list[tuple]:
             )
         )
     out += [
+        # Competitors submitted to this task, so its scoring cannot change
+        (
+            "admin",
+            "task-form-scoring-locked",
+            "/admin",
+            [
+                MGMT,
+                ("button_in", s["task_title"], "admin.edit_config"),
+                ("button", "admin.tasks.tabs.evaluation"),
+            ],
+            {},
+        ),
         (
             "admin",
             "stage-create-modal",
@@ -951,7 +1060,7 @@ def scenarios(phase: str) -> list[tuple]:
             {"variants": PHONE, **VIEWPORT},
         ),
     ]
-    return out + file_task_scenarios() + workspace_scenarios() + hf_scenarios()
+    return out + file_task_scenarios() + workspace_scenarios() + hf_scenarios() + limit_scenarios()
 
 
 def creds(role: str) -> dict | None:
@@ -988,7 +1097,9 @@ class Network:
     def __init__(self, page) -> None:
         self.page = page
         self.pending: set = set()
+        self.retry_after = 0
         page.on("request", self._start)
+        page.on("response", self._limited)
         page.on("requestfinished", self._end)
         page.on("requestfailed", self._end)
 
@@ -999,6 +1110,11 @@ class Network:
 
     def _end(self, request) -> None:
         self.pending.discard(request)
+
+    def _limited(self, response) -> None:
+        if response.status == 429 and response.request.method == "GET":
+            wait = int(response.headers.get("retry-after", "5"))
+            self.retry_after = max(self.retry_after, wait)
 
     def settle(self, quiet_ms: int = 400, timeout_ms: int = 8000) -> None:
         """Wait until no request has been open for quiet_ms, then SETTLE_MS for rendering."""
@@ -1113,6 +1229,25 @@ def run_steps(page, context, net: Network, steps: list, lang: str, variant: str)
             page.locator("input").nth(0).fill(f"no_such_user_{variant.replace('-', '_')}")
             page.locator("input[type=password]").fill("wrong-password")
             page.locator("button[type=submit]").click()
+        elif kind == "login_lockout":
+            # Failures past the limit for one name lock it; a name per variant keeps them apart
+            for _ in range(6):
+                page.locator("input").nth(0).fill(f"locked_user_{variant.replace('-', '_')}")
+                page.locator("input[type=password]").fill("wrong-password")
+                page.locator("button[type=submit]").click()
+                net.settle()
+        elif kind == "session_ends_in":
+            # The session's end moves close, as if the login were a day old
+            ends = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + step[1]))
+
+            def patch_me(route, *_request, ends=ends) -> None:
+                response = route.fetch()
+                body = response.json()
+                body["session_expires_at"] = ends
+                route.fulfill(response=response, json=body)
+
+            page.route("**/api/auth/me", patch_me)
+            page.reload()
         elif kind == "login_as":
             c = SEED[step[1]]
             page.locator("input").nth(0).fill(c["user"])
@@ -1188,6 +1323,15 @@ def capture_one(browser, axe, sessions: dict, job: tuple) -> dict:
     try:
         page.goto(f"{BASE}{path}", wait_until="networkidle")
         net.settle()
+        # The check loads one user's pages faster than a person; wait out a read limit and reload
+        for _ in range(3):
+            if not net.retry_after:
+                break
+            page.wait_for_timeout(net.retry_after * 1000 + 500)
+            net.retry_after = 0
+            errors.clear()
+            page.reload(wait_until="networkidle")
+            net.settle()
         try:
             problem = run_steps(page, context, net, steps, lang, variant)
         except Exception as exc:

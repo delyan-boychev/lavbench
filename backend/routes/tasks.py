@@ -17,6 +17,7 @@ from typing import Any
 
 from flask import Blueprint, current_app, request
 from flask import Response as FlaskResponse
+from pydantic import ValidationError
 from spectree import Response
 from sqlalchemy import func
 from sqlalchemy import inspect as sa_inspect
@@ -42,7 +43,7 @@ from schemas.responses import (
     WorkerReportResponse,
     WorkerRunContentResponse,
 )
-from schemas.submission import SelectedCellsSchema
+from schemas.submission import SelectedCellsSchema, WorkspaceSubmitSchema
 from schemas.task import CreateTaskMetaSchema, EmergencyUploadSchema, UpdateTaskMetaSchema
 from services import contest_rules, environment_service, hf_zip
 from services.audit_service import log_action
@@ -69,16 +70,21 @@ from services.file_submission import (
     task_file_path,
 )
 from services.submission_service import (
+    UPLOAD_PATH,
     create_submission,
     extract_code_from_cells,
     file_precheck,
+    own_run_fields,
+    queue_positions,
     submission_gate,
+    submit_paths,
 )
 from services.submission_status import (
     ACTIVE_STATUSES,
     BUILDING_ENV,
     COMPLETED,
     FAILED,
+    FAILURE_CODES,
     FAILURE_DETAILS,
     KILLED,
     QUEUED,
@@ -90,8 +96,8 @@ from services.submission_status import (
     transition,
 )
 from services.task_data import owner_lock, remove_unreferenced_hf_zip
-from services.task_locks import mode_locked
-from utils.access import competitor_submissions_locked, ensure_registered
+from services.task_locks import mode_locked, scoring_refusal
+from utils.access import competitor_submissions_locked
 from utils.audit import log_audit
 from utils.auth_utils import (
     jury_access_required,
@@ -114,12 +120,14 @@ from utils.files import (
     task_file_visibility,
     unique_saved_name,
 )
+from utils.identity import resolve_competitor
 from utils.ipynb import notebook_cells, sanitize_filename_part
 from utils.json_utils import safe_json_loads
 from utils.request_helpers import release_db_before_body
 from utils.spec import api
 from utils.sse_utils import publish_queue_update
 from utils.streaming import stream_file_response
+from utils.task_visibility import competitor_task_access
 from utils.text import task_folder_name
 from utils.uploads import busy, store_lock
 from utils.worker_auth import (
@@ -234,24 +242,9 @@ def _task_capability(operation: str, task_id: Any) -> dict[str, Any] | None:
 MAX_LOG_SIZE = 100 * 1024
 
 
-def check_competitor_access(user_id: Any, challenge_id: Any) -> bool:
-    return ensure_registered(user_id, challenge_id) is not None
-
-
 def check_task_started(task: Any, user_role: str, user_id: Any) -> bool:
-    if user_role == "competitor":
-        if not check_competitor_access(user_id, task.challenge_id):
-            return False
-        challenge = task.challenge
-        if challenge and not challenge.is_started:
-            return False
-        if task.stage_id:
-            from models import Stage
-
-            stage = db.session.get(Stage, task.stage_id)
-            if stage and utcnow() < stage.start_time:
-                return False
-    return True
+    """Staff see every task; a competitor only one ``competitor_task_access`` allows."""
+    return user_role != "competitor" or competitor_task_access(user_id, task)
 
 
 # ── TASK CRUD ──
@@ -634,6 +627,23 @@ def _unknown_metric_refusal(
     return None
 
 
+def _scoring_change(task: Task, form: UpdateTaskMetaSchema, fields: set[str]) -> str | None:
+    """The first field of the form that would change how runs are scored, if any."""
+    if "metrics_config" in fields and safe_json_loads(form.metrics_config, {}) != safe_json_loads(
+        task.metrics_config, {}
+    ):
+        return "metrics_config"
+    if (
+        "public_eval_percentage" in fields
+        and form.public_eval_percentage != task.public_eval_percentage
+    ):
+        return "public_eval_percentage"
+    evaluator = request.files.get("evaluator_script")
+    if (evaluator and evaluator.filename) or (form.delete_evaluator and task.evaluator_script_path):
+        return "evaluator_script"
+    return None
+
+
 def _update_task(
     task: Task, form: UpdateTaskMetaSchema, *, after_commit: Callable[[], None]
 ) -> dict[str, Any] | tuple[FlaskResponse, int]:
@@ -662,6 +672,11 @@ def _update_task(
     mode_changes = bool(form.evaluation_mode) and form.evaluation_mode != task.evaluation_mode
     if mode_changes and mode_locked(task):
         return err("ERR_TASK_MODE_LOCKED", 409)
+    scoring_change = _scoring_change(task, form, fields)
+    if scoring_change:
+        refused = scoring_refusal(task, scoring_change)
+        if refused:
+            return refused
     refused = _form_files_refused()
     if refused:
         return refused
@@ -1095,13 +1110,18 @@ def submit_task(
 ) -> tuple[SubmitResponse, int] | tuple[FlaskResponse, int]:
     """Submit code cells for execution under a specific task."""
     task = db.get_or_404(Task, task_id)
+    role = request.user["role"]
+    if not task.is_file_mode and UPLOAD_PATH not in submit_paths(task, task.challenge, role):
+        return err("ERR_EMERGENCY_UPLOAD_DISABLED", 403)
+    # A competitor's upload in a workspace round is the emergency path
+    in_workspace = role == "competitor" and environment_service.workspaces_on(task.challenge)
     result = create_submission(
         task,
         task.challenge,
         request.user["user_id"],
-        request.user["role"],
+        role,
         json.selected_cells,
-        origin=ORIGIN_CELLS,
+        origin=ORIGIN_EMERGENCY_UPLOAD if in_workspace else ORIGIN_CELLS,
     )
     if isinstance(result, tuple):
         return result
@@ -1177,6 +1197,39 @@ _SUBMIT_FILE_ERRORS = {
 }
 
 
+@dataclass(frozen=True)
+class _WorkspaceNotebook:
+    sha256: str
+    cells: list[dict[str, Any]]
+
+
+def _workspace_notebook(
+    task: Task, expected_sha256: str | None = None
+) -> _WorkspaceNotebook | ErrorResult:
+    """The workspace solution.ipynb's sha256 and cells; refused if not ``expected_sha256``."""
+    source = environment_service.workspace_source(task, request.user["user_id"])
+    if not isinstance(source, environment_service.WorkspaceSource):
+        return source
+    db.session.commit()
+    meta = environment_service.export_metadata(source, SOLUTION_NOTEBOOK)
+    if not isinstance(meta, environment_service.ExportMeta):
+        return meta
+    if expected_sha256 is not None and meta.sha256 != expected_sha256:
+        return err("ERR_WORKSPACE_NOTEBOOK_CHANGED", 409)
+    directory = incoming_dir()
+    try:
+        fetched = environment_service.fetch_exports(source, [meta], directory)
+        if not isinstance(fetched, list):
+            return fetched
+        environment_service.audit_exports(source, fetched)
+        problem, notebook = read_notebook(fetched[0].path)
+    finally:
+        shutil.rmtree(directory, ignore_errors=True)
+    if notebook is None:
+        return err("ERR_PARSING_FAILED", 400, message=f"Invalid notebook file: {problem}")
+    return _WorkspaceNotebook(meta.sha256, notebook_cells(notebook))
+
+
 @tasks_bp.route("/tasks/<uuid:task_id>/workspace-notebook", methods=["POST"])
 @login_required
 @jury_access_required
@@ -1193,25 +1246,43 @@ def load_workspace_notebook(task_id: Any) -> ParseNotebookResponse | ErrorResult
         return err("ERR_TASK_MODE_MISMATCH", 409)
     if not check_task_started(task, request.user["role"], request.user["user_id"]):
         return err("ERR_NOT_AVAILABLE", 403)
-    source = environment_service.workspace_source(task, request.user["user_id"])
-    if not isinstance(source, environment_service.WorkspaceSource):
-        return source
-    db.session.commit()
-    meta = environment_service.export_metadata(source, SOLUTION_NOTEBOOK)
-    if not isinstance(meta, environment_service.ExportMeta):
-        return meta
-    directory = incoming_dir()
+    loaded = _workspace_notebook(task)
+    if not isinstance(loaded, _WorkspaceNotebook):
+        return loaded
+    return ParseNotebookResponse(
+        filename=SOLUTION_NOTEBOOK, cells=loaded.cells, notebook_sha256=loaded.sha256
+    )
+
+
+def _submit_workspace_notebook(
+    task: Task, body: WorkspaceSubmitSchema
+) -> tuple[SubmitResponse, int] | ErrorResult:
+    """Queue the code cells of the reviewed solution.ipynb, read from the workspace itself."""
+    user_id, role = request.user["user_id"], request.user["role"]
+    blocked = submission_gate(task, task.challenge, user_id, role)
+    if blocked:
+        return blocked
+    if body.notebook_sha256 is None:
+        return err("ERR_WORKSPACE_NOTEBOOK_CHANGED", 409)
+    loaded = _workspace_notebook(task, body.notebook_sha256)
+    if not isinstance(loaded, _WorkspaceNotebook):
+        return loaded
+    excluded = set(body.excluded_cell_indexes)
+    chosen = [
+        cell for cell in loaded.cells if cell["type"] == "code" and cell["id"] not in excluded
+    ]
     try:
-        fetched = environment_service.fetch_exports(source, [meta], directory)
-        if not isinstance(fetched, list):
-            return fetched
-        environment_service.audit_exports(source, fetched)
-        problem, notebook = read_notebook(fetched[0].path)
-    finally:
-        shutil.rmtree(directory, ignore_errors=True)
-    if notebook is None:
-        return err("ERR_PARSING_FAILED", 400, message=f"Invalid notebook file: {problem}")
-    return ParseNotebookResponse(filename=SOLUTION_NOTEBOOK, cells=notebook_cells(notebook))
+        cells = SelectedCellsSchema(selected_cells=chosen).selected_cells
+    except ValidationError:
+        return err("ERR_INVALID_SELECTED_CELLS", 400)
+    result = create_submission(task, task.challenge, user_id, role, cells, origin=ORIGIN_WORKSPACE)
+    if isinstance(result, tuple):
+        return result
+    return SubmitResponse(
+        message="Submission received and queued for execution.",
+        submission_id=result.id,
+        status=result.status,
+    ), 202
 
 
 @tasks_bp.route("/tasks/<uuid:task_id>/submit-workspace", methods=["POST"])
@@ -1219,13 +1290,19 @@ def load_workspace_notebook(task_id: Any) -> ParseNotebookResponse | ErrorResult
 @jury_access_required
 @rate_limit(max_requests=10, window_seconds=60)
 @api.validate(
+    json=WorkspaceSubmitSchema,
     resp=Response(HTTP_202=SubmitResponse, **_SUBMIT_FILE_ERRORS),
     tags=["Tasks"],
     security=[{"cookieAuth": []}],
 )
-def submit_workspace(task_id: Any) -> tuple[SubmitResponse, int] | ErrorResult:
-    """Submit submission.parquet and solution.ipynb from the task folder of the workspace."""
+def submit_workspace(
+    task_id: Any, json: WorkspaceSubmitSchema
+) -> tuple[SubmitResponse, int] | ErrorResult:
+    """Submit from the task folder of the workspace: the reviewed solution.ipynb of a notebook
+    task, or submission.parquet and solution.ipynb of a file task."""
     task = db.get_or_404(Task, task_id)
+    if not task.is_file_mode:
+        return _submit_workspace_notebook(task, json)
     blocked = _file_task_gate(task)
     if blocked:
         return blocked
@@ -1318,7 +1395,8 @@ def _save_upload(field: str, directory: str, name: str) -> _SavedUpload | ErrorR
 def submit_file(task_id: Any) -> tuple[SubmitResponse, int] | ErrorResult:
     """Emergency path: upload submission.parquet and solution.ipynb while the admin allows it."""
     task = db.get_or_404(Task, task_id)
-    if task.is_file_mode and not task.emergency_upload_enabled:
+    paths = submit_paths(task, task.challenge, request.user["role"])
+    if task.is_file_mode and UPLOAD_PATH not in paths:
         return err("ERR_EMERGENCY_UPLOAD_DISABLED", 403)
     blocked = _file_task_gate(task)
     if blocked:
@@ -1370,10 +1448,11 @@ def submit_file(task_id: Any) -> tuple[SubmitResponse, int] | ErrorResult:
     security=[{"cookieAuth": []}],
 )
 def set_emergency_upload(task_id: Any, json: EmergencyUploadSchema) -> dict[str, Any] | ErrorResult:
-    """Let a file task take direct uploads during a nanoColab outage; off by default."""
+    """Let a task of a workspace round take direct uploads during a nanoColab outage."""
     task = db.get_or_404(Task, task_id)
-    if not task.is_file_mode:
-        return err("ERR_TASK_MODE_MISMATCH", 409)
+    # A notebook task outside a workspace round takes uploads anyway
+    if not task.is_file_mode and not environment_service.workspaces_on(task.challenge):
+        return err("ERR_EMERGENCY_NOT_APPLICABLE", 409)
     if json.enabled and not json.reason:
         return err("ERR_REASON_REQUIRED", 400)
     task.emergency_upload_enabled = json.enabled
@@ -1416,7 +1495,8 @@ def _get_task_submissions_data(
             query = Submission.query.filter_by(task_id=task_id, is_baseline=False)
 
     if filter_user_id and user_role in ("admin", "jury") and not baseline:
-        query = query.filter_by(user_id=filter_user_id)
+        target = resolve_competitor(user_role, task.challenge, filter_user_id)
+        query = query.filter_by(user_id=target.id if target else None)
 
     from sqlalchemy.orm import joinedload
 
@@ -1429,10 +1509,15 @@ def _get_task_submissions_data(
     pagination = query.order_by(Submission.created_at.desc()).paginate(
         page=page, per_page=per_page, error_out=False
     )
+    items = [
+        s.to_dict_light(view_role=user_role, current_user_id=user_id) for s in pagination.items
+    ]
+    if user_role == "competitor":
+        positions = queue_positions()
+        for sub, item in zip(pagination.items, items, strict=True):
+            item.update(own_run_fields(sub, task, task.challenge, positions))
     data: dict[str, Any] = {
-        "items": [
-            s.to_dict_light(view_role=user_role, current_user_id=user_id) for s in pagination.items
-        ],
+        "items": items,
         "total": pagination.total,
         "page": pagination.page,
         "pages": pagination.pages,
@@ -1451,6 +1536,7 @@ def _final_selection_state(task: Task, user_id: Any) -> dict[str, Any]:
     ).all()
     counted = contest_rules.counted_run(task, completed, challenge)
     return {
+        "scored_runs": sum(contest_rules.is_selectable(s, task, challenge) for s in completed),
         "open": window.open,
         "closes_at": window.closes_at.isoformat() + "Z" if window.closes_at else None,
         "counted_submission": counted.to_dict_light(view_role="competitor", current_user_id=user_id)
@@ -1718,6 +1804,15 @@ def report_worker_progress(
         values["metrics_payload_private"] = data["metrics_payload_private"]
     elif "metrics_payload_priv" in data:
         values["metrics_payload_private"] = data["metrics_payload_priv"]
+    if "failure_code" in data:
+        if data["failure_code"] not in FAILURE_CODES or status_val != FAILED:
+            return err("ERR_INVALID_REQUEST_BODY", 400)
+        values["failure_code"] = data["failure_code"]
+    if "evaluator_env_sha256" in data:
+        env_hash = data["evaluator_env_sha256"]
+        if not isinstance(env_hash, str) or not hf_zip.SHA256_RE.fullmatch(env_hash):
+            return err("ERR_INVALID_REQUEST_BODY", 400)
+        values["evaluator_env_sha256"] = env_hash
     if "gpu_node" in data:
         gpu_node = data["gpu_node"]
         if gpu_node is not None and (not isinstance(gpu_node, str) or len(gpu_node) > 255):

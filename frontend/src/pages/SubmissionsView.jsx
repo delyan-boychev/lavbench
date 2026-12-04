@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '../services/ApiService';
-import { useLocation, useParams } from 'react-router';
+import { useLocation, useNavigate, useParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useApp } from '../context/AppContext';
 import { useAuth } from '../AuthContext';
@@ -32,30 +32,19 @@ import LoadingIndicator from '../components/ui/LoadingIndicator';
 import QueryErrorState from '../components/ui/QueryErrorState';
 import { saveBlob } from '../utils/download';
 import { formatScore } from '../utils/formatScore';
+import { formatCountdown } from '../utils/countdown';
+import { useServerClock, useServerNow } from '../hooks/useServerClock';
+import Notice from '../components/ui/Notice';
+import { competitorKey } from '../utils/competitorKey';
+import QueuePosition, { queuePositionText } from '../components/submissions/QueuePosition';
 
 const EMPTY_BEST_SUBS = {};
 const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 
-function formatRemaining(diff) {
-  const totalSecs = Math.ceil(diff / 1000);
-  const hours = Math.floor(totalSecs / 3600);
-  const min = Math.floor((totalSecs % 3600) / 60);
-  const sec = totalSecs % 60;
-  const pad = (n) => n.toString().padStart(2, '0');
-  return hours > 0 ? `${pad(hours)}:${pad(min)}:${pad(sec)}` : `${pad(min)}:${pad(sec)}`;
-}
-
-// Owns the per-second tick so only the countdown re-renders, not the whole page
+// The final-selection timer counts its own deadline, so it is the one countdown in a page body
 function SelectionTimer({ finalSelectDeadline, hasRunningPreDeadline }) {
   const { t } = useTranslation();
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  const ticking = !hasRunningPreDeadline && !!finalSelectDeadline && finalSelectDeadline > nowMs;
-
-  useEffect(() => {
-    if (!ticking) return;
-    const timer = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [ticking]);
+  const nowMs = useServerNow({ enabled: !hasRunningPreDeadline && !!finalSelectDeadline });
 
   let timerText = '';
   let isExpired = false;
@@ -66,24 +55,14 @@ function SelectionTimer({ finalSelectDeadline, hasRunningPreDeadline }) {
       timerText = t('submissions.selection_closed');
       isExpired = true;
     } else {
-      timerText = t('submissions.time_remaining_select_final', { time: formatRemaining(diff) });
+      timerText = t('submissions.time_remaining_select_final', { time: formatCountdown(diff, t) });
     }
   }
+  if (!timerText) return null;
   return (
-    <div
-      style={{
-        fontSize: '0.8rem',
-        fontWeight: 600,
-        color: isExpired ? 'var(--danger)' : 'var(--warning)',
-        background: isExpired ? 'rgba(239, 68, 68, 0.1)' : 'rgba(245, 158, 11, 0.1)',
-        border: `1px solid ${isExpired ? 'rgba(239, 68, 68, 0.2)' : 'rgba(245, 158, 11, 0.2)'}`,
-        borderRadius: 'var(--radius-md)',
-        padding: '10px 14px',
-        textAlign: 'center',
-      }}
-    >
+    <Notice tone={isExpired ? 'error' : 'warning'} className="text-center font-semibold">
       {timerText}
-    </div>
+    </Notice>
   );
 }
 
@@ -104,17 +83,24 @@ export default function SubmissionsView() {
   const challengeNotFound = useChallengeNotFound(challengeId);
 
   const location = useLocation();
+  const navigate = useNavigate();
   // A submit from the task page opens its new submission here, as the receipt
   const [selectedSubmissionId, setSelectedSubmissionId] = useState(
     () => location.state?.submissionId ?? null,
   );
+  // A run just submitted: its row takes the focus and its queue place is announced once
+  const [justSubmittedId, setJustSubmittedId] = useState(() =>
+    location.state?.submitted ? (location.state?.submissionId ?? null) : null,
+  );
+  const justSubmittedRef = useRef(null);
+  const { serverNow } = useServerClock();
   // The viewer can render below the list and its pages, so a picked row brings it up
   const [viewerRef, revealViewer] = useReveal({ focus: 'heading' });
   const selectFinalMutation = useSelectFinal();
   const killSubmissionMutation = useKillSubmission();
 
   const [submissionsPage, setSubmissionsPage] = useState(1);
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [nowMs, setNowMs] = useState(() => serverNow());
 
   const isCompetitor = currentUser?.role === 'competitor';
   const isAdminOrJury = !isCompetitor;
@@ -160,10 +146,16 @@ export default function SubmissionsView() {
     isError: adminError,
     refetch: refetchAdminSubmissions,
   } = useQuery({
-    queryKey: ['admin-submissions', adminActiveTask, adminSubPage, selectedCompetitor?.id],
+    queryKey: [
+      'admin-submissions',
+      adminActiveTask,
+      adminSubPage,
+      competitorKey(selectedCompetitor),
+    ],
     queryFn: async () => {
+      const key = encodeURIComponent(competitorKey(selectedCompetitor));
       const res = await api.fetch(
-        `/api/tasks/${adminActiveTask}/submissions?page=${adminSubPage}&per_page=10&user_id=${selectedCompetitor.id}`,
+        `/api/tasks/${adminActiveTask}/submissions?page=${adminSubPage}&per_page=10&user_id=${key}`,
       );
       if (!res.ok) throw new Error('Failed to load admin submissions');
       return res.json();
@@ -211,6 +203,7 @@ export default function SubmissionsView() {
       queryClient.invalidateQueries({ queryKey: ['admin-submissions'] });
       queryClient.invalidateQueries({ queryKey: ['admin-best-subs'] });
       queryClient.invalidateQueries({ queryKey: ['baselines'] });
+      queryClient.invalidateQueries({ queryKey: ['my-status'] });
     },
     [queryClient],
   );
@@ -280,28 +273,26 @@ export default function SubmissionsView() {
     if (sub) revealViewer();
   };
 
-  const stage = selectedChallenge?.stages?.find((s) => s.id === selectedTask?.stage_id);
-  // The server decides the deadline, the selection window and the counted run
-  const submissionDeadlineMs = selectedTask?.submission_deadline
-    ? new Date(selectedTask.submission_deadline).getTime()
-    : null;
+  // The server decides the selection window, the counted run and which runs may be chosen
   const finalSelection = subsData?.final_selection ?? null;
   const finalSelectDeadline = finalSelection?.closes_at
     ? new Date(finalSelection.closes_at).getTime()
     : null;
   const hasRunningPreDeadline = Boolean(finalSelection?.open && !finalSelection.closes_at);
-  // A single timeout flips selection off when the window closes instead of ticking every second
+  // A single timeout hides the switch when the window closes instead of ticking every second
   useEffect(() => {
     if (finalSelectDeadline === null) return;
-    const delay = finalSelectDeadline - Date.now() + 1;
+    const delay = finalSelectDeadline - serverNow() + 1;
     if (delay > MAX_TIMEOUT_MS) return;
-    const timer = setTimeout(() => setNowMs(Date.now()), Math.max(0, delay));
+    const timer = setTimeout(() => setNowMs(serverNow()), Math.max(0, delay));
     return () => clearTimeout(timer);
-  }, [finalSelectDeadline]);
-  const isSelectionDisabled =
-    finalSelection !== null &&
-    !hasRunningPreDeadline &&
-    (!finalSelection.open || (finalSelectDeadline !== null && nowMs > finalSelectDeadline));
+  }, [finalSelectDeadline, serverNow]);
+  // With one scored run the switch would change nothing, since that run counts anyway
+  const choosesFinal = (finalSelection?.scored_runs ?? 0) >= 2;
+  const canChooseFinal =
+    choosesFinal &&
+    Boolean(finalSelection?.open) &&
+    !(finalSelectDeadline !== null && nowMs > finalSelectDeadline);
 
   const bestSubmission = finalSelection?.counted_submission ?? null;
 
@@ -318,10 +309,10 @@ export default function SubmissionsView() {
     isError: bestSubsError,
     refetch: refetchBestSubmissions,
   } = useQuery({
-    queryKey: ['admin-best-subs', selectedChallenge?.id, selectedCompetitor?.id],
+    queryKey: ['admin-best-subs', selectedChallenge?.id, competitorKey(selectedCompetitor)],
     queryFn: async () => {
       const response = await api
-        .getBestSubmissions(selectedChallenge.id, selectedCompetitor.id)
+        .getBestSubmissions(selectedChallenge.id, competitorKey(selectedCompetitor))
         .then(requireOk);
       return Object.fromEntries((response.data?.items || []).map((item) => [item.task_id, item]));
     },
@@ -335,7 +326,7 @@ export default function SubmissionsView() {
   const autoSelectedRef = useRef({ key: null, withData: false });
   useEffect(() => {
     if (!isAdminOrJury || !selectedCompetitor || !selectedChallenge) return;
-    const autoKey = `${selectedChallenge.id}:${selectedCompetitor.id}`;
+    const autoKey = `${selectedChallenge.id}:${competitorKey(selectedCompetitor)}`;
     const hasData = bestSubs !== EMPTY_BEST_SUBS;
     const prev = autoSelectedRef.current;
     if (prev.key === autoKey && (prev.withData || !hasData)) return;
@@ -400,16 +391,23 @@ export default function SubmissionsView() {
     }
   }, [queryClient, selectedSubmissionId, listedStatus, detailStatus]);
 
-  const isSubmissionAfterDeadline =
-    submissionDeadlineMs !== null && selectedSubmission
-      ? new Date(selectedSubmission.created_at).getTime() > submissionDeadlineMs
-      : false;
+  // Focus the new run's row once it is listed, then forget it so a refresh does not repeat it
+  const justSubmitted = submissions.find((sub) => sub.id === justSubmittedId) ?? null;
+  const [announcement, setAnnouncement] = useState('');
+  useEffect(() => {
+    if (!justSubmitted) return;
+    justSubmittedRef.current?.focus();
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setAnnouncement(`${t('submissions.submitted')} ${queuePositionText(t, justSubmitted)}`.trim());
+    setJustSubmittedId(null);
+    navigate(location.pathname, { replace: true, state: null });
+  }, [justSubmitted, t, navigate, location.pathname]);
 
   const handleDownloadSubmission = async (taskId, userId) => {
     if (!selectedChallenge) return;
     try {
       const res = await api.fetch(
-        `/challenges/${selectedChallenge.id}/tasks/${taskId}/users/${userId}/download`,
+        `/challenges/${selectedChallenge.id}/tasks/${taskId}/users/${encodeURIComponent(userId)}/download`,
       );
       if (res.ok) {
         const blob = await res.blob();
@@ -448,6 +446,9 @@ export default function SubmissionsView() {
     const tasks = selectedChallenge.tasks || [];
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }} className="animate-fadein">
+        <span role="status" className="sr-only">
+          {announcement}
+        </span>
         {tasks.length > 1 && (
           <div
             className="surface"
@@ -492,7 +493,7 @@ export default function SubmissionsView() {
           />
         ) : selectedTask ? (
           <div key={selectedTask.id} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            {stage && (
+            {choosesFinal && (
               <SelectionTimer
                 finalSelectDeadline={finalSelectDeadline}
                 hasRunningPreDeadline={hasRunningPreDeadline}
@@ -536,7 +537,9 @@ export default function SubmissionsView() {
                       return (
                         <button
                           key={sub.id}
+                          ref={sub.id === justSubmittedId ? justSubmittedRef : undefined}
                           onClick={() => handleSelectSubmission(sub)}
+                          aria-pressed={isSel}
                           className={`flex flex-col gap-1.5 p-3 rounded-lg text-left w-full transition-all duration-150 border cursor-pointer ${
                             isSel
                               ? 'bg-indigo-500/10 border-indigo-500/40 text-slate-100'
@@ -569,11 +572,7 @@ export default function SubmissionsView() {
                               </span>
                             )}
                           </div>
-                          {sub.user?.alias_id && (
-                            <div className="text-[10px] text-slate-500 font-mono mt-0.5">
-                              {t('submissions.alias', { alias: sub.user.alias_id })}
-                            </div>
-                          )}
+                          <QueuePosition submission={sub} />
                         </button>
                       );
                     })
@@ -598,8 +597,7 @@ export default function SubmissionsView() {
                   timeZone={selectedChallenge.timezone}
                   onSelectFinal={handleSelectFinal}
                   selectingFinal={selectFinalMutation.isPending}
-                  isSelectionDisabled={isSelectionDisabled || isSubmissionAfterDeadline}
-                  isSubmissionAfterDeadline={isSubmissionAfterDeadline}
+                  canChooseFinal={canChooseFinal}
                   onSubmissionUpdate={handleSubmissionUpdate}
                   onKill={handleKillSubmission}
                   killing={killSubmissionMutation.isPending}
@@ -752,7 +750,7 @@ export default function SubmissionsView() {
               ) : (
                 competitorResults.map((u) => (
                   <button
-                    key={u.id}
+                    key={competitorKey(u)}
                     onClick={() => handleSelectCompetitor(u)}
                     className="flex items-center justify-between p-3 rounded-lg bg-slate-900/40 border border-slate-800 hover:bg-slate-800/60 hover:border-indigo-500/30 transition-all cursor-pointer text-left"
                   >
@@ -850,7 +848,7 @@ export default function SubmissionsView() {
                   onDownload={(sub) =>
                     handleDownloadSubmission(
                       sub.task_id || adminActiveTask,
-                      sub.user?.id || selectedCompetitor.id,
+                      competitorKey(sub.user) || competitorKey(selectedCompetitor),
                     )
                   }
                   showPrivate={true}
@@ -946,7 +944,7 @@ export default function SubmissionsView() {
                           onClick={() =>
                             handleDownloadSubmission(
                               adminActiveTask,
-                              sub.user?.id || selectedCompetitor.id,
+                              competitorKey(sub.user) || competitorKey(selectedCompetitor),
                             )
                           }
                           className="inline-flex items-center justify-center min-h-8 min-w-8 -my-1 rounded text-slate-500 hover:text-indigo-400 transition-colors cursor-pointer flex-shrink-0"

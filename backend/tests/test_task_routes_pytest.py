@@ -18,45 +18,6 @@ from services.submission_service import create_submission
 from utils.auth_utils import generate_token
 
 
-class TestCheckCompetitorAccess:
-    @pytest.fixture(autouse=True)
-    def setup(self, db_session, redis_flush):
-        self.challenge = Challenge(
-            title="Test",
-            description="Test",
-            max_eval_requests=5,
-            start_time=utcnow() - timedelta(hours=2),
-            end_time=utcnow() + timedelta(hours=2),
-            is_frozen=False,
-        )
-        db.session.add(self.challenge)
-        db.session.flush()
-        self.user = User(
-            username="comp1",
-            password_hash="x",
-            role="competitor",
-            alias_id="C1",
-            challenge_id=self.challenge.id,
-        )
-        db.session.add(self.user)
-        db.session.commit()
-
-    def test_competitor_belongs_to_challenge(self):
-        from routes.tasks import check_competitor_access
-
-        assert check_competitor_access(self.user.id, self.challenge.id)
-
-    def test_competitor_wrong_challenge(self):
-        from routes.tasks import check_competitor_access
-
-        assert check_competitor_access(self.user.id, 99999) is False
-
-    def test_user_not_found(self):
-        from routes.tasks import check_competitor_access
-
-        assert check_competitor_access(99999, self.challenge.id) is False
-
-
 class TestCheckTaskStarted:
     @pytest.fixture(autouse=True)
     def setup(self, db_session, redis_flush):

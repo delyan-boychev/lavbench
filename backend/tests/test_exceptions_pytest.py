@@ -221,7 +221,7 @@ class TestBackendExceptionAndErrorCases:
             headers=headers,
         )
         assert res.status_code == 429
-        assert "Daily limit reached" in res.json["error"]
+        assert "Daily limit for this task reached" in res.json["error"]
 
     def test_select_final_submission_denied_competitor(self):
         headers = self._auth(self.competitor)

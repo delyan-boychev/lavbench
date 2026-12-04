@@ -59,8 +59,9 @@ export default function WorkspaceList({ challengeId, environmentId, timezone, re
                   </tr>
                 </thead>
                 <tbody>
+                  {/* The jury's alias view carries no user id, so the alias keys the row */}
                   {rows.map((row) => (
-                    <tr key={row.user_id}>
+                    <tr key={row.user_id ?? row.alias}>
                       <td>
                         <span className="font-semibold">{row.alias}</span>
                         {row.username && (

@@ -200,9 +200,9 @@
             "title": "Status"
           },
           "tasks": {
-            "default": [],
+            "description": "The staff-only task fields are null for competitors",
             "items": {
-              "$ref": "#/components/schemas/ArchiveResponse.7ed3705.TaskResponse"
+              "$ref": "#/components/schemas/ArchiveResponse.7ed3705.TaskAdminResponse"
             },
             "title": "Tasks",
             "type": "array"
@@ -227,6 +227,17 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArchiveResponse.7ed3705.WindowState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "workspace": {
             "anyOf": [
@@ -269,6 +280,18 @@
             ],
             "default": null,
             "title": "Saved Name"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sha256"
           },
           "size_bytes": {
             "anyOf": [
@@ -392,6 +415,17 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArchiveResponse.7ed3705.WindowState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -403,8 +437,8 @@
         "title": "StageResponse",
         "type": "object"
       },
-      "ArchiveResponse.7ed3705.TaskResponse": {
-        "description": "Fields visible to competitors.",
+      "ArchiveResponse.7ed3705.TaskAdminResponse": {
+        "description": "All fields \u2014 visible to admin/jury only.",
         "properties": {
           "apt_packages": {
             "anyOf": [
@@ -591,6 +625,18 @@
             "title": "Hf Folders",
             "type": "array"
           },
+          "hf_skipped_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Hf Skipped Count"
+          },
           "hf_unpacked_bytes": {
             "anyOf": [
               {
@@ -602,6 +648,35 @@
             ],
             "default": null,
             "title": "Hf Unpacked Bytes"
+          },
+          "hf_zip_not_imported": {
+            "default": false,
+            "title": "Hf Zip Not Imported",
+            "type": "boolean"
+          },
+          "hf_zip_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Hf Zip Sha256"
+          },
+          "hf_zip_size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Hf Zip Size"
           },
           "id": {
             "format": "uuid",
@@ -650,6 +725,38 @@
             "default": null,
             "title": "Pip Requirements"
           },
+          "problem_codes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Problem Codes"
+          },
+          "problem_fields": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Message fields stored with some problem codes, by code",
+            "title": "Problem Fields"
+          },
           "public_eval_percentage": {
             "anyOf": [
               {
@@ -673,6 +780,12 @@
             ],
             "default": null,
             "title": "Ram Limit Mb"
+          },
+          "scoring_locked": {
+            "default": false,
+            "description": "Metrics, evaluator, public split and labels can no longer change",
+            "title": "Scoring Locked",
+            "type": "boolean"
           },
           "solution_notebook_path": {
             "anyOf": [
@@ -724,6 +837,18 @@
             "default": null,
             "title": "Submission Period Hours"
           },
+          "submit_paths": {
+            "description": "How the viewer may submit: workspace, upload or both",
+            "items": {
+              "enum": [
+                "workspace",
+                "upload"
+              ],
+              "type": "string"
+            },
+            "title": "Submit Paths",
+            "type": "array"
+          },
           "time_limit_sec": {
             "anyOf": [
               {
@@ -751,6 +876,17 @@
             ],
             "default": null,
             "title": "Whitelisted Imports"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArchiveResponse.7ed3705.WindowState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -758,7 +894,95 @@
           "challenge_id",
           "title"
         ],
-        "title": "TaskResponse",
+        "title": "TaskAdminResponse",
+        "type": "object"
+      },
+      "ArchiveResponse.7ed3705.WindowState": {
+        "description": "Where a competition, stage or task stands for submissions, computed by the server.",
+        "properties": {
+          "changes_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The next time the state changes; clients refetch then",
+            "title": "Changes At"
+          },
+          "closes_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "ends_at plus the grace; submissions are accepted until then",
+            "title": "Closes At"
+          },
+          "ends_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The published end, without the grace",
+            "title": "Ends At"
+          },
+          "grace_seconds": {
+            "title": "Grace Seconds",
+            "type": "integer"
+          },
+          "opens_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Opens At"
+          },
+          "results": {
+            "description": "Competitors get pending or published only",
+            "enum": [
+              "pending",
+              "final",
+              "published"
+            ],
+            "title": "Results",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "not_started",
+              "open",
+              "grace",
+              "frozen",
+              "closed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "grace_seconds",
+          "results"
+        ],
+        "title": "WindowState",
         "type": "object"
       },
       "ArchiveResponse.7ed3705.WorkspaceSettingResponse": {
@@ -1262,6 +1486,19 @@
             "description": "Time the scoring step took; admin and jury only.",
             "title": "Evaluation Time Ms"
           },
+          "evaluator_env_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "sha256 of the evaluator-requirements.txt a custom evaluator scored with; admin and jury only.",
+            "title": "Evaluator Env Sha256"
+          },
           "executed_at": {
             "anyOf": [
               {
@@ -1285,6 +1522,19 @@
             ],
             "default": null,
             "title": "Execution Time Ms"
+          },
+          "failure_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Why a failed run failed (FAILURE_CODES); null otherwise or unknown",
+            "title": "Failure Code"
           },
           "final_weighted_score_private": {
             "anyOf": [
@@ -1429,6 +1679,32 @@
             "default": null,
             "title": "Public Score"
           },
+          "queue_position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Own queued runs only: approximate place in the queue, 1 = next",
+            "title": "Queue Position"
+          },
+          "selectable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Own runs only: whether the final-selection switch may choose it",
+            "title": "Selectable"
+          },
           "status": {
             "title": "Status",
             "type": "string"
@@ -1523,9 +1799,17 @@
             "title": "Challenge Id"
           },
           "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
           },
           "is_anonymous": {
             "anyOf": [
@@ -1560,7 +1844,6 @@
           }
         },
         "required": [
-          "id",
           "role"
         ],
         "title": "UserMinimalResponse",
@@ -1654,9 +1937,17 @@
             "title": "Grade"
           },
           "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
           },
           "is_anonymous": {
             "anyOf": [
@@ -1764,7 +2055,6 @@
           }
         },
         "required": [
-          "id",
           "role"
         ],
         "title": "UserResponse",
@@ -2065,9 +2355,9 @@
             "title": "Status"
           },
           "tasks": {
-            "default": [],
+            "description": "The staff-only task fields are null for competitors",
             "items": {
-              "$ref": "#/components/schemas/ChallengeResponse.7ed3705.TaskResponse"
+              "$ref": "#/components/schemas/ChallengeResponse.7ed3705.TaskAdminResponse"
             },
             "title": "Tasks",
             "type": "array"
@@ -2092,6 +2382,17 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChallengeResponse.7ed3705.WindowState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "workspace": {
             "anyOf": [
@@ -2134,6 +2435,18 @@
             ],
             "default": null,
             "title": "Saved Name"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sha256"
           },
           "size_bytes": {
             "anyOf": [
@@ -2257,6 +2570,17 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChallengeResponse.7ed3705.WindowState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -2268,8 +2592,8 @@
         "title": "StageResponse",
         "type": "object"
       },
-      "ChallengeResponse.7ed3705.TaskResponse": {
-        "description": "Fields visible to competitors.",
+      "ChallengeResponse.7ed3705.TaskAdminResponse": {
+        "description": "All fields \u2014 visible to admin/jury only.",
         "properties": {
           "apt_packages": {
             "anyOf": [
@@ -2456,6 +2780,18 @@
             "title": "Hf Folders",
             "type": "array"
           },
+          "hf_skipped_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Hf Skipped Count"
+          },
           "hf_unpacked_bytes": {
             "anyOf": [
               {
@@ -2467,6 +2803,35 @@
             ],
             "default": null,
             "title": "Hf Unpacked Bytes"
+          },
+          "hf_zip_not_imported": {
+            "default": false,
+            "title": "Hf Zip Not Imported",
+            "type": "boolean"
+          },
+          "hf_zip_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Hf Zip Sha256"
+          },
+          "hf_zip_size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Hf Zip Size"
           },
           "id": {
             "format": "uuid",
@@ -2515,6 +2880,38 @@
             "default": null,
             "title": "Pip Requirements"
           },
+          "problem_codes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Problem Codes"
+          },
+          "problem_fields": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Message fields stored with some problem codes, by code",
+            "title": "Problem Fields"
+          },
           "public_eval_percentage": {
             "anyOf": [
               {
@@ -2538,6 +2935,12 @@
             ],
             "default": null,
             "title": "Ram Limit Mb"
+          },
+          "scoring_locked": {
+            "default": false,
+            "description": "Metrics, evaluator, public split and labels can no longer change",
+            "title": "Scoring Locked",
+            "type": "boolean"
           },
           "solution_notebook_path": {
             "anyOf": [
@@ -2589,6 +2992,18 @@
             "default": null,
             "title": "Submission Period Hours"
           },
+          "submit_paths": {
+            "description": "How the viewer may submit: workspace, upload or both",
+            "items": {
+              "enum": [
+                "workspace",
+                "upload"
+              ],
+              "type": "string"
+            },
+            "title": "Submit Paths",
+            "type": "array"
+          },
           "time_limit_sec": {
             "anyOf": [
               {
@@ -2616,6 +3031,17 @@
             ],
             "default": null,
             "title": "Whitelisted Imports"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChallengeResponse.7ed3705.WindowState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -2623,7 +3049,95 @@
           "challenge_id",
           "title"
         ],
-        "title": "TaskResponse",
+        "title": "TaskAdminResponse",
+        "type": "object"
+      },
+      "ChallengeResponse.7ed3705.WindowState": {
+        "description": "Where a competition, stage or task stands for submissions, computed by the server.",
+        "properties": {
+          "changes_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The next time the state changes; clients refetch then",
+            "title": "Changes At"
+          },
+          "closes_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "ends_at plus the grace; submissions are accepted until then",
+            "title": "Closes At"
+          },
+          "ends_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The published end, without the grace",
+            "title": "Ends At"
+          },
+          "grace_seconds": {
+            "title": "Grace Seconds",
+            "type": "integer"
+          },
+          "opens_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Opens At"
+          },
+          "results": {
+            "description": "Competitors get pending or published only",
+            "enum": [
+              "pending",
+              "final",
+              "published"
+            ],
+            "title": "Results",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "not_started",
+              "open",
+              "grace",
+              "frozen",
+              "closed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "grace_seconds",
+          "results"
+        ],
+        "title": "WindowState",
         "type": "object"
       },
       "ChallengeResponse.7ed3705.WorkspaceSettingResponse": {
@@ -3283,12 +3797,18 @@
       },
       "CurrentUserResponse.bfffb0d": {
         "properties": {
+          "session_expires_at": {
+            "description": "RFC 3339 UTC end of this session",
+            "title": "Session Expires At",
+            "type": "string"
+          },
           "user": {
             "$ref": "#/components/schemas/CurrentUserResponse.bfffb0d.UserResponse"
           }
         },
         "required": [
-          "user"
+          "user",
+          "session_expires_at"
         ],
         "title": "CurrentUserResponse",
         "type": "object"
@@ -3381,9 +3901,17 @@
             "title": "Grade"
           },
           "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
           },
           "is_anonymous": {
             "anyOf": [
@@ -3491,7 +4019,6 @@
           }
         },
         "required": [
-          "id",
           "role"
         ],
         "title": "UserResponse",
@@ -4362,6 +4889,7 @@
         "type": "object"
       },
       "ErrorResponse.c6e31f5": {
+        "additionalProperties": true,
         "properties": {
           "code": {
             "description": "Machine-readable error code, e.g. ERR_INVALID_CREDENTIALS",
@@ -4613,9 +5141,9 @@
             "title": "Status"
           },
           "tasks": {
-            "default": [],
+            "description": "The staff-only task fields are null for competitors",
             "items": {
-              "$ref": "#/components/schemas/FinalizeChallengeResponse.7ed3705.TaskResponse"
+              "$ref": "#/components/schemas/FinalizeChallengeResponse.7ed3705.TaskAdminResponse"
             },
             "title": "Tasks",
             "type": "array"
@@ -4640,6 +5168,17 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FinalizeChallengeResponse.7ed3705.WindowState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "workspace": {
             "anyOf": [
@@ -4682,6 +5221,18 @@
             ],
             "default": null,
             "title": "Saved Name"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sha256"
           },
           "size_bytes": {
             "anyOf": [
@@ -4805,6 +5356,17 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FinalizeChallengeResponse.7ed3705.WindowState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -4816,8 +5378,8 @@
         "title": "StageResponse",
         "type": "object"
       },
-      "FinalizeChallengeResponse.7ed3705.TaskResponse": {
-        "description": "Fields visible to competitors.",
+      "FinalizeChallengeResponse.7ed3705.TaskAdminResponse": {
+        "description": "All fields \u2014 visible to admin/jury only.",
         "properties": {
           "apt_packages": {
             "anyOf": [
@@ -5004,6 +5566,18 @@
             "title": "Hf Folders",
             "type": "array"
           },
+          "hf_skipped_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Hf Skipped Count"
+          },
           "hf_unpacked_bytes": {
             "anyOf": [
               {
@@ -5015,6 +5589,35 @@
             ],
             "default": null,
             "title": "Hf Unpacked Bytes"
+          },
+          "hf_zip_not_imported": {
+            "default": false,
+            "title": "Hf Zip Not Imported",
+            "type": "boolean"
+          },
+          "hf_zip_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Hf Zip Sha256"
+          },
+          "hf_zip_size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Hf Zip Size"
           },
           "id": {
             "format": "uuid",
@@ -5063,6 +5666,38 @@
             "default": null,
             "title": "Pip Requirements"
           },
+          "problem_codes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Problem Codes"
+          },
+          "problem_fields": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Message fields stored with some problem codes, by code",
+            "title": "Problem Fields"
+          },
           "public_eval_percentage": {
             "anyOf": [
               {
@@ -5086,6 +5721,12 @@
             ],
             "default": null,
             "title": "Ram Limit Mb"
+          },
+          "scoring_locked": {
+            "default": false,
+            "description": "Metrics, evaluator, public split and labels can no longer change",
+            "title": "Scoring Locked",
+            "type": "boolean"
           },
           "solution_notebook_path": {
             "anyOf": [
@@ -5137,6 +5778,18 @@
             "default": null,
             "title": "Submission Period Hours"
           },
+          "submit_paths": {
+            "description": "How the viewer may submit: workspace, upload or both",
+            "items": {
+              "enum": [
+                "workspace",
+                "upload"
+              ],
+              "type": "string"
+            },
+            "title": "Submit Paths",
+            "type": "array"
+          },
           "time_limit_sec": {
             "anyOf": [
               {
@@ -5164,6 +5817,17 @@
             ],
             "default": null,
             "title": "Whitelisted Imports"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FinalizeChallengeResponse.7ed3705.WindowState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -5171,7 +5835,95 @@
           "challenge_id",
           "title"
         ],
-        "title": "TaskResponse",
+        "title": "TaskAdminResponse",
+        "type": "object"
+      },
+      "FinalizeChallengeResponse.7ed3705.WindowState": {
+        "description": "Where a competition, stage or task stands for submissions, computed by the server.",
+        "properties": {
+          "changes_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The next time the state changes; clients refetch then",
+            "title": "Changes At"
+          },
+          "closes_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "ends_at plus the grace; submissions are accepted until then",
+            "title": "Closes At"
+          },
+          "ends_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The published end, without the grace",
+            "title": "Ends At"
+          },
+          "grace_seconds": {
+            "title": "Grace Seconds",
+            "type": "integer"
+          },
+          "opens_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Opens At"
+          },
+          "results": {
+            "description": "Competitors get pending or published only",
+            "enum": [
+              "pending",
+              "final",
+              "published"
+            ],
+            "title": "Results",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "not_started",
+              "open",
+              "grace",
+              "frozen",
+              "closed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "grace_seconds",
+          "results"
+        ],
+        "title": "WindowState",
         "type": "object"
       },
       "FinalizeChallengeResponse.7ed3705.WorkspaceSettingResponse": {
@@ -5505,6 +6257,363 @@
         "title": "ImportedCompetitorResponse",
         "type": "object"
       },
+      "JurySystemStatusResponse.a74769c": {
+        "properties": {
+          "alerts": {
+            "description": "Scoring alerts plus those of the jury's own competitions",
+            "items": {
+              "$ref": "#/components/schemas/JurySystemStatusResponse.a74769c.StatusAlert"
+            },
+            "title": "Alerts",
+            "type": "array"
+          },
+          "components": {
+            "$ref": "#/components/schemas/JurySystemStatusResponse.a74769c.StatusComponents"
+          },
+          "gpu_worker_online": {
+            "title": "Gpu Worker Online",
+            "type": "boolean"
+          },
+          "reasons": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Reasons",
+            "type": "object"
+          },
+          "status": {
+            "enum": [
+              "operational",
+              "degraded_performance",
+              "partial_outage",
+              "major_outage",
+              "under_maintenance"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "submissions": {
+            "$ref": "#/components/schemas/JurySystemStatusResponse.a74769c.SubmissionCounts"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          },
+          "workspaces": {
+            "description": "Workspaces of the jury's own competitions",
+            "items": {
+              "$ref": "#/components/schemas/JurySystemStatusResponse.a74769c.WorkspaceStatusRow"
+            },
+            "title": "Workspaces",
+            "type": "array"
+          }
+        },
+        "required": [
+          "status",
+          "components",
+          "reasons",
+          "alerts",
+          "submissions",
+          "workspaces",
+          "gpu_worker_online",
+          "updated_at"
+        ],
+        "title": "JurySystemStatusResponse",
+        "type": "object"
+      },
+      "JurySystemStatusResponse.a74769c.AlertLink": {
+        "properties": {
+          "challenge_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Challenge Id"
+          },
+          "section": {
+            "enum": [
+              "system-status",
+              "submission-queue",
+              "backups",
+              "competition-mgmt"
+            ],
+            "title": "Section",
+            "type": "string"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Task Id"
+          }
+        },
+        "required": [
+          "section"
+        ],
+        "title": "AlertLink",
+        "type": "object"
+      },
+      "JurySystemStatusResponse.a74769c.StatusAlert": {
+        "properties": {
+          "code": {
+            "description": "Text key status.alert.<code> in the frontend",
+            "title": "Code",
+            "type": "string"
+          },
+          "key": {
+            "description": "Stable identity of the alert across snapshots",
+            "title": "Key",
+            "type": "string"
+          },
+          "link": {
+            "$ref": "#/components/schemas/JurySystemStatusResponse.a74769c.AlertLink"
+          },
+          "params": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Params",
+            "type": "object"
+          },
+          "severity": {
+            "enum": [
+              "error",
+              "warning"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "RFC 3339 UTC time the alert started",
+            "title": "Since"
+          }
+        },
+        "required": [
+          "key",
+          "severity",
+          "code",
+          "params",
+          "link"
+        ],
+        "title": "StatusAlert",
+        "type": "object"
+      },
+      "JurySystemStatusResponse.a74769c.StatusComponents": {
+        "properties": {
+          "api": {
+            "description": "Database and broker reachable",
+            "enum": [
+              "operational",
+              "degraded_performance",
+              "partial_outage",
+              "major_outage",
+              "under_maintenance"
+            ],
+            "title": "Api",
+            "type": "string"
+          },
+          "scoring": {
+            "description": "Live consumers on the evaluation queues and queue age",
+            "enum": [
+              "operational",
+              "degraded_performance",
+              "partial_outage",
+              "major_outage",
+              "under_maintenance"
+            ],
+            "title": "Scoring",
+            "type": "string"
+          },
+          "workspaces": {
+            "anyOf": [
+              {
+                "enum": [
+                  "operational",
+                  "degraded_performance",
+                  "partial_outage",
+                  "major_outage",
+                  "under_maintenance"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "nanoColab workspaces; null when no workspace window is open",
+            "title": "Workspaces"
+          }
+        },
+        "required": [
+          "api",
+          "scoring"
+        ],
+        "title": "StatusComponents",
+        "type": "object"
+      },
+      "JurySystemStatusResponse.a74769c.SubmissionCounts": {
+        "properties": {
+          "completed_last_15m": {
+            "title": "Completed Last 15M",
+            "type": "integer"
+          },
+          "failed_infra_last_15m": {
+            "description": "Platform failures, part of failed",
+            "title": "Failed Infra Last 15M",
+            "type": "integer"
+          },
+          "failed_last_15m": {
+            "title": "Failed Last 15M",
+            "type": "integer"
+          },
+          "oldest_queued_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Age of the oldest queued submission, or null when none is queued",
+            "title": "Oldest Queued Seconds"
+          },
+          "queued": {
+            "title": "Queued",
+            "type": "integer"
+          },
+          "running": {
+            "title": "Running",
+            "type": "integer"
+          },
+          "slots": {
+            "description": "Concurrency of the online cpu_queue workers",
+            "title": "Slots",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "queued",
+          "running",
+          "completed_last_15m",
+          "failed_last_15m",
+          "failed_infra_last_15m",
+          "slots"
+        ],
+        "title": "SubmissionCounts",
+        "type": "object"
+      },
+      "JurySystemStatusResponse.a74769c.WorkspaceStatusRow": {
+        "properties": {
+          "alert": {
+            "description": "Published and preparing for too long",
+            "title": "Alert",
+            "type": "boolean"
+          },
+          "challenge_id": {
+            "title": "Challenge Id",
+            "type": "string"
+          },
+          "challenge_title": {
+            "title": "Challenge Title",
+            "type": "string"
+          },
+          "fetched_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "When nanoColab readiness was read",
+            "title": "Fetched At"
+          },
+          "phase": {
+            "description": "unpublished, overdue, published or open",
+            "title": "Phase",
+            "type": "string"
+          },
+          "stage_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage Id"
+          },
+          "stage_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage Title"
+          },
+          "state": {
+            "description": "uploading, preparing, ready, problem or unknown",
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "challenge_id",
+          "challenge_title",
+          "stage_id",
+          "stage_title",
+          "phase",
+          "state",
+          "alert"
+        ],
+        "title": "WorkspaceStatusRow",
+        "type": "object"
+      },
       "LeaderboardResponse.cc8acb7": {
         "properties": {
           "challenge_id": {
@@ -5544,8 +6653,14 @@
           },
           "leaderboard": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/LeaderboardResponse.cc8acb7.StaffLeaderboardEntry"
+                },
+                {
+                  "$ref": "#/components/schemas/LeaderboardResponse.cc8acb7.CompetitorLeaderboardEntry"
+                }
+              ]
             },
             "title": "Leaderboard",
             "type": "array"
@@ -5566,6 +6681,23 @@
             },
             "title": "Tasks",
             "type": "array"
+          },
+          "version": {
+            "default": 0,
+            "description": "The leaderboard version these bytes were built from",
+            "title": "Version",
+            "type": "integer"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LeaderboardResponse.cc8acb7.WindowState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -5573,6 +6705,140 @@
           "leaderboard"
         ],
         "title": "LeaderboardResponse",
+        "type": "object"
+      },
+      "LeaderboardResponse.cc8acb7.CompetitorLeaderboardEntry": {
+        "description": "A row as competitors get it: no submission ids, no times, no other student's data.",
+        "properties": {
+          "has_submitted": {
+            "default": false,
+            "title": "Has Submitted",
+            "type": "boolean"
+          },
+          "is_baseline_entry": {
+            "default": false,
+            "title": "Is Baseline Entry",
+            "type": "boolean"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Label"
+          },
+          "private_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Private Score"
+          },
+          "public_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Public Score"
+          },
+          "rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Rank"
+          },
+          "stage_ranks": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "default": {},
+            "title": "Stage Ranks",
+            "type": "object"
+          },
+          "task_ranks": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "default": {},
+            "title": "Task Ranks",
+            "type": "object"
+          },
+          "task_rows_before": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Task Rows Before"
+          },
+          "task_scores": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/LeaderboardResponse.cc8acb7.LeaderboardTaskScore"
+            },
+            "default": {},
+            "title": "Task Scores",
+            "type": "object"
+          },
+          "total_points": {
+            "default": 0,
+            "title": "Total Points",
+            "type": "number"
+          },
+          "user": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LeaderboardResponse.cc8acb7.LeaderboardUser"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "title": "CompetitorLeaderboardEntry",
         "type": "object"
       },
       "LeaderboardResponse.cc8acb7.FileInfo": {
@@ -5592,6 +6858,18 @@
             ],
             "default": null,
             "title": "Saved Name"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sha256"
           },
           "size_bytes": {
             "anyOf": [
@@ -5634,6 +6912,509 @@
           "filename"
         ],
         "title": "FileInfo",
+        "type": "object"
+      },
+      "LeaderboardResponse.cc8acb7.LeaderboardTaskScore": {
+        "properties": {
+          "private_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Private Score"
+          },
+          "public_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Public Score"
+          }
+        },
+        "title": "LeaderboardTaskScore",
+        "type": "object"
+      },
+      "LeaderboardResponse.cc8acb7.LeaderboardUser": {
+        "description": "The part of a competitor's record every leaderboard viewer may get.",
+        "properties": {
+          "alias_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Alias Id"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Null in the jury's alias views",
+            "title": "Id"
+          },
+          "is_anonymous": {
+            "default": false,
+            "title": "Is Anonymous",
+            "type": "boolean"
+          },
+          "manual_points": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "default": {},
+            "title": "Manual Points",
+            "type": "object"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Name"
+          },
+          "surname": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Surname"
+          }
+        },
+        "title": "LeaderboardUser",
+        "type": "object"
+      },
+      "LeaderboardResponse.cc8acb7.StaffLeaderboardEntry": {
+        "description": "A row as admins and the jury get it: adds the counted runs and their times.",
+        "properties": {
+          "earliest_submission_time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Earliest Submission Time"
+          },
+          "has_submitted": {
+            "default": false,
+            "title": "Has Submitted",
+            "type": "boolean"
+          },
+          "is_baseline_entry": {
+            "default": false,
+            "title": "Is Baseline Entry",
+            "type": "boolean"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Label"
+          },
+          "private_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Private Score"
+          },
+          "public_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Public Score"
+          },
+          "rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Rank"
+          },
+          "stage_ranks": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "default": {},
+            "title": "Stage Ranks",
+            "type": "object"
+          },
+          "task_ranks": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "default": {},
+            "title": "Task Ranks",
+            "type": "object"
+          },
+          "task_rows_before": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Task Rows Before"
+          },
+          "task_scores": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/LeaderboardResponse.cc8acb7.StaffLeaderboardTaskScore"
+            },
+            "default": {},
+            "title": "Task Scores",
+            "type": "object"
+          },
+          "total_execution_time_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Total Execution Time Ms"
+          },
+          "total_points": {
+            "default": 0,
+            "title": "Total Points",
+            "type": "number"
+          },
+          "user": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LeaderboardResponse.cc8acb7.StaffLeaderboardUser"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "title": "StaffLeaderboardEntry",
+        "type": "object"
+      },
+      "LeaderboardResponse.cc8acb7.StaffLeaderboardTaskScore": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Created At"
+          },
+          "execution_time_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Execution Time Ms"
+          },
+          "private_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Private Score"
+          },
+          "public_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Public Score"
+          },
+          "submission_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Submission Id"
+          }
+        },
+        "title": "StaffLeaderboardTaskScore",
+        "type": "object"
+      },
+      "LeaderboardResponse.cc8acb7.StaffLeaderboardUser": {
+        "properties": {
+          "alias_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Alias Id"
+          },
+          "birth_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Birth Date"
+          },
+          "challenge_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Challenge Id"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "City"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Email"
+          },
+          "grade": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Grade"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Null in the jury's alias views",
+            "title": "Id"
+          },
+          "is_anonymous": {
+            "default": false,
+            "title": "Is Anonymous",
+            "type": "boolean"
+          },
+          "manual_points": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "default": {},
+            "title": "Manual Points",
+            "type": "object"
+          },
+          "middle_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Middle Name"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Name"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Role"
+          },
+          "school": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "School"
+          },
+          "surname": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Surname"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Username"
+          }
+        },
+        "title": "StaffLeaderboardUser",
         "type": "object"
       },
       "LeaderboardResponse.cc8acb7.TaskResponse": {
@@ -5907,6 +7688,12 @@
             "default": null,
             "title": "Ram Limit Mb"
           },
+          "scoring_locked": {
+            "default": false,
+            "description": "Metrics, evaluator, public split and labels can no longer change",
+            "title": "Scoring Locked",
+            "type": "boolean"
+          },
           "solution_notebook_path": {
             "anyOf": [
               {
@@ -5957,6 +7744,18 @@
             "default": null,
             "title": "Submission Period Hours"
           },
+          "submit_paths": {
+            "description": "How the viewer may submit: workspace, upload or both",
+            "items": {
+              "enum": [
+                "workspace",
+                "upload"
+              ],
+              "type": "string"
+            },
+            "title": "Submit Paths",
+            "type": "array"
+          },
           "time_limit_sec": {
             "anyOf": [
               {
@@ -5984,6 +7783,17 @@
             ],
             "default": null,
             "title": "Whitelisted Imports"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LeaderboardResponse.cc8acb7.WindowState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -5994,10 +7804,103 @@
         "title": "TaskResponse",
         "type": "object"
       },
+      "LeaderboardResponse.cc8acb7.WindowState": {
+        "description": "Where a competition, stage or task stands for submissions, computed by the server.",
+        "properties": {
+          "changes_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The next time the state changes; clients refetch then",
+            "title": "Changes At"
+          },
+          "closes_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "ends_at plus the grace; submissions are accepted until then",
+            "title": "Closes At"
+          },
+          "ends_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The published end, without the grace",
+            "title": "Ends At"
+          },
+          "grace_seconds": {
+            "title": "Grace Seconds",
+            "type": "integer"
+          },
+          "opens_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Opens At"
+          },
+          "results": {
+            "description": "Competitors get pending or published only",
+            "enum": [
+              "pending",
+              "final",
+              "published"
+            ],
+            "title": "Results",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "not_started",
+              "open",
+              "grace",
+              "frozen",
+              "closed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "grace_seconds",
+          "results"
+        ],
+        "title": "WindowState",
+        "type": "object"
+      },
       "LoginResponse.bfffb0d": {
         "properties": {
           "message": {
             "title": "Message",
+            "type": "string"
+          },
+          "session_expires_at": {
+            "description": "RFC 3339 UTC end of this session",
+            "title": "Session Expires At",
             "type": "string"
           },
           "user": {
@@ -6006,7 +7909,8 @@
         },
         "required": [
           "message",
-          "user"
+          "user",
+          "session_expires_at"
         ],
         "title": "LoginResponse",
         "type": "object"
@@ -6099,9 +8003,17 @@
             "title": "Grade"
           },
           "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
           },
           "is_anonymous": {
             "anyOf": [
@@ -6209,7 +8121,6 @@
           }
         },
         "required": [
-          "id",
           "role"
         ],
         "title": "UserResponse",
@@ -6260,14 +8171,21 @@
             "type": "string"
           },
           "user_id": {
-            "format": "uuid",
-            "title": "User Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "User Id"
           }
         },
         "required": [
           "message",
-          "user_id",
           "manual_points"
         ],
         "title": "ManualPointsResponse",
@@ -6317,6 +8235,185 @@
           "message"
         ],
         "title": "MessageResponse",
+        "type": "object"
+      },
+      "MyStatusResponse.7ed3705": {
+        "description": "A competitor's own limits and runs in one competition.",
+        "properties": {
+          "active_runs": {
+            "title": "Active Runs",
+            "type": "integer"
+          },
+          "final_selection_window_seconds": {
+            "title": "Final Selection Window Seconds",
+            "type": "integer"
+          },
+          "grace_seconds": {
+            "title": "Grace Seconds",
+            "type": "integer"
+          },
+          "max_active_runs": {
+            "title": "Max Active Runs",
+            "type": "integer"
+          },
+          "queued": {
+            "items": {
+              "$ref": "#/components/schemas/MyStatusResponse.7ed3705.MyQueuedRun"
+            },
+            "title": "Queued",
+            "type": "array"
+          },
+          "server_time": {
+            "title": "Server Time",
+            "type": "string"
+          },
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/MyStatusResponse.7ed3705.MyTaskStatus"
+            },
+            "title": "Tasks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "server_time",
+          "active_runs",
+          "max_active_runs",
+          "final_selection_window_seconds",
+          "grace_seconds",
+          "tasks",
+          "queued"
+        ],
+        "title": "MyStatusResponse",
+        "type": "object"
+      },
+      "MyStatusResponse.7ed3705.MyQueuedRun": {
+        "properties": {
+          "queue_position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Approximate place in the queue, 1 = next",
+            "title": "Queue Position"
+          },
+          "submission_id": {
+            "format": "uuid",
+            "title": "Submission Id",
+            "type": "string"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Task Id"
+          }
+        },
+        "required": [
+          "submission_id"
+        ],
+        "title": "MyQueuedRun",
+        "type": "object"
+      },
+      "MyStatusResponse.7ed3705.MyTaskStatus": {
+        "properties": {
+          "daily_limit": {
+            "title": "Daily Limit",
+            "type": "integer"
+          },
+          "period_limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Period Limit"
+          },
+          "period_resets_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "When the oldest run in the rolling window stops counting",
+            "title": "Period Resets At"
+          },
+          "period_used": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Period Used"
+          },
+          "resets_at": {
+            "description": "Next local midnight in the competition's timezone",
+            "title": "Resets At",
+            "type": "string"
+          },
+          "runs_left_today": {
+            "title": "Runs Left Today",
+            "type": "integer"
+          },
+          "runs_used_today": {
+            "title": "Runs Used Today",
+            "type": "integer"
+          },
+          "scored_runs": {
+            "title": "Scored Runs",
+            "type": "integer"
+          },
+          "submit_paths": {
+            "items": {
+              "enum": [
+                "workspace",
+                "upload"
+              ],
+              "type": "string"
+            },
+            "title": "Submit Paths",
+            "type": "array"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "runs_used_today",
+          "daily_limit",
+          "runs_left_today",
+          "resets_at",
+          "scored_runs",
+          "submit_paths"
+        ],
+        "title": "MyTaskStatus",
         "type": "object"
       },
       "PaginatedResponse[ChallengeResponse].3f28e93": {
@@ -6532,9 +8629,9 @@
             "title": "Status"
           },
           "tasks": {
-            "default": [],
+            "description": "The staff-only task fields are null for competitors",
             "items": {
-              "$ref": "#/components/schemas/PaginatedResponse[ChallengeResponse].3f28e93.TaskResponse"
+              "$ref": "#/components/schemas/PaginatedResponse[ChallengeResponse].3f28e93.TaskAdminResponse"
             },
             "title": "Tasks",
             "type": "array"
@@ -6559,6 +8656,17 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginatedResponse[ChallengeResponse].3f28e93.WindowState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "workspace": {
             "anyOf": [
@@ -6601,6 +8709,18 @@
             ],
             "default": null,
             "title": "Saved Name"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sha256"
           },
           "size_bytes": {
             "anyOf": [
@@ -6724,6 +8844,17 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginatedResponse[ChallengeResponse].3f28e93.WindowState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -6735,8 +8866,8 @@
         "title": "StageResponse",
         "type": "object"
       },
-      "PaginatedResponse[ChallengeResponse].3f28e93.TaskResponse": {
-        "description": "Fields visible to competitors.",
+      "PaginatedResponse[ChallengeResponse].3f28e93.TaskAdminResponse": {
+        "description": "All fields \u2014 visible to admin/jury only.",
         "properties": {
           "apt_packages": {
             "anyOf": [
@@ -6923,6 +9054,18 @@
             "title": "Hf Folders",
             "type": "array"
           },
+          "hf_skipped_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Hf Skipped Count"
+          },
           "hf_unpacked_bytes": {
             "anyOf": [
               {
@@ -6934,6 +9077,35 @@
             ],
             "default": null,
             "title": "Hf Unpacked Bytes"
+          },
+          "hf_zip_not_imported": {
+            "default": false,
+            "title": "Hf Zip Not Imported",
+            "type": "boolean"
+          },
+          "hf_zip_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Hf Zip Sha256"
+          },
+          "hf_zip_size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Hf Zip Size"
           },
           "id": {
             "format": "uuid",
@@ -6982,6 +9154,38 @@
             "default": null,
             "title": "Pip Requirements"
           },
+          "problem_codes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Problem Codes"
+          },
+          "problem_fields": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Message fields stored with some problem codes, by code",
+            "title": "Problem Fields"
+          },
           "public_eval_percentage": {
             "anyOf": [
               {
@@ -7005,6 +9209,12 @@
             ],
             "default": null,
             "title": "Ram Limit Mb"
+          },
+          "scoring_locked": {
+            "default": false,
+            "description": "Metrics, evaluator, public split and labels can no longer change",
+            "title": "Scoring Locked",
+            "type": "boolean"
           },
           "solution_notebook_path": {
             "anyOf": [
@@ -7056,6 +9266,18 @@
             "default": null,
             "title": "Submission Period Hours"
           },
+          "submit_paths": {
+            "description": "How the viewer may submit: workspace, upload or both",
+            "items": {
+              "enum": [
+                "workspace",
+                "upload"
+              ],
+              "type": "string"
+            },
+            "title": "Submit Paths",
+            "type": "array"
+          },
           "time_limit_sec": {
             "anyOf": [
               {
@@ -7083,6 +9305,17 @@
             ],
             "default": null,
             "title": "Whitelisted Imports"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginatedResponse[ChallengeResponse].3f28e93.WindowState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -7090,7 +9323,95 @@
           "challenge_id",
           "title"
         ],
-        "title": "TaskResponse",
+        "title": "TaskAdminResponse",
+        "type": "object"
+      },
+      "PaginatedResponse[ChallengeResponse].3f28e93.WindowState": {
+        "description": "Where a competition, stage or task stands for submissions, computed by the server.",
+        "properties": {
+          "changes_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The next time the state changes; clients refetch then",
+            "title": "Changes At"
+          },
+          "closes_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "ends_at plus the grace; submissions are accepted until then",
+            "title": "Closes At"
+          },
+          "ends_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The published end, without the grace",
+            "title": "Ends At"
+          },
+          "grace_seconds": {
+            "title": "Grace Seconds",
+            "type": "integer"
+          },
+          "opens_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Opens At"
+          },
+          "results": {
+            "description": "Competitors get pending or published only",
+            "enum": [
+              "pending",
+              "final",
+              "published"
+            ],
+            "title": "Results",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "not_started",
+              "open",
+              "grace",
+              "frozen",
+              "closed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "grace_seconds",
+          "results"
+        ],
+        "title": "WindowState",
         "type": "object"
       },
       "PaginatedResponse[ChallengeResponse].3f28e93.WorkspaceSettingResponse": {
@@ -7269,15 +9590,22 @@
             "title": "User Alias"
           },
           "user_id": {
-            "format": "uuid",
-            "title": "User Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "User Id"
           }
         },
         "required": [
           "id",
           "status",
-          "user_id",
           "challenge_id"
         ],
         "title": "QueueItemResponse",
@@ -7402,9 +9730,17 @@
             "title": "Grade"
           },
           "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
           },
           "is_anonymous": {
             "anyOf": [
@@ -7512,7 +9848,6 @@
           }
         },
         "required": [
-          "id",
           "role"
         ],
         "title": "UserResponse",
@@ -7530,6 +9865,19 @@
           "filename": {
             "title": "Filename",
             "type": "string"
+          },
+          "notebook_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Workspace notebooks: send it back to submit the reviewed version",
+            "title": "Notebook Sha256"
           }
         },
         "required": [
@@ -7568,6 +9916,11 @@
           "components": {
             "$ref": "#/components/schemas/PublicStatusResponse.a74769c.StatusComponents"
           },
+          "server_time": {
+            "description": "RFC 3339 UTC server clock with milliseconds, read per request",
+            "title": "Server Time",
+            "type": "string"
+          },
           "status": {
             "description": "Worst status across components",
             "enum": [
@@ -7589,7 +9942,8 @@
         "required": [
           "status",
           "components",
-          "updated_at"
+          "updated_at",
+          "server_time"
         ],
         "title": "PublicStatusResponse",
         "type": "object"
@@ -7619,6 +9973,26 @@
             ],
             "title": "Scoring",
             "type": "string"
+          },
+          "workspaces": {
+            "anyOf": [
+              {
+                "enum": [
+                  "operational",
+                  "degraded_performance",
+                  "partial_outage",
+                  "major_outage",
+                  "under_maintenance"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "nanoColab workspaces; null when no workspace window is open",
+            "title": "Workspaces"
           }
         },
         "required": [
@@ -7811,9 +10185,17 @@
             "title": "Grade"
           },
           "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
           },
           "is_anonymous": {
             "anyOf": [
@@ -7921,7 +10303,6 @@
           }
         },
         "required": [
-          "id",
           "role"
         ],
         "title": "UserResponse",
@@ -8149,9 +10530,9 @@
             "title": "Status"
           },
           "tasks": {
-            "default": [],
+            "description": "The staff-only task fields are null for competitors",
             "items": {
-              "$ref": "#/components/schemas/RevealResultsResponse.7ed3705.TaskResponse"
+              "$ref": "#/components/schemas/RevealResultsResponse.7ed3705.TaskAdminResponse"
             },
             "title": "Tasks",
             "type": "array"
@@ -8176,6 +10557,17 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RevealResultsResponse.7ed3705.WindowState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "workspace": {
             "anyOf": [
@@ -8218,6 +10610,18 @@
             ],
             "default": null,
             "title": "Saved Name"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sha256"
           },
           "size_bytes": {
             "anyOf": [
@@ -8341,6 +10745,17 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RevealResultsResponse.7ed3705.WindowState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -8352,8 +10767,8 @@
         "title": "StageResponse",
         "type": "object"
       },
-      "RevealResultsResponse.7ed3705.TaskResponse": {
-        "description": "Fields visible to competitors.",
+      "RevealResultsResponse.7ed3705.TaskAdminResponse": {
+        "description": "All fields \u2014 visible to admin/jury only.",
         "properties": {
           "apt_packages": {
             "anyOf": [
@@ -8540,6 +10955,18 @@
             "title": "Hf Folders",
             "type": "array"
           },
+          "hf_skipped_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Hf Skipped Count"
+          },
           "hf_unpacked_bytes": {
             "anyOf": [
               {
@@ -8551,6 +10978,35 @@
             ],
             "default": null,
             "title": "Hf Unpacked Bytes"
+          },
+          "hf_zip_not_imported": {
+            "default": false,
+            "title": "Hf Zip Not Imported",
+            "type": "boolean"
+          },
+          "hf_zip_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Hf Zip Sha256"
+          },
+          "hf_zip_size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Hf Zip Size"
           },
           "id": {
             "format": "uuid",
@@ -8599,6 +11055,38 @@
             "default": null,
             "title": "Pip Requirements"
           },
+          "problem_codes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Problem Codes"
+          },
+          "problem_fields": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Message fields stored with some problem codes, by code",
+            "title": "Problem Fields"
+          },
           "public_eval_percentage": {
             "anyOf": [
               {
@@ -8622,6 +11110,12 @@
             ],
             "default": null,
             "title": "Ram Limit Mb"
+          },
+          "scoring_locked": {
+            "default": false,
+            "description": "Metrics, evaluator, public split and labels can no longer change",
+            "title": "Scoring Locked",
+            "type": "boolean"
           },
           "solution_notebook_path": {
             "anyOf": [
@@ -8673,6 +11167,18 @@
             "default": null,
             "title": "Submission Period Hours"
           },
+          "submit_paths": {
+            "description": "How the viewer may submit: workspace, upload or both",
+            "items": {
+              "enum": [
+                "workspace",
+                "upload"
+              ],
+              "type": "string"
+            },
+            "title": "Submit Paths",
+            "type": "array"
+          },
           "time_limit_sec": {
             "anyOf": [
               {
@@ -8700,6 +11206,17 @@
             ],
             "default": null,
             "title": "Whitelisted Imports"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RevealResultsResponse.7ed3705.WindowState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -8707,7 +11224,95 @@
           "challenge_id",
           "title"
         ],
-        "title": "TaskResponse",
+        "title": "TaskAdminResponse",
+        "type": "object"
+      },
+      "RevealResultsResponse.7ed3705.WindowState": {
+        "description": "Where a competition, stage or task stands for submissions, computed by the server.",
+        "properties": {
+          "changes_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The next time the state changes; clients refetch then",
+            "title": "Changes At"
+          },
+          "closes_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "ends_at plus the grace; submissions are accepted until then",
+            "title": "Closes At"
+          },
+          "ends_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The published end, without the grace",
+            "title": "Ends At"
+          },
+          "grace_seconds": {
+            "title": "Grace Seconds",
+            "type": "integer"
+          },
+          "opens_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Opens At"
+          },
+          "results": {
+            "description": "Competitors get pending or published only",
+            "enum": [
+              "pending",
+              "final",
+              "published"
+            ],
+            "title": "Results",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "not_started",
+              "open",
+              "grace",
+              "frozen",
+              "closed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "grace_seconds",
+          "results"
+        ],
+        "title": "WindowState",
         "type": "object"
       },
       "RevealResultsResponse.7ed3705.WorkspaceSettingResponse": {
@@ -8892,6 +11497,19 @@
             "description": "Time the scoring step took; admin and jury only.",
             "title": "Evaluation Time Ms"
           },
+          "evaluator_env_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "sha256 of the evaluator-requirements.txt a custom evaluator scored with; admin and jury only.",
+            "title": "Evaluator Env Sha256"
+          },
           "executed_at": {
             "anyOf": [
               {
@@ -8915,6 +11533,19 @@
             ],
             "default": null,
             "title": "Execution Time Ms"
+          },
+          "failure_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Why a failed run failed (FAILURE_CODES); null otherwise or unknown",
+            "title": "Failure Code"
           },
           "final_weighted_score_private": {
             "anyOf": [
@@ -9059,6 +11690,32 @@
             "default": null,
             "title": "Public Score"
           },
+          "queue_position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Own queued runs only: approximate place in the queue, 1 = next",
+            "title": "Queue Position"
+          },
+          "selectable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Own runs only: whether the final-selection switch may choose it",
+            "title": "Selectable"
+          },
           "status": {
             "title": "Status",
             "type": "string"
@@ -9153,9 +11810,17 @@
             "title": "Challenge Id"
           },
           "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
           },
           "is_anonymous": {
             "anyOf": [
@@ -9190,7 +11855,6 @@
           }
         },
         "required": [
-          "id",
           "role"
         ],
         "title": "UserMinimalResponse",
@@ -9284,9 +11948,17 @@
             "title": "Grade"
           },
           "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
           },
           "is_anonymous": {
             "anyOf": [
@@ -9394,7 +12066,6 @@
           }
         },
         "required": [
-          "id",
           "role"
         ],
         "title": "UserResponse",
@@ -9498,6 +12169,17 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StageResponse.7ed3705.WindowState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -9507,6 +12189,94 @@
           "title"
         ],
         "title": "StageResponse",
+        "type": "object"
+      },
+      "StageResponse.7ed3705.WindowState": {
+        "description": "Where a competition, stage or task stands for submissions, computed by the server.",
+        "properties": {
+          "changes_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The next time the state changes; clients refetch then",
+            "title": "Changes At"
+          },
+          "closes_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "ends_at plus the grace; submissions are accepted until then",
+            "title": "Closes At"
+          },
+          "ends_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The published end, without the grace",
+            "title": "Ends At"
+          },
+          "grace_seconds": {
+            "title": "Grace Seconds",
+            "type": "integer"
+          },
+          "opens_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Opens At"
+          },
+          "results": {
+            "description": "Competitors get pending or published only",
+            "enum": [
+              "pending",
+              "final",
+              "published"
+            ],
+            "title": "Results",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "not_started",
+              "open",
+              "grace",
+              "frozen",
+              "closed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "grace_seconds",
+          "results"
+        ],
+        "title": "WindowState",
         "type": "object"
       },
       "SubmissionResponse.aad2a03": {
@@ -9601,6 +12371,19 @@
             "description": "Time the scoring step took; admin and jury only.",
             "title": "Evaluation Time Ms"
           },
+          "evaluator_env_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "sha256 of the evaluator-requirements.txt a custom evaluator scored with; admin and jury only.",
+            "title": "Evaluator Env Sha256"
+          },
           "executed_at": {
             "anyOf": [
               {
@@ -9624,6 +12407,19 @@
             ],
             "default": null,
             "title": "Execution Time Ms"
+          },
+          "failure_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Why a failed run failed (FAILURE_CODES); null otherwise or unknown",
+            "title": "Failure Code"
           },
           "final_weighted_score_private": {
             "anyOf": [
@@ -9768,6 +12564,32 @@
             "default": null,
             "title": "Public Score"
           },
+          "queue_position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Own queued runs only: approximate place in the queue, 1 = next",
+            "title": "Queue Position"
+          },
+          "selectable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Own runs only: whether the final-selection switch may choose it",
+            "title": "Selectable"
+          },
           "status": {
             "title": "Status",
             "type": "string"
@@ -9862,9 +12684,17 @@
             "title": "Challenge Id"
           },
           "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
           },
           "is_anonymous": {
             "anyOf": [
@@ -9899,7 +12729,6 @@
           }
         },
         "required": [
-          "id",
           "role"
         ],
         "title": "UserMinimalResponse",
@@ -9993,9 +12822,17 @@
             "title": "Grade"
           },
           "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
           },
           "is_anonymous": {
             "anyOf": [
@@ -10103,7 +12940,6 @@
           }
         },
         "required": [
-          "id",
           "role"
         ],
         "title": "UserResponse",
@@ -10250,6 +13086,19 @@
             "description": "Time the scoring step took; admin and jury only.",
             "title": "Evaluation Time Ms"
           },
+          "evaluator_env_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "sha256 of the evaluator-requirements.txt a custom evaluator scored with; admin and jury only.",
+            "title": "Evaluator Env Sha256"
+          },
           "executed_at": {
             "anyOf": [
               {
@@ -10273,6 +13122,19 @@
             ],
             "default": null,
             "title": "Execution Time Ms"
+          },
+          "failure_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Why a failed run failed (FAILURE_CODES); null otherwise or unknown",
+            "title": "Failure Code"
           },
           "final_weighted_score_private": {
             "anyOf": [
@@ -10417,6 +13279,32 @@
             "default": null,
             "title": "Public Score"
           },
+          "queue_position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Own queued runs only: approximate place in the queue, 1 = next",
+            "title": "Queue Position"
+          },
+          "selectable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Own runs only: whether the final-selection switch may choose it",
+            "title": "Selectable"
+          },
           "status": {
             "title": "Status",
             "type": "string"
@@ -10511,9 +13399,17 @@
             "title": "Challenge Id"
           },
           "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
           },
           "is_anonymous": {
             "anyOf": [
@@ -10548,7 +13444,6 @@
           }
         },
         "required": [
-          "id",
           "role"
         ],
         "title": "UserMinimalResponse",
@@ -10642,9 +13537,17 @@
             "title": "Grade"
           },
           "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
           },
           "is_anonymous": {
             "anyOf": [
@@ -10752,7 +13655,6 @@
           }
         },
         "required": [
-          "id",
           "role"
         ],
         "title": "UserResponse",
@@ -10784,8 +13686,22 @@
       },
       "SystemStatusResponse.a74769c": {
         "properties": {
+          "alerts": {
+            "items": {
+              "$ref": "#/components/schemas/SystemStatusResponse.a74769c.StatusAlert"
+            },
+            "title": "Alerts",
+            "type": "array"
+          },
+          "checks": {
+            "$ref": "#/components/schemas/SystemStatusResponse.a74769c.StatusChecks"
+          },
           "components": {
             "$ref": "#/components/schemas/SystemStatusResponse.a74769c.StatusComponents"
+          },
+          "gpu_worker_online": {
+            "title": "Gpu Worker Online",
+            "type": "boolean"
           },
           "queues": {
             "items": {
@@ -10793,6 +13709,21 @@
             },
             "title": "Queues",
             "type": "array"
+          },
+          "reasons": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "description": "Reason codes per component",
+            "title": "Reasons",
+            "type": "object"
+          },
+          "server_version": {
+            "title": "Server Version",
+            "type": "string"
           },
           "status": {
             "enum": [
@@ -10818,17 +13749,73 @@
             },
             "title": "Workers",
             "type": "array"
+          },
+          "workspaces": {
+            "items": {
+              "$ref": "#/components/schemas/SystemStatusResponse.a74769c.WorkspaceStatusRow"
+            },
+            "title": "Workspaces",
+            "type": "array"
           }
         },
         "required": [
           "status",
           "components",
+          "reasons",
+          "checks",
+          "alerts",
           "queues",
           "workers",
           "submissions",
+          "workspaces",
+          "gpu_worker_online",
+          "server_version",
           "updated_at"
         ],
         "title": "SystemStatusResponse",
+        "type": "object"
+      },
+      "SystemStatusResponse.a74769c.AlertLink": {
+        "properties": {
+          "challenge_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Challenge Id"
+          },
+          "section": {
+            "enum": [
+              "system-status",
+              "submission-queue",
+              "backups",
+              "competition-mgmt"
+            ],
+            "title": "Section",
+            "type": "string"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Task Id"
+          }
+        },
+        "required": [
+          "section"
+        ],
+        "title": "AlertLink",
         "type": "object"
       },
       "SystemStatusResponse.a74769c.QueueStatus": {
@@ -10843,9 +13830,16 @@
             "type": "string"
           },
           "queued": {
-            "description": "Messages pending on the broker queue",
-            "title": "Queued",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Messages pending on the broker queue; null when the broker is down",
+            "title": "Queued"
           }
         },
         "required": [
@@ -10854,6 +13848,174 @@
           "queued"
         ],
         "title": "QueueStatus",
+        "type": "object"
+      },
+      "SystemStatusResponse.a74769c.StatusAlert": {
+        "properties": {
+          "code": {
+            "description": "Text key status.alert.<code> in the frontend",
+            "title": "Code",
+            "type": "string"
+          },
+          "key": {
+            "description": "Stable identity of the alert across snapshots",
+            "title": "Key",
+            "type": "string"
+          },
+          "link": {
+            "$ref": "#/components/schemas/SystemStatusResponse.a74769c.AlertLink"
+          },
+          "params": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Params",
+            "type": "object"
+          },
+          "severity": {
+            "enum": [
+              "error",
+              "warning"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "RFC 3339 UTC time the alert started",
+            "title": "Since"
+          }
+        },
+        "required": [
+          "key",
+          "severity",
+          "code",
+          "params",
+          "link"
+        ],
+        "title": "StatusAlert",
+        "type": "object"
+      },
+      "SystemStatusResponse.a74769c.StatusCheck": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "RFC 3339 UTC time of the reading",
+            "title": "At"
+          },
+          "observed": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "description": "Named readings, such as age_seconds or free_bytes",
+            "title": "Observed",
+            "type": "object"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "warning",
+              "error",
+              "unknown"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "StatusCheck",
+        "type": "object"
+      },
+      "SystemStatusResponse.a74769c.StatusChecks": {
+        "properties": {
+          "backups": {
+            "$ref": "#/components/schemas/SystemStatusResponse.a74769c.StatusCheck"
+          },
+          "broker_redis": {
+            "$ref": "#/components/schemas/SystemStatusResponse.a74769c.StatusCheck"
+          },
+          "cache_redis": {
+            "$ref": "#/components/schemas/SystemStatusResponse.a74769c.StatusCheck"
+          },
+          "database": {
+            "$ref": "#/components/schemas/SystemStatusResponse.a74769c.StatusCheck"
+          },
+          "nanocolab": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SystemStatusResponse.a74769c.StatusCheck"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Null when nanoColab is off"
+          },
+          "scheduler": {
+            "$ref": "#/components/schemas/SystemStatusResponse.a74769c.StatusCheck"
+          },
+          "server_disk": {
+            "$ref": "#/components/schemas/SystemStatusResponse.a74769c.StatusCheck"
+          },
+          "workers": {
+            "$ref": "#/components/schemas/SystemStatusResponse.a74769c.StatusCheck"
+          }
+        },
+        "required": [
+          "database",
+          "broker_redis",
+          "cache_redis",
+          "scheduler",
+          "backups",
+          "server_disk",
+          "workers"
+        ],
+        "title": "StatusChecks",
         "type": "object"
       },
       "SystemStatusResponse.a74769c.StatusComponents": {
@@ -10881,6 +14043,26 @@
             ],
             "title": "Scoring",
             "type": "string"
+          },
+          "workspaces": {
+            "anyOf": [
+              {
+                "enum": [
+                  "operational",
+                  "degraded_performance",
+                  "partial_outage",
+                  "major_outage",
+                  "under_maintenance"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "nanoColab workspaces; null when no workspace window is open",
+            "title": "Workspaces"
           }
         },
         "required": [
@@ -10894,6 +14076,11 @@
         "properties": {
           "completed_last_15m": {
             "title": "Completed Last 15M",
+            "type": "integer"
+          },
+          "failed_infra_last_15m": {
+            "description": "Platform failures, part of failed",
+            "title": "Failed Infra Last 15M",
             "type": "integer"
           },
           "failed_last_15m": {
@@ -10920,13 +14107,20 @@
           "running": {
             "title": "Running",
             "type": "integer"
+          },
+          "slots": {
+            "description": "Concurrency of the online cpu_queue workers",
+            "title": "Slots",
+            "type": "integer"
           }
         },
         "required": [
           "queued",
           "running",
           "completed_last_15m",
-          "failed_last_15m"
+          "failed_last_15m",
+          "failed_infra_last_15m",
+          "slots"
         ],
         "title": "SubmissionCounts",
         "type": "object"
@@ -10957,6 +14151,18 @@
             "default": null,
             "title": "Cpu Cores"
           },
+          "disk_free_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Disk Free Bytes"
+          },
           "gpu_type": {
             "anyOf": [
               {
@@ -10968,6 +14174,18 @@
             ],
             "default": null,
             "title": "Gpu Type"
+          },
+          "last_problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SystemStatusResponse.a74769c.WorkerProblem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The last platform failure on this worker within the hour"
           },
           "last_seen": {
             "anyOf": [
@@ -11021,6 +14239,24 @@
             "title": "Type",
             "type": "string"
           },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Package version and build id of the worker",
+            "title": "Version"
+          },
+          "version_match": {
+            "description": "The worker runs the server's version",
+            "title": "Version Match",
+            "type": "boolean"
+          },
           "vram_gb": {
             "anyOf": [
               {
@@ -11038,9 +14274,109 @@
           "name",
           "type",
           "queues",
-          "online"
+          "online",
+          "version_match"
         ],
         "title": "WorkerHeartbeat",
+        "type": "object"
+      },
+      "SystemStatusResponse.a74769c.WorkerProblem": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "code": {
+            "description": "hf_cache, sync or platform",
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "at"
+        ],
+        "title": "WorkerProblem",
+        "type": "object"
+      },
+      "SystemStatusResponse.a74769c.WorkspaceStatusRow": {
+        "properties": {
+          "alert": {
+            "description": "Published and preparing for too long",
+            "title": "Alert",
+            "type": "boolean"
+          },
+          "challenge_id": {
+            "title": "Challenge Id",
+            "type": "string"
+          },
+          "challenge_title": {
+            "title": "Challenge Title",
+            "type": "string"
+          },
+          "fetched_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "When nanoColab readiness was read",
+            "title": "Fetched At"
+          },
+          "phase": {
+            "description": "unpublished, overdue, published or open",
+            "title": "Phase",
+            "type": "string"
+          },
+          "stage_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage Id"
+          },
+          "stage_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage Title"
+          },
+          "state": {
+            "description": "uploading, preparing, ready, problem or unknown",
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "challenge_id",
+          "challenge_title",
+          "stage_id",
+          "stage_title",
+          "phase",
+          "state",
+          "alert"
+        ],
+        "title": "WorkspaceStatusRow",
         "type": "object"
       },
       "TaskAdminResponse.c8dc413": {
@@ -11387,6 +14723,12 @@
             "default": null,
             "title": "Ram Limit Mb"
           },
+          "scoring_locked": {
+            "default": false,
+            "description": "Metrics, evaluator, public split and labels can no longer change",
+            "title": "Scoring Locked",
+            "type": "boolean"
+          },
           "solution_notebook_path": {
             "anyOf": [
               {
@@ -11437,6 +14779,18 @@
             "default": null,
             "title": "Submission Period Hours"
           },
+          "submit_paths": {
+            "description": "How the viewer may submit: workspace, upload or both",
+            "items": {
+              "enum": [
+                "workspace",
+                "upload"
+              ],
+              "type": "string"
+            },
+            "title": "Submit Paths",
+            "type": "array"
+          },
           "time_limit_sec": {
             "anyOf": [
               {
@@ -11464,6 +14818,17 @@
             ],
             "default": null,
             "title": "Whitelisted Imports"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskAdminResponse.c8dc413.WindowState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -11491,6 +14856,18 @@
             ],
             "default": null,
             "title": "Saved Name"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sha256"
           },
           "size_bytes": {
             "anyOf": [
@@ -11533,6 +14910,94 @@
           "filename"
         ],
         "title": "FileInfo",
+        "type": "object"
+      },
+      "TaskAdminResponse.c8dc413.WindowState": {
+        "description": "Where a competition, stage or task stands for submissions, computed by the server.",
+        "properties": {
+          "changes_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The next time the state changes; clients refetch then",
+            "title": "Changes At"
+          },
+          "closes_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "ends_at plus the grace; submissions are accepted until then",
+            "title": "Closes At"
+          },
+          "ends_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The published end, without the grace",
+            "title": "Ends At"
+          },
+          "grace_seconds": {
+            "title": "Grace Seconds",
+            "type": "integer"
+          },
+          "opens_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Opens At"
+          },
+          "results": {
+            "description": "Competitors get pending or published only",
+            "enum": [
+              "pending",
+              "final",
+              "published"
+            ],
+            "title": "Results",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "not_started",
+              "open",
+              "grace",
+              "frozen",
+              "closed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "grace_seconds",
+          "results"
+        ],
+        "title": "WindowState",
         "type": "object"
       },
       "TaskEnvironmentResponse.0a78ff8": {
@@ -11703,6 +15168,12 @@
             "description": "Whether the final submission can still be chosen",
             "title": "Open",
             "type": "boolean"
+          },
+          "scored_runs": {
+            "default": 0,
+            "description": "Selectable runs on the task; the switch matters only from two",
+            "title": "Scored Runs",
+            "type": "integer"
           }
         },
         "required": [
@@ -11803,6 +15274,19 @@
             "description": "Time the scoring step took; admin and jury only.",
             "title": "Evaluation Time Ms"
           },
+          "evaluator_env_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "sha256 of the evaluator-requirements.txt a custom evaluator scored with; admin and jury only.",
+            "title": "Evaluator Env Sha256"
+          },
           "executed_at": {
             "anyOf": [
               {
@@ -11826,6 +15310,19 @@
             ],
             "default": null,
             "title": "Execution Time Ms"
+          },
+          "failure_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Why a failed run failed (FAILURE_CODES); null otherwise or unknown",
+            "title": "Failure Code"
           },
           "final_weighted_score_private": {
             "anyOf": [
@@ -11970,6 +15467,32 @@
             "default": null,
             "title": "Public Score"
           },
+          "queue_position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Own queued runs only: approximate place in the queue, 1 = next",
+            "title": "Queue Position"
+          },
+          "selectable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Own runs only: whether the final-selection switch may choose it",
+            "title": "Selectable"
+          },
           "status": {
             "title": "Status",
             "type": "string"
@@ -12064,9 +15587,17 @@
             "title": "Challenge Id"
           },
           "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
           },
           "is_anonymous": {
             "anyOf": [
@@ -12101,7 +15632,6 @@
           }
         },
         "required": [
-          "id",
           "role"
         ],
         "title": "UserMinimalResponse",
@@ -12195,9 +15725,17 @@
             "title": "Grade"
           },
           "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
           },
           "is_anonymous": {
             "anyOf": [
@@ -12305,7 +15843,6 @@
           }
         },
         "required": [
-          "id",
           "role"
         ],
         "title": "UserResponse",
@@ -12979,9 +16516,17 @@
             "title": "Grade"
           },
           "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
           },
           "is_anonymous": {
             "anyOf": [
@@ -13089,7 +16634,6 @@
           }
         },
         "required": [
-          "id",
           "role"
         ],
         "title": "UserResponse",
@@ -13396,6 +16940,18 @@
             "title": "Description",
             "type": "string"
           },
+          "digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Digest"
+          },
           "image_id": {
             "title": "Image Id",
             "type": "string"
@@ -13508,8 +17064,17 @@
       "WorkspaceListResponse.0a78ff8.WorkspaceRowResponse": {
         "properties": {
           "alias": {
-            "title": "Alias",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Null for the jury before a blind start",
+            "title": "Alias"
           },
           "created_at": {
             "anyOf": [
@@ -13564,9 +17129,18 @@
             "type": "boolean"
           },
           "user_id": {
-            "format": "uuid",
-            "title": "User Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Null in the jury's alias views",
+            "title": "User Id"
           },
           "username": {
             "anyOf": [
@@ -13582,11 +17156,37 @@
           }
         },
         "required": [
-          "user_id",
-          "alias",
           "opened"
         ],
         "title": "WorkspaceRowResponse",
+        "type": "object"
+      },
+      "WorkspaceSubmitSchema.59fcbab": {
+        "description": "Notebook tasks name the reviewed solution.ipynb and the code cells left out.",
+        "properties": {
+          "excluded_cell_indexes": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 500,
+            "title": "Excluded Cell Indexes",
+            "type": "array"
+          },
+          "notebook_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Notebook Sha256"
+          }
+        },
+        "title": "WorkspaceSubmitSchema",
         "type": "object"
       }
     },
@@ -14424,7 +18024,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Per-queue consumers, worker heartbeats and submission counts (admin and jury).",
+        "summary": "Components, checks, alerts, queues, worker heartbeats and submission counts.",
         "tags": [
           "Admin"
         ]
@@ -15688,7 +19288,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "List every student with their workspace and latest submission; aliases while blind.",
+        "summary": "List every student with their workspace and latest submission, as ``utils.identity`` lets this viewer see them.",
         "tags": [
           "Environment"
         ]
@@ -15901,6 +19501,9 @@
             },
             "description": "OK"
           },
+          "304": {
+            "description": "Not Modified"
+          },
           "403": {
             "content": {
               "application/json": {
@@ -15927,7 +19530,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Get the leaderboard for a specific challenge.",
+        "summary": "The leaderboard as this viewer's audience sees it; 304 while the ETag still matches.",
         "tags": [
           "Leaderboard"
         ]
@@ -16051,6 +19654,75 @@
         "summary": "Save manual points for a user in a challenge (admin or jury); each change is audited.",
         "tags": [
           "Leaderboard"
+        ]
+      }
+    },
+    "/api/challenges/{challenge_id}/my-status": {
+      "get": {
+        "description": "",
+        "operationId": "get__api_challenges_{challenge_id}_my-status",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "challenge_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyStatusResponse.7ed3705"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "The competitor's runs left per task, active runs and queue places; staff use the queue.",
+        "tags": [
+          "Challenges"
         ]
       }
     },
@@ -16718,10 +20390,10 @@
         ]
       }
     },
-    "/api/challenges/{challenge_id}/tasks/{task_id}/users/{user_id}/download": {
+    "/api/challenges/{challenge_id}/tasks/{task_id}/users/{competitor_key}/download": {
       "get": {
         "description": "",
-        "operationId": "get__api_challenges_{challenge_id}_tasks_{task_id}_users_{user_id}_download",
+        "operationId": "get__api_challenges_{challenge_id}_tasks_{task_id}_users_{competitor_key}_download",
         "parameters": [
           {
             "description": "",
@@ -16746,10 +20418,9 @@
           {
             "description": "",
             "in": "path",
-            "name": "user_id",
+            "name": "competitor_key",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -16784,16 +20455,16 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Download a competitor's final selection or highest-scoring submission.",
+        "summary": "Download a competitor's counted run; the key is the id or alias the viewer sees.",
         "tags": [
           "Submissions"
         ]
       }
     },
-    "/api/challenges/{challenge_id}/users/{user_id}/best-submissions": {
+    "/api/challenges/{challenge_id}/users/{competitor_key}/best-submissions": {
       "get": {
         "description": "",
-        "operationId": "get__api_challenges_{challenge_id}_users_{user_id}_best-submissions",
+        "operationId": "get__api_challenges_{challenge_id}_users_{competitor_key}_best-submissions",
         "parameters": [
           {
             "description": "",
@@ -16808,10 +20479,9 @@
           {
             "description": "",
             "in": "path",
-            "name": "user_id",
+            "name": "competitor_key",
             "required": true,
             "schema": {
-              "format": "uuid",
               "type": "string"
             }
           }
@@ -16863,7 +20533,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Get the canonical best submission for each challenge task.",
+        "summary": "The counted run of one competitor per task; the key is the id or alias the viewer sees.",
         "tags": [
           "Submissions"
         ]
@@ -17074,6 +20744,64 @@
         ]
       }
     },
+    "/api/jury/system-status": {
+      "get": {
+        "description": "",
+        "operationId": "get__api_jury_system-status",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JurySystemStatusResponse.a74769c"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "The jury's view of the same snapshot: symptoms and its own competitions' workspaces.",
+        "tags": [
+          "Status"
+        ]
+      }
+    },
     "/api/status": {
       "get": {
         "description": "",
@@ -17101,7 +20829,7 @@
             "description": "Unprocessable Content"
           }
         },
-        "summary": "Coarse service status in Statuspage component words. No login required.",
+        "summary": "Coarse service status in Statuspage component words and the server clock. No login.",
         "tags": [
           "Status"
         ]
@@ -17774,7 +21502,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Let a file task take direct uploads during a nanoColab outage; off by default.",
+        "summary": "Let a task of a workspace round take direct uploads during a nanoColab outage.",
         "tags": [
           "Tasks"
         ]
@@ -18884,6 +22612,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceSubmitSchema.59fcbab"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "202": {
             "content": {
@@ -19001,7 +22739,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Submit submission.parquet and solution.ipynb from the task folder of the workspace.",
+        "summary": "Submit from the task folder of the workspace: the reviewed solution.ipynb of a notebook task, or submission.parquet and solution.ipynb of a file task.",
         "tags": [
           "Tasks"
         ]

@@ -216,7 +216,96 @@ describe('Login Page', () => {
 
     render(<Login />);
 
-    // The t() function returns the key itself when translation is missing
-    expect(screen.getByText('api.INVALID_CREDENTIALS')).toBeInTheDocument();
+    // A code without a translation falls back to the server's message
+    expect(screen.getByText('Invalid email or password')).toBeInTheDocument();
+  });
+
+  describe('sign-in help', () => {
+    const mockSetAuthError = vi.fn();
+    const authState = (overrides = {}) => ({
+      currentUser: null,
+      authLoading: false,
+      authError: null,
+      login: mockLogin,
+      setAuthError: mockSetAuthError,
+      ...overrides,
+    });
+    const usernameField = () =>
+      screen.getByPlaceholderText('comp_ali_lov_3812, jury, or admin_...');
+    const passwordField = () => screen.getByPlaceholderText('••••••••');
+
+    beforeEach(() => {
+      useAuth.mockReturnValue(authState());
+    });
+
+    it('tells password managers which field is which', () => {
+      render(<Login />);
+      expect(usernameField()).toHaveAttribute('autocomplete', 'username');
+      expect(passwordField()).toHaveAttribute('autocomplete', 'current-password');
+    });
+
+    it('shows and hides the password', () => {
+      render(<Login />);
+      expect(passwordField()).toHaveAttribute('type', 'password');
+      fireEvent.click(screen.getByRole('button', { name: 'Show password' }));
+      expect(passwordField()).toHaveAttribute('type', 'text');
+      fireEvent.click(screen.getByRole('button', { name: 'Hide password' }));
+      expect(passwordField()).toHaveAttribute('type', 'password');
+    });
+
+    it('points out Cyrillic letters, since usernames and passwords are Latin', () => {
+      render(<Login />);
+      const hint = /You are typing Cyrillic letters/;
+      fireEvent.change(passwordField(), { target: { value: 'pass' } });
+      expect(screen.queryByText(hint)).toBeNull();
+      fireEvent.change(passwordField(), { target: { value: 'парола' } });
+      expect(screen.getByText(hint)).toBeInTheDocument();
+    });
+
+    it('clears the last error when a field is edited', () => {
+      useAuth.mockReturnValue(authState({ authError: 'auth.session_ended' }));
+      render(<Login />);
+      expect(screen.getByText('Your session ended; log in again.')).toBeInTheDocument();
+      fireEvent.change(usernameField(), { target: { value: 'a' } });
+      expect(mockSetAuthError).toHaveBeenCalledWith('');
+    });
+
+    it('counts down the lockout the server reports and blocks the button meanwhile', async () => {
+      vi.useFakeTimers();
+      try {
+        mockLogin.mockResolvedValue({ success: false, retryAfter: 125 });
+        render(<Login />);
+        fireEvent.change(usernameField(), { target: { value: 'user' } });
+        fireEvent.change(passwordField(), { target: { value: 'wrong' } });
+        await act(async () => {
+          fireEvent.click(screen.getByText('Sign In'));
+        });
+
+        expect(screen.getByRole('alert')).toHaveTextContent('Too many failed login attempts.');
+        expect(screen.getByTestId('lockout-countdown')).toHaveTextContent(
+          'Wait 2 min 05 s, then try again.',
+        );
+        expect(screen.getByText('Sign In').closest('button')).toBeDisabled();
+
+        // The countdown re-arms after each render, so time passes a second at a time
+        const pass = (seconds) => {
+          for (let i = 0; i < seconds; i += 1) {
+            act(() => {
+              vi.advanceTimersByTime(1_000);
+            });
+          }
+        };
+        pass(5);
+        expect(screen.getByTestId('lockout-countdown')).toHaveTextContent(
+          'Wait 2 min 00 s, then try again.',
+        );
+
+        pass(120);
+        expect(screen.queryByTestId('lockout-countdown')).toBeNull();
+        expect(screen.getByText('Sign In').closest('button')).toBeEnabled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });

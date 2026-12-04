@@ -31,7 +31,7 @@ Jury members possess specialized operational privileges to manage competitors, r
 | Register individual competitors & perform bulk CSV onboarding | **Yes** | **Yes** |
 | Bulk password reset and its credentials file | **No** | **Yes** |
 | Reset one account's password | Competitors of assigned competitions, before the start | Any account except their own |
-| Monitor live submission progress & inspect the system status panel (workers, queues) | **Yes** | **Yes** |
+| Monitor live submission progress & see **System status** | **Yes** (scoring and your competitions) | **Yes** (everything, with workers, queues and checks) |
 | Inspect baseline solutions (`is_baseline`) | **Yes** | **Yes** |
 | Assign manual score points (0–100) per task | **Yes** | **Yes** |
 | View private scores before the results are finalised | **No** | **Yes** |
@@ -108,7 +108,12 @@ shown once. The button appears only where the reset is allowed:
 The platform enforces double-blind privacy controls during active competition:
 
 - **Private Score Access**: Jury members see `private_score` values and private metric breakdowns only once a task's scores are final: when its stage or the whole competition is **Finalized**. Until then the Leaderboard, the submission lists and the submission detail show public scores only, so private results cannot steer manual points. Admins see private scores at all times; competitors see them once the results are finalised and revealed.
-- **Competitor Anonymity (`double_blind=True`)**: When double-blind mode is enabled for a competition, Jury members see competitor **pseudonyms/aliases** (`alias_id`) during active competition. Real competitor names (`name`, `surname`, `email`) remain hidden from Jury until the competition is officially **Finalized** (`scores_finalized=True`). (Admins can view real names at all times).
+- **Competitor Anonymity (`double_blind=True`)**: In a double-blind competition, what the jury sees depends on the time, so that it can never match an alias to a name:
+  - **Before the start:** real names, without the alias, for example to register competitors and reset passwords.
+  - **From the start until the scores are final:** only the alias (`alias_id`), with no names and no user id, in the leaderboard, the submissions, the queue, the workspace list and file names.
+  - **Once the competition is Finalized** (`scores_finalized=True`): real names again.
+
+  Admins see real names at all times.
 
 ### Live Submission Log Streaming
 
@@ -121,7 +126,18 @@ The platform enforces double-blind privacy controls during active competition:
    - The code cells executed in the container (**Submitted Code**).
    - The **Execution Log**: stdout and stderr streaming live from the worker sandbox while it runs, the stored log once it has finished.
    - **Timing**: **Execution**, the sandbox run of a notebook task, and **Evaluation**, the scoring of any task. Competitors see only the execution time; neither time affects the ranking.
-   - A badge with how the submission arrived: **Cells** (a notebook task), **Workspace** or **Emergency upload** (a file task).
+   - A badge with how the submission arrived: **Cells** (an uploaded notebook), **Workspace** or **Emergency upload**.
+
+### System Status
+
+**System status** in the sidebar shows how scoring and the workspaces of your competitions are doing, with the number of alerts next to it. It refreshes every 15 seconds while the tab is visible and says how old the data is. The jury sees a reduced view:
+
+- the overall status and the components **Website and API**, **Scoring** and **Workspaces (nanoColab)**, each **Operational**, **Degraded performance**, **Partial outage** or **Major outage**, with the reasons;
+- the scoring alerts ("No evaluation worker is online.", "Scoring is stuck", "Scoring is delayed", runs that failed for platform reasons) and the workspace and task alerts of your own competitions, with **Open the submission queue** or **Open the competition** where there is something to look at;
+- the **Submissions** counts: queued, running, the oldest wait, and completions, failures and platform failures in the last 15 minutes;
+- the **Workspaces** of your own competitions.
+
+Workers, queues, checks and backups are for administrators; tell an administrator about an alert you cannot act on. The task editor's "No GPU worker online" hint reads the same data.
 
 ### File-Task Submissions
 
@@ -192,6 +208,7 @@ Custom evaluators run dynamic Python functions (`evaluate(predictions_df, labels
 1. **Public Leaderboard View**:
    - Displays the primary score key (`METRIC_NAME`) for each competitor's counted submission per task: the selected final one, else the best public score.
    - Columns dynamically update based on task configuration.
+   - Ties: competitors with the same value share a rank, and the next rank is skipped (two at 1, then 3). Tied rows are listed alphabetically by the name you see, the alias while the competition is double-blind. Runtime and submission time never break a tie.
 2. **Submission Viewer**:
    - Clicking any completed submission entry on the **Submissions** page shows it in the submission viewer, which scrolls into view.
    - The viewer shows the **Public Score** (and the **Private Score** once the scores are final), the execution log and the submitted code.
@@ -232,7 +249,9 @@ Finalizing is possible only when all of these hold, and until then the dialog sa
 
 - the deadline and its grace period are over;
 - no student run of the stage or competition is still waiting or running (your own test runs and baselines do not count);
-- every student's final-selection window has closed: 5 minutes after the deadline, or after that student's last run sent before it finished, whichever is later.
+- every student's final-selection window has closed: 5 minutes after the deadline and its grace period, or after that student's last run sent before it finished, whichever is later.
+
+Finalizing stores the ranking by points at that moment as the official ranking. Changing points after finalizing, while the results are not revealed yet, stores a new official ranking; the Scores CSV reads the latest one.
 
 The submission that counts for each student is the one they selected as final; without a selection, the one with the best public score (private scores never decide it). Only the student chooses their final submission: administrators and the jury see the selection but can never select or change it, and nobody can change it once the stage or competition is finalized.
 
@@ -240,7 +259,7 @@ The submission that counts for each student is the one they selected as final; w
 
 Jury members and admins can both assign and change manual points; every change is recorded in the audit log.
 
-Once a competition transitions to the **Finalized** state (`scores_finalized=True`), leaderboard rankings lock. If a score correction is required (e.g., post-competition appeal review):
+Once a competition transitions to the **Finalized** state (`scores_finalized=True`), leaderboard rankings lock. Once its results are revealed, points can no longer change. If a score correction is required (e.g., post-competition appeal review):
 
 1. Clicking the points opens the same **Grading Competitor** dialog, now with a mandatory **Reason / Changelog note** field.
 2. The jury member or admin must enter a textual justification reason; without it the dialog does not save and shows the message under the field.
@@ -257,7 +276,7 @@ Once a competition transitions to the **Finalized** state (`scores_finalized=Tru
 
 Exports are available only once the results allow it:
 
-- **Scores CSV**: Click **Download Scores CSV** in Challenge Management once the competition is **Finalized**; before that the download is refused (`ERR_SCORES_NOT_FINALIZED`). The CSV lists ranks, pseudonyms, real names, usernames, emails, schools, cities, grades, the score per task (the private score where one exists) and the total.
+- **Scores CSV**: Click **Scores (CSV)** in Challenge Management once the competition is **Finalized**; before that the download is refused (`ERR_SCORES_NOT_FINALIZED`). It reads the latest official ranking. Its columns are `Rank`, `Alias ID`, `Name`, `Surname`, `Username`, `Email`, `School`, `City`, `Grade`, then for each task `Points: <task>` and `Score: <task>` (the private score where one exists, else the public one), then `Total Points` and `Total Score` (the sum of the private scores).
 - **Submissions ZIP**: Click **Download Submissions ZIP** once the competition (or, for a single stage, that stage) has ended or been finalised. Until the competition is finalised the notebooks are anonymised.
 
 ---
@@ -280,7 +299,7 @@ Jury members create and edit tasks like administrators. The task editor starts w
 - A file task needs `labels.parquet` and `baseline_submission.parquet` in **Hidden: labels, baseline submission**; a notebook task needs `labels.parquet` there and a baseline notebook in **Students get these**. A missing file shows under **Task Problems** until it is uploaded; until then the task refuses every submission, your test runs included.
 - Saving sends the settings and notebooks first; the **Uploads** list at the top of the editor then removes the files marked for deletion and uploads the data files and the Hugging Face ZIP, one at a time, with progress, **Cancel** and **Retry** per row (administrator guide, "The Upload List").
 - The **Environment** tab holds the task's **Hugging Face data**, one ZIP of `models/<org>/<name>` and `datasets/<org>/<name>` folders (administrator guide, section 3). The jury can upload and remove it like an administrator until the workspaces are published; **Remove** takes effect on **Save Changes**.
-- The mode is locked once a competitor has submitted.
+- The mode is locked once a competitor has submitted. So is the scoring: the metrics, the custom evaluator file, the public split percentage and `labels.parquet` are refused with "Scoring cannot change after competitors have submitted." and the editor disables them. Limits (RAM, time, GPU) and the import rules stay editable. Rescoring comes in a later release, so check the scoring with the baseline and in the test stage first.
 - After the workspaces are published, the folder and the public files are fixed, and only an administrator can replace hidden files or the evaluator. The jury sees **Reason for changing hidden files** disabled; ask an administrator for such a fix.
 - Assigned jury members can download every task file, hidden ones included, at any time.
 

@@ -10,6 +10,7 @@ from typing import Any
 
 from config import Config
 from models.base import GUID, db, uuid7
+from services.submission_status import failure_code
 from utils.dates import utcnow
 from utils.score_visibility import can_view_private_scores
 from utils.text import keep_log_tail
@@ -51,6 +52,9 @@ class Submission(db.Model):  # type: ignore[misc, name-defined]
             "task_id",
             "user_id",
             db.text("created_at DESC"),
+        ),
+        db.Index(
+            "ix_submissions_queue_order", "status", "queue_name", "queue_priority", "created_at"
         ),
     )
 
@@ -102,6 +106,13 @@ class Submission(db.Model):  # type: ignore[misc, name-defined]
 
     is_final_selection = db.Column(db.Boolean, default=False)
     celery_task_id = db.Column(db.String(255), nullable=True)
+    # The broker queue and priority at dispatch, for the competitor's queue position
+    queue_name = db.Column(db.String(16), nullable=True)
+    queue_priority = db.Column(db.SmallInteger, nullable=True)
+    # One of FAILURE_CODES on a failed run, for a one-line verdict
+    failure_code = db.Column(db.String(32), nullable=True)
+    # The sha256 of evaluator-requirements.txt a custom evaluator scored this run with
+    evaluator_env_sha256 = db.Column(db.String(64), nullable=True)
 
     @property
     def code_cells(self) -> str:
@@ -212,31 +223,12 @@ class Submission(db.Model):  # type: ignore[misc, name-defined]
         current_user_id: Any = None,
         include_large_fields: bool = True,
     ) -> dict[str, Any]:
-        finalized = self.challenge.scores_finalized if self.challenge else False
-        double_blind = self.challenge.double_blind if self.challenge else True
-
-        show_owner = (
-            (not double_blind)
-            or (view_role == "admin")
-            or finalized
-            or (current_user_id == self.user_id)
-        )
+        # The owner's identity follows utils.identity, applied by User.to_dict
         owner_info = (
-            self.user.to_dict(
-                view_role=view_role,
-                scores_finalized=finalized,
-                current_user_id=current_user_id,
-            )
+            self.user.to_dict(view_role=view_role, current_user_id=current_user_id)
             if self.user
             else None
         )
-
-        if not show_owner and owner_info:
-            owner_info = {
-                "id": owner_info.get("id"),
-                "alias_id": owner_info.get("alias_id"),
-                "role": owner_info.get("role"),
-            }
 
         staff = view_role in ("admin", "jury")
         stage = self.task.stage if self.task is not None and self.task.stage_id else None
@@ -280,6 +272,7 @@ class Submission(db.Model):  # type: ignore[misc, name-defined]
             "notebook_sha256": self.notebook_sha256 if staff else None,
             "workspace_meta": self.workspace_meta if staff else None,
             "evaluation_time_ms": self.evaluation_time_ms if staff else None,
+            "evaluator_env_sha256": self.evaluator_env_sha256 if staff else None,
             "code_cells": self.code_cells if include_large_fields else "[]",
             "public_score": self.public_score,
             "private_score": self.private_score if show_private_score else None,
@@ -296,6 +289,7 @@ class Submission(db.Model):  # type: ignore[misc, name-defined]
                 self.final_weighted_score_private if show_private_score else None
             ),
             "is_final_selection": self.is_final_selection,
+            "failure_code": failure_code(self.status, self.detailed_status, self.failure_code),
             "is_baseline": self.is_baseline,
             "celery_task_id": self.celery_task_id,
         }

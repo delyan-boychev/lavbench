@@ -7,6 +7,8 @@ import Modal from '../ui/Modal';
 import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router';
 import CountdownTimer from './CountdownTimer';
+import ServerClock from './ServerClock';
+import SessionExpiryNotice from './SessionExpiryNotice';
 import { useDocsQuery } from '../../hooks/useDocsQuery';
 import { useGuide } from '../../context/GuideContext';
 import { Sun, Moon, BookOpen, X, Menu, LogOut } from 'lucide-react';
@@ -88,6 +90,7 @@ export default function Navbar() {
     return () => mq.removeEventListener('change', handler);
   }, []);
 
+  const isCompetitor = currentUser?.role === 'competitor';
   const displayName = currentUser?.name?.trim()
     ? `${currentUser.name} ${currentUser.surname || ''}`.trim()
     : currentUser?.username;
@@ -118,16 +121,18 @@ export default function Navbar() {
         }}
       >
         {/* Left: Logo */}
-        <Logo size={isNarrow ? 'md' : 'lg'} />
+        <Logo size={isNarrow ? 'sm' : 'lg'} />
 
-        {/* Center: Timer + Docs (hidden on mobile) */}
-        <div className="hidden lg:flex" style={{ gap: 10, alignItems: 'center' }}>
-          <CountdownTimer selectedChallenge={selectedChallenge} />
-          {currentUser && (
+        {/* Center: the server clock and the window countdown at every width, then Docs */}
+        {currentUser && (
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex flex-col items-end gap-0.5 sm:flex-row sm:items-center sm:gap-3 min-w-0">
+              <ServerClock timeZone={selectedChallenge?.timezone} />
+              <CountdownTimer window={selectedChallenge?.window} />
+            </div>
             <button
               onClick={() => openGuide()}
               style={{
-                display: 'flex',
                 alignItems: 'center',
                 gap: 6,
                 padding: '4px 12px',
@@ -141,21 +146,21 @@ export default function Navbar() {
                 outline: 'none',
                 transition: 'all 0.2s ease',
               }}
-              className="hover:scale-[1.02] active:scale-[0.98] select-none"
+              className="hidden lg:flex hover:scale-[1.02] active:scale-[0.98] select-none"
               title={t('nav.docs_title')}
             >
               <BookOpen size={13} strokeWidth={2.5} />
               {t('nav.docs')}
             </button>
-          )}
-        </div>
+          </div>
+        )}
 
         {/* Right: user + controls */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-          {/* User info (mobile — name / role / alias; hidden under 450px) */}
+          {/* User info (mobile: name and, for staff, the role; hidden under 450px) */}
           {currentUser && !isNarrow && (
             <div
-              className="flex lg:hidden min-w-0 max-w-[40vw] sm:max-w-[220px]"
+              className="flex lg:hidden min-w-0 max-w-[30vw] sm:max-w-[200px]"
               style={{ flexDirection: 'column', alignItems: 'flex-end', gap: 2, padding: '2px 0' }}
             >
               <span
@@ -170,19 +175,7 @@ export default function Navbar() {
               >
                 {displayName}
               </span>
-              <Badge status={currentUser.role} />
-              <span
-                className="truncate max-w-full"
-                title={currentUser.alias_id}
-                style={{
-                  fontSize: '0.65rem',
-                  color: 'var(--text-muted)',
-                  fontFamily: 'var(--font-mono)',
-                  lineHeight: 1.2,
-                }}
-              >
-                {currentUser.alias_id}
-              </span>
+              {!isCompetitor && <Badge status={currentUser.role} />}
             </div>
           )}
 
@@ -202,17 +195,7 @@ export default function Navbar() {
               >
                 {displayName}
               </span>
-              <Badge status={currentUser.role} />
-              <span
-                style={{
-                  fontSize: '0.65rem',
-                  color: 'var(--text-muted)',
-                  fontFamily: 'var(--font-mono)',
-                  lineHeight: 1.2,
-                }}
-              >
-                {currentUser.alias_id}
-              </span>
+              {!isCompetitor && <Badge status={currentUser.role} />}
             </div>
           )}
 
@@ -328,6 +311,8 @@ export default function Navbar() {
         </div>
       </div>
 
+      {currentUser && <SessionExpiryNotice timeZone={selectedChallenge?.timezone} />}
+
       {/* Mobile dropdown menu */}
       {mobileMenuOpen && (
         <div
@@ -342,48 +327,21 @@ export default function Navbar() {
           }}
         >
           {currentUser && (
-            <div style={{ padding: '4px 8px', textAlign: 'center' }}>
-              {isNarrow ? (
-                <div
-                  style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3 }}
-                >
-                  <span
-                    style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-primary)' }}
-                  >
-                    {displayName}
-                  </span>
-                  <Badge status={currentUser.role} />
-                  <span
-                    style={{
-                      fontSize: '0.78rem',
-                      color: 'var(--text-muted)',
-                      fontFamily: 'var(--font-mono)',
-                    }}
-                  >
-                    {currentUser.alias_id}
-                  </span>
-                </div>
-              ) : (
-                <>
-                  <div
-                    style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-primary)' }}
-                  >
-                    {displayName}
-                  </div>
-                  <span
-                    style={{
-                      fontSize: '0.78rem',
-                      color: 'var(--text-muted)',
-                      fontFamily: 'var(--font-mono)',
-                    }}
-                  >
-                    {currentUser.alias_id}
-                  </span>
-                </>
-              )}
+            <div
+              style={{
+                padding: '4px 8px',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                gap: 3,
+              }}
+            >
+              <span style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                {displayName}
+              </span>
+              {!isCompetitor && <Badge status={currentUser.role} />}
             </div>
           )}
-          <CountdownTimer selectedChallenge={selectedChallenge} />
           {currentUser && (
             <button
               onClick={() => {

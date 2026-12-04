@@ -814,6 +814,8 @@ def report_status_to_server(
     gpu_node: str | None = None,
     evaluation_time_ms: int | None = None,
     hf_ready: bool = False,
+    failure_code: str | None = None,
+    evaluator_env_sha256: str | None = None,
     max_retries: int = Config.WORKER_REPORT_MAX_RETRIES,
     backoff_factor: int = 2,
 ) -> bool:
@@ -846,6 +848,10 @@ def report_status_to_server(
         payload["hf_ready"] = True
     if evaluation_time_ms is not None:
         payload["evaluation_time_ms"] = evaluation_time_ms
+    if failure_code is not None:
+        payload["failure_code"] = failure_code
+    if evaluator_env_sha256 is not None:
+        payload["evaluator_env_sha256"] = evaluator_env_sha256
 
     for attempt in range(max_retries):
         try:

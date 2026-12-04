@@ -173,7 +173,7 @@ class TestRouteLevelLogic:
             json=payload,
         )
         assert res.status_code == 429
-        assert "Daily limit reached" in res.get_json()["error"]
+        assert "Daily limit for this task reached" in res.get_json()["error"]
 
         self.challenge.max_eval_requests = 10
         self.task.max_submissions_per_period = 1
@@ -615,8 +615,8 @@ class TestRouteLevelLogic:
         leaderboard = res.get_json()["leaderboard"]
 
         comp_item = next(item for item in leaderboard if item["user"]["id"] == self.competitor.id)
-        assert "name" in comp_item["user"]
-        assert comp_item["user"]["name"] == "Jane"
+        # The shared bytes do not name the own row; the client takes the name from /auth/me
+        assert "name" not in comp_item["user"]
 
         other_comp = User(
             username="other_comp",
@@ -657,8 +657,8 @@ class TestRouteLevelLogic:
         users = res.get_json()["items"]
         competitor_users = [u for u in users if u["role"] == "competitor"]
         for u in competitor_users:
-            assert "name" not in u
-            assert "email" not in u
+            assert u.get("name") is None
+            assert u.get("email") is None
             assert u["alias_id"] is not None
 
     def test_challenge_leaderboard_freeze_time(self):
@@ -1133,13 +1133,14 @@ class TestRouteLevelLogic:
         data = json.loads(res.data)
         assert any(u["id"] == self.competitor.id for u in data["items"])
 
+        # Before the start the jury sees names without the alias, so the alias finds nobody
         res = self.client.get(
             "/api/admin/users?role=competitor&search=Stellar",
             headers=self.get_auth_header(jury_token),
         )
         assert res.status_code == 200
         data = json.loads(res.data)
-        assert any(u["id"] == self.competitor.id for u in data["items"])
+        assert not data["items"]
 
         self.challenge.start_time = utcnow() - timedelta(hours=2)
         db.session.commit()
@@ -1150,7 +1151,7 @@ class TestRouteLevelLogic:
         )
         assert res.status_code == 200
         data = json.loads(res.data)
-        assert not any(u["id"] == self.competitor.id for u in data["items"])
+        assert not data["items"]
 
         res = self.client.get(
             "/api/admin/users?role=competitor&search=test_comp",
@@ -1158,15 +1159,18 @@ class TestRouteLevelLogic:
         )
         assert res.status_code == 200
         data = json.loads(res.data)
-        assert not any(u["id"] == self.competitor.id for u in data["items"])
+        assert not data["items"]
 
+        # Judging by alias, the jury finds the alias and gets no id
         res = self.client.get(
             "/api/admin/users?role=competitor&search=Stellar",
             headers=self.get_auth_header(jury_token),
         )
         assert res.status_code == 200
         data = json.loads(res.data)
-        assert any(u["id"] == self.competitor.id for u in data["items"])
+        assert [(u["id"], u["alias_id"]) for u in data["items"]] == [
+            (None, self.competitor.alias_id)
+        ]
 
         res = self.client.get(
             "/api/admin/users?role=competitor&search=Sofia",

@@ -472,21 +472,103 @@ describe('LeaderboardTable Component', () => {
     expect(screen.getByText('(normalized)')).toBeInTheDocument();
   });
 
-  it('shows finalized pill when scores are finalized', () => {
+  it('shows the window state the server sends instead of a staff status', () => {
+    useAuth.mockReturnValue({ currentUser: { id: 1, role: 'competitor' } });
+    const challenge = { id: 12, title: 'Challenge A', metric_name: 'Accuracy' };
+    const data = [{ rank: 1, public_score: 0.5, user: { id: 1, username: 'me' }, task_scores: {} }];
+
+    renderWithProviders(
+      <LeaderboardTable
+        data={data}
+        tasks={[]}
+        challenge={challenge}
+        loading={false}
+        window={{ state: 'closed', results: 'published' }}
+      />,
+    );
+    expect(screen.getByText('Results published')).toBeInTheDocument();
+    expect(screen.queryByText('Public')).toBeNull();
+    expect(screen.queryByText('Grading')).toBeNull();
+  });
+
+  it('hides a stage from competitors until it opens', () => {
     useAuth.mockReturnValue({ currentUser: { id: 1, role: 'competitor' } });
     const challenge = {
       id: 12,
       title: 'Challenge A',
-      scores_finalized: true,
-      reveal_results: true,
       metric_name: 'Accuracy',
+      stages: [
+        { id: 's1', stage_number: 1, title: 'Open', window: { state: 'open' } },
+        { id: 's2', stage_number: 2, title: 'Later', window: { state: 'not_started' } },
+      ],
     };
     const data = [{ rank: 1, public_score: 0.5, user: { id: 1, username: 'me' }, task_scores: {} }];
 
     renderWithProviders(
       <LeaderboardTable data={data} tasks={[]} challenge={challenge} loading={false} />,
     );
-    expect(screen.getByText('Public')).toBeInTheDocument();
+    expect(screen.getByText('Stage 1: Open')).toBeInTheDocument();
+    expect(screen.queryByText('Stage 2: Later')).toBeNull();
+  });
+
+  describe('alias view for the jury', () => {
+    const challenge = { id: 12, title: 'Challenge A', metric_name: 'Accuracy' };
+    const tasks = [{ id: 10, title: 'Task 1' }];
+    const data = [
+      {
+        rank: 1,
+        public_score: 0.9,
+        total_points: 1,
+        user: { id: null, alias_id: 'Quiet Owl', is_anonymous: true },
+        task_scores: { 10: { public_score: 0.9 } },
+      },
+      {
+        rank: 2,
+        public_score: 0.8,
+        total_points: 1,
+        user: { id: null, alias_id: 'Brave Fox', is_anonymous: true },
+        task_scores: { 10: { public_score: 0.8 } },
+      },
+    ];
+
+    it('lists every competitor even though none has a user id, and marks none as you', () => {
+      useAuth.mockReturnValue({ currentUser: { id: 1, role: 'jury' } });
+      renderWithProviders(
+        <LeaderboardTable data={data} tasks={tasks} challenge={challenge} loading={false} />,
+      );
+      expect(screen.getByText('Quiet Owl')).toBeInTheDocument();
+      expect(screen.getByText('Brave Fox')).toBeInTheDocument();
+      expect(screen.queryByText('You')).toBeNull();
+    });
+
+    it('expands one row only and saves manual points by alias', async () => {
+      useAuth.mockReturnValue({ currentUser: { id: 1, role: 'jury' } });
+      ChallengeService.saveManualPoints.mockResolvedValue({ ok: true });
+      renderWithProviders(
+        <LeaderboardTable
+          data={data}
+          tasks={tasks}
+          challenge={challenge}
+          loading={false}
+          onRefresh={vi.fn()}
+        />,
+      );
+
+      fireEvent.click(screen.getAllByTitle('Toggle details')[0]);
+      const pointButtons = screen.getAllByRole('button', { name: /0 pts/i });
+      expect(pointButtons).toHaveLength(1);
+      fireEvent.click(pointButtons[0]);
+      fireEvent.change(screen.getByPlaceholderText('Enter points'), { target: { value: '2' } });
+      fireEvent.click(screen.getByRole('button', { name: /Save/i }));
+
+      await waitFor(() => {
+        expect(ChallengeService.saveManualPoints).toHaveBeenCalledWith(12, {
+          user_id: 'Quiet Owl',
+          points: { 10: 2 },
+          reason: undefined,
+        });
+      });
+    });
   });
 
   it('renders task tab buttons and switches view on click', () => {

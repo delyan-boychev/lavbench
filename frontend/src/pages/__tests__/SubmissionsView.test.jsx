@@ -153,7 +153,12 @@ describe('SubmissionsView Page', () => {
           items: mockSubmissions,
           total: mockSubmissions.length,
           pages: 1,
-          final_selection: { open: true, closes_at: null, counted_submission: null },
+          final_selection: {
+            open: true,
+            scored_runs: 2,
+            closes_at: null,
+            counted_submission: null,
+          },
         },
       });
 
@@ -222,6 +227,7 @@ describe('SubmissionsView Page', () => {
         {
           id: 100,
           status: 'completed',
+          selectable: true,
           created_at: '2026-06-13T11:50:00Z',
           executed_at: '2026-06-13T11:52:00Z',
         },
@@ -234,6 +240,7 @@ describe('SubmissionsView Page', () => {
           pages: 1,
           final_selection: {
             open: true,
+            scored_runs: 2,
             closes_at: '2026-06-13T12:06:00Z',
             counted_submission: null,
           },
@@ -245,7 +252,9 @@ describe('SubmissionsView Page', () => {
       renderView();
 
       await waitFor(() => {
-        expect(screen.getByText(/Time remaining to select final: 11:00/i)).toBeInTheDocument();
+        expect(
+          screen.getByText(/Time remaining to select final: 11 min 00 s/i),
+        ).toBeInTheDocument();
       });
     });
 
@@ -278,6 +287,7 @@ describe('SubmissionsView Page', () => {
           pages: 1,
           final_selection: {
             open: true,
+            scored_runs: 2,
             closes_at: '2026-06-13T12:30:00Z',
             counted_submission: null,
           },
@@ -286,7 +296,9 @@ describe('SubmissionsView Page', () => {
       vi.spyOn(Date, 'now').mockReturnValue(new Date('2026-06-13T11:55:00Z').getTime());
       renderView();
       await waitFor(() => {
-        expect(screen.getByText(/Time remaining to select final: 35:00/i)).toBeInTheDocument();
+        expect(
+          screen.getByText(/Time remaining to select final: 35 min 00 s/i),
+        ).toBeInTheDocument();
       });
     });
 
@@ -317,6 +329,7 @@ describe('SubmissionsView Page', () => {
         {
           id: 100,
           status: 'completed',
+          selectable: true,
           created_at: '2026-06-13T11:50:00Z',
           executed_at: '2026-06-13T11:52:00Z',
         },
@@ -329,6 +342,7 @@ describe('SubmissionsView Page', () => {
           pages: 1,
           final_selection: {
             open: false,
+            scored_runs: 2,
             closes_at: '2026-06-13T12:06:00Z',
             counted_submission: null,
           },
@@ -342,6 +356,77 @@ describe('SubmissionsView Page', () => {
       await waitFor(() => {
         expect(screen.getByText('Selection closed')).toBeInTheDocument();
       });
+      fireEvent.click(await screen.findByText('#100'));
+      expect(screen.queryByText(/Select as final submission/i)).toBeNull();
+    });
+
+    it('hides the selection timer and switch while only one run is scored', async () => {
+      const mockTask = { id: 10, title: 'Task 1', stage_id: null };
+      useApp.mockReturnValue({
+        selectedChallenge: { id: 1, title: 'Challenge Alpha', stages: [], tasks: [mockTask] },
+        selectedTask: mockTask,
+        setSelectedChallengeById: mockSetSelectedChallengeById,
+        setSelectedTask: mockSetSelectedTask,
+        confirm: mockConfirm,
+      });
+      const run = {
+        id: 100,
+        status: 'completed',
+        selectable: true,
+        created_at: '2026-06-13T11:50:00Z',
+      };
+      TaskService.getSubmissions.mockResolvedValue({
+        ok: true,
+        data: {
+          items: [run],
+          total: 1,
+          pages: 1,
+          final_selection: {
+            open: true,
+            scored_runs: 1,
+            closes_at: '2026-06-13T12:30:00Z',
+            counted_submission: null,
+          },
+        },
+      });
+
+      renderView();
+
+      fireEvent.click(await screen.findByText('#100'));
+      expect(screen.queryByText(/Time remaining to select final/i)).toBeNull();
+      expect(screen.queryByText(/Select as final submission/i)).toBeNull();
+    });
+
+    it('focuses a run just submitted and announces its queue place', async () => {
+      const mockTask = { id: 10, title: 'Task 1', stage_id: null };
+      useApp.mockReturnValue({
+        selectedChallenge: { id: 1, title: 'Challenge Alpha', stages: [], tasks: [mockTask] },
+        selectedTask: mockTask,
+        setSelectedChallengeById: mockSetSelectedChallengeById,
+        setSelectedTask: mockSetSelectedTask,
+        confirm: mockConfirm,
+      });
+      const queued = {
+        id: 'sub-q',
+        status: 'queued',
+        queue_position: 3,
+        created_at: '2026-06-13T11:50:00Z',
+      };
+      TaskService.getSubmissions.mockResolvedValue({
+        ok: true,
+        data: { items: [queued], total: 1, pages: 1 },
+      });
+      TaskService.getSubmissionDetail.mockResolvedValue({ ok: true, data: queued });
+
+      renderView({ submissionId: 'sub-q', submitted: true });
+
+      await waitFor(() => {
+        expect(screen.getAllByRole('status')[0]).toHaveTextContent(
+          'Submitted. About 2 runs ahead of you',
+        );
+      });
+      const row = screen.getByText('#sub-q').closest('[aria-pressed]');
+      expect(row).toHaveFocus();
     });
 
     it('allows task switching and clears submission selection', async () => {
@@ -420,6 +505,7 @@ describe('SubmissionsView Page', () => {
           pages: 1,
           final_selection: {
             open: true,
+            scored_runs: 2,
             closes_at: '2026-06-13T12:06:00Z',
             counted_submission: null,
           },
@@ -430,7 +516,9 @@ describe('SubmissionsView Page', () => {
       renderView();
 
       await waitFor(() => {
-        expect(screen.getByText(/Time remaining to select final: 11:00/i)).toBeInTheDocument();
+        expect(
+          screen.getByText(/Time remaining to select final: 11 min 00 s/i),
+        ).toBeInTheDocument();
       });
       expect(await screen.findByText('#200')).toBeInTheDocument();
     });
@@ -545,6 +633,7 @@ describe('SubmissionsView Page', () => {
         {
           id: 100,
           status: 'completed',
+          selectable: true,
           created_at: '2026-06-13T11:50:00Z',
           executed_at: '2026-06-13T11:52:00Z',
         },
@@ -564,6 +653,7 @@ describe('SubmissionsView Page', () => {
           pages: 1,
           final_selection: {
             open: true,
+            scored_runs: 2,
             closes_at: '2026-06-13T12:06:00Z',
             counted_submission: null,
           },
@@ -573,7 +663,9 @@ describe('SubmissionsView Page', () => {
       renderView();
 
       await waitFor(() => {
-        expect(screen.getByText(/Time remaining to select final: 11:00/i)).toBeInTheDocument();
+        expect(
+          screen.getByText(/Time remaining to select final: 11 min 00 s/i),
+        ).toBeInTheDocument();
       });
 
       const submissionButton = await screen.findByText('#100');
@@ -615,6 +707,7 @@ describe('SubmissionsView Page', () => {
         {
           id: 100,
           status: 'completed',
+          selectable: true,
           created_at: '2026-06-13T11:50:00Z',
           executed_at: '2026-06-13T11:52:00Z',
         },
@@ -630,6 +723,7 @@ describe('SubmissionsView Page', () => {
           pages: 1,
           final_selection: {
             open: true,
+            scored_runs: 2,
             closes_at: '2026-06-13T12:06:00Z',
             counted_submission: null,
           },
@@ -644,7 +738,9 @@ describe('SubmissionsView Page', () => {
       renderView();
 
       await waitFor(() => {
-        expect(screen.getByText(/Time remaining to select final: 11:00/i)).toBeInTheDocument();
+        expect(
+          screen.getByText(/Time remaining to select final: 11 min 00 s/i),
+        ).toBeInTheDocument();
       });
 
       const submissionButton = await screen.findByText('#100');
@@ -708,7 +804,12 @@ describe('SubmissionsView Page', () => {
           total: mockSubmissions.length,
           pages: 1,
           // The server names the run that counts; the page shows it as is
-          final_selection: { open: true, closes_at: null, counted_submission: bestSubmission },
+          final_selection: {
+            open: true,
+            scored_runs: 2,
+            closes_at: null,
+            counted_submission: bestSubmission,
+          },
         },
       });
 
@@ -1094,6 +1195,45 @@ describe('SubmissionsView Page', () => {
         expect(screen.getByText('Task 1')).toBeInTheDocument();
         expect(screen.getByText('Task 2')).toBeInTheDocument();
         expect(screen.getAllByText('Final').length).toBeGreaterThan(0);
+      });
+    });
+
+    it('asks for an alias-view competitor by alias, since the jury gets no user id', async () => {
+      useAuth.mockReturnValue({ currentUser: { id: 3, username: 'jury1', role: 'jury' } });
+      useApp.mockReturnValue({
+        selectedChallenge: mockChallenge,
+        selectedTask: null,
+        setSelectedChallengeById: mockSetSelectedChallengeById,
+        setSelectedTask: mockSetSelectedTask,
+        confirm: mockConfirm,
+      });
+      api.get.mockResolvedValue({
+        ok: true,
+        data: { items: [{ id: null, alias_id: 'Quiet Owl' }], page: 1, pages: 1, total: 1 },
+      });
+      const best = {
+        id: 300,
+        task_id: 10,
+        user: { id: null, alias_id: 'Quiet Owl' },
+        status: 'completed',
+        created_at: '2026-06-13T11:30:00Z',
+        is_final_selection: false,
+      };
+      api.getBestSubmissions.mockResolvedValue({ ok: true, data: { items: [best] } });
+
+      renderView();
+
+      await act(async () => {
+        fireEvent.click((await screen.findByText('Quiet Owl')).closest('button'));
+      });
+
+      await waitFor(() => {
+        expect(api.getBestSubmissions).toHaveBeenCalledWith(1, 'Quiet Owl');
+        expect(api.fetch).toHaveBeenCalledWith(
+          expect.stringContaining(
+            '/api/tasks/10/submissions?page=1&per_page=10&user_id=Quiet%20Owl',
+          ),
+        );
       });
     });
 

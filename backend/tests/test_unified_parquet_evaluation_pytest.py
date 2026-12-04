@@ -1407,13 +1407,24 @@ class TestSplitsAndDecodedLimits:
         )
         sub = pd.DataFrame({"id": [1, 2, 3], "prediction": [0, 1, 0]})
         labels = pd.DataFrame({"id": [1, 2, 3], "label": [0, 1, 1]})
-        results = evaluate_splits(
+        results, ran = evaluate_splits(
             [(sub.iloc[:1], labels.iloc[:1]), (sub.iloc[1:], labels.iloc[1:])],
             {"custom_rows": {"weight": 1.0}},
             code,
         )
         assert [r["custom_rows"] for r in results] == [1.0, 2.0]
         assert len(runs) == 1
+        assert ran is True
+
+    def test_built_in_metrics_do_not_count_as_a_custom_run(self):
+        from services.evaluation import evaluate_splits
+
+        sub = pd.DataFrame({"id": [1, 2], "prediction": [0, 1]})
+        labels = pd.DataFrame({"id": [1, 2], "label": [0, 1]})
+        _, ran = evaluate_splits(
+            [(sub, labels)], {"accuracy": {"weight": 1.0}}, "def evaluate(*a):\n    return {}\n"
+        )
+        assert ran is False
 
     def test_the_worker_read_caps_decoded_bytes(self, tmp_path):
         from services.evaluation import read_parquet_bounded

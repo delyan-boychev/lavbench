@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from spectree import SpecTree
 from spectree.models import InType, SecureType, SecurityScheme, SecuritySchemeData
+from spectree.plugins.flask_plugin import FlaskPlugin
 
 from schemas.responses.common import ErrorResponse
 from utils.version import __version__
@@ -21,8 +23,28 @@ def _validation_before_handler(
         _format_validation_error_for_response(resp, req_validation_error)
 
 
-api = SpecTree(
+class _FlaskPlugin(FlaskPlugin):
+    """Keep Content-Length true to the body spectree re-serialises."""
+
+    def validate_response(self, *args: Any, **kwargs: Any) -> Any:
+        response, error = super().validate_response(*args, **kwargs)
+        # Spectree copies the handler's headers, including its old Content-Length
+        if not response.is_streamed:
+            response.content_length = len(response.get_data())
+        return response, error
+
+
+class _AllowListSpecTree(SpecTree):
+    """Serialise every response through its model, so undeclared keys never leave the server."""
+
+    def validate(self, *args: Any, **kwargs: Any) -> Callable[..., Any]:
+        kwargs.setdefault("force_resp_serialize", True)
+        return super().validate(*args, **kwargs)
+
+
+api = _AllowListSpecTree(
     "flask",
+    backend=_FlaskPlugin,
     before=_validation_before_handler,
     title="LavBench API",
     version=__version__,

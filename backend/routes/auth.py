@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import time
 import uuid
+from datetime import UTC, datetime
+from typing import Any
 
 from flask import Blueprint, make_response, request
 from flask import Response as FlaskResponse
@@ -27,8 +30,10 @@ from utils.auth_utils import (
     clear_auth_cookie,
     generate_csrf_token,
     login_required,
+    session_expiry,
     set_auth_cookie,
 )
+from utils.dates import iso_z
 from utils.error_utils import err, service_busy, with_retry_after
 from utils.spec import api
 from utils.threadpool import run_blocking
@@ -65,6 +70,16 @@ def _ip_key(ip: str) -> str:
     return f"login_failures:ip:{ip}"
 
 
+def _seconds_until_unlocked(
+    r: Any, key: str, failures: int, limit: int, window: int, now: float
+) -> int:
+    """Seconds until enough failures leave the window for the next attempt to be allowed."""
+    oldest_needed = r.zrange(key, failures - limit, failures - limit, withscores=True)
+    if not oldest_needed:
+        return window
+    return max(1, math.ceil(oldest_needed[0][1] + window - now))
+
+
 def _login_locked_for(username: str, ip: str) -> int | None:
     """Seconds to wait when the username or the address has too many recent failures.
 
@@ -83,9 +98,23 @@ def _login_locked_for(username: str, ip: str) -> int | None:
     pipe.zcard(_ip_key(ip))
     _, _, user_failures, ip_failures = pipe.execute()
     if ip_failures >= LOGIN_IP_MAX_FAILURES:
-        return LOGIN_IP_FAILURE_WINDOW_SECONDS
+        return _seconds_until_unlocked(
+            r,
+            _ip_key(ip),
+            ip_failures,
+            LOGIN_IP_MAX_FAILURES,
+            LOGIN_IP_FAILURE_WINDOW_SECONDS,
+            now,
+        )
     if user_failures >= LOGIN_USER_MAX_FAILURES:
-        return LOGIN_USER_FAILURE_WINDOW_SECONDS
+        return _seconds_until_unlocked(
+            r,
+            _user_key(username),
+            user_failures,
+            LOGIN_USER_MAX_FAILURES,
+            LOGIN_USER_FAILURE_WINDOW_SECONDS,
+            now,
+        )
     return None
 
 
@@ -150,7 +179,7 @@ def login(json: LoginSchema) -> FlaskResponse | tuple[FlaskResponse, int]:
         logger.warning("Login limit check failed: %s", e)
         return service_busy()
     if wait is not None:
-        return with_retry_after(err("ERR_RATE_LIMIT_EXCEEDED", 429), wait)
+        return with_retry_after(err("ERR_RATE_LIMIT_EXCEEDED", 429, retry_after=wait), wait)
 
     user = User.query.filter(User.username == username).first()
 
@@ -168,11 +197,13 @@ def login(json: LoginSchema) -> FlaskResponse | tuple[FlaskResponse, int]:
             return err("ERR_COMPETITION_ARCHIVED", 403)
 
     user_data = UserResponse.model_validate(user.to_dict(current_user_id=user.id))
-    resp = make_response(
-        LoginResponse(message="Logged in successfully.", user=user_data).model_dump_json()
+    expires_at = session_expiry()
+    body = LoginResponse(
+        message="Logged in successfully.", user=user_data, session_expires_at=iso_z(expires_at)
     )
+    resp = make_response(body.model_dump_json())
     resp.headers["Content-Type"] = "application/json"
-    set_auth_cookie(resp, user.id, user.role, user.password_hash)
+    set_auth_cookie(resp, user.id, user.role, user.password_hash, expires_at)
     return resp
 
 
@@ -212,4 +243,5 @@ def me() -> CurrentUserResponse | tuple[FlaskResponse, int]:
     if not user:
         return err("ERR_USER_NOT_FOUND", 404)
     user_data = UserResponse.model_validate(user.to_dict(current_user_id=user.id))
-    return CurrentUserResponse(user=user_data)
+    expires_at = datetime.fromtimestamp(request.user["exp"], UTC).replace(tzinfo=None)
+    return CurrentUserResponse(user=user_data, session_expires_at=iso_z(expires_at))

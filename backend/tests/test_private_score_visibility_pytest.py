@@ -149,7 +149,9 @@ class TestPrivateScoresAcrossPaths:
         }
 
     def _leaderboard_entry(self, client, role):
-        with patch("routes.leaderboard.build_and_cache_leaderboard", return_value=[self._entry()]):
+        with patch(
+            "services.leaderboard_service.build_and_cache_leaderboard", return_value=[self._entry()]
+        ):
             res = self._get(client, f"/api/challenges/{self.challenge.id}/leaderboard", role)
         assert res.status_code == 200
         return res.get_json()["leaderboard"][0]

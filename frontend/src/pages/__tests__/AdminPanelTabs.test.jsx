@@ -11,6 +11,7 @@ import { useAuth } from '../../AuthContext';
 import { useApp } from '../../context/AppContext';
 import AdminPanel from '../AdminPanel';
 import api from '../../services/ApiService';
+import { ADMIN_STATUS } from '../../components/admin/status/__tests__/fixtures';
 
 vi.mock('../../AuthContext', () => ({ useAuth: vi.fn() }));
 vi.mock('../../context/AppContext', () => ({ useApp: vi.fn() }));
@@ -119,7 +120,7 @@ describe('AdminPanel – tab navigation', () => {
     expect(btn).toBeInTheDocument();
   });
 
-  it('clicking "Workers and queues" polls the system status and opens no stream', async () => {
+  it('clicking "System status" polls the system status and opens no stream', async () => {
     const streams = [];
     global.EventSource = class {
       constructor(url) {
@@ -134,7 +135,7 @@ describe('AdminPanel – tab navigation', () => {
         : Promise.resolve({ ok: true, data: { items: [], total: 0, pages: 1 } }),
     );
     renderWithProviders(<AdminPanel />);
-    const btn = screen.getByRole('button', { name: 'Workers and queues' });
+    const btn = screen.getByRole('button', { name: 'System status' });
     await act(async () => fireEvent.click(btn));
     expect(api.get).toHaveBeenCalledWith('/admin/system-status', expect.anything());
     expect(streams).toEqual([]);
@@ -188,57 +189,24 @@ describe('AdminPanel – challenge selection states', () => {
   });
 });
 
-describe('AdminPanel – workers tab polling', () => {
+describe('AdminPanel – system status tab', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     useAuth.mockReturnValue({ currentUser: { id: 1, username: 'admin', role: 'admin' } });
     useApp.mockReturnValue({ ...baseAppContext });
   });
 
-  it('renders workers from the system status', async () => {
+  it('renders the workers from the system status', async () => {
     api.get.mockImplementation((url) =>
       Promise.resolve(
         url === '/admin/system-status'
-          ? {
-              ok: true,
-              status: 200,
-              data: {
-                status: 'operational',
-                components: { api: 'operational', scoring: 'operational' },
-                queues: [],
-                workers: [
-                  {
-                    name: 'celery@gpu-0',
-                    type: 'gpu',
-                    queues: ['evaluation_gpu'],
-                    online: false,
-                    last_seen: '2026-11-14T09:58:00Z',
-                    concurrency: 1,
-                    cpu_cores: 8,
-                    ram_gb: 16,
-                    gpu_type: 'NVIDIA T4',
-                    vram_gb: 16,
-                  },
-                ],
-                submissions: {
-                  queued: 0,
-                  running: 0,
-                  oldest_queued_seconds: null,
-                  completed_last_15m: 0,
-                  failed_last_15m: 0,
-                },
-                updated_at: '2026-11-14T10:00:00Z',
-              },
-            }
+          ? { ok: true, status: 200, data: ADMIN_STATUS }
           : { ok: true, data: { items: [], total: 0, pages: 1 } },
       ),
     );
     renderWithProviders(<AdminPanel />);
-    await act(async () =>
-      fireEvent.click(screen.getByRole('button', { name: 'Workers and queues' })),
-    );
-    expect(await screen.findByText('celery@gpu-0')).toBeInTheDocument();
-    expect(screen.getByText('Stale')).toBeInTheDocument();
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: /^System status/ })));
+    expect((await screen.findAllByText('cpu@w1')).length).toBeGreaterThan(0);
   });
 
   it('shows the error state when the status request fails', async () => {
@@ -250,9 +218,7 @@ describe('AdminPanel – workers tab polling', () => {
       ),
     );
     renderWithProviders(<AdminPanel />);
-    await act(async () =>
-      fireEvent.click(screen.getByRole('button', { name: 'Workers and queues' })),
-    );
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'System status' })));
     expect(await screen.findByRole('alert')).toHaveTextContent('An unexpected error occurred');
   });
 });

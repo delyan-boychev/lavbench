@@ -59,6 +59,40 @@ describe('GuideContext', () => {
     expect(state()).toBe('false|competitor|null');
   });
 
+  it('opens and closes the stage panel apart from the guide', () => {
+    function HowtoProbe() {
+      const { isOpen, howtoOpen, openHowto, closeHowto, openGuide } = useGuide();
+      return (
+        <div>
+          <span data-testid="howto">{`${isOpen}|${howtoOpen}`}</span>
+          <button onClick={openHowto}>howto</button>
+          <button onClick={closeHowto}>close-howto</button>
+          <button onClick={() => openGuide('competitor', '2')}>guide</button>
+        </div>
+      );
+    }
+    const { rerender } = render(
+      <GuideProvider userId="student-1">
+        <HowtoProbe />
+      </GuideProvider>,
+    );
+    const state = () => screen.getByTestId('howto').textContent;
+    expect(state()).toBe('false|false');
+    fireEvent.click(screen.getByText('howto'));
+    expect(state()).toBe('false|true');
+    fireEvent.click(screen.getByText('guide'));
+    expect(state()).toBe('true|true');
+    fireEvent.click(screen.getByText('close-howto'));
+    expect(state()).toBe('true|false');
+    fireEvent.click(screen.getByText('howto'));
+    rerender(
+      <GuideProvider userId="student-2">
+        <HowtoProbe />
+      </GuideProvider>,
+    );
+    expect(state()).toBe('false|false');
+  });
+
   it('needs its provider', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(() => render(<Probe />)).toThrow('useGuide must be used within GuideProvider');

@@ -91,7 +91,8 @@ deploy_docker() {
 
   # ── Build (Docker layer cache avoids unnecessary work) ──────────
   echo "  → Building $WORKER_IMAGE..."
-  docker build -t "$WORKER_IMAGE" -f backend/Dockerfile.worker backend/
+  docker build -t "$WORKER_IMAGE" -f backend/Dockerfile.worker \
+    --build-arg LAVBENCH_BUILD="$(git rev-parse --short HEAD 2>/dev/null || true)" backend/
   echo "  ✔ Build complete"
 
   # ── Remove old worker containers ───────────────────────────────
@@ -218,19 +219,30 @@ deploy_local() {
   echo "  ✔ Dependencies up to date"
   echo ""
 
+  # ── Custom evaluator environment (as in Dockerfile.worker) ──────
+  EVALUATOR_PREFIX="${XDG_DATA_HOME:-$HOME/.local/share}/lavbench/evaluator"
+  echo "  → Building the custom evaluator environment..."
+  PYTHON=python sh backend/scripts/build-evaluator-env.sh "$EVALUATOR_PREFIX" backend/evaluator-requirements.txt
+  export CUSTOM_EVALUATOR_PYTHON="$EVALUATOR_PREFIX/bin/python"
+  echo "  ✔ Evaluator environment at $EVALUATOR_PREFIX"
+  echo ""
+
   # ── Start Celery ────────────────────────────────────────────────
+  LAVBENCH_BUILD="$(git rev-parse --short HEAD 2>/dev/null || true)"
+  export LAVBENCH_BUILD
   cd backend
 
   if [ -n "$GPU_ID" ]; then
     echo "  → GPU worker: concurrency=${GPU_COUNT} (queue: gpu_queue)"
-    echo "  → CPU worker: concurrency=${CPU_CONCURRENCY} (queue: cpu_queue)"
+    echo "  → CPU worker: concurrency=${CPU_CONCURRENCY} (queues: cpu_queue, host_maintenance)"
     export WORKER_ROLE="eval"
     celery -A tasks.celery worker --loglevel=info -Q gpu_queue -c "$GPU_COUNT" --hostname="gpu@%h" &
-    exec celery -A tasks.celery worker --loglevel=info -Q cpu_queue -c "$CPU_CONCURRENCY" --hostname="cpu@%h"
+    # Only the CPU worker takes the per-host maintenance broadcast, so it runs once per host
+    exec celery -A tasks.celery worker --loglevel=info -Q cpu_queue,host_maintenance -c "$CPU_CONCURRENCY" --hostname="cpu@%h"
   else
-    echo "  → CPU worker: concurrency=${CPU_CONCURRENCY} (queue: cpu_queue)"
+    echo "  → CPU worker: concurrency=${CPU_CONCURRENCY} (queues: cpu_queue, host_maintenance)"
     export WORKER_ROLE="eval"
-    exec celery -A tasks.celery worker --loglevel=info -Q cpu_queue -c "$CONCURRENCY" --hostname="cpu@%h"
+    exec celery -A tasks.celery worker --loglevel=info -Q cpu_queue,host_maintenance -c "$CONCURRENCY" --hostname="cpu@%h"
   fi
 }
 

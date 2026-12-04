@@ -42,6 +42,7 @@ export default function LeaderboardView() {
           key={selectedChallenge.id}
           data={data?.leaderboard || []}
           tasks={data?.tasks || []}
+          window={data?.window}
           challenge={selectedChallenge}
           loading={isLoading}
           metricName={data?.metric_name || 'Score'}

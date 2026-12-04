@@ -11,7 +11,7 @@ vi.mock('../../../context/NotificationsContext', async (importOriginal) => ({
 
 const mockSystemStatus = vi.fn(() => ({ data: undefined }));
 vi.mock('../../../hooks/useSystemStatusQuery', () => ({
-  useSystemStatusQuery: () => mockSystemStatus(),
+  useSystemStatusQuery: (opts) => mockSystemStatus(opts),
 }));
 
 const mockFormatMetricName = vi.fn((name) => name.replace(/_/g, ' '));
@@ -208,30 +208,56 @@ describe('TaskForm', () => {
 
   describe('GPU hint', () => {
     it('warns when no GPU worker is online', () => {
-      mockSystemStatus.mockReturnValue({
-        data: { workers: [{ online: true, queues: ['cpu_queue'] }] },
-      });
+      mockSystemStatus.mockReturnValue({ data: { gpu_worker_online: false } });
       renderTaskForm();
       fireEvent.click(screen.getByText('Sandbox'));
       expect(screen.getByTestId('gpu-worker-hint')).toBeInTheDocument();
     });
 
     it('says nothing while the task does not ask for a GPU', () => {
-      mockSystemStatus.mockReturnValue({
-        data: { workers: [{ online: true, queues: ['cpu_queue'] }] },
-      });
+      mockSystemStatus.mockReturnValue({ data: { gpu_worker_online: false } });
       renderTaskForm({ taskForm: { ...defaultTaskForm, gpu_required: false } });
       fireEvent.click(screen.getByText('Sandbox'));
       expect(screen.queryByTestId('gpu-worker-hint')).not.toBeInTheDocument();
     });
 
     it('stays quiet while a GPU worker reports in', () => {
-      mockSystemStatus.mockReturnValue({
-        data: { workers: [{ online: true, queues: ['gpu_queue'] }] },
-      });
+      mockSystemStatus.mockReturnValue({ data: { gpu_worker_online: true } });
       renderTaskForm();
       fireEvent.click(screen.getByText('Sandbox'));
       expect(screen.queryByTestId('gpu-worker-hint')).not.toBeInTheDocument();
+    });
+
+    it.each([
+      [true, 'admin'],
+      [false, 'jury'],
+    ])('reads the status the role may see (admin: %s)', (isAdmin, role) => {
+      mockSystemStatus.mockReturnValue({ data: { gpu_worker_online: false } });
+      renderTaskForm({ isAdmin });
+      fireEvent.click(screen.getByText('Sandbox'));
+      expect(mockSystemStatus).toHaveBeenCalledWith({ role });
+    });
+  });
+
+  describe('Scoring lock', () => {
+    const lockedTask = { id: 1, title: 'Task', challenge_id: 1, files: [], scoring_locked: true };
+
+    it('explains the lock and disables the scoring fields', () => {
+      renderTaskForm({ editingTask: lockedTask, isCreatingTask: false, isAdmin: true });
+      fireEvent.click(screen.getByText('Evaluation'));
+      expect(screen.getByTestId('scoring-locked')).toBeInTheDocument();
+      expect(screen.getByDisplayValue('30')).toBeDisabled();
+    });
+
+    it('leaves the scoring editable before the first competitor run', () => {
+      renderTaskForm({
+        editingTask: { ...lockedTask, scoring_locked: false },
+        isCreatingTask: false,
+        isAdmin: true,
+      });
+      fireEvent.click(screen.getByText('Evaluation'));
+      expect(screen.queryByTestId('scoring-locked')).not.toBeInTheDocument();
+      expect(screen.getByDisplayValue('30')).toBeEnabled();
     });
   });
 
@@ -257,6 +283,26 @@ describe('TaskForm', () => {
       });
       fireEvent.click(screen.getByLabelText('Allow the emergency upload (nanoColab outage)'));
       expect(onToggleEmergency).toHaveBeenCalledWith(true);
+    });
+
+    it('is offered on a notebook task while the competition uses workspaces', () => {
+      renderTaskForm({
+        editingTask: { ...fileTask, evaluation_mode: 'notebook' },
+        isCreatingTask: false,
+        isAdmin: true,
+        challenges: [{ id: 1, workspaces_enabled: true }],
+      });
+      expect(screen.getByTestId('emergency-upload')).toBeInTheDocument();
+    });
+
+    it('is not offered on a notebook task without workspaces, where uploads are the way in', () => {
+      renderTaskForm({
+        editingTask: { ...fileTask, evaluation_mode: 'notebook' },
+        isCreatingTask: false,
+        isAdmin: true,
+        challenges: [{ id: 1, workspaces_enabled: false }],
+      });
+      expect(screen.queryByTestId('emergency-upload')).not.toBeInTheDocument();
     });
 
     it('is not shown to the jury', () => {

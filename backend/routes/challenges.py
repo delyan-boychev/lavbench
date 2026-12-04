@@ -22,7 +22,7 @@ from sqlalchemy.orm import joinedload
 from werkzeug.utils import secure_filename
 
 from config import Config
-from models import AuditLog, Challenge, Stage, Submission, Task, User, db
+from models import AuditLog, Challenge, ResultSnapshot, Stage, Submission, Task, User, db
 from models.submission import remove_submission_files
 from schemas.challenge import CreateChallengeSchema, UpdateChallengeSchema
 from schemas.environment import WorkspaceSettingSchema
@@ -38,6 +38,7 @@ from schemas.responses import (
     RevealResultsResponse,
     StageResponse,
 )
+from schemas.responses.challenge import MyStatusResponse
 from schemas.stage import (
     CreateStageSchema,
     RevealResultsSchema,
@@ -47,12 +48,16 @@ from services import contest_rules, environment_service
 from services.audit_service import challenge_audit_conditions
 from services.file_submission import labels_sha256, prune_label_cache
 from services.file_validation import validate_extension
+from services.leaderboard_service import record_result_snapshot
+from services.submission_service import my_status
 from services.task_data import export_files, remove_unreferenced_hf_zip
+from utils.access import ensure_registered
 from utils.audit import log_audit
 from utils.auth_utils import jury_access_required, login_required, rate_limit, role_required
 from utils.cache import invalidate_entity_cache
 from utils.cache_helpers import cached_or_compute
 from utils.cache_utils import invalidate_challenge_cache, invalidate_leaderboard_cache
+from utils.dates import iso_z
 from utils.dates import to_utc as _to_utc
 from utils.error_utils import err, format_size
 from utils.files import copy_with_digest
@@ -259,8 +264,6 @@ def get_challenge(challenge_id: Any) -> dict[str, Any] | tuple[FlaskResponse, in
     user_role = request.user["role"]
 
     if user_role == "competitor":
-        from utils.access import ensure_registered
-
         if not ensure_registered(user_id, challenge_id):
             return err("ERR_NOT_REGISTERED", 403)
 
@@ -277,8 +280,31 @@ def get_challenge(challenge_id: Any) -> dict[str, Any] | tuple[FlaskResponse, in
             lambda: db.get_or_404(Challenge, challenge_id).to_dict(view_role=user_role),
             timeout=600,
         )
+        # Windows follow the clock, so a cached copy gets fresh ones
+        contest_rules.attach_windows(
+            challenge_dict, db.get_or_404(Challenge, challenge_id), user_role
+        )
 
     return challenge_dict
+
+
+@challenges_bp.route("/<uuid:challenge_id>/my-status", methods=["GET"])
+@login_required
+@rate_limit(max_requests=60, window_seconds=60)
+@api.validate(
+    resp=Response(HTTP_200=MyStatusResponse, HTTP_403=ErrorResponse, HTTP_404=ErrorResponse),
+    tags=["Challenges"],
+    security=[{"cookieAuth": []}],
+)
+def get_my_status(challenge_id: Any) -> dict[str, Any] | tuple[FlaskResponse, int]:
+    """The competitor's runs left per task, active runs and queue places; staff use the queue."""
+    if request.user["role"] != "competitor":
+        return err("ERR_ACCESS_DENIED", 403)
+    user_id = request.user["user_id"]
+    if not ensure_registered(user_id, challenge_id):
+        return err("ERR_NOT_REGISTERED", 403)
+    challenge = db.get_or_404(Challenge, challenge_id)
+    return my_status(user_id, challenge)
 
 
 @challenges_bp.route("", methods=["POST"])
@@ -670,6 +696,8 @@ def delete_challenge(challenge_id: Any) -> MessageResponse | tuple[FlaskResponse
             db.session.delete(environment)
     db.session.flush()
 
+    ResultSnapshot.query.filter_by(challenge_id=challenge_id).delete(synchronize_session=False)
+
     # Delete stages (child of challenge)
     Stage.query.filter_by(challenge_id=challenge_id).delete(synchronize_session=False)
 
@@ -730,17 +758,13 @@ def delete_challenge(challenge_id: Any) -> MessageResponse | tuple[FlaskResponse
     )
 
 
-def _iso(moment: datetime | None) -> str | None:
-    return moment.isoformat() + "Z" if moment else None
-
-
 def _finalize_refusal(
     readiness: contest_rules.FinalizeReadiness, is_stage: bool
 ) -> tuple[FlaskResponse, int] | None:
     """The 409 that says which finalise condition is not met and from when it can be."""
     if readiness.ready:
         return None
-    when = _iso(readiness.available_at)
+    when = iso_z(readiness.available_at)
     if readiness.reason == contest_rules.FINALIZE_NOT_ENDED:
         message = f"Finalizing is possible after the deadline and its grace period, from {when}."
         if is_stage:
@@ -768,7 +792,7 @@ def _readiness_dict(readiness: contest_rules.FinalizeReadiness) -> dict[str, Any
     return {
         "ready": readiness.ready,
         "reason": readiness.reason,
-        "available_at": _iso(readiness.available_at),
+        "available_at": iso_z(readiness.available_at),
         "pending_runs": readiness.pending_runs,
     }
 
@@ -857,6 +881,7 @@ def finalize_challenge(
 
     challenge.scores_finalized = True
     challenge.reveal_results = json.reveal_results if json.reveal_results is not None else False
+    record_result_snapshot(challenge, None, request.user["user_id"])
     db.session.commit()
 
     log_audit(
@@ -1121,6 +1146,7 @@ def delete_stage(challenge_id: Any, stage_id: Any) -> MessageResponse | tuple[Fl
     tasks = Task.query.filter_by(stage_id=stage_id).all()
     for t in tasks:
         t.stage_id = None
+    ResultSnapshot.query.filter_by(stage_id=stage_id).delete(synchronize_session=False)
 
     db.session.delete(stage)
     db.session.commit()
@@ -1203,7 +1229,7 @@ def finalize_stage(
 
     stage.is_finalized = True
     stage.reveal_results = json.reveal_results if json.reveal_results is not None else False
-
+    record_result_snapshot(challenge, stage, request.user["user_id"])
     db.session.commit()
 
     log_audit(

@@ -6,8 +6,9 @@ const MAX_WAIT_S = 60;
 /**
  * Honour an error's Retry-After: `wait(error)` starts a countdown, and `secondsLeft` is 0
  * once the button may be pressed again. Nothing is retried automatically.
+ * @param {{ maxSeconds?: number }} [options] A lock the server enforces passes no cap
  */
-export function useRetryAfter() {
+export function useRetryAfter({ maxSeconds = MAX_WAIT_S } = {}) {
   const [until, setUntil] = useState(0);
   const [now, setNow] = useState(() => Date.now());
 
@@ -30,7 +31,7 @@ export function useRetryAfter() {
     if (!(seconds > 0)) return;
     const current = Date.now();
     setNow(current);
-    setUntil(current + Math.min(seconds, MAX_WAIT_S) * 1000);
+    setUntil(current + Math.min(seconds, maxSeconds) * 1000);
   };
 
   const secondsLeft = until ? Math.max(1, Math.ceil((until - now) / 1000)) : 0;

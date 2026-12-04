@@ -4,7 +4,7 @@ const carriesFiles = (e) => Array.from(e.dataTransfer?.types || []).includes('Fi
 
 /**
  * A file picker that also accepts dropped files. The input is cleared after every pick,
- * so choosing the same file again calls onFiles again.
+ * so choosing the same file again calls onFiles again. `disabled` takes no file at all.
  */
 export default function FileDropZone({
   onFiles,
@@ -12,6 +12,7 @@ export default function FileDropZone({
   multiple = false,
   className = '',
   draggingClassName = 'is-dragging',
+  disabled = false,
   children = null,
 }) {
   const [isDragging, setIsDragging] = useState(false);
@@ -42,7 +43,7 @@ export default function FileDropZone({
   };
 
   const handleDragEnter = (e) => {
-    if (!carriesFiles(e)) return;
+    if (disabled || !carriesFiles(e)) return;
     e.preventDefault();
     depth.current += 1;
     setIsDragging(true);
@@ -51,7 +52,7 @@ export default function FileDropZone({
   const handleDragOver = (e) => {
     if (!carriesFiles(e)) return;
     e.preventDefault();
-    e.dataTransfer.dropEffect = 'copy';
+    e.dataTransfer.dropEffect = disabled ? 'none' : 'copy';
   };
 
   const handleDragLeave = (e) => {
@@ -64,13 +65,16 @@ export default function FileDropZone({
     e.preventDefault();
     depth.current = 0;
     setIsDragging(false);
-    deliver(e.dataTransfer?.files);
+    if (!disabled) deliver(e.dataTransfer?.files);
   };
+
+  const classes = [className, isDragging && draggingClassName, disabled && 'is-disabled'];
 
   return (
     <label
-      className={isDragging ? `${className} ${draggingClassName}` : className}
+      className={classes.filter(Boolean).join(' ')}
       data-dragging={isDragging || undefined}
+      aria-disabled={disabled || undefined}
       onDragEnter={handleDragEnter}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
@@ -81,6 +85,7 @@ export default function FileDropZone({
         className="sr-only"
         accept={accept}
         multiple={multiple}
+        disabled={disabled}
         onChange={handleChange}
       />
       {children}

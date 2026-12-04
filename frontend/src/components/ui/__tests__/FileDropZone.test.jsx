@@ -33,6 +33,20 @@ describe('FileDropZone', () => {
     expect(onFiles).toHaveBeenCalledTimes(2);
   });
 
+  it('takes no file while disabled, yet still keeps the browser from opening a drop', () => {
+    const { onFiles, zone, input } = renderZone({ disabled: true });
+
+    expect(input).toBeDisabled();
+    expect(zone).toHaveAttribute('aria-disabled', 'true');
+    expect(zone).toHaveClass('zone', 'is-disabled');
+    fireEvent.dragEnter(zone, fileDrag());
+    expect(zone).not.toHaveClass('is-dragging');
+    const notCancelled = fireEvent.drop(zone, fileDrag([notebook()]));
+
+    expect(notCancelled).toBe(false);
+    expect(onFiles).not.toHaveBeenCalled();
+  });
+
   it('passes a dropped file to onFiles and prevents the browser from opening it', () => {
     const { onFiles, zone } = renderZone();
     const file = notebook();

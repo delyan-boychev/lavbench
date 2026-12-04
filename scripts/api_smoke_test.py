@@ -514,8 +514,9 @@ def main() -> int:
     code, data = Api(args.base).send("GET", "/api/status")
     check("GET /api/status 200 without login (Statuspage words)",
           code == 200 and isinstance(data, dict) and data.get("status") in STATUS_WORDS
-          and set(data.get("components", {})) == {"api", "scoring"}
-          and str(data.get("updated_at", "")).endswith("Z"),
+          and set(data.get("components", {})) == {"api", "scoring", "workspaces"}
+          and str(data.get("updated_at", "")).endswith("Z")
+          and str(data.get("server_time", "")).endswith("Z"),
           json.dumps(data)[:200] if isinstance(data, dict) else str(data)[:200])
     code, data = api.send("GET", "/apidoc/swagger/")
     check("GET /apidoc/swagger/ 200 HTML", code == 200 and isinstance(data, str) and "<html" in data.lower())
@@ -700,7 +701,8 @@ def main() -> int:
     check("GET /api/admin/system-status 200 (admin)",
           code == 200 and sstatus.get("status") in STATUS_WORDS
           and isinstance(sstatus.get("queues"), list) and isinstance(sstatus.get("workers"), list)
-          and isinstance(sstatus.get("submissions"), dict),
+          and isinstance(sstatus.get("submissions"), dict)
+          and isinstance(sstatus.get("checks"), dict) and isinstance(sstatus.get("alerts"), list),
           f"keys={sorted(sstatus.keys())[:8]}")
     queue_names = [q.get("name") for q in sstatus.get("queues", []) if isinstance(q, dict)]
     check("system-status lists cpu_queue and gpu_queue first",
@@ -884,7 +886,10 @@ def main() -> int:
         ("GET /api/admin/submissions/queue", "GET", "/api/admin/submissions/queue", None,
          {"j": (200, None), "c": (403, "ERR_ROLE_REQUIRED"), "n": (401, "ERR_TOKEN_INVALID")}),
         ("GET /api/admin/system-status", "GET", "/api/admin/system-status", None,
-         {"j": (200, None), "c": (403, "ERR_ROLE_REQUIRED"), "n": (401, "ERR_TOKEN_INVALID")}),
+         {"j": (403, "ERR_ROLE_REQUIRED"), "c": (403, "ERR_ROLE_REQUIRED"), "n": (401, "ERR_TOKEN_INVALID")}),
+        ("GET /api/jury/system-status", "GET", "/api/jury/system-status", None,
+         {"a": (403, "ERR_ROLE_REQUIRED"), "j": (200, None), "c": (403, "ERR_ROLE_REQUIRED"),
+          "n": (401, "ERR_TOKEN_INVALID")}),
         ("GET /api/status", "GET", "/api/status", None,
          {"j": (200, None), "c": (200, None), "n": (200, None)}),
         ("GET scores CSV (not finalized)", "GET", f"/api/admin/challenges/{cid}/download-scores-csv", None,

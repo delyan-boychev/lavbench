@@ -74,6 +74,18 @@ const ICON = {
   upload_done: Check,
   upload_failed: X,
   upload_cancelled: CircleX,
+  check_ok: CircleCheck,
+  check_warning: TriangleAlert,
+  check_error: CircleX,
+  check_unknown: CircleHelp,
+  window_not_started: CalendarClock,
+  window_open: Activity,
+  window_grace: Hourglass,
+  window_frozen: Snowflake,
+  results_pending: Clock,
+  results_final: Lock,
+  results_published: Eye,
+  killed: CircleX,
 };
 
 const CONFIG = {
@@ -232,6 +244,53 @@ const CONFIG = {
     style: 'border-amber-500/30 bg-amber-500/10 text-amber-400',
     key: 'badge.upload_cancelled',
   },
+  // The result of a system status check
+  check_ok: {
+    style: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400',
+    key: 'badge.check_ok',
+  },
+  check_warning: {
+    style: 'border-amber-500/30 bg-amber-500/10 text-amber-400',
+    key: 'badge.check_warning',
+  },
+  check_error: {
+    style: 'border-rose-500/30 bg-rose-500/10 text-rose-400',
+    key: 'badge.check_error',
+  },
+  check_unknown: {
+    style: 'border-slate-500/40 bg-slate-800/60 text-slate-400',
+    key: 'badge.check_unknown',
+  },
+  // A submission window and its results, from the server's window state
+  window_not_started: {
+    style: 'border-purple-500/30 bg-purple-500/10 text-purple-400',
+    key: 'badge.window_not_started',
+  },
+  window_open: {
+    style: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400',
+    key: 'badge.window_open',
+  },
+  window_grace: {
+    style: 'border-orange-500/30 bg-orange-500/10 text-orange-400',
+    key: 'badge.window_grace',
+  },
+  window_frozen: {
+    style: 'border-cyan-500/30 bg-cyan-500/10 text-cyan-400',
+    key: 'badge.window_frozen',
+  },
+  results_pending: {
+    style: 'border-amber-500/30 bg-amber-500/10 text-amber-400',
+    key: 'badge.results_pending',
+  },
+  results_final: {
+    style: 'border-indigo-500/30 bg-indigo-500/10 text-indigo-400',
+    key: 'badge.results_final',
+  },
+  results_published: {
+    style: 'border-sky-500/30 bg-sky-500/10 text-sky-400',
+    key: 'badge.results_published',
+  },
+  killed: { style: 'border-rose-500/30 bg-rose-500/10 text-rose-400', key: 'badge.killed' },
   admin: { style: 'border-rose-500/30 bg-rose-500/10 text-rose-400', key: 'badge.admin' },
   jury: { style: 'border-amber-500/30 bg-amber-500/10 text-amber-400', key: 'badge.jury' },
   competitor: { style: 'border-blue-500/30 bg-blue-500/10 text-blue-400', key: 'badge.competitor' },

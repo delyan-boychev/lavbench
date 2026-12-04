@@ -55,3 +55,12 @@ class SelectedCellsSchema(BaseModel):
                     f"Submission code may contain at most {Config.MAX_CODE_CELLS_CHARS} bytes.",
                 )
         return v
+
+
+class WorkspaceSubmitSchema(BaseModel):
+    """Notebook tasks name the reviewed solution.ipynb and the code cells left out."""
+
+    notebook_sha256: str | None = Field(None, pattern=r"^[0-9a-f]{64}$")
+    excluded_cell_indexes: list[int] = Field(
+        default_factory=list, max_length=Config.MAX_SELECTED_CELLS
+    )

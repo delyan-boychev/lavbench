@@ -194,6 +194,33 @@ class TestWatchdogStuckSubmissions:
         assert updated.public_score == 0.9
         assert updated.private_score == 0.8
 
+    def test_fallback_keeps_the_failure_code_and_evaluator_environment(self):
+        from utils.cache_utils import get_redis_client
+
+        r = get_redis_client()
+        if not r:
+            pytest.skip("Redis unavailable")
+
+        sub = self._create_submission("running")
+        fallback = {
+            "attempt_id": sub.celery_task_id,
+            "worker_id": "worker-watchdog",
+            "status": "failed",
+            "detailed_status": "failed",
+            "failure_code": "metric_missing",
+            "evaluator_env_sha256": "a" * 64,
+        }
+        r.set(f"worker:attempt:{sub.celery_task_id}", "worker-watchdog", ex=3600)
+        r.set(f"submission:{sub.id}:fallback", json.dumps(fallback))
+
+        with patch("utils.cache_utils.invalidate_leaderboard_cache"):
+            assert watchdog_stuck_submissions().get("recovered", 0) >= 1
+
+        db.session.expire_all()
+        updated = db.session.get(Submission, sub.id)
+        assert (updated.status, updated.failure_code) == ("failed", "metric_missing")
+        assert updated.evaluator_env_sha256 == "a" * 64
+
     def test_fallback_clears_redis_key(self):
         from utils.cache_utils import get_redis_client
 

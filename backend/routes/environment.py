@@ -179,10 +179,10 @@ def extend_environment(
     security=[{"cookieAuth": []}],
 )
 def list_workspaces(challenge_id: Any, environment_id: Any) -> dict[str, Any]:
-    """List every student with their workspace and latest submission; aliases while blind."""
+    """List every student with their workspace and latest submission, as ``utils.identity``
+    lets this viewer see them."""
     env, owner = _environment(challenge_id, environment_id)
-    show_identity = request.user["role"] == "admin" or not owner.challenge.double_blind
-    return {"workspaces": envs.workspace_rows(env, owner, show_identity)}
+    return {"workspaces": envs.workspace_rows(env, owner, request.user["role"])}
 
 
 @environment_bp.route("/challenges/<uuid:challenge_id>/environment/live", methods=["GET"])

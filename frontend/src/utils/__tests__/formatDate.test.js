@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { formatLocalizedDate, formatDateTime } from '../formatDate';
+import { formatLocalizedDate, formatDateTime, formatClock } from '../formatDate';
 
 vi.mock('../i18n', () => ({
   default: {
@@ -120,5 +120,24 @@ describe('formatLocalizedDate – option merging', () => {
 
   it('returns empty string for 0 (falsy number)', () => {
     expect(formatLocalizedDate(0)).toBe('');
+  });
+});
+
+describe('formatClock', () => {
+  it('shows the time of day in the competition timezone, on a 24-hour clock', () => {
+    expect(formatClock('2026-06-13T21:05:07Z', 'Europe/Sofia')).toBe('00:05');
+  });
+
+  it('adds seconds on request', () => {
+    expect(formatClock('2026-06-13T21:05:07Z', 'UTC', { seconds: true })).toBe('21:05:07');
+  });
+
+  it('accepts milliseconds', () => {
+    expect(formatClock(Date.UTC(2026, 5, 13, 8, 30), 'UTC')).toBe('08:30');
+  });
+
+  it('shows a dash for a missing or invalid time', () => {
+    expect(formatClock(null, 'UTC')).toBe('—');
+    expect(formatClock('not a date', 'UTC')).toBe('—');
   });
 });

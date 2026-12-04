@@ -88,7 +88,7 @@ def test_one_counted_run_in_python_and_both_sql_paths(
     assert entry["task_scores"][str(task.id)]["submission_id"] == want.id
     rows = list(csv.reader(io.StringIO(generate_scores_csv(challenge))))
     score = want.private_score if want.private_score is not None else (want.public_score or 0.0)
-    assert float(rows[1][rows[0].index(f"Task: {task.title}")]) == pytest.approx(score)
+    assert float(rows[1][rows[0].index(f"Score: {task.title}")]) == pytest.approx(score)
 
 
 def test_the_sql_and_python_orderings_agree(ended, sample_competitor):
@@ -299,3 +299,190 @@ def test_a_stage_is_judged_on_its_own_tasks_and_deadline(ended, sample_stage, sa
     task.stage_id = sample_stage.id
     db.session.commit()
     assert _readiness(challenge, sample_stage).reason == rules.FINALIZE_RUNS_PENDING
+
+
+# ── The window state ──
+
+
+def _windowed(challenge, *, start, end, now):
+    challenge.start_time = now + timedelta(minutes=start)
+    challenge.end_time = now + timedelta(minutes=end)
+    db.session.commit()
+
+
+# Each case: start and end in minutes from now, then the state and when it next changes
+WINDOW_CASES = [
+    ("before the start", 10, 60, rules.NOT_STARTED, "opens_at"),
+    ("at the start", 0, 60, rules.OPEN, "ends_at"),
+    ("running", -10, 60, rules.OPEN, "ends_at"),
+    ("at the published end", -60, 0, rules.OPEN, "ends_at"),
+    ("in the grace", -60, -1, rules.GRACE, "closes_at"),
+    ("after the grace", -600, -300, rules.CLOSED, None),
+]
+
+
+class TestWindowState:
+    @pytest.mark.parametrize(
+        ("name", "start", "end", "state", "changes"), WINDOW_CASES, ids=[c[0] for c in WINDOW_CASES]
+    )
+    def test_each_edge(self, sample_challenge, name, start, end, state, changes):
+        now = utcnow().replace(microsecond=0)
+        _windowed(sample_challenge, start=start, end=end, now=now)
+        window = rules.window_state(sample_challenge, None, now)
+        assert window.state == state
+        assert window.closes_at == window.ends_at + GRACE
+        assert window.changes_at == (getattr(window, changes) if changes else None)
+
+    def test_frozen_wins_over_open_and_grace(self, sample_challenge):
+        now = utcnow()
+        _windowed(sample_challenge, start=-60, end=-1, now=now)
+        sample_challenge.is_frozen = True
+        assert rules.window_state(sample_challenge, None, now).state == rules.FROZEN
+
+    def test_archived_and_inactive_are_closed(self, sample_challenge):
+        now = utcnow()
+        _windowed(sample_challenge, start=-60, end=60, now=now)
+        sample_challenge.is_archived = True
+        assert rules.window_state(sample_challenge, None, now).state == rules.CLOSED
+        sample_challenge.is_archived, sample_challenge.is_active = False, False
+        assert rules.window_state(sample_challenge, None, now).state == rules.CLOSED
+
+    def test_results_follow_finalising_and_the_reveal(self, sample_challenge):
+        sample_challenge.end_time = utcnow() - timedelta(hours=1)
+        assert rules.window_state(sample_challenge).results == rules.RESULTS_PENDING
+        sample_challenge.scores_finalized, sample_challenge.reveal_results = True, False
+        window = rules.window_state(sample_challenge)
+        assert (window.state, window.results) == (rules.CLOSED, rules.RESULTS_FINAL)
+        # Finalised but not revealed is staff information
+        assert window.to_dict("competitor")["results"] == "pending"
+        assert window.to_dict("jury")["results"] == "final"
+        sample_challenge.reveal_results = True
+        assert rules.window_state(sample_challenge).results == rules.RESULTS_PUBLISHED
+
+    def test_a_test_stage_has_its_own_window(self, sample_challenge):
+        now = utcnow()
+        _windowed(sample_challenge, start=60, end=600, now=now)
+        stage = Stage(
+            challenge_id=sample_challenge.id,
+            title="Practice",
+            stage_number=1,
+            is_test=True,
+            start_time=now - timedelta(minutes=10),
+            end_time=now + timedelta(minutes=20),
+        )
+        db.session.add(stage)
+        db.session.commit()
+        assert rules.window_state(sample_challenge, stage, now).state == rules.OPEN
+        assert rules.window_state(sample_challenge, None, now).state == rules.NOT_STARTED
+
+    def test_times_are_utc_with_z(self, sample_challenge):
+        payload = rules.window_state(sample_challenge).to_dict("admin")
+        assert payload["ends_at"].endswith("Z") and payload["closes_at"].endswith("Z")
+
+    def test_competitors_follow_the_current_then_next_regular_stage(self, sample_challenge):
+        now = utcnow()
+        _windowed(sample_challenge, start=-60, end=600, now=now)
+        first = Stage(
+            challenge_id=sample_challenge.id,
+            title="One",
+            stage_number=1,
+            start_time=now - timedelta(minutes=60),
+            end_time=now - timedelta(minutes=30),
+        )
+        second = Stage(
+            challenge_id=sample_challenge.id,
+            title="Two",
+            stage_number=2,
+            start_time=now + timedelta(minutes=30),
+            end_time=now + timedelta(minutes=90),
+        )
+        db.session.add_all([first, second])
+        db.session.commit()
+        payload = rules.attach_windows(
+            {"stages": [], "tasks": []}, sample_challenge, "competitor", now
+        )
+        assert payload["window"]["state"] == "not_started"
+        assert payload["window"]["ends_at"] == second.end_time.isoformat() + "Z"
+        staff = rules.attach_windows({}, sample_challenge, "admin", now)
+        assert staff["window"]["ends_at"] == sample_challenge.end_time.isoformat() + "Z"
+
+    def test_no_stages_follow_the_competition(self, sample_challenge):
+        payload = rules.attach_windows({}, sample_challenge, "competitor")
+        assert payload["window"]["ends_at"] == sample_challenge.end_time.isoformat() + "Z"
+
+    def test_task_payloads_carry_their_stage_window(
+        self, client, auth_headers, tokens, sample_task, sample_stage
+    ):
+        sample_task.stage_id = sample_stage.id
+        db.session.commit()
+        res = client.get(f"/api/tasks/{sample_task.id}", headers=auth_headers(tokens.admin))
+        window = res.get_json()["window"]
+        assert window["ends_at"] == sample_stage.end_time.isoformat() + "Z"
+        assert res.get_json()["submission_deadline"] == window["closes_at"]
+
+
+# ── The ranking key ──
+
+
+def _row(name, public=None, points=0, submitted=True, user_id=None, baseline=False):
+    row = {
+        "user": None if baseline else {"id": user_id or name, "name": name},
+        "public_score": public,
+        "total_points": points,
+        "has_submitted": submitted,
+    }
+    if baseline:
+        row.update(label="Baseline", is_baseline_entry=True)
+    return row
+
+
+def _ordered(rows, by_points):
+    ranked = sorted(
+        rows, key=lambda r: rules.ranking_key(r, by_points, (r["user"] or {}).get("name") or "")
+    )
+    rules.assign_overall_ranks(ranked, by_points)
+    return [((r["user"] or {}).get("name") or r["label"], r["rank"]) for r in ranked]
+
+
+def test_ranking_key_orders_by_score_then_the_shown_name():
+    rows = [_row("carol", 0.5), _row("Bob", 0.9), _row("alice", 0.9), _row("dave", None, 0, False)]
+    assert _ordered(rows, by_points=False) == [
+        ("alice", 1),
+        ("Bob", 1),
+        ("carol", 3),
+        ("dave", None),
+    ]
+
+
+def test_ranking_key_orders_by_points_once_ranked_by_points():
+    rows = [_row("bob", 0.1, points=7), _row("amy", 0.9, points=7), _row("cid", 0.99, points=3)]
+    assert _ordered(rows, by_points=True) == [("amy", 1), ("bob", 1), ("cid", 3)]
+
+
+def test_ranking_key_breaks_equal_names_by_user_id():
+    first = rules.ranking_key(_row("sam", 0.5, user_id="a"), False, "sam")
+    second = rules.ranking_key(_row("sam", 0.5, user_id="b"), False, "sam")
+    assert first < second
+
+
+def test_the_baseline_is_placed_by_score_without_a_rank():
+    rows = [_row("amy", 0.4), _row("", 0.6, baseline=True), _row("bob", 0.8)]
+    assert _ordered(rows, by_points=False) == [("bob", 1), ("Baseline", None), ("amy", 2)]
+
+
+@pytest.mark.parametrize(
+    ("final", "revealed", "staff", "competitor"),
+    [(False, False, False, False), (True, False, True, False), (True, True, True, True)],
+)
+def test_a_tab_ranks_by_points_once_final_and_for_competitors_once_revealed(
+    sample_challenge, sample_stage, db_session, final, revealed, staff, competitor
+):
+    sample_stage.is_finalized = final
+    sample_stage.reveal_results = revealed
+    db_session.commit()
+
+    for role in ("admin", "jury"):
+        assert rules.ranked_by_points(role, sample_challenge, sample_stage) is staff
+    assert rules.ranked_by_points("competitor", sample_challenge, sample_stage) is competitor
+    # A final stage does not rank the whole competition by points
+    assert rules.ranked_by_points("admin", sample_challenge) is False

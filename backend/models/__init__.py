@@ -13,6 +13,7 @@ from models.naming import (
     metric_direction_from_config,
     to_base36,
 )
+from models.result_snapshot import ResultSnapshot
 from models.stage import Stage
 from models.submission import Submission, _delete_submission_files
 from models.task import Task
@@ -32,6 +33,7 @@ __all__ = [
     "Challenge",
     "Environment",
     "JuryChallenge",
+    "ResultSnapshot",
     "Stage",
     "Submission",
     "Task",

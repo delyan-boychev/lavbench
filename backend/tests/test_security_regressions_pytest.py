@@ -173,7 +173,10 @@ def test_bulk_reset_stays_admin_only(client, world, csrf_headers):
 def test_user_list_says_which_resets_the_viewer_may_run(client, world, csrf_headers, db_session):
     def flags(token):
         res = client.get("/api/admin/users?per_page=100", headers=csrf_headers(token))
-        return {row["id"]: row["can_reset_password"] for row in res.get_json()["items"]}
+        return {
+            row["id"] or row["alias_id"]: row["can_reset_password"]
+            for row in res.get_json()["items"]
+        }
 
     admin_view = flags(world.admin_token)
     assert admin_view[str(world.admin.id)] is False
@@ -182,7 +185,8 @@ def test_user_list_says_which_resets_the_viewer_may_run(client, world, csrf_head
     assert flags(world.jury_token) == {str(world.comp_a.id): True}
     world.a.start_time = utcnow() - timedelta(minutes=1)
     db_session.commit()
-    assert flags(world.jury_token) == {str(world.comp_a.id): False}
+    # Judging by alias, the jury gets no ids
+    assert flags(world.jury_token) == {world.comp_a.alias_id: False}
 
 
 def test_jury_cannot_adopt_a_competitor_without_competition(client, world, csrf_headers):
@@ -228,7 +232,9 @@ def test_object_from_another_competition_is_refused(client, world, csrf_headers)
         f"/api/challenges/{world.a.id}/users/{world.comp_b.id}/best-submissions",
         headers=csrf_headers(world.jury_token),
     )
-    assert res.status_code == 403
+    # The competitor key is looked up only inside the URL's competition
+    assert res.status_code == 404
+    assert res.get_json()["code"] == "ERR_USER_NOT_FOUND"
 
 
 def _jury_routes(app):
@@ -258,6 +264,7 @@ def test_unassigned_jury_is_refused_on_every_jury_scoped_route(
         "stage_id": world.stage_b.id,
         "submission_id": world.sub_b.id,
         "user_id": world.comp_b.id,
+        "competitor_key": world.comp_b.id,
         "filename": "data.csv",
         "kind": "notebook",
         "environment_id": uuid.uuid4(),
@@ -426,7 +433,7 @@ def test_failed_logins_lock_the_address(client, db_session, create_user, redis_f
     assert ok.status_code == 200
 
 
-def test_failed_logins_lock_the_username(client, db_session, create_user, redis_flush):
+def test_failed_logins_lock_the_username(client, db_session, create_user, redis_flush, monkeypatch):
     create_user(username="student4", password="Correct-horse-4")
     db_session.commit()
     for _ in range(auth_routes.LOGIN_USER_MAX_FAILURES):
@@ -437,6 +444,17 @@ def test_failed_logins_lock_the_username(client, db_session, create_user, redis_
     )
     assert res.status_code == 429
     assert res.get_json()["code"] == "ERR_RATE_LIMIT_EXCEEDED"
+    # The wait is what is left of the window, the same in the header and the body
+    wait = int(res.headers["Retry-After"])
+    assert 0 < wait <= auth_routes.LOGIN_USER_FAILURE_WINDOW_SECONDS
+    assert res.get_json()["retry_after"] == wait
+    later = auth_routes.time.time() + 20
+    monkeypatch.setattr(auth_routes.time, "time", lambda: later)
+    again = client.post(
+        "/api/auth/login", json={"username": "student4", "password": "Correct-horse-4"}
+    )
+    assert again.status_code == 429
+    assert int(again.headers["Retry-After"]) <= wait - 19
 
 
 def test_password_checks_run_off_the_gevent_hub(client, db_session, create_user, monkeypatch):

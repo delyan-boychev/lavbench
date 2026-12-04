@@ -14,6 +14,7 @@ import pandas as pd
 
 from config import Config
 from services.evaluation.exceptions import EvaluationError
+from services.hf_zip import SHA256_RE
 from utils.limited_process import run_limited
 
 logger = logging.getLogger(__name__)
@@ -21,6 +22,8 @@ logger = logging.getLogger(__name__)
 _EXIT_INVALID_SCRIPT = 3
 _EXIT_INVALID_OUTPUT = 4
 _MAX_FILE_BYTES = 256 * 1024 * 1024
+# Written next to the interpreter by scripts/build-evaluator-env.sh
+_ENV_HASH_FILE = "requirements.sha256"
 
 # Trusted harness, run under utils.limited_process: loads the evaluator and scores every split
 _HARNESS = '''\
@@ -72,6 +75,17 @@ sys.exit(main())
 '''
 
 
+def evaluator_env_sha256() -> str | None:
+    """The sha256 of the evaluator-requirements.txt the evaluator environment was built from."""
+    prefix = os.path.dirname(os.path.dirname(Config.CUSTOM_EVALUATOR_PYTHON))
+    try:
+        with open(os.path.join(prefix, _ENV_HASH_FILE), encoding="ascii") as f:
+            value = f.read().strip()
+    except (OSError, ValueError):
+        return None
+    return value if SHA256_RE.fullmatch(value) else None
+
+
 def _clean_metrics(result: Any) -> dict[str, float]:
     """Require a mapping of metric names to finite floats."""
     if not isinstance(result, dict):
@@ -120,10 +134,22 @@ def run_custom_evaluator_splits(
 ) -> list[dict[str, float]]:
     """Score every split in one evaluator process and return one metric mapping per split.
 
-    The evaluator runs in the worker's interpreter with a clean environment, a private
-    temporary folder and resource limits; it has no network or filesystem isolation, an
-    accepted risk because evaluators come only from admins and jury and every upload is audited.
+    The evaluator runs in the fixed evaluator environment (CUSTOM_EVALUATOR_PYTHON) with a
+    clean environment, a private temporary folder and resource limits; it has no network or
+    filesystem isolation, an accepted risk because evaluators come only from admins and jury
+    and every upload is audited.
     """
+    python = Config.CUSTOM_EVALUATOR_PYTHON
+    if not os.access(python, os.X_OK):
+        # Never fall back to the worker's interpreter: scores must come from the fixed environment
+        logger.error(
+            "Custom evaluator environment %s is missing on this worker; rebuild the worker image",
+            python,
+        )
+        raise EvaluationError(
+            "EVALUATOR_ENV_MISSING",
+            "The custom evaluator environment is missing on this worker.",
+        )
     time_limit = Config.CUSTOM_EVALUATOR_TIME_LIMIT_SECONDS
     workdir = tempfile.mkdtemp(prefix="custom_eval_")
     try:
@@ -146,6 +172,7 @@ def run_custom_evaluator_splits(
                 _HARNESS,
                 [eval_path, opts_path, result_path, *pairs],
                 workdir,
+                python=python,
                 memory_mb=Config.CUSTOM_EVALUATOR_MEMORY_MB,
                 time_limit=time_limit,
                 max_file_bytes=_MAX_FILE_BYTES,

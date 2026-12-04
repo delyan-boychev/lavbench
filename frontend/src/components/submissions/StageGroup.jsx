@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import Badge from '../ui/Badge';
+import WindowBadge from '../ui/WindowBadge';
 import BestSubmissionCard from './BestSubmissionCard';
 
 export default function StageGroup({
@@ -20,21 +20,7 @@ export default function StageGroup({
         <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-400">
           {stage ? stage.title : challenge?.title}
         </span>
-        {stage && (
-          <Badge
-            status={
-              stage.is_finalized && stage.reveal_results
-                ? 'public'
-                : stage.is_finalized && !stage.reveal_results
-                  ? 'internal'
-                  : new Date() > new Date(stage.end_time)
-                    ? 'grading'
-                    : new Date() < new Date(stage.start_time)
-                      ? 'future'
-                      : 'active'
-            }
-          />
-        )}
+        {stage && <WindowBadge window={stage.window} />}
       </div>
       <div className="flex flex-col gap-1.5">
         {tasks.map((task) => {

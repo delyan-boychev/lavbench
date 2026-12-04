@@ -1070,6 +1070,7 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
         onClose={() => setFinalizingStage(null)}
         readiness={finalizeStatus?.stages?.find((s) => s.stage_id === finalizingStage?.id) ?? null}
         isStage
+        timeZone={stageChallenge?.timezone}
       />
 
       <FinalizeDialog
@@ -1087,6 +1088,7 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
         onConfirm={handleSaveFinalizeChallenge}
         onClose={() => setFinalizingChallenge(null)}
         readiness={finalizeStatus?.challenge ?? null}
+        timeZone={finalizingChallenge?.timezone}
       />
     </div>
   );

@@ -7,7 +7,8 @@ import TabScrollContainer from '../ui/TabScrollContainer';
 import EmptyState from '../ui/EmptyState';
 import { useTranslation } from 'react-i18next';
 import { RefreshCw, BarChart3, Layers, CheckSquare } from 'lucide-react';
-import Badge from '../ui/Badge';
+import WindowBadge from '../ui/WindowBadge';
+import { competitorKey } from '../../utils/competitorKey';
 import { parsePoints } from '../../utils/points';
 import Row from './LeaderboardRow';
 import { useSaveManualPoints } from '../../hooks/useLeaderboardMutations';
@@ -18,6 +19,7 @@ export default function LeaderboardTable({
   data,
   tasks,
   challenge,
+  window: boardWindow = null,
   loading,
   onRefresh,
   metricName,
@@ -41,25 +43,14 @@ export default function LeaderboardTable({
 
   const savePointsMutation = useSaveManualPoints();
 
+  // The server lists only the tasks this viewer may see; a stage shows once it has opened
   const visibleStages = React.useMemo(() => {
-    const now = new Date();
     if (!isCompetitor) return challengeStages || [];
-    return challengeStages?.filter((st) => new Date(st.start_time) <= now) || [];
+    return challengeStages?.filter((st) => st.window?.state !== 'not_started') || [];
   }, [challengeStages, isCompetitor]);
 
   const isStageTab = visibleStages.some((st) => st.id === activeTab);
-
-  const visibleTasks = React.useMemo(() => {
-    const now = new Date();
-    if (!isCompetitor) return tasks || [];
-    return (
-      tasks?.filter((task) => {
-        if (!task.stage_id) return true;
-        const stage = challengeStages?.find((st) => st.id === task.stage_id);
-        return stage ? new Date(stage.start_time) <= now : false;
-      }) || []
-    );
-  }, [tasks, challengeStages, isCompetitor]);
+  const visibleTasks = tasks || [];
 
   const [scoringModalOpen, setScoringModalOpen] = useState(false);
   const [scoringUser, setScoringUser] = useState(null);
@@ -102,7 +93,7 @@ export default function LeaderboardTable({
     try {
       await savePointsMutation.mutateAsync({
         challengeId: challenge.id,
-        user_id: scoringUser.id,
+        user_id: competitorKey(scoringUser),
         points: { [scoringTask.id]: pts },
         reason: scoringReason.trim() || undefined,
       });
@@ -151,7 +142,7 @@ export default function LeaderboardTable({
   }, [data, activeTab, isStageTab]);
 
   const rowKey = (entry) =>
-    entry.is_baseline_entry ? 'baseline' : (entry.user?.id ?? `row-${entry.rank}`);
+    entry.is_baseline_entry ? 'baseline' : (competitorKey(entry.user) ?? `row-${entry.rank}`);
   const rowOrderSignature = `${activeTab}|${displayData.map(rowKey).join(',')}`;
 
   const rowElementsRef = useRef({});
@@ -248,16 +239,6 @@ export default function LeaderboardTable({
     (isFinalized && revealResults) ||
     (!isJuryOrAdmin && !isFinalized && taskStageRevealed);
 
-  // Competition status for the header badge
-  const competitionStatus = isFinalized
-    ? revealResults
-      ? 'public'
-      : 'internal'
-    : challenge?.start_time && new Date() < new Date(challenge.start_time)
-      ? 'future'
-      : challenge?.end_time && new Date() > new Date(challenge.end_time)
-        ? 'grading'
-        : 'active';
   return (
     <div className="flex flex-col gap-4">
       {/* Header */}
@@ -281,7 +262,7 @@ export default function LeaderboardTable({
                 count: data.filter((e) => !e.is_baseline_entry).length,
               })}
               <span className="ml-2">
-                <Badge status={competitionStatus} />
+                <WindowBadge window={boardWindow ?? challenge?.window} />
               </span>
             </p>
           </div>
@@ -351,28 +332,9 @@ export default function LeaderboardTable({
                         number: stage.stage_number,
                         title: stage.title,
                       })}
-                      {(() => {
-                        const now = new Date();
-                        const start = new Date(stage.start_time);
-                        const end = new Date(stage.end_time);
-                        let stStatus;
-                        if (stage.is_finalized && stage.reveal_results) {
-                          stStatus = 'public';
-                        } else if (stage.is_finalized && !stage.reveal_results) {
-                          stStatus = 'internal';
-                        } else if (now > end) {
-                          stStatus = 'grading';
-                        } else if (now < start) {
-                          stStatus = 'future';
-                        } else {
-                          stStatus = 'active';
-                        }
-                        return (
-                          <span className="ml-1.5">
-                            <Badge status={stStatus} />
-                          </span>
-                        );
-                      })()}
+                      <span className="ml-1.5">
+                        <WindowBadge window={stage.window} />
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -500,11 +462,13 @@ export default function LeaderboardTable({
                       entry={entry}
                       rank={entry.rank}
                       tasks={visibleTasks}
-                      isCurrentUser={entry.user?.id === currentUser?.id}
+                      isCurrentUser={
+                        isCompetitor && entry.user?.id != null && entry.user.id === currentUser?.id
+                      }
                       isFinalized={isFinalized}
                       doubleBlind={challenge?.double_blind !== false}
-                      isExpanded={expandedUserIds.has(entry.user?.id)}
-                      onToggleExpand={() => handleToggleExpand(entry.user?.id)}
+                      isExpanded={expandedUserIds.has(key)}
+                      onToggleExpand={() => handleToggleExpand(key)}
                       challengeId={challenge?.id}
                       showPublicCols={showPublicCols}
                       showPrivateCols={showPrivateCols}

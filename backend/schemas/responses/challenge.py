@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
 
 from schemas.responses._base import RESPONSE_CONFIG
-from schemas.responses.common import CellResponse
+from schemas.responses.common import CellResponse, WindowState
 from schemas.responses.environment import WorkspaceSettingResponse
-from schemas.responses.task import TaskResponse
+from schemas.responses.task import TaskAdminResponse
 
 # ── Stage ───────────────────────────────────────────────────────────────
 
@@ -24,6 +25,7 @@ class StageResponse(BaseModel):
     is_finalized: bool | None = None
     reveal_results: bool | None = None
     is_test: bool | None = None
+    window: WindowState | None = None
 
     model_config = RESPONSE_CONFIG
 
@@ -49,12 +51,15 @@ class ChallengeResponse(BaseModel):
     double_blind: bool | None = None
     timezone: str = "UTC"
     status: str | None = None
-    tasks: list[TaskResponse] = []
+    tasks: list[TaskAdminResponse] = Field(
+        default_factory=list, description="The staff-only task fields are null for competitors"
+    )
     stages: list[StageResponse] = []
     num_tasks: int = 0
     deadline_grace_period_seconds: int = 180
     workspace: WorkspaceSettingResponse | None = None
     workspaces_enabled: bool = False
+    window: WindowState | None = None
 
     model_config = RESPONSE_CONFIG
 
@@ -116,6 +121,9 @@ class ArchiveResponse(BaseModel):
 class ParseNotebookResponse(BaseModel):
     filename: str
     cells: list[CellResponse]
+    notebook_sha256: str | None = Field(
+        None, description="Workspace notebooks: send it back to submit the reviewed version"
+    )
 
     model_config = RESPONSE_CONFIG
 
@@ -132,3 +140,42 @@ class SubmitResponse(BaseModel):
 
 
 # ── Final selection (model lives in submission.py to avoid circular refs) ──
+
+
+class MyTaskStatus(BaseModel):
+    task_id: UUID
+    runs_used_today: int
+    daily_limit: int
+    runs_left_today: int
+    resets_at: str = Field(..., description="Next local midnight in the competition's timezone")
+    period_limit: int | None = None
+    period_used: int | None = None
+    period_resets_at: str | None = Field(
+        None, description="When the oldest run in the rolling window stops counting"
+    )
+    scored_runs: int
+    submit_paths: list[Literal["workspace", "upload"]]
+
+    model_config = RESPONSE_CONFIG
+
+
+class MyQueuedRun(BaseModel):
+    submission_id: UUID
+    task_id: UUID | None = None
+    queue_position: int | None = Field(None, description="Approximate place in the queue, 1 = next")
+
+    model_config = RESPONSE_CONFIG
+
+
+class MyStatusResponse(BaseModel):
+    """A competitor's own limits and runs in one competition."""
+
+    server_time: str
+    active_runs: int
+    max_active_runs: int
+    final_selection_window_seconds: int
+    grace_seconds: int
+    tasks: list[MyTaskStatus]
+    queued: list[MyQueuedRun]
+
+    model_config = RESPONSE_CONFIG

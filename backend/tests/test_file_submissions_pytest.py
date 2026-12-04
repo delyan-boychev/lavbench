@@ -17,9 +17,10 @@ from models import (
     Submission,
     Task,
     Workspace,
+    WorkspaceSetting,
 )
 from services import environment_package, file_submission, nanocolab_client
-from services.submission_service import resolve_gpu_required
+from services.submission_service import resolve_gpu_required, submit_paths
 from services.submission_status import INFRA_FAILURE, QUEUED, RUNNING, transition
 from tests.helpers.nanocolab_fake import install
 from tests.helpers.task_files import LABELLED
@@ -446,7 +447,7 @@ def test_export_routes_are_rate_limited(
 # ── Quotas and routing ──
 
 
-def test_quota_is_shared_across_routes_and_skips_baselines_and_platform_failures(
+def test_quota_is_per_task_shared_across_routes_and_skips_baselines_and_platform_failures(
     client,
     tokens,
     csrf_headers,
@@ -458,7 +459,7 @@ def test_quota_is_shared_across_routes_and_skips_baselines_and_platform_failures
     sample_challenge,
     sample_competitor,
 ):
-    sample_challenge.max_eval_requests = 2
+    sample_challenge.max_eval_requests = 1
     file_task.emergency_upload_enabled = True
     notebook_task = Task(
         challenge_id=sample_challenge.id, title="Notebook", folder_name="nb", files=LABELLED
@@ -769,18 +770,25 @@ def test_jury_downloads_by_alias_while_double_blind(
     assert competitor.status_code == 403
     own = client.get(
         f"/api/challenges/{sample_challenge.id}/tasks/{file_task.id}/users/"
-        f"{sample_competitor.id}/download",
+        f"{sample_competitor.alias_id}/download",
         headers=jury_headers,
     )
     assert own.status_code == 404
     db_session.get(Submission, submission_id).status = "completed"
     db_session.commit()
-    best = client.get(
+    by_id = client.get(
         f"/api/challenges/{sample_challenge.id}/tasks/{file_task.id}/users/"
         f"{sample_competitor.id}/download",
         headers=jury_headers,
     )
-    assert best.status_code == 200
+    # The jury judging by alias cannot name a competitor by id
+    assert by_id.status_code == 404
+    best = client.get(
+        f"/api/challenges/{sample_challenge.id}/tasks/{file_task.id}/users/"
+        f"{sample_competitor.alias_id}/download",
+        headers=jury_headers,
+    )
+    assert best.status_code == 200, best.get_json()
     assert best.data == NOTEBOOK
     assert "Jane" not in best.headers["Content-Disposition"]
 
@@ -1341,3 +1349,149 @@ def test_a_limit_hit_still_refuses_the_file(file_task, tmp_path, monkeypatch):
     monkeypatch.setattr(file_submission, "run_limited", killed)
     problem = file_submission.check_parquet(str(good), rules)
     assert problem is not None and problem[0] == file_submission.TOO_COMPLEX
+
+
+# ── Notebook tasks in a workspace round ──
+
+
+WORKSPACE_NOTEBOOK = {
+    "nbformat": 4,
+    "nbformat_minor": 5,
+    "metadata": {},
+    "cells": [
+        {"cell_type": "markdown", "source": ["# Title"], "metadata": {}},
+        {"cell_type": "code", "source": ["x = 1"], "metadata": {}, "outputs": []},
+        {"cell_type": "code", "source": ["print(x)"], "metadata": {}, "outputs": []},
+        {"cell_type": "code", "source": ["scratch()"], "metadata": {}, "outputs": []},
+    ],
+}
+NOTEBOOK_BYTES = json.dumps(WORKSPACE_NOTEBOOK).encode()
+NOTEBOOK_SHA = hashlib.sha256(NOTEBOOK_BYTES).hexdigest()
+
+
+@pytest.fixture
+def notebook_task(db_session, file_task, workspace, fake, sample_challenge):
+    file_task.evaluation_mode = "notebook"
+    db_session.add(WorkspaceSetting(challenge_id=sample_challenge.id, enabled=True, image_id="py"))
+    db_session.commit()
+    fake.put_file(workspace, f"{FOLDER}/solution.ipynb", NOTEBOOK_BYTES)
+    return file_task
+
+
+def _post(client, headers, url, body=None):
+    return client.post(url, headers=headers, json=body)
+
+
+def test_loading_the_notebook_returns_its_sha256(client, tokens, csrf_headers, notebook_task):
+    url = f"/api/tasks/{notebook_task.id}/workspace-notebook"
+    response = _post(client, csrf_headers(tokens.competitor), url)
+    assert response.status_code == 200, response.get_json()
+    assert response.get_json()["notebook_sha256"] == NOTEBOOK_SHA
+
+
+def test_submit_takes_the_reviewed_cells_from_the_workspace(
+    client, tokens, csrf_headers, notebook_task, enqueued, db_session
+):
+    url = f"/api/tasks/{notebook_task.id}/submit-workspace"
+    body = {"notebook_sha256": NOTEBOOK_SHA, "excluded_cell_indexes": [3]}
+    response = _post(client, csrf_headers(tokens.competitor), url, body)
+    assert response.status_code == 202, response.get_json()
+    submission = db_session.get(Submission, response.get_json()["submission_id"])
+    assert submission.origin == "workspace"
+    assert [cell["source"] for cell in json.loads(submission.code_cells)] == ["x = 1", "print(x)"]
+
+
+def test_a_notebook_changed_since_review_is_refused(
+    client, tokens, csrf_headers, notebook_task, enqueued
+):
+    url = f"/api/tasks/{notebook_task.id}/submit-workspace"
+    for body in ({"notebook_sha256": "0" * 64}, {}):
+        response = _post(client, csrf_headers(tokens.competitor), url, body)
+        assert response.status_code == 409
+        assert response.get_json()["code"] == "ERR_WORKSPACE_NOTEBOOK_CHANGED"
+    assert Submission.query.count() == 0
+
+
+def test_excluding_every_code_cell_is_refused(
+    client, tokens, csrf_headers, notebook_task, enqueued
+):
+    url = f"/api/tasks/{notebook_task.id}/submit-workspace"
+    body = {"notebook_sha256": NOTEBOOK_SHA, "excluded_cell_indexes": [1, 2, 3]}
+    response = _post(client, csrf_headers(tokens.competitor), url, body)
+    assert response.get_json()["code"] == "ERR_INVALID_SELECTED_CELLS"
+
+
+def test_the_window_gate_still_applies(
+    client, tokens, csrf_headers, notebook_task, enqueued, db_session
+):
+    notebook_task.challenge.is_frozen = True
+    db_session.commit()
+    url = f"/api/tasks/{notebook_task.id}/submit-workspace"
+    body = {"notebook_sha256": NOTEBOOK_SHA}
+    response = _post(client, csrf_headers(tokens.competitor), url, body)
+    assert response.get_json()["code"] == "ERR_COMPETITION_FROZEN"
+
+
+def test_upload_in_a_workspace_round_needs_the_emergency_switch(
+    client, tokens, csrf_headers, notebook_task, enqueued, db_session
+):
+    url = f"/api/tasks/{notebook_task.id}/submit"
+    cells = {"selected_cells": [{"source": "print(1)"}]}
+    refused = _post(client, csrf_headers(tokens.competitor), url, cells)
+    assert (refused.status_code, refused.get_json()["code"]) == (
+        403,
+        "ERR_EMERGENCY_UPLOAD_DISABLED",
+    )
+    staff = _post(client, csrf_headers(tokens.admin), url, cells)
+    assert staff.status_code == 202
+    assert db_session.get(Submission, staff.get_json()["submission_id"]).origin == "cells"
+
+    switch = client.put(
+        f"/api/tasks/{notebook_task.id}/emergency-upload",
+        headers=csrf_headers(tokens.admin),
+        json={"enabled": True, "reason": "nanoColab is down"},
+    )
+    assert switch.status_code == 200, switch.get_json()
+    accepted = _post(client, csrf_headers(tokens.competitor), url, cells)
+    assert accepted.status_code == 202
+    row = db_session.get(Submission, accepted.get_json()["submission_id"])
+    assert row.origin == "emergency_upload"
+
+
+def test_the_switch_does_not_apply_outside_a_workspace_round(
+    client, tokens, csrf_headers, notebook_task, db_session
+):
+    WorkspaceSetting.query.delete()
+    db_session.commit()
+    response = client.put(
+        f"/api/tasks/{notebook_task.id}/emergency-upload",
+        headers=csrf_headers(tokens.admin),
+        json={"enabled": True, "reason": "Outage"},
+    )
+    assert (response.status_code, response.get_json()["code"]) == (
+        409,
+        "ERR_EMERGENCY_NOT_APPLICABLE",
+    )
+
+
+def test_submit_paths_per_role(notebook_task, db_session):
+    challenge = notebook_task.challenge
+    assert submit_paths(notebook_task, challenge, "competitor") == ["workspace"]
+    assert submit_paths(notebook_task, challenge, "admin") == ["workspace", "upload"]
+    assert submit_paths(notebook_task, challenge, "jury") == ["workspace", "upload"]
+    notebook_task.emergency_upload_enabled = True
+    assert submit_paths(notebook_task, challenge, "competitor") == ["workspace", "upload"]
+    WorkspaceSetting.query.delete()
+    db_session.commit()
+    db_session.expire_all()
+    notebook_task.emergency_upload_enabled = False
+    assert submit_paths(notebook_task, challenge, "competitor") == ["upload"]
+    notebook_task.evaluation_mode = "file"
+    assert submit_paths(notebook_task, challenge, "competitor") == []
+    assert submit_paths(notebook_task, challenge, "admin") == ["upload"]
+
+
+def test_task_payload_carries_the_viewers_submit_paths(client, tokens, csrf_headers, notebook_task):
+    response = client.get(f"/api/tasks/{notebook_task.id}", headers=csrf_headers(tokens.competitor))
+    assert response.status_code == 200
+    assert response.get_json()["submit_paths"] == ["workspace"]

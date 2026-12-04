@@ -7,7 +7,6 @@ from typing import Any
 
 from models.base import GUID, db, decrypt_field, encrypt_field, uuid7
 from models.naming import generate_pseudonym
-from utils.dates import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -71,51 +70,24 @@ class User(db.Model):  # type: ignore[misc, name-defined]
     def to_dict(
         self,
         view_role: str = "competitor",
-        scores_finalized: bool = False,
         current_user_id: Any = None,
         challenge_cache: dict[str, Any] | None = None,
         jury_challenge_map: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         from models.challenge import Challenge
+        from utils.identity import ALIAS, identity_view, shows_alias, shows_id
 
-        has_started = False
-        challenge_finalized = scores_finalized
-        double_blind = True
-        challenge_reveal_results = True
-
+        challenge = None
         if self.challenge_id:
             challenge = (
                 challenge_cache.get(self.challenge_id)
                 if challenge_cache
                 else db.session.get(Challenge, self.challenge_id)
             )
-            if challenge:
-                double_blind = challenge.double_blind
-                challenge_reveal_results = challenge.reveal_results
-                if challenge.start_time:
-                    has_started = utcnow() >= challenge.start_time
-                if challenge.scores_finalized:
-                    challenge_finalized = True
-
+        challenge_finalized = bool(challenge and challenge.scores_finalized)
+        challenge_reveal_results = challenge.reveal_results if challenge else True
         is_self = current_user_id is not None and current_user_id == self.id
-
-        if double_blind:
-            show_details = (
-                (view_role == "admin")
-                or (view_role == "jury" and (not has_started or challenge_finalized))
-                or is_self
-                or challenge_finalized
-            )
-        else:
-            show_details = True
-
-        if (
-            self.is_anonymous
-            and view_role == "competitor"
-            and not is_self
-            and not challenge_finalized
-        ):
-            show_details = False
+        mode = identity_view(view_role, current_user_id, self, challenge)
 
         show_manual_points = True
         if view_role == "competitor" or (is_self and self.role == "competitor"):
@@ -143,16 +115,14 @@ class User(db.Model):  # type: ignore[misc, name-defined]
                         for jc in JuryChallenge.query.filter_by(jury_id=self.id).all()
                     ]
 
-        if not show_details:
+        if mode == ALIAS:
             res = {
-                "id": self.id,
+                "id": self.id if shows_id(view_role, mode) else None,
                 "alias_id": self.alias_id,
                 "role": self.role,
                 "challenge_id": self.challenge_id,
                 "is_anonymous": self.is_anonymous,
             }
-            if self.role == "jury":
-                res["jury_challenges"] = jury_ch_ids
             return res
 
         dec_name = decrypt_field(self.name)
@@ -177,7 +147,7 @@ class User(db.Model):  # type: ignore[misc, name-defined]
             "school": dec_school,
             "city": dec_city,
             "role": self.role,
-            "alias_id": self.alias_id,
+            "alias_id": self.alias_id if shows_alias(view_role, challenge) or is_self else None,
             "challenge_id": self.challenge_id,
             "is_anonymous": self.is_anonymous,
             "manual_points": manual_pts,

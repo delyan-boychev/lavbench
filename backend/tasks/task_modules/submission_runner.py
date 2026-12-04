@@ -15,7 +15,7 @@ import threading
 import time
 from typing import Any
 
-from celery.signals import worker_ready
+from celery.signals import worker_ready, worker_shutdown
 
 from config import Config
 from services.submission_status import (
@@ -37,11 +37,13 @@ from utils.cache_utils import (
     get_coordination_client,
     redis_time,
     submission_fallback_key,
+    worker_problem_key,
     worker_spec_key,
 )
 from utils.dates import utcnow
 from utils.files import task_file_visibility
 from utils.metadata import SCORING_BASE_SECONDS
+from utils.version import BUILD_VERSION
 from utils.worker_auth import (
     WorkerCapabilityClaimError,
     fetch_submission_capabilities,
@@ -87,6 +89,10 @@ _cached_worker_name: str | None = None
 WORKER_SPEC_TTL_SECONDS = 86400
 _heartbeat_consumer: Any = None
 _heartbeat_thread: threading.Thread | None = None
+WORKER_PROBLEM_TTL_SECONDS = 3600
+# The cause of a platform failure in the run this child process is executing, noted where
+# it is known and recorded when the run ends
+_pending_problem: str | None = None
 
 _WORKER_HOSTNAME = socket.gethostname()
 GPU_LOCK_TTL = 2700  # 45 minutes — longer than max task timeout
@@ -106,6 +112,7 @@ def _report_runtime_sync_failure(
     becomes "not ready" (403) instead of silently failing every submission.
     No-op in local (non-worker) runs, which have no server to report to.
     """
+    _note_problem("sync")
     if not metadata or not metadata.get("main_server_url"):
         return
     from .image_builder import _report_build_error
@@ -166,6 +173,7 @@ def _hf_failed(
     logs: list[str],
 ) -> None:
     """Log the cause for operators and a generic line for the competitor."""
+    _note_problem("hf_cache")
     logger.error("Hugging Face data for submission %s failed: %s", submission_id, exc)
     logs.append(HF_FAILED_LINE)
     if exc.task_problem and task is not None:
@@ -476,7 +484,14 @@ def run_eval_submission(
         m_priv: dict[str, Any] | None = None,
         eval_ms: int | None = None,
         hf_ready: bool = False,
+        failure: str | None = None,
+        evaluator_env: str | None = None,
     ) -> None:
+        if status_val in TERMINAL_STATUSES:
+            _record_run_outcome(
+                getattr(getattr(self_task, "request", None), "hostname", None),
+                detailed_val == INFRA_FAILURE,
+            )
         if metadata:
             logs_str = None
             if logs_list is not None and any(x is not None for x in logs_list):
@@ -494,6 +509,8 @@ def run_eval_submission(
                 gpu_node=submission.gpu_node,
                 evaluation_time_ms=eval_ms,
                 hf_ready=hf_ready,
+                failure_code=failure,
+                evaluator_env_sha256=evaluator_env,
             )
             if not success:
                 if status_val in TERMINAL_STATUSES:
@@ -511,6 +528,8 @@ def run_eval_submission(
                         "metrics_payload_pub": m_pub,
                         "metrics_payload_priv": m_priv,
                         "evaluation_time_ms": eval_ms,
+                        "failure_code": failure,
+                        "evaluator_env_sha256": evaluator_env,
                     }
                     try:
                         r = get_coordination_client()
@@ -571,6 +590,10 @@ def run_eval_submission(
                     fields["metrics_payload_private"] = m_priv
                 if eval_ms is not None:
                     fields["evaluation_time_ms"] = eval_ms
+                if failure is not None:
+                    fields["failure_code"] = failure
+                if evaluator_env is not None:
+                    fields["evaluator_env_sha256"] = evaluator_env
                 # A run killed or timed out meanwhile keeps that end
                 applied = transition(
                     submission_id,
@@ -627,6 +650,7 @@ def run_eval_submission(
             logs.append(f"--- Scoring the submitted file at {utcnow()} ---")
             sub_parquet_path = os.path.join(temp_dir, "submission.parquet")
             process_timeout = False
+            retcode = 0
             time_limit = 0
             if not _fetch_submission_artifact(
                 metadata, getattr(submission, "artifact_path", None), sub_parquet_path, logs
@@ -963,12 +987,16 @@ def run_eval_submission(
         execution_time_ms: int = 0
         metrics_payload_pub: dict[str, Any] = {}
         metrics_payload_priv: dict[str, Any] = {}
+        evaluator_env: str | None = None
 
+        failure: str | None = None
         if process_timeout:
-            status = FAILED
+            status, failure = FAILED, "timeout"
             logs.append(f"TIMEOUT EXPIRED: Executed code exceeded the {time_limit}s limit.")
         elif not os.path.exists(sub_parquet_path):
             status = FAILED
+            # Docker reports 137 (SIGKILL) when the memory limit stops the sandbox
+            failure = {0: "missing_output", 137: "memory"}.get(retcode, "runtime_error")
             logs.append(
                 "Error: The submission did not generate "
                 "'submission.parquet'. Ensure your code saves predictions to this file."
@@ -1015,6 +1043,7 @@ def run_eval_submission(
                         EvaluationError,
                         derive_task_split_key,
                         evaluate_splits,
+                        evaluator_env_sha256,
                         read_parquet_bounded,
                         split_evaluation_frames,
                         validate_parquet_schema,
@@ -1032,7 +1061,7 @@ def run_eval_submission(
                     if not is_valid:
                         status = FAILED
                         logs.append(f"Submission schema validation failed: {err}")
-                        update_status(FAILED, FAILED, logs_list=logs)
+                        update_status(FAILED, FAILED, logs_list=logs, failure="invalid_output")
                         return
 
                     df_labels = read_parquet_bounded(labels_path, **parquet_limits)
@@ -1072,11 +1101,12 @@ def run_eval_submission(
                     ]
                     scored = [index for index, s in enumerate(splits) if len(s[1]) > 0]
                     scoring_start = time.monotonic()
-                    results = evaluate_splits(
-                        [splits[index] for index in scored],
-                        metrics_cfg,
-                        getattr(task, "custom_eval_code", None) or None,
+                    custom_eval_code = getattr(task, "custom_eval_code", None) or None
+                    results, custom_ran = evaluate_splits(
+                        [splits[index] for index in scored], metrics_cfg, custom_eval_code
                     )
+                    # Which fixed environment a custom evaluator scored in, only when it ran
+                    evaluator_env = evaluator_env_sha256() if custom_ran else None
                     evaluation_time_ms = int((time.monotonic() - scoring_start) * 1000)
                     by_split = dict(zip(scored, results, strict=True))
                     m_pub = by_split.get(0, {})
@@ -1104,7 +1134,22 @@ def run_eval_submission(
                     logger.exception(
                         "Parquet metric calculation failed for submission %s", submission_id
                     )
-                    if isinstance(eval_err, EvaluationError):
+                    if (
+                        isinstance(eval_err, EvaluationError)
+                        and eval_err.code == "EVALUATOR_ENV_MISSING"
+                    ):
+                        infra_failure = True
+                        logs.append(
+                            "Error: The scoring environment is missing on this worker, so this "
+                            "run was not scored. This is a platform problem and does not count "
+                            "toward your submission limit."
+                        )
+                    elif isinstance(eval_err, EvaluationError):
+                        failure = (
+                            "metric_missing"
+                            if eval_err.code == "EVALUATION_METRIC_FAILED"
+                            else "invalid_output"
+                        )
                         logs.append(f"Evaluation failed ({eval_err.code}): {eval_err}")
                     else:
                         logs.append(
@@ -1127,6 +1172,8 @@ def run_eval_submission(
             m_pub=metrics_payload_pub,
             m_priv=metrics_payload_priv,
             eval_ms=evaluation_time_ms,
+            failure=failure if status == FAILED and not infra_failure else None,
+            evaluator_env=evaluator_env,
         )
 
         try:
@@ -1253,6 +1300,8 @@ def register_worker_specs(sender: Any, **kwargs: Any) -> None:
             "queues": _consumer_queue_names(sender),
             # The server flags a worker whose queue priorities differ from its own
             "priority_steps": list(EVALUATION_PRIORITY_STEPS),
+            "version": BUILD_VERSION,
+            "disk_free_bytes": _disk_free_bytes(),
         }
         global _cached_worker_spec, _cached_worker_name
         # Cache the spec and start the heartbeat before the first write, so a write that
@@ -1273,17 +1322,19 @@ def _consumer_queue_names(consumer: Any) -> list[str]:
     """Return the queues this worker actually consumes, as Celery resolved them.
 
     ``task_consumer.queues`` follows ``-Q`` and later add/cancel-consumer control
-    commands; ``amqp.queues.consume_from`` is the startup selection.
+    commands; ``amqp.queues.consume_from`` is the startup selection. A broadcast queue
+    is reported by its alias, as its own name is unique to each worker.
     """
     names: set[str] = set()
     task_consumer = getattr(consumer, "task_consumer", None)
-    for queue in getattr(task_consumer, "queues", None) or []:
-        name = getattr(queue, "name", None)
+    queues = list(getattr(task_consumer, "queues", None) or [])
+    if not queues:
+        with contextlib.suppress(Exception):
+            queues = list(consumer.app.amqp.queues.consume_from.values())
+    for queue in queues:
+        name = getattr(queue, "alias", None) or getattr(queue, "name", None)
         if isinstance(name, str) and name:
             names.add(name)
-    if not names:
-        with contextlib.suppress(Exception):
-            names.update(str(name) for name in consumer.app.amqp.queues.consume_from)
     return sorted(names)
 
 
@@ -1300,7 +1351,61 @@ def _refresh_worker_spec() -> None:
         queues = _consumer_queue_names(_heartbeat_consumer)
         if queues:
             spec["queues"] = queues
+    spec["disk_free_bytes"] = _disk_free_bytes()
     _cached_worker_spec = _write_worker_spec(r, _cached_worker_name, spec)
+
+
+def _disk_free_bytes() -> int | None:
+    """Free bytes on the fuller of the HF cache and the run directories' disks."""
+    paths = {Config.HF_CACHE_DIR, Config.LAVBENCH_WORKSPACE_DIR or tempfile.gettempdir()}
+    free: list[int] = []
+    for path in paths:
+        with contextlib.suppress(OSError):
+            free.append(shutil.disk_usage(path).free)
+    return min(free) if free else None
+
+
+@worker_shutdown.connect
+def unregister_worker_spec(sender: Any = None, **kwargs: Any) -> None:
+    """Remove this worker's heartbeat on a clean stop, so only lost workers look offline."""
+    global _cached_worker_spec
+    name = _cached_worker_name
+    # Cleared first, so a heartbeat running now cannot write the key back
+    _cached_worker_spec = None
+    if not name:
+        return
+    r = get_coordination_client()
+    if not r:
+        return
+    try:
+        r.delete(worker_spec_key(name))
+    except Exception as e:
+        logger.warning("Failed to remove the worker heartbeat: %s", e)
+
+
+def _note_problem(code: str) -> None:
+    global _pending_problem
+    _pending_problem = code
+
+
+def _record_run_outcome(worker_name: str | None, platform_failure: bool) -> None:
+    """Record this worker's last platform failure, or clear it once a run ends normally."""
+    global _pending_problem
+    code, _pending_problem = _pending_problem, None
+    if not worker_name:
+        return
+    r = get_coordination_client()
+    if not r:
+        return
+    key = worker_problem_key(worker_name)
+    try:
+        if platform_failure:
+            entry = {"code": code or "platform", "at": redis_time(r)}
+            r.set(key, json.dumps(entry), ex=WORKER_PROBLEM_TTL_SECONDS)
+        else:
+            r.delete(key)
+    except Exception as e:
+        logger.warning("Failed to record the worker problem: %s", e)
 
 
 def _heartbeat_loop(interval_seconds: float) -> None:

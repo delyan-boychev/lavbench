@@ -30,6 +30,7 @@ export function useKillSubmission() {
       qc.invalidateQueries({ queryKey: ['submission-detail', submissionId] });
       qc.invalidateQueries({ queryKey: ['submissions'] });
       qc.invalidateQueries({ queryKey: ['admin-submissions'] });
+      qc.invalidateQueries({ queryKey: ['my-status'] });
     },
   });
 }

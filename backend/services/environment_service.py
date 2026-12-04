@@ -46,9 +46,10 @@ from services.nanocolab_client import (
     NanoColabError,
     NanoColabUnavailableError,
 )
-from utils.cache_utils import cache_lock, get_cached, set_cached
+from utils.cache_utils import cache_lock, get_cached, get_coordination_client, set_cached
 from utils.dates import to_tz_iso, utcnow
 from utils.error_utils import err, format_size, with_retry_after
+from utils.identity import jury_sees_alias, shows_alias
 from utils.sse_utils import publish_environment_update
 from utils.text import numbered_folder_name
 
@@ -74,6 +75,9 @@ IMAGE_NAMES_KEY = "nanocolab:image_names"
 # Kept a day so an outage does not blank the names; the sync beat refreshes them hourly
 IMAGE_NAMES_TTL = 86400
 IMAGE_NAMES_REFRESH_SECONDS = 3600
+# Last answer from nanoColab and last time it could not be reached, for the status page
+NANOCOLAB_CONTACT_KEY = "nanocolab:contact"
+NANOCOLAB_CONTACT_TTL = 86400
 MAX_CANCELS_PER_RUN = 20
 EXTERNAL_ID_RE = re.compile(
     r"(stage|challenge)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
@@ -154,6 +158,11 @@ def environments_on(challenge: Challenge) -> bool:
     """The competition's workspace setting is on, so task data ships in a package."""
     setting = challenge.workspace_setting
     return bool(setting is not None and setting.enabled)
+
+
+def workspaces_on(challenge: Challenge) -> bool:
+    """Students of this competition work in nanoColab workspaces."""
+    return nanocolab_enabled() and environments_on(challenge)
 
 
 def owner_of(env: Environment) -> Owner:
@@ -967,6 +976,7 @@ def sync_environment(environment_id: Any) -> str:
         if now >= owner.ends_at:
             return "ended"
         before = _problem_signature(env)
+        unreachable: NanoColabUnavailableError | None = None
         try:
             if not env.is_published:
                 ensure_package(env, owner, client)
@@ -982,6 +992,9 @@ def sync_environment(environment_id: Any) -> str:
                 env.sync_error = "Automatic publish is due, but the package is not ready."
         except NanoColabError as exc:
             env.sync_error = (exc.message or f"nanoColab returned {exc.status}")[:500]
+            if isinstance(exc, NanoColabUnavailableError):
+                unreachable = exc
+        _note_contact(unreachable)
         after = _problem_signature(env)
         if after != before:
             log_action(
@@ -994,6 +1007,25 @@ def sync_environment(environment_id: Any) -> str:
         db.session.commit()
     publish_environment_update(owner.challenge.id)
     return "problem" if any(after) else "ok"
+
+
+def _note_contact(unreachable: NanoColabUnavailableError | None) -> None:
+    r = get_coordination_client()
+    if not r:
+        return
+    now = _utc_iso(utcnow())
+    fields: dict[str | bytes, str] = (
+        {"ok_at": now}
+        if unreachable is None
+        else {"unavailable_at": now, "unavailable_error": (unreachable.message or "")[:300]}
+    )
+    try:
+        pipe = r.pipeline(transaction=False)
+        pipe.hset(NANOCOLAB_CONTACT_KEY, mapping=fields)
+        pipe.expire(NANOCOLAB_CONTACT_KEY, NANOCOLAB_CONTACT_TTL)
+        pipe.execute()
+    except Exception as e:
+        logger.warning("Failed to record the nanoColab contact: %s", e)
 
 
 def enabled_environment_ids() -> list[str]:
@@ -1234,9 +1266,11 @@ def _latest_submissions(task_ids: list[Any]) -> dict[str, Any]:
     return {str(row.user_id): row for row in rows}
 
 
-def workspace_rows(env: Environment, owner: Owner, show_identity: bool) -> list[dict[str, Any]]:
+def workspace_rows(env: Environment, owner: Owner, viewer_role: str) -> list[dict[str, Any]]:
     """Every registered student with their workspace and latest submission in this owner."""
     timezone = owner.challenge.timezone or "UTC"
+    by_alias = viewer_role == "jury" and jury_sees_alias(owner.challenge)
+    show_alias = shows_alias(viewer_role, owner.challenge)
     students = (
         User.query.filter_by(role="competitor", challenge_id=owner.challenge.id)
         .order_by(User.alias_id)
@@ -1250,9 +1284,9 @@ def workspace_rows(env: Environment, owner: Owner, show_identity: bool) -> list[
         sub = latest.get(str(user.id))
         rows.append(
             {
-                "user_id": user.id,
-                "alias": user.alias_id,
-                "username": user.username if show_identity else None,
+                "user_id": None if by_alias else user.id,
+                "alias": user.alias_id if show_alias else None,
+                "username": None if by_alias else user.username,
                 "opened": workspace is not None,
                 "created_at": to_tz_iso(workspace.created_at, timezone) if workspace else None,
                 "last_launched_at": to_tz_iso(workspace.last_launched_at, timezone)

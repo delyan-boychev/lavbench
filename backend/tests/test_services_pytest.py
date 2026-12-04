@@ -42,6 +42,31 @@ class TestServiceSandboxAndPriority:
         assert not passed
         assert "magic commands ('!' or '%') are banned" in error
 
+    @pytest.mark.parametrize(
+        ("code", "reason", "detail"),
+        [
+            ("exec('1')", "forbidden_call", "exec"),
+            ("f.__globals__", "forbidden_attribute", "__globals__"),
+            ("!pip install x", "magic_command", "!pip"),
+            ("import os", "banned_import", "os"),
+            ("from sys import path", "banned_import", "sys"),
+        ],
+    )
+    def test_rule_violations_carry_a_reason_and_detail(self, code, reason, detail):
+        self.task.ban_magic_commands = True
+        self.task.banned_imports = "os,sys"
+        passed, error = check_execution_rules(self.task, [{"source": code}])
+        assert not passed
+        assert (error.reason, error.detail) == (reason, detail)
+
+    def test_whitelist_and_syntax_violations_carry_a_reason(self):
+        self.task.banned_imports = None
+        self.task.whitelisted_imports = "numpy"
+        _, error = check_execution_rules(self.task, [{"source": "import pandas"}])
+        assert (error.reason, error.detail) == ("import_not_allowed", "pandas")
+        _, error = check_execution_rules(self.task, [{"source": "import numpy\nif :"}])
+        assert error.reason == "syntax_error"
+
     def test_check_execution_rules_banned_imports_ast(self):
         self.task.banned_imports = "os,sys,subprocess"
 

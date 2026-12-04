@@ -76,14 +76,11 @@ function tabOfFirstError(errors) {
 }
 
 /** Shown next to the GPU switch: GPU tasks wait in the queue while no GPU worker reports in. */
-function GpuWorkerHint() {
+function GpuWorkerHint({ isAdmin }) {
   const { t } = useTranslation();
-  const { data } = useSystemStatusQuery();
-  if (!data) return null;
-  const online = (data.workers || []).some(
-    (worker) => worker.online && (worker.queues || []).includes('gpu_queue'),
-  );
-  if (online) return null;
+  // The jury reads its own projection of the status, which carries the same flag
+  const { data } = useSystemStatusQuery({ role: isAdmin ? 'admin' : 'jury' });
+  if (!data || data.gpu_worker_online) return null;
   return (
     <p className="text-[11px] text-amber-300 mt-2" data-testid="gpu-worker-hint">
       {t('admin.tasks.no_gpu_worker')}
@@ -232,6 +229,12 @@ export default function TaskForm({
   const fileMode = taskForm.evaluation_mode === 'file';
   // After publish only an admin may replace the evaluator, as with the hidden files
   const evaluatorLocked = published && !isAdmin;
+  // The server reports when competitor runs lock the scoring of this task
+  const scoringLocked = Boolean(editingTask?.scoring_locked);
+  const taskChallengeId = editingTask ? editingTask.challenge_id : selectedChallenge?.id;
+  const workspacesOn = Boolean(
+    (challenges || []).find((c) => c.id === taskChallengeId)?.workspaces_enabled,
+  );
   const visibleTabs = MODE_TABS[fileMode ? 'file' : 'notebook'];
   const shownTab = visibleTabs.includes(activeTab) ? activeTab : 'general';
   // Switch tabs during render, so the field is on screen when FormView focuses it
@@ -1045,7 +1048,8 @@ export default function TaskForm({
               />
             </div>
 
-            {editingTask?.evaluation_mode === 'file' && isAdmin && (
+            {/* File tasks always have the switch; notebook tasks only in workspace rounds */}
+            {editingTask && isAdmin && (editingTask.evaluation_mode === 'file' || workspacesOn) && (
               <div
                 className="bg-slate-900/50 p-4 rounded-xl border border-white/5"
                 data-testid="emergency-upload"
@@ -1066,139 +1070,150 @@ export default function TaskForm({
         {/* TAB: EVALUATION */}
         {shownTab === 'evaluation' && (
           <div className="animate-fadein flex flex-col gap-6">
-            <div className="grid bg-slate-900/40 p-5 rounded-xl border border-white/5">
-              <div className="flex flex-col gap-2">
-                <div className="flex justify-between items-center">
-                  <label className="text-xs font-semibold text-slate-300 uppercase tracking-wide">
-                    {t('admin.tasks.public_eval_split_percentage', {
-                      percentage: taskForm.public_eval_percentage,
-                    })}
-                  </label>
-                  <span className="text-xs font-bold text-indigo-400">
-                    {taskForm.public_eval_percentage}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min="0"
-                  max="100"
-                  value={taskForm.public_eval_percentage}
-                  onChange={(e) =>
-                    setTaskForm({
-                      ...taskForm,
-                      public_eval_percentage: parseInt(e.target.value) || 0,
-                    })
-                  }
-                  className="w-full accent-indigo-500 h-2 bg-slate-950 rounded-lg cursor-pointer border border-white/5 mt-2"
-                />
-              </div>
-            </div>
-
-            {/* CUSTOM EVALUATOR SCRIPT */}
-            <div className="flex flex-col gap-4 border border-violet-500/20 p-5 bg-violet-950/10 rounded-xl">
-              <div className="flex justify-between items-center">
-                <h3 className="text-sm font-bold text-violet-300">
-                  {t('admin.tasks.custom_evaluator_script')}
-                </h3>
-              </div>
-              <p className="text-xs text-slate-400">{t('admin.tasks.custom_evaluator_desc')}</p>
-              {evaluatorLocked && (
-                <Notice tone="info">{t('admin.tasks.hidden_files_admin_only')}</Notice>
-              )}
-
-              {/* Existing Evaluator (editing) */}
-              {editingTask?.evaluator_script_path && !evaluatorScript && !evaluatorDeleted && (
-                <div className="flex items-center justify-between p-3 bg-slate-950 border border-violet-500/15 rounded-lg text-xs">
-                  <div className="flex items-center gap-2 min-w-0 flex-1">
-                    <FileText size={16} className="text-violet-400 shrink-0" />
-                    <div className="min-w-0 flex-1">
-                      <span className="truncate text-slate-200 font-semibold font-mono block">
-                        evaluator.py
-                      </span>
-                      {editingTask.evaluator_metric_name && (
-                        <span className="text-violet-400 text-[10px] font-mono">
-                          {editingTask.evaluator_metric_name}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  {!evaluatorLocked && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEvaluatorDeleted(true);
-                        setEvaluatorMetricName('');
-                        setEvalParsedData(null);
-                        removeMetricFromConfig(editingTask?.evaluator_metric_name);
-                      }}
-                      className="inline-flex items-center justify-center min-h-8 min-w-8 text-red-400 hover:text-red-300 hover:bg-red-400/10 p-1.5 rounded-lg transition-colors ml-2"
-                      aria-label={t('common.remove_file', {
-                        name: t('admin.tasks.custom_evaluator_script'),
+            {scoringLocked && (
+              <Notice tone="warning">
+                <span data-testid="scoring-locked">{t('admin.tasks.scoring_locked')}</span>
+              </Notice>
+            )}
+            {/* Once competitors have submitted, the server refuses scoring changes */}
+            <fieldset
+              disabled={scoringLocked}
+              className="flex flex-col gap-6 min-w-0 border-0 p-0 m-0"
+            >
+              <div className="grid bg-slate-900/40 p-5 rounded-xl border border-white/5">
+                <div className="flex flex-col gap-2">
+                  <div className="flex justify-between items-center">
+                    <label className="text-xs font-semibold text-slate-300 uppercase tracking-wide">
+                      {t('admin.tasks.public_eval_split_percentage', {
+                        percentage: taskForm.public_eval_percentage,
                       })}
-                    >
-                      <X size={14} />
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {/* Replace / Upload */}
-              {!evaluatorLocked &&
-                (!editingTask?.evaluator_script_path || evaluatorDeleted) &&
-                !evaluatorScript && (
-                  <FileDropZone
-                    accept=".py"
-                    onFiles={([file]) => {
-                      setEvaluatorScript(file);
-                      setEvaluatorDeleted(false);
-                    }}
-                    className="border-2 border-dashed border-slate-700/50 rounded-xl p-6 text-center hover:border-violet-500/30 focus-within:border-violet-500/60 transition-colors cursor-pointer flex flex-col items-center gap-2"
-                    draggingClassName="!border-violet-500/60"
-                  >
-                    <FileText size={24} className="text-slate-500" />
-                    <span className="text-xs text-slate-400 font-medium">
-                      {t('admin.tasks.custom_evaluator_upload_label')}
+                    </label>
+                    <span className="text-xs font-bold text-indigo-400">
+                      {taskForm.public_eval_percentage}%
                     </span>
-                    <span className="text-[10px] text-slate-500">.py</span>
-                  </FileDropZone>
+                  </div>
+                  <input
+                    type="range"
+                    min="0"
+                    max="100"
+                    value={taskForm.public_eval_percentage}
+                    onChange={(e) =>
+                      setTaskForm({
+                        ...taskForm,
+                        public_eval_percentage: parseInt(e.target.value) || 0,
+                      })
+                    }
+                    className="w-full accent-indigo-500 h-2 bg-slate-950 rounded-lg cursor-pointer border border-white/5 mt-2"
+                  />
+                </div>
+              </div>
+
+              {/* CUSTOM EVALUATOR SCRIPT */}
+              <div className="flex flex-col gap-4 border border-violet-500/20 p-5 bg-violet-950/10 rounded-xl">
+                <div className="flex justify-between items-center">
+                  <h3 className="text-sm font-bold text-violet-300">
+                    {t('admin.tasks.custom_evaluator_script')}
+                  </h3>
+                </div>
+                <p className="text-xs text-slate-400">{t('admin.tasks.custom_evaluator_desc')}</p>
+                {evaluatorLocked && (
+                  <Notice tone="info">{t('admin.tasks.hidden_files_admin_only')}</Notice>
                 )}
 
-              {/* Newly selected evaluator script */}
-              {evaluatorScript && (
-                <div className="flex flex-col gap-2">
-                  <div className="flex items-center justify-between p-3 bg-slate-950 border border-emerald-500/15 rounded-lg text-xs">
+                {/* Existing Evaluator (editing) */}
+                {editingTask?.evaluator_script_path && !evaluatorScript && !evaluatorDeleted && (
+                  <div className="flex items-center justify-between p-3 bg-slate-950 border border-violet-500/15 rounded-lg text-xs">
                     <div className="flex items-center gap-2 min-w-0 flex-1">
-                      <FileText size={16} className="text-emerald-400 shrink-0" />
+                      <FileText size={16} className="text-violet-400 shrink-0" />
                       <div className="min-w-0 flex-1">
                         <span className="truncate text-slate-200 font-semibold font-mono block">
-                          {evaluatorScript.name}
+                          evaluator.py
                         </span>
-                        <span className="text-slate-500 text-[10px]">
-                          {(evaluatorScript.size / 1024).toFixed(1)} KB
-                        </span>
+                        {editingTask.evaluator_metric_name && (
+                          <span className="text-violet-400 text-[10px] font-mono">
+                            {editingTask.evaluator_metric_name}
+                          </span>
+                        )}
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEvaluatorScript(null);
-                        setEvaluatorMetricName('');
-                        setEvalParsedData(null);
-                        removeMetricFromConfig(evaluatorMetricName);
-                      }}
-                      className="inline-flex items-center justify-center min-h-8 min-w-8 rounded text-slate-500 hover:text-rose-400 transition-colors ml-2"
-                      aria-label={t('common.remove_file', { name: evaluatorScript.name })}
-                    >
-                      <X size={14} />
-                    </button>
+                    {!evaluatorLocked && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEvaluatorDeleted(true);
+                          setEvaluatorMetricName('');
+                          setEvalParsedData(null);
+                          removeMetricFromConfig(editingTask?.evaluator_metric_name);
+                        }}
+                        className="inline-flex items-center justify-center min-h-8 min-w-8 text-red-400 hover:text-red-300 hover:bg-red-400/10 p-1.5 rounded-lg transition-colors ml-2"
+                        aria-label={t('common.remove_file', {
+                          name: t('admin.tasks.custom_evaluator_script'),
+                        })}
+                      >
+                        <X size={14} />
+                      </button>
+                    )}
                   </div>
-                  {/* Read file content preview */}
-                  <ScriptPreview file={evaluatorScript} onParsed={handleScriptParsed} />
-                </div>
-              )}
-            </div>
+                )}
 
-            {evalContent}
+                {/* Replace / Upload */}
+                {!evaluatorLocked &&
+                  (!editingTask?.evaluator_script_path || evaluatorDeleted) &&
+                  !evaluatorScript && (
+                    <FileDropZone
+                      accept=".py"
+                      onFiles={([file]) => {
+                        setEvaluatorScript(file);
+                        setEvaluatorDeleted(false);
+                      }}
+                      className="border-2 border-dashed border-slate-700/50 rounded-xl p-6 text-center hover:border-violet-500/30 focus-within:border-violet-500/60 transition-colors cursor-pointer flex flex-col items-center gap-2"
+                      draggingClassName="!border-violet-500/60"
+                    >
+                      <FileText size={24} className="text-slate-500" />
+                      <span className="text-xs text-slate-400 font-medium">
+                        {t('admin.tasks.custom_evaluator_upload_label')}
+                      </span>
+                      <span className="text-[10px] text-slate-500">.py</span>
+                    </FileDropZone>
+                  )}
+
+                {/* Newly selected evaluator script */}
+                {evaluatorScript && (
+                  <div className="flex flex-col gap-2">
+                    <div className="flex items-center justify-between p-3 bg-slate-950 border border-emerald-500/15 rounded-lg text-xs">
+                      <div className="flex items-center gap-2 min-w-0 flex-1">
+                        <FileText size={16} className="text-emerald-400 shrink-0" />
+                        <div className="min-w-0 flex-1">
+                          <span className="truncate text-slate-200 font-semibold font-mono block">
+                            {evaluatorScript.name}
+                          </span>
+                          <span className="text-slate-500 text-[10px]">
+                            {(evaluatorScript.size / 1024).toFixed(1)} KB
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEvaluatorScript(null);
+                          setEvaluatorMetricName('');
+                          setEvalParsedData(null);
+                          removeMetricFromConfig(evaluatorMetricName);
+                        }}
+                        className="inline-flex items-center justify-center min-h-8 min-w-8 rounded text-slate-500 hover:text-rose-400 transition-colors ml-2"
+                        aria-label={t('common.remove_file', { name: evaluatorScript.name })}
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+                    {/* Read file content preview */}
+                    <ScriptPreview file={evaluatorScript} onParsed={handleScriptParsed} />
+                  </div>
+                )}
+              </div>
+
+              {evalContent}
+            </fieldset>
           </div>
         )}
 
@@ -1235,7 +1250,7 @@ export default function TaskForm({
                       checked={taskForm.gpu_required}
                       onChange={(e) => setTaskForm({ ...taskForm, gpu_required: e.target.checked })}
                     />
-                    {taskForm.gpu_required && <GpuWorkerHint />}
+                    {taskForm.gpu_required && <GpuWorkerHint isAdmin={isAdmin} />}
                   </div>
                 </div>
               </div>
