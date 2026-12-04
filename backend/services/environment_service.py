@@ -1567,11 +1567,16 @@ def known_external_ids() -> set[str]:
     return {event_external_id(stage_id, challenge_id) for stage_id, challenge_id in rows}
 
 
-def reconcile_events() -> dict[str, int]:
-    """Cancel nanoColab events of this client whose stage or competition LavBench deleted.
+def _never_published(event: dict[str, Any]) -> bool:
+    # A missing field is not proof, so only an explicit null counts
+    return "published_at" in event and event["published_at"] is None
 
-    Assumes one LavBench per nanoColab API key: every event of the key that LavBench
-    does not know is cancelled, at most ``MAX_CANCELS_PER_RUN`` per run.
+
+def reconcile_events() -> dict[str, int]:
+    """Cancel never-published events of this client whose owner LavBench deleted.
+
+    A cancel cannot be undone and LavBench deletes only unpublished owners, so an unknown
+    published event is only logged, and nothing is cancelled while LavBench knows no event.
     """
     client = NanoColabClient.from_config()
     if client is None:
@@ -1579,11 +1584,15 @@ def reconcile_events() -> dict[str, int]:
     with cache_lock(RECONCILE_LOCK, ttl=SYNC_LOCK_TTL) as got:
         if not got:
             return {"cancelled": 0, "failed": 0}
+        if Environment.query.filter(Environment.event_id.isnot(None)).first() is None:
+            logger.warning("LavBench knows no nanoColab event, so the reconciliation cancels none")
+            return {"cancelled": 0, "failed": 0}
         try:
             events = client.list_events()
         except NanoColabError as exc:
             logger.warning("Could not list nanoColab events: %s", exc.message)
             return {"cancelled": 0, "failed": 0}
+        # Read after the list, so an event created meanwhile is never taken for an orphan
         known = known_external_ids()
         orphans = []
         for event in events:
@@ -1593,6 +1602,12 @@ def reconcile_events() -> dict[str, int]:
             # Only ids LavBench itself builds are ever put into the cancel path
             if not EXTERNAL_ID_RE.fullmatch(external_id):
                 logger.warning("Skipping a nanoColab event with a foreign id")
+                continue
+            if not _never_published(event):
+                logger.warning(
+                    "nanoColab event %s is published but unknown to LavBench; left alone",
+                    external_id,
+                )
                 continue
             orphans.append(external_id)
         cancelled = failed = 0

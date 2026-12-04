@@ -2,6 +2,7 @@
 
 import io
 import json
+import logging
 import os
 import zipfile
 from datetime import UTC, datetime, timedelta
@@ -11,7 +12,7 @@ import pytest
 from config import Config
 from models import AuditLog, Challenge, Environment, Stage, Submission, Task, User, Workspace
 from schemas.environment import WORKSPACE_MAX_GIB
-from services import environment_package, environment_service
+from services import environment_package, environment_service, nanocolab_client
 from tests.helpers.nanocolab_fake import install
 from utils.auth_utils import generate_token
 from utils.cache_utils import delete_cached
@@ -1563,11 +1564,15 @@ def _event(fake, external_id):
     }
 
 
+def _known_event(db_session, stage):
+    db_session.add(Environment(stage_id=stage.id, enabled=False, event_id="event-1"))
+    db_session.commit()
+
+
 def test_reconciliation_cancels_only_events_lavbench_no_longer_has(
     fake, db_session, sample_challenge, stage
 ):
-    db_session.add(Environment(stage_id=stage.id, enabled=False))
-    db_session.commit()
+    _known_event(db_session, stage)
     _event(fake, f"stage-{stage.id}")
     _event(fake, "stage-00000000-0000-0000-0000-000000000000")
     _event(fake, "challenge-gone")
@@ -1605,7 +1610,45 @@ def test_deleting_a_competition_cancels_its_events(
     assert fake.events[external_id]["cancelled_at"]
 
 
-def test_reconciliation_is_capped_and_skips_foreign_ids(fake, db_session, monkeypatch):
+def test_reconciliation_leaves_published_and_unproven_events_alone(
+    fake, db_session, sample_challenge, stage, caplog
+):
+    _known_event(db_session, stage)
+    published = "stage-00000000-0000-0000-0000-000000000001"
+    _event(fake, published)
+    fake.events[published]["published_at"] = "2026-11-16T07:00:00+00:00"
+    unproven = "stage-00000000-0000-0000-0000-000000000002"
+    _event(fake, unproven)
+    listed = fake._event_response(unproven)
+    del listed["published_at"]
+    caplog.set_level(logging.WARNING, logger="services.environment_service")
+    with pytest.MonkeyPatch.context() as patched:
+        events = [fake._event_response(published), listed]
+        patched.setattr(nanocolab_client.NanoColabClient, "list_events", lambda _self: events)
+        assert environment_service.reconcile_events() == {"cancelled": 0, "failed": 0}
+    assert not fake.events[published].get("cancelled_at")
+    assert not fake.events[unproven].get("cancelled_at")
+    assert ("POST", "/v1/events/{external_id}/cancel") not in fake.calls
+    assert f"nanoColab event {published} is published" in caplog.text
+    assert AuditLog.query.filter_by(action_type="cancel").count() == 0
+
+
+def test_reconciliation_does_nothing_while_lavbench_knows_no_event(
+    fake, db_session, sample_challenge, stage, caplog
+):
+    db_session.add(Environment(stage_id=stage.id, enabled=True))
+    db_session.commit()
+    _event(fake, "stage-00000000-0000-0000-0000-000000000001")
+    caplog.set_level(logging.WARNING, logger="services.environment_service")
+    assert environment_service.reconcile_events() == {"cancelled": 0, "failed": 0}
+    assert fake.calls == []
+    assert "knows no nanoColab event" in caplog.text
+
+
+def test_reconciliation_is_capped_and_skips_foreign_ids(
+    fake, db_session, sample_challenge, stage, monkeypatch
+):
+    _known_event(db_session, stage)
     monkeypatch.setattr(environment_service, "MAX_CANCELS_PER_RUN", 1)
     _event(fake, "stage-00000000-0000-0000-0000-000000000001")
     _event(fake, "stage-00000000-0000-0000-0000-000000000002")
