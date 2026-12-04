@@ -77,7 +77,13 @@ export default function HowThisRoundWorks({ storageKey, challenge, task, myStatu
     myStatus && t('challenge.howto.active', { count: myStatus.max_active_runs }),
     t(`challenge.howto.where_${where}`),
     t('challenge.howto.failed'),
-    t('challenge.howto.counted', { count: minutes }),
+    // The server closes the choice this long after the end plus the grace, or after the last run
+    stageWindow?.closes_at
+      ? t('challenge.howto.counted', {
+          count: minutes,
+          time: formatDateTime(stageWindow.closes_at, tz),
+        })
+      : t('challenge.howto.counted_no_end'),
     t('challenge.howto.ties'),
     t('challenge.howto.results'),
   ].filter(Boolean);

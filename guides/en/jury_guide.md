@@ -249,7 +249,7 @@ Finalizing is possible only when all of these hold, and until then the dialog sa
 
 - the deadline and its grace period are over;
 - no student run of the stage or competition is still waiting or running (your own test runs and baselines do not count);
-- every student's final-selection window has closed: 5 minutes after the deadline, or after that student's last run sent before it finished, whichever is later.
+- every student's final-selection window has closed: 5 minutes after the deadline and its grace period, or after that student's last run sent before it finished, whichever is later.
 
 Finalizing stores the ranking by points at that moment as the official ranking. Changing points after finalizing, while the results are not revealed yet, stores a new official ranking; the Scores CSV reads the latest one.
 

@@ -27,7 +27,8 @@ const task = {
     state: 'open',
     opens_at: '2026-06-13T09:00:00Z',
     ends_at: '2026-06-13T12:00:00Z',
-    grace_seconds: 30,
+    closes_at: '2026-06-13T12:01:00Z',
+    grace_seconds: 60,
   },
 };
 const taskRow = {
@@ -81,11 +82,16 @@ describe('HowThisRoundWorks', () => {
     renderPanel();
     expect(screen.getByRole('heading', { name: 'How this stage works' })).toBeInTheDocument();
     expect(screen.getByText(/Opens Jun 13, 2026, 09:00.*ends Jun 13, 2026, 12:00/)).toBeVisible();
-    expect(screen.getByText(/up to 30 seconds after the end/)).toBeInTheDocument();
+    expect(screen.getByText(/up to 60 seconds after the end/)).toBeInTheDocument();
     expect(screen.getByText('5 runs per task per day; new runs from 00:00.')).toBeInTheDocument();
     expect(screen.getByText(/At most 2 of your runs wait or run/)).toBeInTheDocument();
     expect(screen.getByText(/Submit from your workspace: review solution.ipynb/)).toBeVisible();
-    expect(screen.getByText(/until 15 minutes after the end/)).toBeInTheDocument();
+    // The choice closes after the end plus the grace, as the server counts it
+    expect(
+      screen.getByText(
+        /until 15 minutes after Jun 13, 2026, 12:01 \(UTC\), when the grace period ends, or after your last run/,
+      ),
+    ).toBeInTheDocument();
     expect(screen.getByText(/Equal scores share a rank/)).toBeInTheDocument();
     expect(screen.queryByText(/at most .* run per period/)).toBeNull();
   });
@@ -101,6 +107,13 @@ describe('HowThisRoundWorks', () => {
   it('explains the upload when the task has no workspace', () => {
     renderPanel({ taskRow: { ...taskRow, submit_paths: ['upload'] } });
     expect(screen.getByText(/Upload your notebook, choose its code cells/)).toBeVisible();
+  });
+
+  it('names no closing time for a stage without an end', () => {
+    renderPanel({ task: { ...task, window: { ...task.window, ends_at: null, closes_at: null } } });
+    expect(
+      screen.getByText('Your final submission counts; without one, your best public score counts.'),
+    ).toBeInTheDocument();
   });
 
   it('leaves out the grace line when there is no grace period', () => {

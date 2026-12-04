@@ -305,9 +305,10 @@ With a single scored run there is nothing to choose, and the switch does not app
 > count. A chosen run always counts. Without a choice, the run with the best public score counts,
 > before and after the private results are revealed (private scores never decide it); equal
 > public scores go to the faster run, then to the earlier one. You can change the choice until a
-> few minutes after the deadline, or after your last run sent before it finished, whichever is
-> later, so you always see that run's result first. **How this stage works** says how many
-> minutes; the **Submissions** page shows the time left and the run that counts now.
+> few minutes after the deadline and its grace period, or after your last run sent before it
+> finished, whichever is later, so you always see that run's result first. **How this stage
+> works** says how many minutes and when the grace period ends; the **Submissions** page shows
+> the time left and the run that counts now.
 
 ### Ties
 
