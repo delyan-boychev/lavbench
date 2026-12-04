@@ -70,7 +70,7 @@
     "unreachable": "Unable to reach the server.",
     "network_error": "Network error.",
     "locked_out": "Too many failed login attempts.",
-    "try_again_in": "Try again in {{time}}.",
+    "try_again_in": "Wait {{time}}, then try again.",
     "session_ended": "Your session ended; log in again.",
     "cyrillic_hint": "You are typing Cyrillic letters. Usernames and passwords use Latin letters: switch the keyboard to English.",
     "show_password": "Show password",
