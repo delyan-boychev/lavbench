@@ -1408,7 +1408,7 @@
       "api": "Website and API",
       "scoring": "Scoring",
       "workspaces": "Workspaces (nanoColab)",
-      "workspaces_off": "Workspaces: not in use (no competition window open)"
+      "workspaces_off": "Workspaces: no status. nanoColab is not set up, or no competition or stage with workspaces is open or about to open."
     },
     "reason": {
       "database_down": "The database does not answer",

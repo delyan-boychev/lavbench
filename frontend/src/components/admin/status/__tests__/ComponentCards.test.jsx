@@ -20,10 +20,10 @@ describe('ComponentCards', () => {
     expect(within(scoring).getByText('Runs wait longer than usual')).toBeInTheDocument();
     expect(within(scoring).getByText('Runs fail for platform reasons')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Workspaces (nanoColab)' })).toBeInTheDocument();
-    expect(screen.queryByText(/not in use/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Workspaces: no status/)).not.toBeInTheDocument();
   });
 
-  it('leaves out the workspaces card when no competition window is open', () => {
+  it('says why the workspaces have no card: nanoColab is off or no workspace window is near', () => {
     render(
       <ComponentCards
         components={{ api: 'operational', scoring: 'operational', workspaces: null }}
@@ -32,7 +32,9 @@ describe('ComponentCards', () => {
     );
     expect(screen.getAllByRole('heading', { level: 4 })).toHaveLength(2);
     expect(
-      screen.getByText('Workspaces: not in use (no competition window open)'),
+      screen.getByText(
+        'Workspaces: no status. nanoColab is not set up, or no competition or stage with workspaces is open or about to open.',
+      ),
     ).toBeInTheDocument();
   });
 });
