@@ -147,6 +147,7 @@ SYSTEM_PROMPT = """You are a senior technical translator from English to Bulgari
 TERMINOLOGY (mandatory; the same English term always maps to the same Bulgarian term, in every file and every UI string):
 - challenge = състезание; stage = етап; task = задача
 - submission = решение (a competitor's submitted notebook or file); to submit = изпращам решение; submitting = изпращане
+- run (one evaluation of a submission, as in "runs left today") = изпълнение; never "опит"
 - notebook (Jupyter) = бележник; cell = клетка; baseline notebook = базов бележник
 - leaderboard = класация; public / private score = публичен / частен резултат
 - evaluation = оценяване; to evaluate = оценявам; custom evaluator = персонализиран оценител; metric = метрика
