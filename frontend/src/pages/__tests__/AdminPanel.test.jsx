@@ -300,8 +300,7 @@ describe('AdminPanel Page - System status', () => {
 
     expect(await screen.findByRole('heading', { name: 'Checks' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /^System status/, level: 2 })).toBeInTheDocument();
-    // Once in the table and once in the phone card
-    expect(screen.getAllByText('cpu@w3')).toHaveLength(2);
+    expect(screen.getByRole('heading', { name: 'cpu@w3' })).toBeInTheDocument();
     expect(api.get).toHaveBeenCalledWith('/admin/system-status', expect.anything());
     expect(streams).toEqual([]);
   });
