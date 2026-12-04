@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import io
+import threading
 
 import pytest
 import requests
@@ -11,9 +12,11 @@ from config import Config
 from services import nanocolab_client
 from services.nanocolab_client import (
     ExportIntegrityError,
+    NanoColabBusyError,
     NanoColabClient,
     NanoColabError,
     NanoColabUnavailableError,
+    backoff_delay,
     detail_message,
     repr_digest_sha256,
     url_allowed,
@@ -27,6 +30,7 @@ from tests.helpers.nanocolab_fake import (
     schema_validator,
     validate_response,
 )
+from utils import cache_utils
 
 # The spec is docs/api/nanocolab-v1.openapi.json of nano-colab fix/lavbench-integration
 PINNED_COMMIT = "543ac6d2b1ead155f9deff4ffefc247dd2c9c4c7"
@@ -201,13 +205,96 @@ def test_retry_after_is_kept_and_not_slept_on(fake, client, monkeypatch):
     assert raised.value.retry_after == 30
 
 
-def test_5xx_without_retry_after_is_retried(fake, client, monkeypatch):
-    sleeps = []
-    monkeypatch.setattr(nanocolab_client.time, "sleep", sleeps.append)
+class _Clock:
+    """Stands in for the client's time module: sleeping moves the clock, nothing waits."""
+
+    def __init__(self):
+        self.now = 1000.0
+        self.sleeps = []
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+class _LongestWait:
+    """Stands in for the jitter source: records each range and waits its full length."""
+
+    def __init__(self):
+        self.ranges = []
+
+    def uniform(self, low, high):
+        self.ranges.append((low, high))
+        return high
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    stand_in = _Clock()
+    monkeypatch.setattr(nanocolab_client, "time", stand_in)
+    return stand_in
+
+
+def _timed(fake, monkeypatch, clock, seconds, error=None):
+    """Record each attempt's timeout; every attempt takes ``seconds`` or raises ``error``."""
+    timeouts = []
+    send = fake.send
+
+    def recording(request, **kwargs):
+        timeouts.append(kwargs["timeout"])
+        clock.now += seconds
+        if error is not None:
+            raise error
+        return send(request, **kwargs)
+
+    monkeypatch.setattr(fake, "send", recording)
+    return timeouts
+
+
+def test_5xx_without_retry_after_is_retried_with_full_jitter(fake, client, clock, monkeypatch):
+    jitter = _LongestWait()
+    monkeypatch.setattr(nanocolab_client, "_rng", jitter)
+    monkeypatch.setattr(Config, "NANOCOLAB_MAX_ATTEMPTS", 3)
+    monkeypatch.setattr(Config, "NANOCOLAB_RETRY_BASE_SECONDS", 0.5)
     fake.fail("GET", "/v1/events/{external_id}/readiness", 503, "busy")
     with pytest.raises(NanoColabUnavailableError):
         client.get_readiness("stage-1")
-    assert sleeps == list(nanocolab_client.RETRY_DELAYS)
+    assert len(fake.calls) == 3
+    assert jitter.ranges == [(0, 0.5), (0, 1.0)]
+    assert clock.sleeps == [0.5, 1.0]
+
+
+def test_backoff_is_random_up_to_the_exponential_bound(monkeypatch):
+    monkeypatch.setattr(Config, "NANOCOLAB_RETRY_BASE_SECONDS", 0.5)
+    delays = [backoff_delay(2) for _ in range(200)]
+    assert all(0 <= delay <= 2.0 for delay in delays)
+    assert len(set(delays)) > 1
+
+
+def test_one_deadline_covers_every_attempt(fake, client, clock, monkeypatch):
+    monkeypatch.setattr(nanocolab_client, "_rng", _LongestWait())
+    monkeypatch.setattr(Config, "NANOCOLAB_MAX_ATTEMPTS", 5)
+    monkeypatch.setattr(Config, "NANOCOLAB_RETRY_BASE_SECONDS", 2.0)
+    client.timeout = 5.0
+    timeouts = _timed(fake, monkeypatch, clock, 1.0)
+    fake.fail("GET", "/v1/events/{external_id}/readiness", 503, "busy")
+    with pytest.raises(NanoColabUnavailableError):
+        client.get_readiness("stage-1")
+    # 1 s answer, 2 s wait, 1 s answer; the next 4 s wait would pass the 5 s deadline
+    assert timeouts == [5.0, 2.0]
+    assert clock.sleeps == [2.0]
+
+
+def test_a_timeout_spends_the_budget_and_is_not_retried(fake, client, clock, monkeypatch):
+    client.timeout = 5.0
+    timeouts = _timed(fake, monkeypatch, clock, 5.0, requests.Timeout("slow"))
+    with pytest.raises(NanoColabUnavailableError):
+        client.get_readiness("stage-1")
+    assert timeouts == [5.0]
+    assert clock.sleeps == []
 
 
 def test_launch_is_never_retried(fake, client, monkeypatch):
@@ -216,6 +303,81 @@ def test_launch_is_never_retried(fake, client, monkeypatch):
     with pytest.raises(NanoColabUnavailableError):
         client.launch("a" * 64, "user-1")
     assert len(fake.calls) == 1
+
+
+def test_a_full_process_refuses_at_once(fake, client, monkeypatch):
+    slots = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(nanocolab_client, "_slots", slots)
+    monkeypatch.setattr(Config, "NANOCOLAB_BUSY_RETRY_SECONDS", 7)
+    assert slots.acquire(blocking=False)
+    with pytest.raises(NanoColabBusyError) as raised:
+        client.catalog()
+    assert (raised.value.status, raised.value.retry_after) == (503, 7)
+    assert fake.calls == []
+    slots.release()
+    client.catalog()
+    # The call gave its slot back, failed or not
+    fake.fail("GET", "/v1/images", 404, "gone")
+    with pytest.raises(NanoColabError):
+        client.catalog()
+    assert slots.acquire(blocking=False)
+
+
+def test_the_circuit_opens_after_failures_in_a_row(fake, client, monkeypatch, redis_flush):
+    if cache_utils.get_coordination_client() is None:
+        pytest.skip("Redis unavailable")
+    monkeypatch.setattr(Config, "NANOCOLAB_BREAKER_FAILURES", 2)
+    monkeypatch.setattr(Config, "NANOCOLAB_BREAKER_COOLDOWN_SECONDS", 30)
+    fake.fail("POST", "/v1/workspaces/{workspace_id}/launch", 503, "down")
+    for _ in range(2):
+        with pytest.raises(NanoColabUnavailableError):
+            client.launch("a" * 64, "user-1")
+    calls = len(fake.calls)
+    with pytest.raises(NanoColabBusyError) as raised:
+        client.catalog()
+    assert 0 < raised.value.retry_after <= 30
+    assert len(fake.calls) == calls
+    # Once the cool-down is over, a successful trial call closes the circuit
+    redis = cache_utils.get_coordination_client()
+    redis.hset(nanocolab_client.CIRCUIT_KEY, "opened", 1)
+    client.catalog()
+    assert not redis.exists(nanocolab_client.CIRCUIT_KEY)
+    client.catalog()
+
+
+def test_answers_and_retry_after_never_open_the_circuit(fake, client, monkeypatch, redis_flush):
+    if cache_utils.get_coordination_client() is None:
+        pytest.skip("Redis unavailable")
+    monkeypatch.setattr(Config, "NANOCOLAB_BREAKER_FAILURES", 1)
+    fake.fail("GET", "/v1/images", 409, "conflict")
+    with pytest.raises(NanoColabError):
+        client.catalog()
+    fake.fail("GET", "/v1/images", 503, "preparing", {"Retry-After": "30"})
+    with pytest.raises(NanoColabUnavailableError) as raised:
+        client.catalog()
+    assert not isinstance(raised.value, NanoColabBusyError)
+    del fake.failures[("GET", "/v1/images")]
+    client.catalog()
+
+
+class _BrokenRedis:
+    def eval(self, *args):
+        raise ConnectionError("redis down")
+
+    def delete(self, *keys):
+        raise ConnectionError("redis down")
+
+
+@pytest.mark.parametrize("redis", [None, _BrokenRedis()])
+def test_the_circuit_fails_open_without_redis(fake, client, monkeypatch, redis):
+    monkeypatch.setattr(cache_utils, "get_coordination_client", lambda: redis)
+    monkeypatch.setattr(Config, "NANOCOLAB_BREAKER_FAILURES", 1)
+    fake.fail("POST", "/v1/workspaces/{workspace_id}/launch", 503, "down")
+    for _ in range(2):
+        with pytest.raises(NanoColabUnavailableError) as raised:
+            client.launch("a" * 64, "user-1")
+        assert not isinstance(raised.value, NanoColabBusyError)
+    assert len(fake.calls) == 2
 
 
 def test_redirects_are_errors(fake, client):

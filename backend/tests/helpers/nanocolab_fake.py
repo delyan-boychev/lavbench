@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import json
 import re
@@ -19,6 +20,7 @@ from referencing.jsonschema import DRAFT202012
 
 from config import Config
 from services import nanocolab_client
+from utils.cache_utils import get_coordination_client
 
 SPEC_PATH = Path(__file__).resolve().parent.parent / "contracts" / "nanocolab-v1.openapi.json"
 SPEC: dict[str, Any] = json.loads(SPEC_PATH.read_text(encoding="utf-8"))
@@ -466,4 +468,9 @@ def install(monkeypatch: Any, tmp_path: Path) -> FakeNanoColab:
         return new
 
     monkeypatch.setattr(nanocolab_client, "_new_session", session)
+    # A fresh nanoColab starts with a closed circuit, whatever earlier tests left in Redis
+    redis = get_coordination_client()
+    if redis is not None:
+        with contextlib.suppress(Exception):
+            redis.delete(nanocolab_client.CIRCUIT_KEY)
     return fake

@@ -4,13 +4,24 @@ import io
 import json
 import logging
 import os
+import threading
 import zipfile
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from config import Config
-from models import AuditLog, Challenge, Environment, Stage, Submission, Task, User, Workspace
+from models import (
+    AuditLog,
+    Challenge,
+    Environment,
+    Stage,
+    Submission,
+    Task,
+    User,
+    Workspace,
+    db,
+)
 from schemas.environment import WORKSPACE_MAX_GIB
 from services import environment_package, environment_service, nanocolab_client
 from tests.helpers.nanocolab_fake import IMAGES, install
@@ -1245,6 +1256,94 @@ def test_launch_follows_the_workspace_id_nanocolab_returns(
     workspace_id = Workspace.query.one().workspace_id
     assert workspace_id != "stale"
     assert workspace_id in fake.workspaces
+
+
+def _watch_transactions(fake, monkeypatch):
+    """Whether a database transaction was open at each nanoColab call from now on."""
+    open_during = []
+    send = fake.send
+
+    def watching(request, **kwargs):
+        open_during.append(db.session().in_transaction())
+        return send(request, **kwargs)
+
+    monkeypatch.setattr(fake, "send", watching)
+    return open_during
+
+
+def test_admin_calls_hold_no_transaction_while_nanocolab_answers(
+    client, fake, queued, monkeypatch, sample_challenge, stage, task, tokens, auth_headers
+):
+    admin = auth_headers(tokens.admin)
+    env_id = _ready_environment(client, admin, sample_challenge, stage)
+    open_during = _watch_transactions(fake, monkeypatch)
+    assert client.get("/api/environment/images", headers=admin).status_code == 200
+    changed = _set_workspace(client, admin, sample_challenge, profile_id="cpu-standard")
+    assert changed.status_code == 200, changed.get_json()
+    published = _publish(client, admin, sample_challenge, env_id)
+    assert published.status_code == 200, published.get_json()
+    assert published.get_json()["status"]["state"] != "off"
+    assert open_during == [False] * 3
+    env = db.session.get(Environment, env_id)
+    assert env.published_at is not None
+    assert (env.memory_gib, env.event_id) == (
+        12,
+        fake._event_response(f"stage-{stage.id}")["event_id"],
+    )
+    assert AuditLog.query.filter_by(action_type="publish").count() == 1
+
+
+def test_launch_holds_no_transaction_while_nanocolab_answers(
+    client,
+    fake,
+    queued,
+    monkeypatch,
+    sample_challenge,
+    stage,
+    task,
+    sample_competitor,
+    tokens,
+    auth_headers,
+):
+    _open_environment(client, auth_headers(tokens.admin), sample_challenge, stage)
+    open_during = _watch_transactions(fake, monkeypatch)
+    url = f"/api/tasks/{task.id}/environment/launch"
+    for _ in range(2):
+        launched = client.post(url, headers=auth_headers(tokens.competitor))
+        assert launched.status_code == 200, launched.get_json()
+    assert open_during == [False] * 4
+    row = Workspace.query.one()
+    assert row.workspace_id in fake.workspaces
+    assert row.last_launched_at is not None
+    assert AuditLog.query.filter_by(action_type="launch").count() == 2
+
+
+def test_launch_is_refused_at_once_when_nanocolab_calls_are_held_back(
+    client,
+    fake,
+    queued,
+    monkeypatch,
+    sample_challenge,
+    stage,
+    task,
+    sample_competitor,
+    tokens,
+    auth_headers,
+):
+    _open_environment(client, auth_headers(tokens.admin), sample_challenge, stage)
+    full = threading.BoundedSemaphore(1)
+    assert full.acquire(blocking=False)
+    monkeypatch.setattr(nanocolab_client, "_slots", full)
+    monkeypatch.setattr(Config, "NANOCOLAB_BUSY_RETRY_SECONDS", 4)
+    fake.calls.clear()
+    refused = client.post(
+        f"/api/tasks/{task.id}/environment/launch", headers=auth_headers(tokens.competitor)
+    )
+    assert refused.status_code == 503
+    assert refused.get_json()["code"] == "ERR_NANOCOLAB_UNAVAILABLE"
+    assert refused.headers["Retry-After"] == "4"
+    assert fake.calls == []
+    assert Workspace.query.count() == 0
 
 
 def test_launch_audit_names_the_student_as_target(

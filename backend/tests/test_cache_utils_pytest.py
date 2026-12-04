@@ -12,6 +12,8 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 from tests.helpers.task_files import LABELLED
 from utils.cache_utils import (
     cache_lock,
+    circuit_record,
+    circuit_wait,
     delete_cached,
     get_cached,
     get_coordination_client,
@@ -250,3 +252,56 @@ class TestRenewingLock:
         time.sleep(1.5)
         with renewing_lock("test:crashed", ttl=1) as got:
             assert got
+
+
+CIRCUIT_LIMITS = {"threshold": 2, "window": 30, "cooldown": 30}
+
+
+class TestCircuitBreaker:
+    KEY = "test:circuit"
+
+    @pytest.fixture
+    def redis(self, redis_flush):
+        r = get_coordination_client()
+        if r is None:
+            pytest.skip("Redis unavailable")
+        return r
+
+    def _fail(self):
+        circuit_record(self.KEY, False, **CIRCUIT_LIMITS)
+
+    def test_opens_after_failures_in_a_row(self, redis):
+        self._fail()
+        assert circuit_wait(self.KEY, 30) == 0
+        self._fail()
+        assert 0 < circuit_wait(self.KEY, 30) <= 30
+
+    def test_a_success_or_an_old_failure_breaks_the_run(self, redis):
+        self._fail()
+        circuit_record(self.KEY, True, **CIRCUIT_LIMITS)
+        self._fail()
+        assert circuit_wait(self.KEY, 30) == 0
+        # The run started longer ago than the window, so this failure starts a new one
+        redis.hset(self.KEY, "first", 1)
+        self._fail()
+        assert circuit_wait(self.KEY, 30) == 0
+
+    def test_after_the_cool_down_one_trial_at_a_time(self, redis):
+        self._fail()
+        self._fail()
+        redis.hset(self.KEY, "opened", 1)
+        assert circuit_wait(self.KEY, 30) == 0
+        assert circuit_wait(self.KEY, 30) > 0
+        # The trial failed: open for another cool-down
+        self._fail()
+        assert int(redis.hget(self.KEY, "opened")) > 1
+        assert circuit_wait(self.KEY, 30) > 0
+        redis.hset(self.KEY, "opened", 1)
+        assert circuit_wait(self.KEY, 30) == 0
+        circuit_record(self.KEY, True, **CIRCUIT_LIMITS)
+        assert not redis.exists(self.KEY)
+        assert circuit_wait(self.KEY, 30) == 0
+
+    def test_the_state_expires(self, redis):
+        self._fail()
+        assert 0 < redis.ttl(self.KEY) <= 90

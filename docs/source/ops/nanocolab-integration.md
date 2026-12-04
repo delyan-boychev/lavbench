@@ -12,7 +12,7 @@ This note only records what the OpenAPI file cannot say: who calls whom, the env
 - **Authentication:** `Authorization: Bearer ncak_<key_id>_<secret>`, read from the secret file named by `NANOCOLAB_API_KEY_FILE` and never logged. The scopes are `events:read`, `events:write`, `workspaces:launch`, `workspaces:export` and `assets:write`.
   - b13c73c allows one key per client and no expiry, so a key rotation is a planned window outside any contest. Calls in between get 401 and are retried on the next run (request 9).
   - The client's `hub_username_prefix` is `lb-`: every asset version starts with it, and Hub usernames are `lb-<LavBench user uuid>`.
-- **Transport:** HTTPS only, no redirects, and a timeout on every call (`NANOCOLAB_TIMEOUT_SECONDS`, 10 s; `NANOCOLAB_EXPORT_TIMEOUT_SECONDS`, 30 s for exports). Plain http goes only to a local host in development (`NANOCOLAB_ALLOW_INSECURE_HTTP`). With `NANOCOLAB_API_URL` unset, the integration is off.
+- **Transport:** HTTPS only, no redirects, and one deadline per call that covers every retry (`NANOCOLAB_TIMEOUT_SECONDS`, 10 s; `NANOCOLAB_EXPORT_TIMEOUT_SECONDS`, 30 s read timeout for exports), with full-jitter backoff, a cap on concurrent calls per process and a circuit breaker shared through Redis (architecture, section 12). Plain http goes only to a local host in development (`NANOCOLAB_ALLOW_INSECURE_HTTP`). With `NANOCOLAB_API_URL` unset, the integration is off.
 - **Writers.** The sync loop and the admin's Publish and Extend buttons write to nanoColab, one at a time per environment under one lock. The loop runs every 60 s (`NANOCOLAB_SYNC_INTERVAL_SECONDS`) and on every admin save: for every enabled environment it ensures the package, PUTs the full event, publishes when the automatic switch says so, and reads readiness, and a failed call is retried on the next run. Publish and Extend PUT the event at once, so the admin sees nanoColab's answer.
 - **GETs never write.** No LavBench GET request makes a writing call to nanoColab.
 - **Students** reach nanoColab only through calls LavBench makes for them: workspace creation, launch and export.
@@ -93,6 +93,7 @@ datasets/<org>/<name>/
 |---|---|---|
 | no `NANOCOLAB_API_URL` configured | `ERR_NANOCOLAB_DISABLED` (404); `GET /api/environment/images` answers 200 with `available: false` | workspace features hidden; challenges carry `workspaces_enabled: false`, so the student pages request no environment |
 | timeout, connection error, other 5xx | `ERR_NANOCOLAB_UNAVAILABLE` (503; on an export with `Retry-After`) | nanoColab is unavailable, try again shortly |
+| no call made: the circuit is open, or the process runs `NANOCOLAB_MAX_CONCURRENT_CALLS` calls | `ERR_NANOCOLAB_UNAVAILABLE` (503, `Retry-After`) | nanoColab is unavailable, try again shortly |
 | 409 outside the event window, on workspace PUT or launch | `ERR_ENVIRONMENT_NOT_OPEN` (409) | the environment is not open |
 | 503 with `Retry-After` on workspace PUT or launch | `ERR_ENVIRONMENT_PREPARING` (503) | "Preparing", retry in N s |
 | export 409 with `Retry-After`: server stopped, or archive not ready; or the student never opened the workspace | `ERR_WORKSPACE_EXPORT_UNAVAILABLE` (409, `Retry-After`) | open the workspace, or try again shortly |

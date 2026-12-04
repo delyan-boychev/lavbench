@@ -8,9 +8,11 @@ import contextlib
 import hashlib
 import logging
 import os
+import random
 import re
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import IO, Any
 from urllib.parse import urlsplit
@@ -18,15 +20,19 @@ from urllib.parse import urlsplit
 import requests
 
 from config import Config
+from utils.cache_utils import circuit_record, circuit_wait
 
 logger = logging.getLogger(__name__)
 
 RETRY_STATUS = frozenset({502, 503, 504})
-RETRY_DELAYS = (0.5, 1.5)
+CIRCUIT_KEY = "nanocolab:circuit"
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 UPLOAD_READ_TIMEOUT_SECONDS = 600.0
 EXPORT_CHUNK = 1024 * 1024
 _SHA256_DIGEST = re.compile(r"(?:^|,)\s*sha-256=:([A-Za-z0-9+/=]+):")
+_rng = random.SystemRandom()
+# A bulkhead per process; gevent patches threading before the web app imports this module
+_slots = threading.BoundedSemaphore(max(1, Config.NANOCOLAB_MAX_CONCURRENT_CALLS))
 
 
 class NanoColabError(Exception):
@@ -41,6 +47,10 @@ class NanoColabError(Exception):
 
 class NanoColabUnavailableError(NanoColabError):
     """nanoColab could not be reached or answered 5xx."""
+
+
+class NanoColabBusyError(NanoColabUnavailableError):
+    """LavBench did not call: the circuit is open or this process runs enough calls already."""
 
 
 class ExportIntegrityError(NanoColabError):
@@ -110,6 +120,49 @@ def _error_from(response: requests.Response) -> NanoColabError:
     return error_class(response.status_code, message, _retry_after(response))
 
 
+def backoff_delay(retry: int) -> float:
+    """Full-jitter exponential backoff (AWS Architecture Blog): 0 to base * 2 ** retry."""
+    return _rng.uniform(0, Config.NANOCOLAB_RETRY_BASE_SECONDS * 2**retry)
+
+
+def _retryable(exc: NanoColabUnavailableError) -> bool:
+    # A Retry-After goes back to the caller instead of being slept on
+    return exc.retry_after is None and exc.status in RETRY_STATUS
+
+
+def _record(error: NanoColabError | None) -> None:
+    # Only an unanswered call or a 5xx without Retry-After counts against nanoColab
+    failed = isinstance(error, NanoColabUnavailableError) and error.retry_after is None
+    circuit_record(
+        CIRCUIT_KEY,
+        not failed,
+        threshold=Config.NANOCOLAB_BREAKER_FAILURES,
+        window=Config.NANOCOLAB_BREAKER_WINDOW_SECONDS,
+        cooldown=Config.NANOCOLAB_BREAKER_COOLDOWN_SECONDS,
+    )
+
+
+@contextlib.contextmanager
+def _guarded() -> Iterator[None]:
+    """Hold a call slot, refuse at once while the circuit is open, and record the outcome."""
+    if not _slots.acquire(blocking=False):
+        raise NanoColabBusyError(
+            503, "Too many nanoColab calls are in progress", Config.NANOCOLAB_BUSY_RETRY_SECONDS
+        )
+    try:
+        wait = circuit_wait(CIRCUIT_KEY, Config.NANOCOLAB_BREAKER_COOLDOWN_SECONDS)
+        if wait > 0:
+            raise NanoColabBusyError(503, "nanoColab keeps failing; calls are paused", wait)
+        try:
+            yield
+        except NanoColabError as exc:
+            _record(exc)
+            raise
+        _record(None)
+    finally:
+        _slots.release()
+
+
 def read_api_key(path: str) -> str:
     try:
         with open(path, encoding="utf-8") as handle:
@@ -168,14 +221,14 @@ class NanoColabClient:
             Config.NANOCOLAB_ALLOW_INSECURE_HTTP,
         )
 
-    def _once(self, method: str, path: str, body: dict[str, Any] | None) -> Any:
+    def _once(self, method: str, path: str, body: dict[str, Any] | None, timeout: float) -> Any:
         try:
             response = self.session.request(
                 method,
                 f"{self.base_url}{path}",
                 json=body,
                 headers={"Authorization": f"Bearer {self.api_key}"},
-                timeout=self.timeout,
+                timeout=timeout,
                 allow_redirects=False,
             )
         except requests.RequestException as exc:
@@ -195,14 +248,22 @@ class NanoColabClient:
     def _request(
         self, method: str, path: str, *, body: dict[str, Any] | None = None, retry: bool
     ) -> dict[str, Any]:
-        for delay in RETRY_DELAYS if retry else ():
-            try:
-                return dict(self._once(method, path, body))
-            except NanoColabUnavailableError as exc:
-                if exc.retry_after is not None or exc.status not in RETRY_STATUS:
-                    raise
-                time.sleep(delay)
-        return dict(self._once(method, path, body))
+        """Every attempt and backoff fits in one deadline, so a timeout leaves no retry."""
+        deadline = time.monotonic() + self.timeout
+        attempts = max(1, Config.NANOCOLAB_MAX_ATTEMPTS) if retry else 1
+        failures = 0
+        with _guarded():
+            while True:
+                try:
+                    return dict(self._once(method, path, body, deadline - time.monotonic()))
+                except NanoColabUnavailableError as exc:
+                    failures += 1
+                    if failures >= attempts or not _retryable(exc):
+                        raise
+                    delay = backoff_delay(failures - 1)
+                    if time.monotonic() + delay >= deadline:
+                        raise
+                    time.sleep(delay)
 
     def catalog(self) -> dict[str, Any]:
         """Workspace images, and the compute profiles when this nanoColab lists them."""
@@ -305,6 +366,17 @@ class NanoColabClient:
         max_bytes: int,
     ) -> dict[str, Any]:
         """Stream one declared file into *target*, checked against its length and digest."""
+        with _guarded():
+            return self._export_raw(workspace_id, external_user_id, path, target, max_bytes)
+
+    def _export_raw(
+        self,
+        workspace_id: str,
+        external_user_id: str,
+        path: str,
+        target: IO[bytes],
+        max_bytes: int,
+    ) -> dict[str, Any]:
         try:
             response = self.session.post(
                 f"{self.base_url}/v1/workspaces/{workspace_id}/export/raw",
