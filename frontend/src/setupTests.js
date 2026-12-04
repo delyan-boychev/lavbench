@@ -8,6 +8,8 @@ const server = setupServer(
   http.get('/locales/:lang/translation.json', () => {
     return HttpResponse.json(mockEnTranslation);
   }),
+  // Unmocked requests get a 503 without a socket: one left open at worker exit aborts Node 26
+  http.all('*', () => new HttpResponse(null, { status: 503 })),
 );
 
 server.listen({ onUnhandledRequest: 'bypass' });
