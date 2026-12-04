@@ -98,6 +98,8 @@ describe('SidebarNav', () => {
     );
     const tab = screen.getByRole('button', { name: 'System status 2 alerts' });
     expect(screen.getByLabelText('2 alerts')).toHaveTextContent('2');
+    // A solid fill, so the count stays readable on the selected tab's indigo
+    expect(screen.getByLabelText('2 alerts')).toHaveClass('bg-rose-600', 'text-white');
     fireEvent.click(tab);
     expect(onSelectTab).toHaveBeenCalledWith('system-status');
   });
