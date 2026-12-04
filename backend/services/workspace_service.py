@@ -19,7 +19,13 @@ from models import Environment, Submission, User, Workspace, db
 from models.base import decrypt_field
 from services.audit_service import log_action
 from services.environment_service import Owner, user_actor
-from services.nanocolab_client import STAFF, STUDENT, NanoColabClient, NanoColabError
+from services.nanocolab_client import (
+    STAFF,
+    STUDENT,
+    WORKSPACE_PAGE,
+    NanoColabClient,
+    NanoColabError,
+)
 from services.nanocolab_problems import nanocolab_error
 from utils.cache_utils import cache_lock, get_cached, set_cached
 from utils.dates import iso_z, parse_iso_utc, to_tz_iso, utcnow
@@ -37,7 +43,6 @@ LIST_FRESH_SECONDS = 15
 LIST_KEEP_SECONDS = 3600
 # nanoColab's controller reports every 15 s; three missed reports make a row unknown
 STATUS_STALE_SECONDS = 45
-BULK_CONCURRENCY = 8
 CLOSED_LIFECYCLE = frozenset({"ARCHIVED", "PURGED"})
 ACTIVE_OPERATION = frozenset({"QUEUED", "RUNNING"})
 OPERATION_STATES = {"RESTART": "restarting", "RESTORE": "restoring", "RESET": "resetting"}
@@ -118,7 +123,9 @@ def live_workspaces(external_id: str) -> LiveList:
     client = NanoColabClient.from_config()
     if client is None:
         return _live(cached)
-    lock_ttl = int(Config.NANOCOLAB_TIMEOUT_SECONDS) + 5
+    # Each page is a call with its own deadline, so the lock covers as many pages as last time
+    known = len(((cached or {}).get("body") or {}).get("workspaces") or [])
+    lock_ttl = int(Config.NANOCOLAB_TIMEOUT_SECONDS) * (1 + known // WORKSPACE_PAGE) + 5
     with cache_lock(f"nanocolab:workspaces:{external_id}", ttl=lock_ttl) as got:
         if not got:
             # Another request is fetching; until it lands the last copy is the best there is
@@ -423,38 +430,63 @@ class Target:
     timezone: str
 
 
-def target(env: Environment, owner: Owner, user_id: Any) -> Target | ErrorResult:
-    """The student's workspace in this environment; asks the list only for one never opened."""
+def targets(
+    env: Environment, owner: Owner, user_ids: list[Any]
+) -> dict[str, Target | ErrorResult] | ErrorResult:
+    """The students' workspaces in this environment, by user id, in two queries; asks the list
+    once and only for students who never opened one."""
     if not env.is_published:
         return err("ERR_ENVIRONMENT_NOT_OPEN", 409)
-    student: User | None = User.query.filter_by(
-        id=user_id, role="competitor", challenge_id=owner.challenge.id
-    ).first()
-    if student is None:
-        return err("ERR_USER_NOT_FOUND", 404)
-    row: Workspace | None = Workspace.query.filter_by(
-        environment_id=env.id, user_id=student.id
-    ).first()
-    found = Target(
-        env_id=env.id,
-        challenge_id=owner.challenge.id,
-        external_id=owner.external_id,
-        user_id=student.id,
-        subject=subject(student.id),
-        alias=str(student.alias_id or "")[:64] or "student",
-        workspace_id=row.workspace_id if row else "",
-        opened=row is not None,
-        ended=utcnow() >= owner.ends_at,
-        timezone=owner.challenge.timezone or "UTC",
-    )
-    if found.workspace_id:
-        return found
-    # A contest's roster creates workspaces before anyone opens them
-    end_db_transaction()
-    live_row = live_workspaces(found.external_id).rows.get(found.subject)
-    if not live_row or not live_row.get("workspace_id"):
-        return err("ERR_WORKSPACE_NOT_OPENED", 409)
-    return replace(found, workspace_id=str(live_row["workspace_id"]))
+    students = User.query.filter(
+        User.id.in_(user_ids), User.role == "competitor", User.challenge_id == owner.challenge.id
+    ).all()
+    rows = {
+        str(row.user_id): row
+        for row in Workspace.query.filter(
+            Workspace.environment_id == env.id,
+            Workspace.user_id.in_([student.id for student in students]),
+        )
+    }
+    ended = utcnow() >= owner.ends_at
+    found = {
+        str(student.id): Target(
+            env_id=env.id,
+            challenge_id=owner.challenge.id,
+            external_id=owner.external_id,
+            user_id=student.id,
+            subject=subject(student.id),
+            alias=str(student.alias_id or "")[:64] or "student",
+            workspace_id=rows[str(student.id)].workspace_id if str(student.id) in rows else "",
+            opened=str(student.id) in rows,
+            ended=ended,
+            timezone=owner.challenge.timezone or "UTC",
+        )
+        for student in students
+    }
+    live = LiveList()
+    if any(not item.workspace_id for item in found.values()):
+        # A contest's roster creates workspaces before anyone opens them
+        external_id = owner.external_id
+        end_db_transaction()
+        live = live_workspaces(external_id)
+    answer: dict[str, Target | ErrorResult] = {}
+    for user_id in map(str, user_ids):
+        item = found.get(user_id)
+        if item is None:
+            answer[user_id] = err("ERR_USER_NOT_FOUND", 404)
+            continue
+        live_id = (live.rows.get(item.subject) or {}).get("workspace_id")
+        if not item.workspace_id and not live_id:
+            answer[user_id] = err("ERR_WORKSPACE_NOT_OPENED", 409)
+            continue
+        answer[user_id] = item if item.workspace_id else replace(item, workspace_id=str(live_id))
+    return answer
+
+
+def target(env: Environment, owner: Owner, user_id: Any) -> Target | ErrorResult:
+    """The student's workspace in this environment; asks the list only for one never opened."""
+    found = targets(env, owner, [user_id])
+    return found if isinstance(found, tuple) else found[str(user_id)]
 
 
 def restart_key(user_id: Any, header: str | None, workspace_id: str) -> str:
@@ -542,8 +574,8 @@ def _restart(
     )
 
 
-def _live_row(item: Target) -> dict[str, Any]:
-    row = live_workspaces(item.external_id).rows.get(item.subject)
+def _live_row(item: Target, live: LiveList | None = None) -> dict[str, Any]:
+    row = (live if live is not None else live_workspaces(item.external_id)).rows.get(item.subject)
     if row:
         return copy.deepcopy(row)
     return {"workspace_id": item.workspace_id, "external_user_id": item.subject}
@@ -707,6 +739,11 @@ def end_staff_access(
     return acted.row if isinstance(acted, Acted) else acted
 
 
+def bulk_concurrency() -> int:
+    """Bulk calls at once, never more than one process may make, so launches keep a share."""
+    return max(1, min(Config.NANOCOLAB_BULK_CONCURRENCY, Config.NANOCOLAB_MAX_CONCURRENT_CALLS))
+
+
 def bulk(
     env: Environment,
     owner: Owner,
@@ -716,10 +753,13 @@ def bulk(
     key: str | None,
     reason: str | None,
 ) -> dict[str, Any] | ErrorResult:
-    """Stop or restart many workspaces, eight calls at a time; one result per student."""
+    """Stop or restart many workspaces, a few calls at a time; one result per student."""
     if NanoColabClient.from_config() is None:
         return err("ERR_NANOCOLAB_UNAVAILABLE", 503)
-    items = {str(user_id): target(env, owner, user_id) for user_id in user_ids}
+    items = targets(env, owner, user_ids)
+    if isinstance(items, tuple):
+        return items
+    env_id, challenge_id, external_id = env.id, owner.challenge.id, owner.external_id
     end_db_transaction()
     app = current_app._get_current_object()  # type: ignore[attr-defined]
 
@@ -738,21 +778,23 @@ def bulk(
                 return exc
 
     ready = [item for item in items.values() if isinstance(item, Target)]
-    with ThreadPoolExecutor(max_workers=BULK_CONCURRENCY) as pool:
+    with ThreadPoolExecutor(max_workers=bulk_concurrency()) as pool:
         outcomes = dict(zip([i.subject for i in ready], pool.map(call, ready), strict=True))
+    # One read of the shared list for every row, not one per student
+    live = live_workspaces(external_id)
     results = []
     changed: dict[str, dict[str, Any]] = {}
     for user_id, item in items.items():
         outcome = outcomes[item.subject] if isinstance(item, Target) else item
         if isinstance(outcome, Done) and isinstance(item, Target):
-            row = _live_row(item)
+            row = _live_row(item, live)
             outcome.patch(row)
             changed[item.subject] = row
             log_action(
                 admin_id=actor_id,
                 action_type=outcome.action,
                 target_type="environment",
-                target_id=env.id,
+                target_id=env_id,
                 details={**outcome.details, "bulk": True},
                 target_user_id=item.user_id,
                 reason=reason or None,
@@ -765,10 +807,10 @@ def bulk(
             {"key": user_id, "ok": False, "code": body.get("code"), "message": body.get("error")}
         )
     if changed:
-        _remember(owner.external_id, changed)
+        _remember(external_id, changed)
     db.session.commit()
     if changed:
-        publish_environment_update(owner.challenge.id)
+        publish_environment_update(challenge_id)
     return {"results": results}
 
 

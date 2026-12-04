@@ -2206,7 +2206,7 @@
               "format": "uuid",
               "type": "string"
             },
-            "maxItems": 1000,
+            "maxItems": 2500,
             "minItems": 1,
             "title": "User Ids",
             "type": "array"

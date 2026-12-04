@@ -357,6 +357,9 @@ class Config:
     NANOCOLAB_ATTENDANCE_HEADROOM_PERCENT = int(
         os.environ.get("NANOCOLAB_ATTENDANCE_HEADROOM_PERCENT", 5)
     )
+    # Bulk stop or restart: the most students in one request, and the calls it makes at once
+    NANOCOLAB_BULK_MAX_USERS = int(os.environ.get("NANOCOLAB_BULK_MAX_USERS", 2500))
+    NANOCOLAB_BULK_CONCURRENCY = int(os.environ.get("NANOCOLAB_BULK_CONCURRENCY", 8))
     NANOCOLAB_PREPARING_ALERT_MINUTES = int(os.environ.get("NANOCOLAB_PREPARING_ALERT_MINUTES", 10))
     NANOCOLAB_EXPORT_MAX_BYTES = int(os.environ.get("NANOCOLAB_EXPORT_MAX_BYTES", 20 * 1024 * 1024))
     NANOCOLAB_EXPORT_TIMEOUT_SECONDS = float(os.environ.get("NANOCOLAB_EXPORT_TIMEOUT_SECONDS", 30))

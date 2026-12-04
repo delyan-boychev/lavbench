@@ -22,7 +22,13 @@ from models import (
     Workspace,
     db,
 )
-from services import environment_package, environment_service, nanocolab_client, nanocolab_limits
+from services import (
+    environment_package,
+    environment_service,
+    nanocolab_client,
+    nanocolab_limits,
+    workspace_service,
+)
 from tests.helpers.nanocolab_fake import IMAGES, install
 from utils.auth_utils import generate_token
 from utils.cache_utils import delete_cached, get_cached, set_cached
@@ -2201,6 +2207,59 @@ def test_bulk_needs_the_typed_count_and_answers_per_student(
     results = {r["key"]: (r["ok"], r["code"]) for r in done.get_json()["results"]}
     assert results == {ids[0]: (True, None), ids[1]: (False, "ERR_WORKSPACE_NOT_OPENED")}
     assert AuditLog.query.filter_by(action_type="workspace_stop").one().details["bulk"] is True
+
+
+def test_bulk_restarts_two_thousand_students_from_one_list_read(
+    client,
+    fake,
+    queued,
+    db_session,
+    sample_challenge,
+    stage,
+    task,
+    tokens,
+    auth_headers,
+    monkeypatch,
+):
+    admin = auth_headers(tokens.admin)
+    fake.limits["events"]["max_attendance"] = 2500
+    delete_cached(nanocolab_limits.LIMITS_KEY)
+    nanocolab_limits.refresh_limits()
+    students = [
+        User(
+            username=f"bulk-{n:04d}",
+            password_hash="unused",
+            role="competitor",
+            alias_id=f"alias-{n:04d}",
+            challenge_id=sample_challenge.id,
+        )
+        for n in range(2000)
+    ]
+    db_session.add_all(students)
+    db_session.commit()
+    env_id = _ready_environment(client, admin, sample_challenge, stage)
+    assert _publish(client, admin, sample_challenge, env_id).status_code == 200
+    [external_id] = fake.events
+    # As the roster would have left them, then every server up
+    fake._create(external_id, [workspace_service.subject(user.id) for user in students])
+    for workspace_id in list(fake.workspaces):
+        fake.set_server(workspace_id, "RUNNING")
+    monkeypatch.setattr(workspace_service, "LIST_FRESH_SECONDS", 3600)
+    ids = [str(user.id) for user in students]
+    done = client.post(
+        f"{_ws_url(sample_challenge, env_id)}/bulk",
+        json={"action": "restart", "user_ids": ids, "confirm_count": 2000},
+        headers=admin,
+    )
+    assert done.status_code == 200, done.get_json()
+    assert all(result["ok"] for result in done.get_json()["results"])
+    assert fake.calls.count(("POST", "/v1/workspaces/{workspace_id}/restart")) == 2000
+    assert AuditLog.query.filter_by(action_type="workspace_restart").count() == 2000
+    listed = client.get(_ws_url(sample_challenge, env_id), headers=admin).get_json()
+    rows = [row for row in listed["workspaces"] if row["username"].startswith("bulk-")]
+    assert (len(rows), {row["state"] for row in rows}) == (2000, {"restarting"})
+    # Two pages of 1000 rows, read once for the whole bulk and the list after it
+    assert fake.calls.count(LIST_CALL) == 2
 
 
 def test_workspace_actions_need_a_published_stage_and_a_registered_student(

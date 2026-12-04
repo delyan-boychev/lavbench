@@ -9,6 +9,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from config import Config
 from schemas.common import _parse_datetime_strict
 from schemas.exceptions import SchemaError
 from services.nanocolab_limits import cpu_profiles, current_limits, workspace_gib_range
@@ -175,7 +176,7 @@ class BulkWorkspaceSchema(WorkspaceReasonSchema):
     """Stop or restart many workspaces; the admin types how many to confirm."""
 
     action: Literal["stop", "restart"]
-    user_ids: list[UUID] = Field(min_length=1, max_length=1000)
+    user_ids: list[UUID] = Field(min_length=1, max_length=Config.NANOCOLAB_BULK_MAX_USERS)
     confirm_count: int
 
     @model_validator(mode="after")

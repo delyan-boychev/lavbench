@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from config import Config
 from services import workspace_service as ws
 from tests.helpers.nanocolab_fake import install
 from utils.cache_utils import delete_cached
@@ -156,6 +157,26 @@ def test_one_list_call_per_fifteen_seconds_and_the_last_copy_when_down(app, fake
         fake.fail(*list_call, status=503)
         down = ws.live_workspaces(external_id)
         assert (set(down.rows), down.stale) == ({"u1"}, True)
+
+
+def test_two_thousand_students_are_two_pages_fetched_once(app, fake):
+    fake, external_id = fake
+    fake.events[external_id]["max_attendance"] = 2000
+    fake._create(external_id, [f"student-{n:04d}" for n in range(1999)])
+    list_call = ("GET", "/v1/events/{external_id}/workspaces")
+    with app.app_context():
+        live = ws.live_workspaces(external_id)
+        again = ws.live_workspaces(external_id)
+    assert (len(live.rows), len(again.rows), live.stale) == (2000, 2000, False)
+    assert fake.calls.count(list_call) == 2
+
+
+def test_bulk_concurrency_never_exceeds_the_calls_of_one_process(monkeypatch):
+    monkeypatch.setattr(Config, "NANOCOLAB_MAX_CONCURRENT_CALLS", 16)
+    monkeypatch.setattr(Config, "NANOCOLAB_BULK_CONCURRENCY", 64)
+    assert ws.bulk_concurrency() == 16
+    monkeypatch.setattr(Config, "NANOCOLAB_BULK_CONCURRENCY", 0)
+    assert ws.bulk_concurrency() == 1
 
 
 def test_rows_are_unknown_once_the_controller_is_silent(app, fake):

@@ -14,6 +14,7 @@ from config import Config
 from services import nanocolab_client
 from services.nanocolab_client import (
     REQUIRED_SCOPES,
+    WORKSPACE_PAGE,
     ExportIntegrityError,
     NanoColabBusyError,
     NanoColabClient,
@@ -165,6 +166,12 @@ def test_list_joins_every_page(fake, client):
     assert sorted(row["external_user_id"] for row in listed["workspaces"]) == users
     assert listed["next_cursor"] is None
     assert sum(1 for call in fake.calls if call[0] == "GET" and "workspaces" in call[1]) == 3
+
+
+def test_the_list_asks_for_the_largest_page_nanocolab_serves():
+    operation = SPEC["paths"]["/v1/events/{external_id}/workspaces"]["get"]
+    limit = next(p for p in operation["parameters"] if p["name"] == "limit")
+    assert limit["schema"]["maximum"] == WORKSPACE_PAGE
 
 
 def test_restart_sends_one_quoted_key_on_every_attempt(fake, client, monkeypatch):
