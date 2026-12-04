@@ -422,6 +422,77 @@ def renewing_lock(
                 logger.warning("Failed to release Redis lock %s: %s", lock_key, e)
 
 
+# ── Circuit breaker ──
+
+# Hash fields, in Redis seconds: the run of failures (fails, first), opened and trial
+_CIRCUIT_WAIT_SCRIPT = """
+local opened = tonumber(redis.call('hget', KEYS[1], 'opened') or '0')
+if opened == 0 then
+    return 0
+end
+local now = tonumber(redis.call('time')[1])
+local cooldown = tonumber(ARGV[1])
+if now < opened + cooldown then
+    return opened + cooldown - now
+end
+local trial = tonumber(redis.call('hget', KEYS[1], 'trial') or '0')
+if now < trial + cooldown then
+    return trial + cooldown - now
+end
+redis.call('hset', KEYS[1], 'trial', now)
+return 0
+"""
+
+_CIRCUIT_FAILURE_SCRIPT = """
+local now = tonumber(redis.call('time')[1])
+local threshold, window, cooldown = tonumber(ARGV[1]), tonumber(ARGV[2]), tonumber(ARGV[3])
+if redis.call('hexists', KEYS[1], 'opened') == 1 then
+    redis.call('hset', KEYS[1], 'opened', now)
+    redis.call('hdel', KEYS[1], 'trial')
+else
+    local first = tonumber(redis.call('hget', KEYS[1], 'first') or '0')
+    if now - first > window then
+        redis.call('hset', KEYS[1], 'first', now, 'fails', 0)
+    end
+    if redis.call('hincrby', KEYS[1], 'fails', 1) >= threshold then
+        redis.call('hset', KEYS[1], 'opened', now)
+    end
+end
+redis.call('expire', KEYS[1], window + 2 * cooldown)
+return 0
+"""
+
+
+def circuit_wait(key: str, cooldown: int) -> int:
+    """Seconds a call must wait while the breaker is open, or 0 to let it through.
+
+    After the cool-down one trial call at a time goes through. Fails open: without
+    Redis every call goes through.
+    """
+    r = get_coordination_client()
+    if r is None:
+        return 0
+    try:
+        return int(r.eval(_CIRCUIT_WAIT_SCRIPT, 1, key, cooldown))  # type: ignore[no-untyped-call]
+    except Exception as exc:
+        logger.warning("Circuit breaker %s unreadable, letting the call through: %s", key, exc)
+        return 0
+
+
+def circuit_record(key: str, ok: bool, *, threshold: int, window: int, cooldown: int) -> None:
+    """A success closes the breaker; ``threshold`` failures in a row within ``window`` open it."""
+    r = get_coordination_client()
+    if r is None:
+        return
+    try:
+        if ok:
+            r.delete(key)
+        else:
+            r.eval(_CIRCUIT_FAILURE_SCRIPT, 1, key, threshold, window, cooldown)  # type: ignore[no-untyped-call]
+    except Exception as exc:
+        logger.warning("Circuit breaker %s not updated: %s", key, exc)
+
+
 def log_dead_letter(
     submission_id: Any, task_id: Any = None, challenge_id: Any = None, error: Any = None
 ) -> None:

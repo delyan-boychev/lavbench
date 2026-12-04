@@ -335,7 +335,17 @@ class Config:
     # nanoColab /v1; an unset URL disables the integration
     NANOCOLAB_API_URL = os.environ.get("NANOCOLAB_API_URL", "").rstrip("/")
     NANOCOLAB_API_KEY_FILE = os.environ.get("NANOCOLAB_API_KEY_FILE", "")
+    # One call's total deadline, every retry included
     NANOCOLAB_TIMEOUT_SECONDS = float(os.environ.get("NANOCOLAB_TIMEOUT_SECONDS", 10))
+    NANOCOLAB_MAX_ATTEMPTS = int(os.environ.get("NANOCOLAB_MAX_ATTEMPTS", 3))
+    NANOCOLAB_RETRY_BASE_SECONDS = float(os.environ.get("NANOCOLAB_RETRY_BASE_SECONDS", 0.5))
+    NANOCOLAB_MAX_CONCURRENT_CALLS = int(os.environ.get("NANOCOLAB_MAX_CONCURRENT_CALLS", 16))
+    NANOCOLAB_BUSY_RETRY_SECONDS = int(os.environ.get("NANOCOLAB_BUSY_RETRY_SECONDS", 5))
+    NANOCOLAB_BREAKER_FAILURES = int(os.environ.get("NANOCOLAB_BREAKER_FAILURES", 5))
+    NANOCOLAB_BREAKER_WINDOW_SECONDS = int(os.environ.get("NANOCOLAB_BREAKER_WINDOW_SECONDS", 30))
+    NANOCOLAB_BREAKER_COOLDOWN_SECONDS = int(
+        os.environ.get("NANOCOLAB_BREAKER_COOLDOWN_SECONDS", 30)
+    )
     NANOCOLAB_ALLOW_INSECURE_HTTP = os.environ.get(
         "NANOCOLAB_ALLOW_INSECURE_HTTP", "false"
     ).lower() in ("1", "true", "yes")

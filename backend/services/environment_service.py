@@ -42,6 +42,7 @@ from services.environment_package import (
 )
 from services.nanocolab_client import (
     ExportIntegrityError,
+    NanoColabBusyError,
     NanoColabClient,
     NanoColabError,
     NanoColabUnavailableError,
@@ -50,6 +51,7 @@ from utils.cache_utils import cache_lock, get_cached, get_coordination_client, s
 from utils.dates import to_tz_iso, utcnow
 from utils.error_utils import err, format_size, with_retry_after
 from utils.identity import jury_sees_alias, shows_alias
+from utils.request_helpers import end_db_transaction
 from utils.sse_utils import publish_environment_update
 from utils.text import numbered_folder_name
 
@@ -627,6 +629,14 @@ def environment_dict(
     }
 
 
+def _guard_refusal(exc: NanoColabError) -> ErrorResult | None:
+    """The client's own refusal (open circuit, no free call slot): 503 with Retry-After."""
+    if isinstance(exc, NanoColabBusyError):
+        seconds = exc.retry_after or Config.NANOCOLAB_BUSY_RETRY_SECONDS
+        return with_retry_after(err("ERR_NANOCOLAB_UNAVAILABLE", 503), seconds)
+    return None
+
+
 # ── Competition setting ──
 
 
@@ -648,6 +658,14 @@ def workspace_profiles(listed: Any) -> list[dict[str, Any]]:
     return profiles or [dict(profile) for profile in DEFAULT_PROFILES]
 
 
+def usable_image(image: dict[str, Any]) -> bool:
+    """A base image, or a custom one whose build is READY; events cannot use a Python base."""
+    # An older nanoColab lists only bases, without kind or build_state
+    kind = image.get("kind", "base")
+    state = image.get("build_state", READY if kind == "base" else None)
+    return kind in ("base", "custom") and state == READY
+
+
 def _image_names(images: list[dict[str, Any]]) -> dict[str, str]:
     return {
         str(image["image_id"]): str(image["name"])
@@ -657,7 +675,7 @@ def _image_names(images: list[dict[str, Any]]) -> dict[str, str]:
 
 
 def workspace_catalog() -> dict[str, Any] | ErrorResult:
-    """Images and profiles from nanoColab, for the setting form and its checks."""
+    """The images an event can use and the profiles, for the setting form and its checks."""
     client = NanoColabClient.from_config()
     if client is None:
         return err("ERR_NANOCOLAB_UNAVAILABLE", 503)
@@ -666,10 +684,11 @@ def workspace_catalog() -> dict[str, Any] | ErrorResult:
     except NanoColabError as exc:
         # The cached names stay as they are, so an outage does not blank them
         logger.warning("nanoColab image catalog failed: %s", exc.message)
-        return err("ERR_NANOCOLAB_UNAVAILABLE", 503)
-    names = {"names": _image_names(catalog["images"]), "fetched_at": _utc_iso(utcnow())}
+        return _guard_refusal(exc) or err("ERR_NANOCOLAB_UNAVAILABLE", 503)
+    images = [image for image in catalog["images"] if usable_image(image)]
+    names = {"names": _image_names(images), "fetched_at": _utc_iso(utcnow())}
     set_cached(IMAGE_NAMES_KEY, names, timeout=IMAGE_NAMES_TTL)
-    return {"images": catalog["images"], "profiles": workspace_profiles(catalog["profiles"])}
+    return {"images": images, "profiles": workspace_profiles(catalog["profiles"])}
 
 
 def _cached_image_names() -> dict[str, Any] | None:
@@ -729,6 +748,8 @@ def check_workspace_setting(
         )
         # Only a new image or profile asks nanoColab, so other edits work while it is down
         if choice_changed:
+            # Nothing is written yet, so no connection waits on nanoColab
+            end_db_transaction()
             catalog = workspace_catalog()
             if isinstance(catalog, tuple):
                 return catalog
@@ -941,7 +962,10 @@ def _put_event(
     extension_reason: str | None = None,
 ) -> None:
     payload = event_payload(env, owner, actor, published, extension_reason)
-    event = client.put_event(owner.external_id, payload)
+    _apply_event(env, payload, client.put_event(owner.external_id, payload))
+
+
+def _apply_event(env: Environment, payload: dict[str, Any], event: dict[str, Any]) -> None:
     env.event_id = str(event.get("event_id") or "")[:64] or None
     env.image_digest = str(event.get("environment_digest") or "")[:500] or None
     env.max_attendance = payload["max_attendance"]
@@ -1059,6 +1083,9 @@ def package_error(exc: PackageError) -> ErrorResult:
 
 
 def _sync_failed(exc: NanoColabError) -> ErrorResult:
+    refused = _guard_refusal(exc)
+    if refused:
+        return refused
     message = exc.message or f"nanoColab returned {exc.status}"
     return err("ERR_ENVIRONMENT_SYNC_FAILED", 502, message=message)
 
@@ -1097,11 +1124,14 @@ def publish_environment(env: Environment, actor_id: Any) -> ErrorResult | None:
     with cache_lock(f"nanocolab_sync:{env.id}", ttl=SYNC_LOCK_TTL) as got:
         if not got:
             return _preparing()
+        payload = event_payload(env, owner, _actor(actor_id), published=True)
+        external_id = owner.external_id
+        end_db_transaction()
         try:
-            _put_event(env, owner, client, _actor(actor_id), published=True)
+            event = client.put_event(external_id, payload)
         except NanoColabError as exc:
-            db.session.rollback()
             return _sync_failed(exc)
+        _apply_event(env, payload, event)
         env.published_at = utcnow()
         db.session.commit()
         _audit_publish(env, actor_id)
@@ -1170,6 +1200,9 @@ def extend_environment(
 
 
 def _launch_error(exc: NanoColabError) -> ErrorResult:
+    refused = _guard_refusal(exc)
+    if refused:
+        return refused
     if isinstance(exc, NanoColabUnavailableError) and exc.retry_after:
         return with_retry_after(err("ERR_ENVIRONMENT_PREPARING", 503), exc.retry_after)
     if exc.status == 409 and "maximum attendance" in exc.message:
@@ -1181,24 +1214,27 @@ def _launch_error(exc: NanoColabError) -> ErrorResult:
     return with_retry_after(result, exc.retry_after) if exc.retry_after else result
 
 
-def _workspace_row(env: Environment, user_id: Any, workspace_id: str) -> Workspace:
+def _workspace_row(env_id: Any, user_id: Any, workspace_id: str) -> Workspace:
     row: Workspace | None = Workspace.query.filter_by(
-        environment_id=env.id, user_id=user_id
+        environment_id=env_id, user_id=user_id
     ).first()
     if row is not None:
         return row
-    row = Workspace(environment_id=env.id, user_id=user_id, workspace_id=workspace_id)
+    row = Workspace(environment_id=env_id, user_id=user_id, workspace_id=workspace_id)
     db.session.add(row)
     try:
         db.session.commit()
     except IntegrityError:
         db.session.rollback()
-        row = Workspace.query.filter_by(environment_id=env.id, user_id=user_id).one()
+        row = Workspace.query.filter_by(environment_id=env_id, user_id=user_id).one()
     return row
 
 
 def launch_workspace(task: Task, user_id: Any) -> dict[str, Any] | ErrorResult:
-    """Create the student's workspace on the first click, then mint a launch token."""
+    """Create the student's workspace on the first click, then mint a launch token.
+
+    No transaction is open during the nanoColab calls; the row is written afterwards.
+    """
     owner = owner_of_task(task)
     env = owner.environment()
     if env is None or not env.enabled:
@@ -1214,24 +1250,26 @@ def launch_workspace(task: Task, user_id: Any) -> dict[str, Any] | ErrorResult:
     client = NanoColabClient.from_config()
     if client is None:
         return err("ERR_NANOCOLAB_UNAVAILABLE", 503)
+    env_id, external_id, task_id = env.id, owner.external_id, str(task.id)
+    open_path = solution_path(task)
     subject = str(user_id).lower()
+    end_db_transaction()
     try:
-        workspace = client.ensure_workspace(owner.external_id, subject)
-        workspace_id = str(workspace["workspace_id"])
-        row = _workspace_row(env, user_id, workspace_id)
-        row.workspace_id = workspace_id
+        workspace_id = str(client.ensure_workspace(external_id, subject)["workspace_id"])
         launch = client.launch(workspace_id, subject)
     except NanoColabError as exc:
         return _launch_error(exc)
     except KeyError:
         return err("ERR_NANOCOLAB_UNAVAILABLE", 503)
+    row = _workspace_row(env_id, user_id, workspace_id)
+    row.workspace_id = workspace_id
     row.last_launched_at = now
     log_action(
         admin_id=None,
         action_type="launch",
         target_type="environment",
-        target_id=env.id,
-        details={"task_id": str(task.id)},
+        target_id=env_id,
+        details={"task_id": task_id},
         target_user_id=user_id,
     )
     db.session.commit()
@@ -1239,7 +1277,7 @@ def launch_workspace(task: Task, user_id: Any) -> dict[str, Any] | ErrorResult:
         "launch_url": str(launch.get("launch_url") or ""),
         "launch_token": str(launch.get("launch_token") or ""),
         "expires_at": str(launch.get("expires_at") or ""),
-        "open_path": solution_path(task),
+        "open_path": open_path,
     }
 
 
@@ -1344,6 +1382,9 @@ def _too_large() -> ErrorResult:
 
 
 def _export_error(exc: NanoColabError, missing: ErrorResult) -> ErrorResult:
+    refused = _guard_refusal(exc)
+    if refused:
+        return refused
     if isinstance(exc, ExportIntegrityError):
         return err("ERR_WORKSPACE_EXPORT_INTEGRITY", 502)
     if isinstance(exc, NanoColabUnavailableError):
@@ -1549,6 +1590,8 @@ def cancel_events(external_ids: list[str], reason: str) -> None:
     client = NanoColabClient.from_config()
     if client is None:
         return
+    # The owners are already deleted and committed; no connection waits on nanoColab
+    end_db_transaction()
     for external_id in external_ids:
         _cancel(client, external_id, reason)
 
@@ -1567,11 +1610,16 @@ def known_external_ids() -> set[str]:
     return {event_external_id(stage_id, challenge_id) for stage_id, challenge_id in rows}
 
 
-def reconcile_events() -> dict[str, int]:
-    """Cancel nanoColab events of this client whose stage or competition LavBench deleted.
+def _never_published(event: dict[str, Any]) -> bool:
+    # A missing field is not proof, so only an explicit null counts
+    return "published_at" in event and event["published_at"] is None
 
-    Assumes one LavBench per nanoColab API key: every event of the key that LavBench
-    does not know is cancelled, at most ``MAX_CANCELS_PER_RUN`` per run.
+
+def reconcile_events() -> dict[str, int]:
+    """Cancel never-published events of this client whose owner LavBench deleted.
+
+    A cancel cannot be undone and LavBench deletes only unpublished owners, so an unknown
+    published event is only logged, and nothing is cancelled while LavBench knows no event.
     """
     client = NanoColabClient.from_config()
     if client is None:
@@ -1579,11 +1627,15 @@ def reconcile_events() -> dict[str, int]:
     with cache_lock(RECONCILE_LOCK, ttl=SYNC_LOCK_TTL) as got:
         if not got:
             return {"cancelled": 0, "failed": 0}
+        if Environment.query.filter(Environment.event_id.isnot(None)).first() is None:
+            logger.warning("LavBench knows no nanoColab event, so the reconciliation cancels none")
+            return {"cancelled": 0, "failed": 0}
         try:
             events = client.list_events()
         except NanoColabError as exc:
             logger.warning("Could not list nanoColab events: %s", exc.message)
             return {"cancelled": 0, "failed": 0}
+        # Read after the list, so an event created meanwhile is never taken for an orphan
         known = known_external_ids()
         orphans = []
         for event in events:
@@ -1593,6 +1645,12 @@ def reconcile_events() -> dict[str, int]:
             # Only ids LavBench itself builds are ever put into the cancel path
             if not EXTERNAL_ID_RE.fullmatch(external_id):
                 logger.warning("Skipping a nanoColab event with a foreign id")
+                continue
+            if not _never_published(event):
+                logger.warning(
+                    "nanoColab event %s is published but unknown to LavBench; left alone",
+                    external_id,
+                )
                 continue
             orphans.append(external_id)
         cancelled = failed = 0

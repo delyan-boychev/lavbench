@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import json
 import re
@@ -19,6 +20,7 @@ from referencing.jsonschema import DRAFT202012
 
 from config import Config
 from services import nanocolab_client
+from utils.cache_utils import get_coordination_client
 
 SPEC_PATH = Path(__file__).resolve().parent.parent / "contracts" / "nanocolab-v1.openapi.json"
 SPEC: dict[str, Any] = json.loads(SPEC_PATH.read_text(encoding="utf-8"))
@@ -149,6 +151,7 @@ class FakeNanoColab(requests.adapters.BaseAdapter):
         # Every export request as (workspace_id, body), to check what LavBench asked for
         self.export_requests: list[tuple[str, dict[str, Any]]] = []
         self.profiles: list[dict[str, Any]] = [dict(p) for p in PROFILES]
+        self.images: list[dict[str, Any]] = [dict(i) for i in IMAGES]
 
     def fail(
         self,
@@ -259,7 +262,7 @@ class FakeNanoColab(requests.adapters.BaseAdapter):
             "export_paths": event.get("export_paths", []),
             "image_id": event["image_id"],
             "environment_digest": next(
-                i["digest"] for i in IMAGES if i["image_id"] == event["image_id"]
+                i["digest"] for i in self.images if i["image_id"] == event["image_id"]
             ),
             "cancelled_at": event.get("cancelled_at"),
         }
@@ -268,7 +271,7 @@ class FakeNanoColab(requests.adapters.BaseAdapter):
         self, method: str, template: str, params: dict[str, str], body: Any
     ) -> tuple[int, Any]:
         if template == "/v1/images":
-            return 200, {"images": IMAGES, "profiles": self.profiles}
+            return 200, {"images": self.images, "profiles": self.profiles}
         if template == "/v1/assets/{version}/uploads":
             version = params["version"]
             if version in self.assets and self.assets[version]["state"] != "UPLOADING":
@@ -384,7 +387,7 @@ class FakeNanoColab(requests.adapters.BaseAdapter):
         self.files[(workspace_id, path)] = data
 
     def _put_event(self, external_id: str, body: dict[str, Any]) -> tuple[int, Any]:
-        if body["image_id"] not in {i["image_id"] for i in IMAGES}:
+        if body["image_id"] not in {i["image_id"] for i in self.images}:
             return 422, {"detail": "Unknown workspace image"}
         current = self.events.get(external_id)
         if current and current.get("cancelled_at"):
@@ -465,4 +468,9 @@ def install(monkeypatch: Any, tmp_path: Path) -> FakeNanoColab:
         return new
 
     monkeypatch.setattr(nanocolab_client, "_new_session", session)
+    # A fresh nanoColab starts with a closed circuit, whatever earlier tests left in Redis
+    redis = get_coordination_client()
+    if redis is not None:
+        with contextlib.suppress(Exception):
+            redis.delete(nanocolab_client.CIRCUIT_KEY)
     return fake

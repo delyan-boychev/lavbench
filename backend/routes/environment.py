@@ -33,6 +33,7 @@ from utils.auth_utils import jury_access_required, login_required, rate_limit, r
 from utils.cache import invalidate_entity_cache
 from utils.dates import to_tz_iso, to_utc
 from utils.error_utils import err
+from utils.request_helpers import end_db_transaction
 from utils.spec import api
 from utils.sse import signal_stream, sse_response
 from utils.sse_utils import environment_channel
@@ -79,6 +80,7 @@ def list_workspace_images() -> dict[str, Any] | ErrorResult:
     }
     if not envs.nanocolab_enabled():
         return {"available": False, "images": [], "profiles": [], **limits}
+    end_db_transaction()
     catalog = envs.workspace_catalog()
     if isinstance(catalog, tuple):
         return catalog

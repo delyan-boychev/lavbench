@@ -2,17 +2,29 @@
 
 import io
 import json
+import logging
 import os
+import threading
 import zipfile
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from config import Config
-from models import AuditLog, Challenge, Environment, Stage, Submission, Task, User, Workspace
+from models import (
+    AuditLog,
+    Challenge,
+    Environment,
+    Stage,
+    Submission,
+    Task,
+    User,
+    Workspace,
+    db,
+)
 from schemas.environment import WORKSPACE_MAX_GIB
-from services import environment_package, environment_service
-from tests.helpers.nanocolab_fake import install
+from services import environment_package, environment_service, nanocolab_client
+from tests.helpers.nanocolab_fake import IMAGES, install
 from utils.auth_utils import generate_token
 from utils.cache_utils import delete_cached
 from utils.dates import utcnow
@@ -328,6 +340,68 @@ def test_profiles_come_from_nanocolab_with_a_built_in_fallback(
     saved = _set_workspace(client, admin, sample_challenge, profile_id="cpu-large")
     assert saved.status_code == 200
     assert Environment.query.one().memory_gib == 12
+
+
+CUSTOM_DIGEST = "registry.test/env@sha256:" + "c" * 64
+NOT_USABLE = [
+    {**IMAGES[1], "image_id": "py312", "kind": "python", "build_state": "READY"},
+    {**IMAGES[1], "image_id": "env-queued", "kind": "custom", "build_state": "QUEUED"},
+    {**IMAGES[1], "image_id": "env-failed", "kind": "custom", "build_state": "FAILED"},
+]
+READY_CUSTOM = {
+    **IMAGES[1],
+    "image_id": "env-ready",
+    "kind": "custom",
+    "build_state": "READY",
+    "digest": CUSTOM_DIGEST,
+}
+
+
+@pytest.mark.parametrize(
+    ("image", "usable"),
+    [
+        ({"image_id": "legacy"}, True),
+        ({"image_id": "base", "kind": "base", "build_state": "READY"}, True),
+        ({"image_id": "base", "kind": "base"}, True),
+        ({"image_id": "py", "kind": "python", "build_state": "READY"}, False),
+        ({"image_id": "env", "kind": "custom", "build_state": "READY"}, True),
+        ({"image_id": "env", "kind": "custom", "build_state": "BUILDING", "digest": None}, False),
+        ({"image_id": "env", "kind": "custom", "build_state": "FAILED", "digest": None}, False),
+        ({"image_id": "env", "kind": "custom"}, False),
+        ({"image_id": "gpu", "kind": "other", "build_state": "READY"}, False),
+    ],
+)
+def test_only_bases_and_ready_custom_images_are_usable(image, usable):
+    assert environment_service.usable_image(image) is usable
+
+
+def test_image_list_offers_only_images_an_event_can_use(
+    client, fake, sample_challenge, tokens, auth_headers
+):
+    fake.images += [*NOT_USABLE, READY_CUSTOM]
+    listing = client.get("/api/environment/images", headers=auth_headers(tokens.admin))
+    assert listing.status_code == 200, listing.get_json()
+    ids = [image["image_id"] for image in listing.get_json()["images"]]
+    assert ids == ["python-ml", "python-base", "env-ready"]
+    assert set(environment_service.image_names()) == set(ids)
+
+
+def test_setting_refuses_images_an_event_cannot_use(
+    client, fake, queued, sample_challenge, stage, task, tokens, auth_headers
+):
+    admin = auth_headers(tokens.admin)
+    fake.images += [*NOT_USABLE, READY_CUSTOM]
+    for image in NOT_USABLE:
+        body = _set_workspace(client, admin, sample_challenge, image_id=image["image_id"])
+        assert body.status_code == 422, image
+        assert (body.get_json()["code"], body.get_json()["field"]) == (
+            "ERR_INVALID_WORKSPACE_IMAGE",
+            "workspace.image_id",
+        )
+    assert Environment.query.count() == 0
+    saved = _set_workspace(client, admin, sample_challenge, image_id="env-ready")
+    assert saved.status_code == 200, saved.get_json()
+    assert Environment.query.one().image_id == "env-ready"
 
 
 def test_created_competition_takes_the_setting(client, fake, queued, tokens, auth_headers):
@@ -1184,6 +1258,94 @@ def test_launch_follows_the_workspace_id_nanocolab_returns(
     assert workspace_id in fake.workspaces
 
 
+def _watch_transactions(fake, monkeypatch):
+    """Whether a database transaction was open at each nanoColab call from now on."""
+    open_during = []
+    send = fake.send
+
+    def watching(request, **kwargs):
+        open_during.append(db.session().in_transaction())
+        return send(request, **kwargs)
+
+    monkeypatch.setattr(fake, "send", watching)
+    return open_during
+
+
+def test_admin_calls_hold_no_transaction_while_nanocolab_answers(
+    client, fake, queued, monkeypatch, sample_challenge, stage, task, tokens, auth_headers
+):
+    admin = auth_headers(tokens.admin)
+    env_id = _ready_environment(client, admin, sample_challenge, stage)
+    open_during = _watch_transactions(fake, monkeypatch)
+    assert client.get("/api/environment/images", headers=admin).status_code == 200
+    changed = _set_workspace(client, admin, sample_challenge, profile_id="cpu-standard")
+    assert changed.status_code == 200, changed.get_json()
+    published = _publish(client, admin, sample_challenge, env_id)
+    assert published.status_code == 200, published.get_json()
+    assert published.get_json()["status"]["state"] != "off"
+    assert open_during == [False] * 3
+    env = db.session.get(Environment, env_id)
+    assert env.published_at is not None
+    assert (env.memory_gib, env.event_id) == (
+        12,
+        fake._event_response(f"stage-{stage.id}")["event_id"],
+    )
+    assert AuditLog.query.filter_by(action_type="publish").count() == 1
+
+
+def test_launch_holds_no_transaction_while_nanocolab_answers(
+    client,
+    fake,
+    queued,
+    monkeypatch,
+    sample_challenge,
+    stage,
+    task,
+    sample_competitor,
+    tokens,
+    auth_headers,
+):
+    _open_environment(client, auth_headers(tokens.admin), sample_challenge, stage)
+    open_during = _watch_transactions(fake, monkeypatch)
+    url = f"/api/tasks/{task.id}/environment/launch"
+    for _ in range(2):
+        launched = client.post(url, headers=auth_headers(tokens.competitor))
+        assert launched.status_code == 200, launched.get_json()
+    assert open_during == [False] * 4
+    row = Workspace.query.one()
+    assert row.workspace_id in fake.workspaces
+    assert row.last_launched_at is not None
+    assert AuditLog.query.filter_by(action_type="launch").count() == 2
+
+
+def test_launch_is_refused_at_once_when_nanocolab_calls_are_held_back(
+    client,
+    fake,
+    queued,
+    monkeypatch,
+    sample_challenge,
+    stage,
+    task,
+    sample_competitor,
+    tokens,
+    auth_headers,
+):
+    _open_environment(client, auth_headers(tokens.admin), sample_challenge, stage)
+    full = threading.BoundedSemaphore(1)
+    assert full.acquire(blocking=False)
+    monkeypatch.setattr(nanocolab_client, "_slots", full)
+    monkeypatch.setattr(Config, "NANOCOLAB_BUSY_RETRY_SECONDS", 4)
+    fake.calls.clear()
+    refused = client.post(
+        f"/api/tasks/{task.id}/environment/launch", headers=auth_headers(tokens.competitor)
+    )
+    assert refused.status_code == 503
+    assert refused.get_json()["code"] == "ERR_NANOCOLAB_UNAVAILABLE"
+    assert refused.headers["Retry-After"] == "4"
+    assert fake.calls == []
+    assert Workspace.query.count() == 0
+
+
 def test_launch_audit_names_the_student_as_target(
     client, fake, queued, sample_challenge, stage, task, sample_competitor, tokens, auth_headers
 ):
@@ -1563,11 +1725,15 @@ def _event(fake, external_id):
     }
 
 
+def _known_event(db_session, stage):
+    db_session.add(Environment(stage_id=stage.id, enabled=False, event_id="event-1"))
+    db_session.commit()
+
+
 def test_reconciliation_cancels_only_events_lavbench_no_longer_has(
     fake, db_session, sample_challenge, stage
 ):
-    db_session.add(Environment(stage_id=stage.id, enabled=False))
-    db_session.commit()
+    _known_event(db_session, stage)
     _event(fake, f"stage-{stage.id}")
     _event(fake, "stage-00000000-0000-0000-0000-000000000000")
     _event(fake, "challenge-gone")
@@ -1605,7 +1771,45 @@ def test_deleting_a_competition_cancels_its_events(
     assert fake.events[external_id]["cancelled_at"]
 
 
-def test_reconciliation_is_capped_and_skips_foreign_ids(fake, db_session, monkeypatch):
+def test_reconciliation_leaves_published_and_unproven_events_alone(
+    fake, db_session, sample_challenge, stage, caplog
+):
+    _known_event(db_session, stage)
+    published = "stage-00000000-0000-0000-0000-000000000001"
+    _event(fake, published)
+    fake.events[published]["published_at"] = "2026-11-16T07:00:00+00:00"
+    unproven = "stage-00000000-0000-0000-0000-000000000002"
+    _event(fake, unproven)
+    listed = fake._event_response(unproven)
+    del listed["published_at"]
+    caplog.set_level(logging.WARNING, logger="services.environment_service")
+    with pytest.MonkeyPatch.context() as patched:
+        events = [fake._event_response(published), listed]
+        patched.setattr(nanocolab_client.NanoColabClient, "list_events", lambda _self: events)
+        assert environment_service.reconcile_events() == {"cancelled": 0, "failed": 0}
+    assert not fake.events[published].get("cancelled_at")
+    assert not fake.events[unproven].get("cancelled_at")
+    assert ("POST", "/v1/events/{external_id}/cancel") not in fake.calls
+    assert f"nanoColab event {published} is published" in caplog.text
+    assert AuditLog.query.filter_by(action_type="cancel").count() == 0
+
+
+def test_reconciliation_does_nothing_while_lavbench_knows_no_event(
+    fake, db_session, sample_challenge, stage, caplog
+):
+    db_session.add(Environment(stage_id=stage.id, enabled=True))
+    db_session.commit()
+    _event(fake, "stage-00000000-0000-0000-0000-000000000001")
+    caplog.set_level(logging.WARNING, logger="services.environment_service")
+    assert environment_service.reconcile_events() == {"cancelled": 0, "failed": 0}
+    assert fake.calls == []
+    assert "knows no nanoColab event" in caplog.text
+
+
+def test_reconciliation_is_capped_and_skips_foreign_ids(
+    fake, db_session, sample_challenge, stage, monkeypatch
+):
+    _known_event(db_session, stage)
     monkeypatch.setattr(environment_service, "MAX_CANCELS_PER_RUN", 1)
     _event(fake, "stage-00000000-0000-0000-0000-000000000001")
     _event(fake, "stage-00000000-0000-0000-0000-000000000002")
