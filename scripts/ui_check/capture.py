@@ -486,7 +486,7 @@ def final_choice_scenarios() -> list[tuple]:
             "limit_competitor",
             "final-selection-saved",
             f"/challenges/{lim['cid']}/submissions",
-            [("sub", lim["submissions"][0]), ("text_key", "submissions.final_selection_label")],
+            [("sub", lim["submissions"][0]), ("text_key", "submissions.select_final_label")],
             {"variants": ONE},
         )
     ]
