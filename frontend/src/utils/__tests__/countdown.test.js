@@ -1,9 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import { useTranslation } from 'react-i18next';
+import en from '../../../public/locales/en/translation.json';
 import { formatCountdown } from '../countdown';
 
-// The test setup resolves keys from the English locale file
-const { t } = useTranslation();
+// The units come from the English locale, filled the way i18next fills them
+const t = (key, values) =>
+  key
+    .split('.')
+    .reduce((node, part) => node[part], en)
+    .replace(/{{(\w+)}}/g, (_, name) => values[name]);
 
 describe('formatCountdown', () => {
   it('shows hours and minutes from an hour up', () => {
