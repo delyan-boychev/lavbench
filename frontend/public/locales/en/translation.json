@@ -620,7 +620,12 @@
       "discard": "Discard changes",
       "keep_editing": "Keep editing"
     },
-    "continue": "Continue"
+    "continue": "Continue",
+    "countdown": {
+      "hours_minutes": "{{hours}} h {{minutes}} min",
+      "minutes_seconds": "{{minutes}} min {{seconds}} s",
+      "seconds": "{{seconds}} s"
+    }
   },
   "leaderboard": {
     "loading": "Loading leaderboard...",

@@ -252,7 +252,9 @@ describe('SubmissionsView Page', () => {
       renderView();
 
       await waitFor(() => {
-        expect(screen.getByText(/Time remaining to select final: 11:00/i)).toBeInTheDocument();
+        expect(
+          screen.getByText(/Time remaining to select final: 11 min 00 s/i),
+        ).toBeInTheDocument();
       });
     });
 
@@ -294,7 +296,9 @@ describe('SubmissionsView Page', () => {
       vi.spyOn(Date, 'now').mockReturnValue(new Date('2026-06-13T11:55:00Z').getTime());
       renderView();
       await waitFor(() => {
-        expect(screen.getByText(/Time remaining to select final: 35:00/i)).toBeInTheDocument();
+        expect(
+          screen.getByText(/Time remaining to select final: 35 min 00 s/i),
+        ).toBeInTheDocument();
       });
     });
 
@@ -512,7 +516,9 @@ describe('SubmissionsView Page', () => {
       renderView();
 
       await waitFor(() => {
-        expect(screen.getByText(/Time remaining to select final: 11:00/i)).toBeInTheDocument();
+        expect(
+          screen.getByText(/Time remaining to select final: 11 min 00 s/i),
+        ).toBeInTheDocument();
       });
       expect(await screen.findByText('#200')).toBeInTheDocument();
     });
@@ -657,7 +663,9 @@ describe('SubmissionsView Page', () => {
       renderView();
 
       await waitFor(() => {
-        expect(screen.getByText(/Time remaining to select final: 11:00/i)).toBeInTheDocument();
+        expect(
+          screen.getByText(/Time remaining to select final: 11 min 00 s/i),
+        ).toBeInTheDocument();
       });
 
       const submissionButton = await screen.findByText('#100');
@@ -730,7 +738,9 @@ describe('SubmissionsView Page', () => {
       renderView();
 
       await waitFor(() => {
-        expect(screen.getByText(/Time remaining to select final: 11:00/i)).toBeInTheDocument();
+        expect(
+          screen.getByText(/Time remaining to select final: 11 min 00 s/i),
+        ).toBeInTheDocument();
       });
 
       const submissionButton = await screen.findByText('#100');

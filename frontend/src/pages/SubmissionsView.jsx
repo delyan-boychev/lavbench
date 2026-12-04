@@ -55,7 +55,7 @@ function SelectionTimer({ finalSelectDeadline, hasRunningPreDeadline }) {
       timerText = t('submissions.selection_closed');
       isExpired = true;
     } else {
-      timerText = t('submissions.time_remaining_select_final', { time: formatCountdown(diff) });
+      timerText = t('submissions.time_remaining_select_final', { time: formatCountdown(diff, t) });
     }
   }
   if (!timerText) return null;

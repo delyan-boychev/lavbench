@@ -309,7 +309,7 @@ describe('Navbar Component', () => {
     expect(screen.getByTestId('server-clock')).toHaveTextContent('11:00:00');
     const countdown = screen.getByTestId('countdown');
     expect(countdown).toHaveTextContent('window_open');
-    expect(countdown).toHaveTextContent('Ends in01:00:00');
+    expect(countdown).toHaveTextContent('Ends in1 h 00 min');
   });
 
   it('shows no countdown without a selected competition', () => {

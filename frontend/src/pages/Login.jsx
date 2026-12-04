@@ -150,7 +150,7 @@ export default function Login() {
             {t('auth.locked_out')}{' '}
             {/* The ticking part stays out of the alert, so it is announced once */}
             <span aria-hidden="true" data-testid="lockout-countdown">
-              {t('auth.try_again_in', { time: formatCountdown(lockout.secondsLeft * 1000) })}
+              {t('auth.try_again_in', { time: formatCountdown(lockout.secondsLeft * 1000, t) })}
             </span>
           </Notice>
         ) : (

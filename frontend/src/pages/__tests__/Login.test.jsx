@@ -282,7 +282,9 @@ describe('Login Page', () => {
         });
 
         expect(screen.getByRole('alert')).toHaveTextContent('Too many failed login attempts.');
-        expect(screen.getByTestId('lockout-countdown')).toHaveTextContent('Try again in 02:05.');
+        expect(screen.getByTestId('lockout-countdown')).toHaveTextContent(
+          'Try again in 2 min 05 s.',
+        );
         expect(screen.getByText('Sign In').closest('button')).toBeDisabled();
 
         // The countdown re-arms after each render, so time passes a second at a time
@@ -294,7 +296,9 @@ describe('Login Page', () => {
           }
         };
         pass(5);
-        expect(screen.getByTestId('lockout-countdown')).toHaveTextContent('Try again in 02:00.');
+        expect(screen.getByTestId('lockout-countdown')).toHaveTextContent(
+          'Try again in 2 min 00 s.',
+        );
 
         pass(120);
         expect(screen.queryByTestId('lockout-countdown')).toBeNull();

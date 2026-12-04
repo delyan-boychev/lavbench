@@ -40,37 +40,36 @@ describe('CountdownTimer', () => {
     render(<CountdownTimer window={makeWindow()} />);
     expect(screen.getByText('Open')).toBeInTheDocument();
     expect(screen.getByText('Ends in')).toBeInTheDocument();
-    expect(screen.getByText('02:00:00')).toBeInTheDocument();
-    expect(screen.getByText('2:00')).toBeInTheDocument();
+    expect(screen.getByTestId('countdown')).toHaveTextContent('Ends in2 h 00 min');
   });
 
   it('counts down to the opening before the start', () => {
     render(<CountdownTimer window={makeWindow({ state: 'not_started', opens_at: at(5) })} />);
     expect(screen.getByText('Not started')).toBeInTheDocument();
     expect(screen.getByText('Opens in')).toBeInTheDocument();
-    expect(screen.getAllByText('05:00')).toHaveLength(2);
+    expect(screen.getByTestId('countdown')).toHaveTextContent('Opens in5 min 00 s');
   });
 
   it('counts down to the close during the grace period', () => {
     render(<CountdownTimer window={makeWindow({ state: 'grace', closes_at: at(0.5) })} />);
     expect(screen.getByText('Grace period')).toBeInTheDocument();
     expect(screen.getByText('Closes in')).toBeInTheDocument();
-    expect(screen.getAllByText('00:30')).toHaveLength(2);
+    expect(screen.getByTestId('countdown')).toHaveTextContent('Closes in30 s');
   });
 
   it('shows only the state when frozen or closed', () => {
     const { rerender } = render(<CountdownTimer window={makeWindow({ state: 'frozen' })} />);
     expect(screen.getByText('Frozen')).toBeInTheDocument();
-    expect(screen.queryByText(/\d\d:\d\d/)).toBeNull();
+    expect(screen.queryByText(/\d+ (h|min|s)\b/)).toBeNull();
     rerender(<CountdownTimer window={makeWindow({ state: 'closed', results: 'published' })} />);
     expect(screen.getByText('Results published')).toBeInTheDocument();
-    expect(screen.queryByText(/\d\d:\d\d/)).toBeNull();
+    expect(screen.queryByText(/\d+ (h|min|s)\b/)).toBeNull();
   });
 
   it('never counts below zero', () => {
     clock.now = Date.parse(at(200));
     render(<CountdownTimer window={makeWindow()} />);
-    expect(screen.getAllByText('00:00')).toHaveLength(2);
+    expect(screen.getByTestId('countdown')).toHaveTextContent('Ends in0 s');
   });
 
   it('uses no colour-coded or flashing classes', () => {

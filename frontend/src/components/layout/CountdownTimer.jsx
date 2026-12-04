@@ -48,15 +48,12 @@ export default function CountdownTimer({ window }) {
     >
       <WindowBadge window={window} />
       {leftMs !== null && (
-        <span className="text-xs font-bold font-mono tabular-nums text-slate-200">
-          {/* Narrow headers get H:MM or MM:SS; wide ones the label and HH:MM:SS */}
-          <span className="lg:hidden">{formatCountdown(leftMs, { compact: true })}</span>
-          <span className="hidden lg:inline">
-            <span className="font-sans font-semibold text-slate-400 mr-1">
-              {t(`nav.countdown.until_${window.state}`)}
-            </span>
-            {formatCountdown(leftMs)}
+        <span className="text-xs font-bold tabular-nums text-slate-200">
+          {/* Narrow headers drop the label; the time keeps its units at every width */}
+          <span className="hidden lg:inline font-semibold text-slate-400 mr-1">
+            {t(`nav.countdown.until_${window.state}`)}
           </span>
+          {formatCountdown(leftMs, t)}
         </span>
       )}
       <span role="status" className="sr-only">

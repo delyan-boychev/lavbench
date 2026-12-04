@@ -60,6 +60,8 @@ The header shows two things on every page, also on phones:
 | **Results pending** | none | Submissions are closed and the jury is preparing the results. |
 | **Results published** | none | The jury has published the results; see the **Leaderboard**. |
 
+The countdown always shows its units: hours and minutes ("47 h 45 min"), minutes and seconds in the last hour ("12 min 05 s"), and seconds in the last minute ("55 s"). Wide screens put the label, such as "Ends in", before it.
+
 Screen readers announce the state when it changes, and the 10-minute and 1-minute marks before the end.
 
 > [!WARNING]
