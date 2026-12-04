@@ -2173,6 +2173,53 @@
         "title": "ResetAccountItem",
         "type": "object"
       },
+      "BulkWorkspaceSchema.7706a86": {
+        "additionalProperties": false,
+        "description": "Stop or restart many workspaces; the admin types how many to confirm.",
+        "properties": {
+          "action": {
+            "enum": [
+              "stop",
+              "restart"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "confirm_count": {
+            "title": "Confirm Count",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reason"
+          },
+          "user_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "title": "User Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "action",
+          "user_ids",
+          "confirm_count"
+        ],
+        "title": "BulkWorkspaceSchema",
+        "type": "object"
+      },
       "ChallengeResponse.7ed3705": {
         "properties": {
           "deadline_grace_period_seconds": {
@@ -4135,6 +4182,35 @@
         "title": "EmergencyUploadSchema",
         "type": "object"
       },
+      "EndStaffAccessSchema.7706a86": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reason"
+          },
+          "session_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9-]+$",
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "title": "EndStaffAccessSchema",
+        "type": "object"
+      },
       "EnvironmentLaunchResponse.0a78ff8": {
         "properties": {
           "expires_at": {
@@ -4285,6 +4361,19 @@
             ],
             "default": null,
             "title": "Id"
+          },
+          "idle_shutdown_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Practice rounds only: nanoColab stops servers idle this long",
+            "title": "Idle Shutdown Seconds"
           },
           "image_digest": {
             "anyOf": [
@@ -4637,6 +4726,19 @@
             ],
             "default": null,
             "title": "Id"
+          },
+          "idle_shutdown_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Practice rounds only: nanoColab stops servers idle this long",
+            "title": "Idle Shutdown Seconds"
           },
           "image_digest": {
             "anyOf": [
@@ -6122,6 +6224,28 @@
           "checks"
         ],
         "title": "HealthResponse",
+        "type": "object"
+      },
+      "IdleShutdownSchema.7706a86": {
+        "additionalProperties": false,
+        "description": "A test stage's idle shutdown; null never stops idle servers.",
+        "properties": {
+          "idle_shutdown_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idle Shutdown Seconds"
+          }
+        },
+        "required": [
+          "idle_shutdown_seconds"
+        ],
+        "title": "IdleShutdownSchema",
         "type": "object"
       },
       "ImportCompetitorsForm.e1ac751": {
@@ -12090,6 +12214,472 @@
         "title": "SelectedCellsSchema",
         "type": "object"
       },
+      "StaffAccessLaunchResponse.0a78ff8": {
+        "description": "Post launch_token to launch_url in a new tab, as a student launch does.",
+        "properties": {
+          "authorize_access": {
+            "default": true,
+            "description": "JupyterHub asks the staff member to authorize access to the student's server once per session; they click Authorize",
+            "title": "Authorize Access",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "description": "When the single-use launch token expires",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "launch_token": {
+            "title": "Launch Token",
+            "type": "string"
+          },
+          "launch_url": {
+            "title": "Launch Url",
+            "type": "string"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "until": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "When the staff access ends",
+            "title": "Until"
+          },
+          "workspace": {
+            "$ref": "#/components/schemas/StaffAccessLaunchResponse.0a78ff8.WorkspaceLiveResponse"
+          }
+        },
+        "required": [
+          "launch_url",
+          "launch_token",
+          "expires_at",
+          "session_id",
+          "workspace"
+        ],
+        "title": "StaffAccessLaunchResponse",
+        "type": "object"
+      },
+      "StaffAccessLaunchResponse.0a78ff8.KeptClosedResponse": {
+        "properties": {
+          "by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "By"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reason"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Since"
+          }
+        },
+        "title": "KeptClosedResponse",
+        "type": "object"
+      },
+      "StaffAccessLaunchResponse.0a78ff8.StaffAccessResponse": {
+        "properties": {
+          "by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The staff member's name, for admins only",
+            "title": "By"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "For admins, to end the access",
+            "title": "Session Id"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Since"
+          },
+          "until": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Until"
+          }
+        },
+        "title": "StaffAccessResponse",
+        "type": "object"
+      },
+      "StaffAccessLaunchResponse.0a78ff8.WorkspaceExitResponse": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "At"
+          },
+          "reason": {
+            "description": "oom, staff, student, system, window, idle, cancelled or error",
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "WorkspaceExitResponse",
+        "type": "object"
+      },
+      "StaffAccessLaunchResponse.0a78ff8.WorkspaceLiveResponse": {
+        "description": "One workspace as an action left it; the list adds names and submissions.",
+        "properties": {
+          "actions": {
+            "description": "What this viewer may do now; empty for the jury",
+            "items": {
+              "enum": [
+                "open",
+                "restart",
+                "stop",
+                "end_access",
+                "release"
+              ],
+              "type": "string"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "kept_closed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StaffAccessLaunchResponse.0a78ff8.KeptClosedResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "For admins only"
+          },
+          "last_activity_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "JupyterHub updates it about every five minutes",
+            "title": "Last Activity At"
+          },
+          "last_exit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StaffAccessLaunchResponse.0a78ff8.WorkspaceExitResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "opened": {
+            "title": "Opened",
+            "type": "boolean"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StaffAccessLaunchResponse.0a78ff8.WorkspaceProblemResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "staff_access": {
+            "description": "Open staff access; none for the jury",
+            "items": {
+              "$ref": "#/components/schemas/StaffAccessLaunchResponse.0a78ff8.StaffAccessResponse"
+            },
+            "title": "Staff Access",
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "closed",
+              "kept_closed",
+              "restarting",
+              "restoring",
+              "resetting",
+              "problem",
+              "starting",
+              "stopping",
+              "running",
+              "stopped",
+              "not_opened",
+              "unknown"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "state_since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "State Since"
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StaffAccessLaunchResponse.0a78ff8.WorkspaceUsageResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Only while running"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Null in the jury's alias views",
+            "title": "User Id"
+          },
+          "waiting_for_capacity": {
+            "default": false,
+            "title": "Waiting For Capacity",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "opened",
+          "state"
+        ],
+        "title": "WorkspaceLiveResponse",
+        "type": "object"
+      },
+      "StaffAccessLaunchResponse.0a78ff8.WorkspaceProblemResponse": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "At"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "nanoColab's text, for admins only",
+            "title": "Message"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "WorkspaceProblemResponse",
+        "type": "object"
+      },
+      "StaffAccessLaunchResponse.0a78ff8.WorkspaceUsageResponse": {
+        "properties": {
+          "cpu_cores": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cpu Cores"
+          },
+          "cpu_limit_cores": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cpu Limit Cores"
+          },
+          "disk_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The student's files, without the task data",
+            "title": "Disk Bytes"
+          },
+          "disk_limit_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Disk Limit Bytes"
+          },
+          "memory_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Memory Bytes"
+          },
+          "memory_limit_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Memory Limit Bytes"
+          },
+          "sampled_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sampled At"
+          }
+        },
+        "title": "WorkspaceUsageResponse",
+        "type": "object"
+      },
+      "StaffAccessSchema.7706a86": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "StaffAccessSchema",
+        "type": "object"
+      },
       "StageResponse.7ed3705": {
         "properties": {
           "challenge_id": {
@@ -12277,6 +12867,108 @@
           "results"
         ],
         "title": "WindowState",
+        "type": "object"
+      },
+      "StopWorkspaceSchema.7706a86": {
+        "additionalProperties": false,
+        "description": "Keeping a workspace closed needs a reason; a plain stop does not.",
+        "properties": {
+          "keep_closed": {
+            "default": false,
+            "title": "Keep Closed",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reason"
+          }
+        },
+        "title": "StopWorkspaceSchema",
+        "type": "object"
+      },
+      "StudentWorkspaceResponse.0a78ff8": {
+        "properties": {
+          "actions": {
+            "items": {
+              "const": "restart",
+              "type": "string"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "staff_access": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StudentWorkspaceResponse.0a78ff8.StudentStaffAccessResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Set while an organiser can open the student's workspace"
+          },
+          "state": {
+            "enum": [
+              "closed",
+              "kept_closed",
+              "restarting",
+              "restoring",
+              "resetting",
+              "problem",
+              "starting",
+              "stopping",
+              "running",
+              "stopped",
+              "not_opened",
+              "unknown"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "StudentWorkspaceResponse",
+        "type": "object"
+      },
+      "StudentWorkspaceResponse.0a78ff8.StudentStaffAccessResponse": {
+        "properties": {
+          "since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Since"
+          },
+          "until": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Until"
+          }
+        },
+        "title": "StudentStaffAccessResponse",
         "type": "object"
       },
       "SubmissionResponse.aad2a03": {
@@ -15034,6 +15726,18 @@
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "workspace": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskEnvironmentResponse.0a78ff8.StudentWorkspaceResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The live workspace, inside the window only"
           }
         },
         "required": [
@@ -15043,6 +15747,83 @@
           "ends_at"
         ],
         "title": "TaskEnvironmentResponse",
+        "type": "object"
+      },
+      "TaskEnvironmentResponse.0a78ff8.StudentStaffAccessResponse": {
+        "properties": {
+          "since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Since"
+          },
+          "until": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Until"
+          }
+        },
+        "title": "StudentStaffAccessResponse",
+        "type": "object"
+      },
+      "TaskEnvironmentResponse.0a78ff8.StudentWorkspaceResponse": {
+        "properties": {
+          "actions": {
+            "items": {
+              "const": "restart",
+              "type": "string"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "staff_access": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskEnvironmentResponse.0a78ff8.StudentStaffAccessResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Set while an organiser can open the student's workspace"
+          },
+          "state": {
+            "enum": [
+              "closed",
+              "kept_closed",
+              "restarting",
+              "restoring",
+              "resetting",
+              "problem",
+              "starting",
+              "stopping",
+              "running",
+              "stopped",
+              "not_opened",
+              "unknown"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "StudentWorkspaceResponse",
         "type": "object"
       },
       "TaskFileDeleteQuery.605fb63": {
@@ -16890,6 +17671,65 @@
         "title": "WorkerRunContentResponse",
         "type": "object"
       },
+      "WorkspaceBulkResponse.0a78ff8": {
+        "properties": {
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceBulkResponse.0a78ff8.WorkspaceBulkResultResponse"
+            },
+            "title": "Results",
+            "type": "array"
+          }
+        },
+        "required": [
+          "results"
+        ],
+        "title": "WorkspaceBulkResponse",
+        "type": "object"
+      },
+      "WorkspaceBulkResponse.0a78ff8.WorkspaceBulkResultResponse": {
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Code"
+          },
+          "key": {
+            "description": "The student's user id",
+            "title": "Key",
+            "type": "string"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Message"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "ok"
+        ],
+        "title": "WorkspaceBulkResultResponse",
+        "type": "object"
+      },
       "WorkspaceImagesResponse.0a78ff8": {
         "properties": {
           "auto_publish_lead_hours": {
@@ -16907,6 +17747,12 @@
             "title": "Images",
             "type": "array"
           },
+          "limits": {
+            "additionalProperties": true,
+            "description": "nanoColab's GET /v1/limits as last cached, or its built-in defaults",
+            "title": "Limits",
+            "type": "object"
+          },
           "profiles": {
             "items": {
               "$ref": "#/components/schemas/WorkspaceImagesResponse.0a78ff8.WorkspaceProfileResponse"
@@ -16923,7 +17769,8 @@
           "images",
           "profiles",
           "workspace_gib",
-          "auto_publish_lead_hours"
+          "auto_publish_lead_hours",
+          "limits"
         ],
         "title": "WorkspaceImagesResponse",
         "type": "object"
@@ -17047,6 +17894,25 @@
       },
       "WorkspaceListResponse.0a78ff8": {
         "properties": {
+          "stale": {
+            "default": false,
+            "description": "nanoColab did not answer, so these are the last known values",
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "When nanoColab built the live list",
+            "title": "Updated At"
+          },
           "workspaces": {
             "items": {
               "$ref": "#/components/schemas/WorkspaceListResponse.0a78ff8.WorkspaceRowResponse"
@@ -17061,8 +17927,185 @@
         "title": "WorkspaceListResponse",
         "type": "object"
       },
+      "WorkspaceListResponse.0a78ff8.KeptClosedResponse": {
+        "properties": {
+          "by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "By"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reason"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Since"
+          }
+        },
+        "title": "KeptClosedResponse",
+        "type": "object"
+      },
+      "WorkspaceListResponse.0a78ff8.StaffAccessResponse": {
+        "properties": {
+          "by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The staff member's name, for admins only",
+            "title": "By"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "For admins, to end the access",
+            "title": "Session Id"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Since"
+          },
+          "until": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Until"
+          }
+        },
+        "title": "StaffAccessResponse",
+        "type": "object"
+      },
+      "WorkspaceListResponse.0a78ff8.WorkspaceExitResponse": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "At"
+          },
+          "reason": {
+            "description": "oom, staff, student, system, window, idle, cancelled or error",
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "WorkspaceExitResponse",
+        "type": "object"
+      },
+      "WorkspaceListResponse.0a78ff8.WorkspaceProblemResponse": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "At"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "nanoColab's text, for admins only",
+            "title": "Message"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "WorkspaceProblemResponse",
+        "type": "object"
+      },
       "WorkspaceListResponse.0a78ff8.WorkspaceRowResponse": {
         "properties": {
+          "actions": {
+            "description": "What this viewer may do now; empty for the jury",
+            "items": {
+              "enum": [
+                "open",
+                "restart",
+                "stop",
+                "end_access",
+                "release"
+              ],
+              "type": "string"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
           "alias": {
             "anyOf": [
               {
@@ -17087,6 +18130,42 @@
             ],
             "default": null,
             "title": "Created At"
+          },
+          "kept_closed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceListResponse.0a78ff8.KeptClosedResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "For admins only"
+          },
+          "last_activity_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "JupyterHub updates it about every five minutes",
+            "title": "Last Activity At"
+          },
+          "last_exit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceListResponse.0a78ff8.WorkspaceExitResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "last_launched_at": {
             "anyOf": [
@@ -17124,9 +18203,83 @@
             "default": null,
             "title": "Last Submission Status"
           },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The student's name, for admins only",
+            "title": "Name"
+          },
           "opened": {
             "title": "Opened",
             "type": "boolean"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceListResponse.0a78ff8.WorkspaceProblemResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "staff_access": {
+            "description": "Open staff access; none for the jury",
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceListResponse.0a78ff8.StaffAccessResponse"
+            },
+            "title": "Staff Access",
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "closed",
+              "kept_closed",
+              "restarting",
+              "restoring",
+              "resetting",
+              "problem",
+              "starting",
+              "stopping",
+              "running",
+              "stopped",
+              "not_opened",
+              "unknown"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "state_since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "State Since"
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceListResponse.0a78ff8.WorkspaceUsageResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Only while running"
           },
           "user_id": {
             "anyOf": [
@@ -17153,12 +18306,528 @@
             ],
             "default": null,
             "title": "Username"
+          },
+          "waiting_for_capacity": {
+            "default": false,
+            "title": "Waiting For Capacity",
+            "type": "boolean"
           }
         },
         "required": [
-          "opened"
+          "opened",
+          "state"
         ],
         "title": "WorkspaceRowResponse",
+        "type": "object"
+      },
+      "WorkspaceListResponse.0a78ff8.WorkspaceUsageResponse": {
+        "properties": {
+          "cpu_cores": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cpu Cores"
+          },
+          "cpu_limit_cores": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cpu Limit Cores"
+          },
+          "disk_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The student's files, without the task data",
+            "title": "Disk Bytes"
+          },
+          "disk_limit_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Disk Limit Bytes"
+          },
+          "memory_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Memory Bytes"
+          },
+          "memory_limit_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Memory Limit Bytes"
+          },
+          "sampled_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sampled At"
+          }
+        },
+        "title": "WorkspaceUsageResponse",
+        "type": "object"
+      },
+      "WorkspaceLiveResponse.0a78ff8": {
+        "description": "One workspace as an action left it; the list adds names and submissions.",
+        "properties": {
+          "actions": {
+            "description": "What this viewer may do now; empty for the jury",
+            "items": {
+              "enum": [
+                "open",
+                "restart",
+                "stop",
+                "end_access",
+                "release"
+              ],
+              "type": "string"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "kept_closed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceLiveResponse.0a78ff8.KeptClosedResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "For admins only"
+          },
+          "last_activity_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "JupyterHub updates it about every five minutes",
+            "title": "Last Activity At"
+          },
+          "last_exit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceLiveResponse.0a78ff8.WorkspaceExitResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "opened": {
+            "title": "Opened",
+            "type": "boolean"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceLiveResponse.0a78ff8.WorkspaceProblemResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "staff_access": {
+            "description": "Open staff access; none for the jury",
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceLiveResponse.0a78ff8.StaffAccessResponse"
+            },
+            "title": "Staff Access",
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "closed",
+              "kept_closed",
+              "restarting",
+              "restoring",
+              "resetting",
+              "problem",
+              "starting",
+              "stopping",
+              "running",
+              "stopped",
+              "not_opened",
+              "unknown"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "state_since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "State Since"
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceLiveResponse.0a78ff8.WorkspaceUsageResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Only while running"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Null in the jury's alias views",
+            "title": "User Id"
+          },
+          "waiting_for_capacity": {
+            "default": false,
+            "title": "Waiting For Capacity",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "opened",
+          "state"
+        ],
+        "title": "WorkspaceLiveResponse",
+        "type": "object"
+      },
+      "WorkspaceLiveResponse.0a78ff8.KeptClosedResponse": {
+        "properties": {
+          "by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "By"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reason"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Since"
+          }
+        },
+        "title": "KeptClosedResponse",
+        "type": "object"
+      },
+      "WorkspaceLiveResponse.0a78ff8.StaffAccessResponse": {
+        "properties": {
+          "by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The staff member's name, for admins only",
+            "title": "By"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "For admins, to end the access",
+            "title": "Session Id"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Since"
+          },
+          "until": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Until"
+          }
+        },
+        "title": "StaffAccessResponse",
+        "type": "object"
+      },
+      "WorkspaceLiveResponse.0a78ff8.WorkspaceExitResponse": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "At"
+          },
+          "reason": {
+            "description": "oom, staff, student, system, window, idle, cancelled or error",
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "WorkspaceExitResponse",
+        "type": "object"
+      },
+      "WorkspaceLiveResponse.0a78ff8.WorkspaceProblemResponse": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "At"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "nanoColab's text, for admins only",
+            "title": "Message"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "WorkspaceProblemResponse",
+        "type": "object"
+      },
+      "WorkspaceLiveResponse.0a78ff8.WorkspaceUsageResponse": {
+        "properties": {
+          "cpu_cores": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cpu Cores"
+          },
+          "cpu_limit_cores": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cpu Limit Cores"
+          },
+          "disk_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The student's files, without the task data",
+            "title": "Disk Bytes"
+          },
+          "disk_limit_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Disk Limit Bytes"
+          },
+          "memory_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Memory Bytes"
+          },
+          "memory_limit_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Memory Limit Bytes"
+          },
+          "sampled_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sampled At"
+          }
+        },
+        "title": "WorkspaceUsageResponse",
+        "type": "object"
+      },
+      "WorkspaceReasonSchema.7706a86": {
+        "additionalProperties": false,
+        "description": "An optional reason, for actions nanoColab audits without asking for one.",
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reason"
+          }
+        },
+        "title": "WorkspaceReasonSchema",
         "type": "object"
       },
       "WorkspaceSubmitSchema.59fcbab": {
@@ -19116,6 +20785,95 @@
         ]
       }
     },
+    "/api/challenges/{challenge_id}/environments/{environment_id}/idle-shutdown": {
+      "put": {
+        "description": "",
+        "operationId": "put__api_challenges_{challenge_id}_environments_{environment_id}_idle-shutdown",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "challenge_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "environment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdleShutdownSchema.7706a86"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvironmentResponse.0a78ff8"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Set how long a test stage's server may stay idle before nanoColab stops it; null never stops it. Contest stages never stop idle servers.",
+        "tags": [
+          "Environment"
+        ]
+      }
+    },
     "/api/challenges/{challenge_id}/environments/{environment_id}/publish": {
       "post": {
         "description": "",
@@ -19288,7 +21046,651 @@
             "cookieAuth": []
           }
         ],
-        "summary": "List every student with their workspace and latest submission, as ``utils.identity`` lets this viewer see them.",
+        "summary": "List every student with their live workspace, the actions this viewer may take and the latest submission, as ``utils.identity`` lets this viewer see them. nanoColab is asked at most once per 15 s per stage; ``stale`` marks the last known values when it does not answer.",
+        "tags": [
+          "Environment"
+        ]
+      }
+    },
+    "/api/challenges/{challenge_id}/environments/{environment_id}/workspaces/bulk": {
+      "post": {
+        "description": "",
+        "operationId": "post__api_challenges_{challenge_id}_environments_{environment_id}_workspaces_bulk",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "challenge_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "environment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkWorkspaceSchema.7706a86"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceBulkResponse.0a78ff8"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Stop or restart the selected students' workspaces, never keeping them closed; ``confirm_count`` must equal the number selected. One result per student.",
+        "tags": [
+          "Environment"
+        ]
+      }
+    },
+    "/api/challenges/{challenge_id}/environments/{environment_id}/workspaces/{user_id}/release": {
+      "post": {
+        "description": "",
+        "operationId": "post__api_challenges_{challenge_id}_environments_{environment_id}_workspaces_{user_id}_release",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "challenge_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "environment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceReasonSchema.7706a86"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceLiveResponse.0a78ff8"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Let the student open a kept-closed workspace again; the server stays off.",
+        "tags": [
+          "Environment"
+        ]
+      }
+    },
+    "/api/challenges/{challenge_id}/environments/{environment_id}/workspaces/{user_id}/restart": {
+      "post": {
+        "description": "",
+        "operationId": "post__api_challenges_{challenge_id}_environments_{environment_id}_workspaces_{user_id}_restart",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "challenge_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "environment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceReasonSchema.7706a86"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceLiveResponse.0a78ff8"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Restart a running student server: running code stops, saved files stay. An ``Idempotency-Key`` header makes a retry of the same click restart only once.",
+        "tags": [
+          "Environment"
+        ]
+      }
+    },
+    "/api/challenges/{challenge_id}/environments/{environment_id}/workspaces/{user_id}/staff-access": {
+      "post": {
+        "description": "",
+        "operationId": "post__api_challenges_{challenge_id}_environments_{environment_id}_workspaces_{user_id}_staff-access",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "challenge_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "environment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StaffAccessSchema.7706a86"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffAccessLaunchResponse.0a78ff8"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Open a student's running workspace to this admin for 30 minutes; opening it again renews it. The browser posts the token to ``launch_url`` in a new tab, and JupyterHub then asks the admin once to authorize access to the student's server. The student's card shows the access, and nanoColab sees the student's alias only.",
+        "tags": [
+          "Environment"
+        ]
+      }
+    },
+    "/api/challenges/{challenge_id}/environments/{environment_id}/workspaces/{user_id}/staff-access/end": {
+      "post": {
+        "description": "",
+        "operationId": "post__api_challenges_{challenge_id}_environments_{environment_id}_workspaces_{user_id}_staff-access_end",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "challenge_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "environment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EndStaffAccessSchema.7706a86"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceLiveResponse.0a78ff8"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "End a staff access to a student's workspace at once.",
+        "tags": [
+          "Environment"
+        ]
+      }
+    },
+    "/api/challenges/{challenge_id}/environments/{environment_id}/workspaces/{user_id}/stop": {
+      "post": {
+        "description": "",
+        "operationId": "post__api_challenges_{challenge_id}_environments_{environment_id}_workspaces_{user_id}_stop",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "challenge_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "environment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StopWorkspaceSchema.7706a86"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceLiveResponse.0a78ff8"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Stop a student's server; their saved files stay. ``keep_closed`` (with a reason) also refuses every launch until an admin releases the workspace. Returns the new row.",
         "tags": [
           "Environment"
         ]
@@ -20695,7 +23097,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "List nanoColab's workspace images and compute profiles, the size limits and publish lead.",
+        "summary": "List nanoColab's workspace images and compute profiles, its published limits, the work space range and the publish lead.",
         "tags": [
           "Environment"
         ]
@@ -21671,6 +24073,95 @@
           }
         ],
         "summary": "Create the student's workspace on first use and return a single-use launch token.",
+        "tags": [
+          "Environment"
+        ]
+      }
+    },
+    "/api/tasks/{task_id}/environment/restart": {
+      "post": {
+        "description": "",
+        "operationId": "post__api_tasks_{task_id}_environment_restart",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudentWorkspaceResponse.0a78ff8"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Restart the student's own running workspace: running code stops, saved files stay. An ``Idempotency-Key`` header makes a retry of the same click restart only once.",
         "tags": [
           "Environment"
         ]
