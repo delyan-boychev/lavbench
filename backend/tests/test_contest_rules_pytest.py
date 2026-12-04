@@ -468,3 +468,21 @@ def test_ranking_key_breaks_equal_names_by_user_id():
 def test_the_baseline_is_placed_by_score_without_a_rank():
     rows = [_row("amy", 0.4), _row("", 0.6, baseline=True), _row("bob", 0.8)]
     assert _ordered(rows, by_points=False) == [("bob", 1), ("Baseline", None), ("amy", 2)]
+
+
+@pytest.mark.parametrize(
+    ("final", "revealed", "staff", "competitor"),
+    [(False, False, False, False), (True, False, True, False), (True, True, True, True)],
+)
+def test_a_tab_ranks_by_points_once_final_and_for_competitors_once_revealed(
+    sample_challenge, sample_stage, db_session, final, revealed, staff, competitor
+):
+    sample_stage.is_finalized = final
+    sample_stage.reveal_results = revealed
+    db_session.commit()
+
+    for role in ("admin", "jury"):
+        assert rules.ranked_by_points(role, sample_challenge, sample_stage) is staff
+    assert rules.ranked_by_points("competitor", sample_challenge, sample_stage) is competitor
+    # A final stage does not rank the whole competition by points
+    assert rules.ranked_by_points("admin", sample_challenge) is False

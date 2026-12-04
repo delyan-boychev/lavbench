@@ -32,6 +32,7 @@ from services.contest_rules import (
     counted_run,
     counted_run_order,
     holds_rank,
+    ranked_by_points,
     ranking_key,
     submission_deadline,
     task_window,
@@ -331,7 +332,7 @@ def _compute_leaderboard_entries(challenge_id: uuid.UUID | str) -> list[dict[str
 
     cached_entries = sorted(
         leaderboard_entries,
-        key=lambda e: ranking_key(e, challenge_finalized, _entry_sort_name(e)),
+        key=lambda e: ranking_key(e, challenge_finalized, _shown_name(e)),
     )
     assign_overall_ranks(cached_entries, by_points=challenge_finalized)
 
@@ -350,8 +351,8 @@ def _compute_leaderboard_entries(challenge_id: uuid.UUID | str) -> list[dict[str
     return cached_entries
 
 
-def _entry_sort_name(entry: dict[str, Any]) -> str:
-    """The staff's shown name of a row: the full name, else the alias; the Baseline's label."""
+def _shown_name(entry: dict[str, Any]) -> str:
+    """The name a row shows its viewer: the full name, else the alias; the Baseline's label."""
     user = entry.get("user") or {}
     full_name = f"{user.get('name') or ''} {user.get('surname') or ''}".strip()
     return str(full_name or user.get("alias_id") or entry.get("label") or "")
@@ -374,6 +375,8 @@ class Audience:
     private_task_ids: tuple[str, ...]
     points_task_ids: tuple[str, ...]
     by_points: bool
+    # A stage can be final, and revealed, before its competition
+    points_stage_ids: tuple[str, ...]
     blind: bool
     jury_alias: bool
     show_alias: bool
@@ -412,9 +415,6 @@ def leaderboard_audience(
         points = tuple(str(t.id) for t in tasks if private_scores_revealed(challenge, stage_of(t)))
     else:
         points = tuple(str(t.id) for t in tasks)
-    by_points = bool(challenge.scores_finalized) and (
-        role != "competitor" or bool(challenge.reveal_results)
-    )
     return Audience(
         role=role,
         task_ids=tuple(str(t.id) for t in tasks),
@@ -422,7 +422,10 @@ def leaderboard_audience(
             str(t.id) for t in tasks if can_view_private_scores(role, challenge, stage_of(t))
         ),
         points_task_ids=points,
-        by_points=by_points,
+        by_points=ranked_by_points(role, challenge),
+        points_stage_ids=tuple(
+            str(s.id) for s in stage_list if ranked_by_points(role, challenge, s)
+        ),
         blind=is_blind(challenge),
         jury_alias=role == "jury" and jury_sees_alias(challenge, now),
         show_alias=shows_alias(role, challenge, now),
@@ -525,28 +528,34 @@ def _compute_task_ranks(
                 )
 
 
-def _compute_stage_ranks(entries: list[dict[str, Any]], tasks: list[Task]) -> None:
-    """Rank each stage tab by the sum of its tasks' public scores."""
-    stage_tasks: dict[Any, list[str]] = {}
+def _compute_stage_ranks(
+    entries: list[dict[str, Any]], tasks: list[Task], points_stage_ids: tuple[str, ...]
+) -> None:
+    """Rank each stage tab by the ranking key on its own points, else its summed public scores."""
+    stage_tasks: dict[str, list[str]] = {}
     for t in tasks:
         if t.stage_id:
-            stage_tasks.setdefault(t.stage_id, []).append(str(t.id))
-    for stage_id, tids in stage_tasks.items():
-        sid = str(stage_id)
-        scorable = []
+            stage_tasks.setdefault(str(t.stage_id), []).append(str(t.id))
+    for sid, tids in stage_tasks.items():
+        by_points = sid in points_stage_ids
+        totals: list[dict[str, Any]] = []
         for e in entries:
             scores = [s for s in (_task_score(e, tid) for tid in tids) if s is not None]
-            if holds_rank(e, bool(scores)):
-                scorable.append((e, sum(scores)))
-        # Normalized scores are higher-is-better on every task, so their sum is too
-        scorable.sort(key=lambda x: x[1], reverse=True)
-        rank = 0
-        for idx, (e, total) in enumerate(scorable):
-            if idx == 0 or total != scorable[idx - 1][1]:
-                rank = idx + 1
-            e.setdefault("stage_ranks", {})[sid] = rank
-        for e in entries:
-            e.setdefault("stage_ranks", {}).setdefault(sid, None)
+            totals.append(
+                {
+                    "entry": e,
+                    "user": e.get("user"),
+                    "label": e.get("label"),
+                    "is_baseline_entry": e.get("is_baseline_entry"),
+                    "public_score": sum(scores) if scores else None,
+                    "total_points": round(sum(_task_points(e, tid) for tid in tids), 2),
+                    "has_submitted": bool(scores),
+                }
+            )
+        totals.sort(key=lambda row: ranking_key(row, by_points, _shown_name(row["entry"])))
+        assign_overall_ranks(totals, by_points)
+        for row in totals:
+            row["entry"].setdefault("stage_ranks", {})[sid] = row["rank"]
 
 
 _COMPETITOR_USER_FIELDS = ("id", "alias_id", "is_anonymous")
@@ -578,12 +587,6 @@ def _project_user(
         view.update({field: user.get(field) for field in _NAME_FIELDS})
     view["manual_points"] = points
     return view
-
-
-def _shown_name(entry: dict[str, Any]) -> str:
-    user = entry.get("user") or {}
-    full_name = f"{user.get('name') or ''} {user.get('surname') or ''}".strip()
-    return str(full_name or user.get("alias_id") or entry.get("label") or "")
 
 
 def _audience_rows(
@@ -664,7 +667,7 @@ def build_variant(challenge: Challenge, version: int, audience: Audience) -> Lea
         list(audience.task_ids),
         bool(challenge.scores_finalized and challenge.reveal_results),
     )
-    _compute_stage_ranks(rows, tasks)
+    _compute_stage_ranks(rows, tasks, audience.points_stage_ids)
     locks = task_locks(tasks, audience.role)
     entry_model = (
         CompetitorLeaderboardEntry if audience.role == "competitor" else StaffLeaderboardEntry

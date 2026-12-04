@@ -183,6 +183,17 @@ def test_reveal_switches_competitors_to_ranking_by_points(db_session, board):
     assert leaderboard_audience("competitor", challenge).by_points
 
 
+def test_a_final_stage_is_part_of_the_staff_audience(db_session, board, sample_stage):
+    before = leaderboard_audience("admin", board["challenge"])
+
+    sample_stage.is_finalized = True
+    db_session.commit()
+    after = leaderboard_audience("admin", board["challenge"])
+
+    assert after.points_stage_ids == (str(sample_stage.id),)
+    assert after.key != before.key
+
+
 def _add_scored_competitors(db_session, challenge, task, create_user, count):
     for i in range(count):
         user = create_user(username=f"extra_{i}", challenge_id=challenge.id)

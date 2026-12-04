@@ -229,6 +229,13 @@ def counted_run(
 # Ties share a rank and list by the shown name; runtime and submission time never order rows
 
 
+def ranked_by_points(view_role: str, challenge: Challenge, stage: Stage | None = None) -> bool:
+    """Whether a tab ranks by points: once final, and for competitors once revealed."""
+    if view_role in ("admin", "jury"):
+        return scores_final(challenge, stage)
+    return private_scores_revealed(challenge, stage)
+
+
 def holds_rank(entry: dict[str, Any], has_score: bool, points: float = 0) -> bool:
     """Return whether a row takes a rank: a scored run, or points on a tab ranked by points."""
     return not entry.get("is_baseline_entry") and (has_score or points > 0)

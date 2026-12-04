@@ -304,6 +304,93 @@ class TestLeaderboardBaselineAndPrivacy:
             row = self._row(leaderboard, user)
             assert (row["rank"], row["task_ranks"][tid], row["stage_ranks"][sid]) == (rank,) * 3
 
+    # ── Stage tabs ──
+
+    def _stage_ranks(self, client, role, *users):
+        leaderboard = self._leaderboard(client, role)
+        return [self._row(leaderboard, user)["stage_ranks"][str(self.stage.id)] for user in users]
+
+    def _give_points(self, **points):
+        for name, value in points.items():
+            getattr(self, name).manual_points = {str(self.task.id): value}
+        self.db.commit()
+
+    def test_final_stage_ranks_by_its_points_where_the_scores_disagree(self, client):
+        second = Task(
+            challenge_id=self.challenge.id,
+            stage_id=self.stage.id,
+            title="Second Task",
+            description="Its scores add to the stage total",
+            ram_limit_mb=1024,
+            time_limit_sec=60,
+            files="[]",
+        )
+        self.db.add(second)
+        self.db.commit()
+        self._submit(self.alice, 0.9)
+        self._submit(self.alice, 0.5, task=second)
+        self._submit(self.bob, 0.5)
+        self._submit(self.carol, 0.7)
+        self._give_points(alice=10, bob=30, carol=20)
+        users = (self.alice, self.bob, self.carol)
+
+        # Before the stage is final its tab ranks by the summed public scores
+        assert self._stage_ranks(client, "admin", *users) == [1, 3, 2]
+
+        self.stage.is_finalized = True
+        self.db.commit()
+        for role in ("admin", "jury"):
+            assert self._stage_ranks(client, role, *users) == [3, 1, 2]
+        # Competitors see the points, and the ranking by them, only once revealed
+        assert self._stage_ranks(client, "competitor", *users) == [1, 3, 2]
+        self.stage.reveal_results = True
+        self.db.commit()
+        assert self._stage_ranks(client, "competitor", *users) == [3, 1, 2]
+        # The overall ranking waits for the competition's own finalise
+        assert self._row(self._leaderboard(client, "admin"), self.alice)["rank"] == 1
+
+    def test_equal_stage_points_share_a_rank(self, client):
+        self.stage.is_finalized = True
+        self.db.commit()
+        self._submit(self.alice, 0.9)
+        self._submit(self.bob, 0.5)
+        self._submit(self.carol, 0.7)
+        self._give_points(alice=20, bob=20, carol=10)
+
+        assert self._stage_ranks(client, "admin", self.alice, self.bob, self.carol) == [1, 1, 3]
+
+    def test_unscored_rows_take_no_stage_rank(self, client):
+        dave = self._competitor("bl_dave", "Dave", "Green", "Delta-BL")
+        self.db.commit()
+        self._submit(self.alice, 0.9)
+        self._submit(self.bob, None, status="failed")
+        users = (self.alice, self.bob, self.carol, dave)
+
+        assert self._stage_ranks(client, "admin", *users) == [1, None, None, None]
+
+        # Once ranked by points, points without a scored run still rank; nothing does not
+        self.stage.is_finalized = True
+        self.db.commit()
+        self._give_points(alice=10, bob=5)
+        assert self._stage_ranks(client, "admin", *users) == [1, 2, None, None]
+
+    def test_stage_tab_matches_the_official_stage_ranking(self, client):
+        from services.leaderboard_service import build_official_ranking
+
+        self.stage.is_finalized = True
+        self.db.commit()
+        self._submit(self.alice, 0.9)
+        self._submit(self.bob, 0.5)
+        self._submit(self.carol, 0.7)
+        self._give_points(alice=10, bob=30, carol=10)
+
+        official = {
+            row["user_id"]: row["rank"]
+            for row in build_official_ranking(self.challenge, self.stage)
+        }
+        users = (self.alice, self.bob, self.carol)
+        assert [official[str(u.id)] for u in users] == self._stage_ranks(client, "admin", *users)
+
     # ── Baseline placement on task tabs ──
 
     @pytest.mark.parametrize("role", ["admin", "jury", "competitor"])
