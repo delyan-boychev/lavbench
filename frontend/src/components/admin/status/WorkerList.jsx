@@ -5,8 +5,6 @@ import SummaryList from '../../ui/SummaryList';
 import { formatDateTime } from '../../../utils/formatDate';
 import { formatBytes, formatGigabytes, formatTimeAgo } from '../../../utils/formatUnits';
 
-const NUMERIC = 'text-right tabular-nums';
-
 /**
  * Seconds between a heartbeat and the moment the server computed the status. Both
  * times come from the server, so the browser clock does not skew the age.
@@ -16,8 +14,8 @@ function heartbeatAge(lastSeen, updatedAt) {
   return Number.isFinite(age) ? Math.max(0, age) : null;
 }
 
-/** The cells of one worker, shared by the desktop table and the phone cards. */
-function useWorkerCells(updatedAt, timeZone) {
+/** The facts of one worker, each formatted once. */
+function useWorkerFacts(updatedAt, timeZone) {
   const { t, i18n } = useTranslation();
   const locale = i18n.language || 'en';
   const na = t('common.not_available');
@@ -25,51 +23,80 @@ function useWorkerCells(updatedAt, timeZone) {
   return (worker) => {
     const age = worker.last_seen ? heartbeatAge(worker.last_seen, updatedAt) : null;
     const problem = worker.last_problem;
+    const gpu = worker.gpu_type
+      ? worker.vram_gb != null
+        ? `${worker.gpu_type} (${formatGigabytes(worker.vram_gb, locale)})`
+        : worker.gpu_type
+      : t('status.workers.no_gpu');
     return {
-      status: (
-        <span className="inline-flex flex-wrap gap-1">
-          <Badge status={worker.online ? 'online' : 'stale'} />
-          {worker.priority_steps_match === false && <Badge status="worker_outdated" />}
-        </span>
-      ),
       problem: problem
         ? t('status.workers.last_problem', {
             time: formatDateTime(problem.at, timeZone),
             problem: t(`status.worker_problem.${problem.code}`, problem.code),
           })
         : '',
-      version: (
-        <span className={worker.version_match ? '' : 'text-amber-300 font-bold'}>
-          {worker.version || t('status.workers.unknown_version')}
-        </span>
-      ),
-      disk: worker.disk_free_bytes != null ? formatBytes(worker.disk_free_bytes, locale) : na,
-      lastSeen:
-        worker.last_seen && age !== null ? (
-          <time dateTime={worker.last_seen} title={formatDateTime(worker.last_seen, timeZone)}>
-            {formatTimeAgo(age, locale)}
-          </time>
-        ) : (
-          na
-        ),
-      ram: worker.ram_gb != null ? formatGigabytes(worker.ram_gb, locale) : na,
-      gpu: worker.gpu_type
-        ? worker.vram_gb != null
-          ? `${worker.gpu_type} (${formatGigabytes(worker.vram_gb, locale)})`
-          : worker.gpu_type
-        : t('status.workers.no_gpu'),
+      items: [
+        {
+          key: 'type',
+          label: t('status.workers.type'),
+          value: worker.type ? worker.type.toUpperCase() : na,
+        },
+        {
+          key: 'queues',
+          label: t('status.workers.queues'),
+          value: <span className="font-mono">{worker.queues.join(', ') || na}</span>,
+        },
+        {
+          key: 'version',
+          label: t('status.workers.version'),
+          value: (
+            <span className={`font-mono ${worker.version_match ? '' : 'text-amber-300 font-bold'}`}>
+              {worker.version || t('status.workers.unknown_version')}
+            </span>
+          ),
+        },
+        {
+          key: 'disk',
+          label: t('status.workers.disk_free'),
+          value: worker.disk_free_bytes != null ? formatBytes(worker.disk_free_bytes, locale) : na,
+        },
+        {
+          key: 'seen',
+          label: t('status.workers.last_seen'),
+          value:
+            worker.last_seen && age !== null ? (
+              <time dateTime={worker.last_seen} title={formatDateTime(worker.last_seen, timeZone)}>
+                {formatTimeAgo(age, locale)}
+              </time>
+            ) : (
+              na
+            ),
+        },
+        {
+          key: 'concurrency',
+          label: t('status.workers.concurrency'),
+          value: worker.concurrency ?? na,
+        },
+        { key: 'cores', label: t('status.workers.cpu_cores'), value: worker.cpu_cores ?? na },
+        {
+          key: 'ram',
+          label: t('status.workers.ram'),
+          value: worker.ram_gb != null ? formatGigabytes(worker.ram_gb, locale) : na,
+        },
+        { key: 'gpu', label: t('status.workers.gpu'), value: gpu },
+      ],
     };
   };
 }
 
 /**
- * Worker heartbeats: a table on wide screens, one card per worker on phones.
+ * Worker heartbeats, one card per worker at every width: the full name heads the card and
+ * every fact stays visible, so nothing is squeezed or hidden behind a scroll.
  * @param {{ workers: any[], updatedAt: string, timeZone: string }} props
  */
 export default function WorkerList({ workers, updatedAt, timeZone }) {
   const { t } = useTranslation();
-  const cellsFor = useWorkerCells(updatedAt, timeZone);
-  const na = t('common.not_available');
+  const factsFor = useWorkerFacts(updatedAt, timeZone);
 
   return (
     <section aria-labelledby="status-workers-heading" className="admin-card p-4 sm:p-6">
@@ -79,98 +106,32 @@ export default function WorkerList({ workers, updatedAt, timeZone }) {
       {workers.length === 0 ? (
         <p className="text-xs text-slate-500 italic">{t('status.workers.none')}</p>
       ) : (
-        <>
-          <div className="hidden md:block overflow-x-auto">
-            <table className="data-table" aria-labelledby="status-workers-heading">
-              <thead>
-                <tr>
-                  <th scope="col">{t('status.workers.name')}</th>
-                  <th scope="col">{t('status.workers.type')}</th>
-                  <th scope="col">{t('status.workers.queues')}</th>
-                  <th scope="col">{t('status.workers.status')}</th>
-                  <th scope="col">{t('status.workers.version')}</th>
-                  <th scope="col" className="text-right">
-                    {t('status.workers.disk_free')}
-                  </th>
-                  <th scope="col">{t('status.workers.last_seen')}</th>
-                  <th scope="col" className="text-right">
-                    {t('status.workers.concurrency')}
-                  </th>
-                  <th scope="col" className="text-right">
-                    {t('status.workers.cpu_cores')}
-                  </th>
-                  <th scope="col" className="text-right">
-                    {t('status.workers.ram')}
-                  </th>
-                  <th scope="col">{t('status.workers.gpu')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {workers.map((worker) => {
-                  const cells = cellsFor(worker);
-                  return (
-                    <tr key={worker.name}>
-                      <td className="font-mono font-semibold break-all">{worker.name}</td>
-                      <td className="uppercase">{worker.type}</td>
-                      <td className="font-mono">{worker.queues.join(', ') || na}</td>
-                      <td>
-                        {cells.status}
-                        {cells.problem && (
-                          <span className="block text-[11px] text-amber-300 mt-1">
-                            {cells.problem}
-                          </span>
-                        )}
-                      </td>
-                      <td className="font-mono">{cells.version}</td>
-                      <td className={`${NUMERIC} whitespace-nowrap`}>{cells.disk}</td>
-                      <td className="whitespace-nowrap">{cells.lastSeen}</td>
-                      <td className={NUMERIC}>{worker.concurrency ?? na}</td>
-                      <td className={NUMERIC}>{worker.cpu_cores ?? na}</td>
-                      <td className={`${NUMERIC} whitespace-nowrap`}>{cells.ram}</td>
-                      <td>{cells.gpu}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-          <ul className="md:hidden flex flex-col gap-3" data-testid="worker-cards">
-            {workers.map((worker) => {
-              const cells = cellsFor(worker);
-              return (
-                <li
-                  key={worker.name}
-                  className="bg-slate-900/40 border border-white/5 rounded-xl p-3 flex flex-col gap-2"
-                >
+        <ul className="flex flex-col gap-3" data-testid="worker-cards">
+          {workers.map((worker) => {
+            const facts = factsFor(worker);
+            return (
+              <li
+                key={worker.name}
+                className="bg-slate-900/40 border border-white/5 rounded-xl p-3 sm:p-4 flex flex-col gap-3"
+              >
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                   <h4 className="font-mono font-semibold text-xs text-white break-all">
                     {worker.name}
                   </h4>
-                  {cells.status}
-                  {cells.problem && <p className="text-[11px] text-amber-300">{cells.problem}</p>}
-                  <SummaryList
-                    className="grid grid-cols-2 gap-x-4 gap-y-2"
-                    items={[
-                      { key: 'type', label: t('status.workers.type'), value: worker.type },
-                      {
-                        key: 'queues',
-                        label: t('status.workers.queues'),
-                        value: worker.queues.join(', ') || na,
-                      },
-                      { key: 'version', label: t('status.workers.version'), value: cells.version },
-                      { key: 'disk', label: t('status.workers.disk_free'), value: cells.disk },
-                      { key: 'seen', label: t('status.workers.last_seen'), value: cells.lastSeen },
-                      {
-                        key: 'concurrency',
-                        label: t('status.workers.concurrency'),
-                        value: worker.concurrency ?? na,
-                      },
-                    ]}
-                  />
-                </li>
-              );
-            })}
-          </ul>
-        </>
+                  <span className="inline-flex flex-wrap gap-1">
+                    <Badge status={worker.online ? 'online' : 'stale'} />
+                    {worker.priority_steps_match === false && <Badge status="worker_outdated" />}
+                  </span>
+                </div>
+                {facts.problem && <p className="text-[11px] text-amber-300">{facts.problem}</p>}
+                <SummaryList
+                  className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-x-4 gap-y-2"
+                  items={facts.items}
+                />
+              </li>
+            );
+          })}
+        </ul>
       )}
     </section>
   );
