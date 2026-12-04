@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, field_validator
 
 from schemas.common import _parse_datetime_strict
 from schemas.exceptions import SchemaError
-from services.nanocolab_limits import cpu_profiles, workspace_gib_range
+from services.nanocolab_limits import cpu_profiles, current_limits, workspace_gib_range
 
 IMAGE_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9.-]{0,62}$")
 PROFILE_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
@@ -93,4 +93,28 @@ class ExtendEnvironmentSchema(BaseModel):
         # The reason goes to nanoColab, which needs 8 to 2000 characters
         if not 8 <= len(v) <= 2000:
             raise SchemaError("ERR_REASON_REQUIRED")
+        return v
+
+
+class IdleShutdownSchema(BaseModel):
+    """A test stage's idle shutdown; null never stops idle servers."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    idle_shutdown_seconds: int | None
+
+    @field_validator("idle_shutdown_seconds", mode="before")
+    @classmethod
+    def _check_seconds(cls, v: Any) -> int | None:
+        if v is None:
+            return None
+        events = current_limits()["events"]
+        low, high = events["idle_shutdown_seconds_min"], events["idle_shutdown_seconds_max"]
+        if isinstance(v, bool) or not isinstance(v, int) or not low <= v <= high:
+            raise SchemaError(
+                "ERR_INVALID_IDLE_SHUTDOWN",
+                f"Idle shutdown must be between {low // 60} and {high // 60} minutes, or off.",
+                min=low // 60,
+                max=high // 60,
+            )
         return v

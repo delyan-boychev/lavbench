@@ -74,6 +74,8 @@ NANOCOLAB_VALIDATING = frozenset({"UPLOADING", "QUEUED", "PROCESSING"})
 SYNC_ACTOR = "lavbench:job:sync"
 DEFAULT_RETENTION_DAYS = 30
 MIN_ATTENDANCE_HEADROOM = 2
+# Owner decision: test stages stop servers idle for an hour unless the admin changes it
+TEST_STAGE_IDLE_SHUTDOWN_SECONDS = 3600
 SYNC_LOCK_TTL = 3600
 READINESS_TTL = 86400
 RECONCILE_LOCK = "nanocolab_reconcile"
@@ -230,6 +232,15 @@ def retention_days(env: Environment, owner: Owner) -> int:
     return max(1, min(days, int(current_limits()["events"]["retention_days_max"])))
 
 
+def idle_shutdown_seconds(env: Environment, owner: Owner) -> int | None:
+    """When nanoColab stops an idle server: test stages only, never during a contest."""
+    if owner.stage is None or not owner.stage.is_test:
+        return None
+    if env.idle_shutdown_seconds is None:
+        return TEST_STAGE_IDLE_SHUTDOWN_SECONDS
+    return env.idle_shutdown_seconds or None
+
+
 def event_payload(
     env: Environment,
     owner: Owner,
@@ -237,7 +248,7 @@ def event_payload(
     published: bool,
     extension_reason: str | None = None,
 ) -> dict[str, Any]:
-    """The full desired state; after publish nanoColab only accepts a later end and metadata."""
+    """The full desired state; after publish attendance and retention only grow."""
     frozen = env.is_published
     payload: dict[str, Any] = {
         "name": owner.name[:200],
@@ -253,8 +264,13 @@ def event_payload(
         },
         "image_id": env.image_id,
         "asset_version": env.asset_version,
-        "max_attendance": env.max_attendance if frozen else attendance(owner),
-        "retention_days": env.retention_days if frozen else retention_days(env, owner),
+        "max_attendance": max(env.max_attendance or 0, attendance(owner))
+        if frozen
+        else attendance(owner),
+        "retention_days": max(env.retention_days or 0, retention_days(env, owner))
+        if frozen
+        else retention_days(env, owner),
+        "idle_shutdown_seconds": idle_shutdown_seconds(env, owner),
         "published": published,
         "export_paths": export_paths(owner.tasks()),
         "actor": actor,
@@ -573,10 +589,8 @@ def setting_locked(envs: list[Environment | None]) -> bool:
     return bool(envs) and all(env is not None and env.is_published for env in envs)
 
 
-def environment_data_gib(env: Environment | None, owner: Owner) -> int:
-    """The task data's size in GiB: frozen once published, measured from the files before."""
-    if env is not None and env.is_published:
-        return max(0, int(env.disk_gib) - int(env.workspace_gib))
+def environment_data_gib(owner: Owner) -> int:
+    """The task data's size in GiB, measured from the files, which publishing freezes."""
     try:
         return data_gib(package_plan(owner.tasks()))
     except PackageError:
@@ -599,8 +613,7 @@ def environment_dict(
     if not show_message:
         status["message"] = None
     workspace_gib = int(source.workspace_gib) if source else WORKSPACE_DEFAULT_GIB
-    data = environment_data_gib(env, owner)
-    published = env is not None and env.is_published
+    data = environment_data_gib(owner)
     image_id = source.image_id if source else ""
     publish_at = auto_publish_at(env, owner)
     # Once due it is no longer a time ahead; the phase line then says it publishes when ready
@@ -619,7 +632,8 @@ def environment_dict(
         "memory_gib": source.memory_gib if source else 8,
         "workspace_gib": workspace_gib,
         "data_gib": data,
-        "disk_gib": env.disk_gib if published and env else workspace_gib + data,
+        "disk_gib": workspace_gib + data,
+        "idle_shutdown_seconds": idle_shutdown_seconds(env, owner) if env else None,
         "gpu_type": env.gpu_type if env else None,
         "image_id": image_id,
         "image_name": names.get(image_id),
@@ -781,7 +795,6 @@ def _derive(env: Environment, setting: WorkspaceSetting | None, owner: Owner) ->
     env.compute_kind, env.gpu_type = "CPU", None
     env.workspace_gib = setting.workspace_gib
     env.archive_until = setting.archive_until
-    env.disk_gib = env.workspace_gib + environment_data_gib(None, owner)
     env.sync_error = None
 
 
@@ -878,7 +891,6 @@ def ensure_package(env: Environment, owner: Owner, client: NanoColabClient) -> N
         _package_failed(env, exc.code, exc.message, exc.fields)
         env.package_fingerprint = None
         return
-    env.disk_gib = env.workspace_gib + data_gib(plan)
     current = fingerprint(plan)
     if current == env.package_fingerprint and env.asset_version:
         if env.package_state in (READY, FAILED):
@@ -942,18 +954,40 @@ def _put_event(
     actor: str,
     published: bool,
     extension_reason: str | None = None,
+    actor_id: Any = None,
 ) -> None:
     payload = event_payload(env, owner, actor, published, extension_reason)
-    _apply_event(env, payload, client.put_event(owner.external_id, payload))
+    _apply_event(env, payload, client.put_event(owner.external_id, payload), actor_id)
 
 
-def _apply_event(env: Environment, payload: dict[str, Any], event: dict[str, Any]) -> None:
+def _apply_event(
+    env: Environment, payload: dict[str, Any], event: dict[str, Any], actor_id: Any = None
+) -> None:
     env.event_id = str(event.get("event_id") or "")[:64] or None
     env.image_digest = str(event.get("environment_digest") or "")[:500] or None
+    if env.is_published:
+        _audit_growth(env, payload, actor_id)
     env.max_attendance = payload["max_attendance"]
     env.retention_days = payload["retention_days"]
     env.synced_at = utcnow()
     env.sync_error = None
+
+
+def _audit_growth(env: Environment, payload: dict[str, Any], actor_id: Any) -> None:
+    """A published event's attendance and retention only grow; each raise is audited."""
+    for field, action in (
+        ("max_attendance", "attendance_raised"),
+        ("retention_days", "retention_extended"),
+    ):
+        old = getattr(env, field)
+        if old is not None and payload[field] > old:
+            log_action(
+                admin_id=actor_id,
+                action_type=action,
+                target_type="environment",
+                target_id=env.id,
+                details={"old": old, "new": payload[field]},
+            )
 
 
 def _audit_publish(env: Environment, actor_id: Any) -> None:
@@ -1149,7 +1183,7 @@ def extend_environment(
                 db.session.rollback()
                 return _preparing()
             try:
-                _put_event(env, owner, client, user_actor(actor_id), True, reason)
+                _put_event(env, owner, client, user_actor(actor_id), True, reason, actor_id)
             except NanoColabError as exc:
                 db.session.rollback()
                 return nanocolab_error(exc, fallback=sync_failed)
@@ -1165,6 +1199,27 @@ def extend_environment(
     )
     db.session.commit()
     if env.enabled and not env.is_published:
+        enqueue_sync(env.id)
+    publish_environment_update(owner.challenge.id)
+    return None
+
+
+def set_idle_shutdown(env: Environment, seconds: int | None, actor_id: Any) -> ErrorResult | None:
+    """Store a test stage's idle shutdown; the next sync sends it, published or not."""
+    owner = owner_of(env)
+    if owner.stage is None or not owner.stage.is_test:
+        return err("ERR_IDLE_SHUTDOWN_TEST_STAGE_ONLY", 409)
+    old = idle_shutdown_seconds(env, owner)
+    env.idle_shutdown_seconds = seconds or 0
+    log_action(
+        admin_id=actor_id,
+        action_type="update",
+        target_type="environment",
+        target_id=env.id,
+        details={"idle_shutdown_seconds": {"old": old, "new": seconds}},
+    )
+    db.session.commit()
+    if env.enabled:
         enqueue_sync(env.id)
     publish_environment_update(owner.challenge.id)
     return None

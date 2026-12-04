@@ -273,6 +273,8 @@
     "ERR_TASK_FOLDER_TAKEN": "Another task of this stage or competition already uses this folder name.",
     "ERR_TASK_FOLDER_INVALID": "Use lowercase letters, digits and hyphens, at most 40 characters, and not models or datasets.",
     "ERR_EXTENSION_TOO_LATE": "The workspaces have already closed, so they can no longer be extended.",
+    "ERR_INVALID_IDLE_SHUTDOWN": "Idle shutdown must be between {{min}} and {{max}} minutes, or off.",
+    "ERR_IDLE_SHUTDOWN_TEST_STAGE_ONLY": "Only the test stage stops idle workspaces; contest workspaces stay open until the contest ends.",
     "ERR_TASK_MODE_LOCKED": "The evaluation mode cannot change once a competitor has submitted.",
     "ERR_TASK_MODE_MISMATCH": "This task does not accept this kind of submission.",
     "ERR_WORKSPACE_FILE_MISSING": "No {{file}} in {{folder}}/ of your workspace. Save it from solution.ipynb, then Submit again.",

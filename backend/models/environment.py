@@ -52,13 +52,14 @@ class Environment(db.Model):  # type: ignore[misc, name-defined]
     cpu_cores = db.Column(db.Integer, nullable=False, default=2)
     memory_gib = db.Column(db.Integer, nullable=False, default=8)
     workspace_gib = db.Column(db.Integer, nullable=False, default=10)
-    disk_gib = db.Column(db.Integer, nullable=False, default=10)
     gpu_type = db.Column(db.String(100), nullable=True)
     image_id = db.Column(db.String(63), nullable=False, default="")
     image_digest = db.Column(db.String(500), nullable=True)
     archive_until = db.Column(db.DateTime, nullable=True)
     max_attendance = db.Column(db.Integer, nullable=True)
     retention_days = db.Column(db.Integer, nullable=True)
+    # Test stages only: NULL is the default, 0 never stops idle servers
+    idle_shutdown_seconds = db.Column(db.Integer, nullable=True)
 
     asset_version = db.Column(db.String(100), nullable=True)
     package_state = db.Column(db.String(16), nullable=False, default="NONE")

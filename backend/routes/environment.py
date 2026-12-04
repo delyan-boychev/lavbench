@@ -11,7 +11,11 @@ from spectree import Response
 from config import Config
 from models import Challenge, Environment, Task, db
 from routes.tasks import check_task_started
-from schemas.environment import WORKSPACE_DEFAULT_GIB, ExtendEnvironmentSchema
+from schemas.environment import (
+    WORKSPACE_DEFAULT_GIB,
+    ExtendEnvironmentSchema,
+    IdleShutdownSchema,
+)
 from schemas.responses import ErrorResponse
 from schemas.responses.environment import (
     EnvironmentLaunchResponse,
@@ -162,6 +166,34 @@ def extend_environment(
     if error:
         return error
     invalidate_entity_cache(owner.challenge.id)
+    return envs.environment_dict(env, owner)
+
+
+@environment_bp.route(
+    "/challenges/<uuid:challenge_id>/environments/<uuid:environment_id>/idle-shutdown",
+    methods=["PUT"],
+)
+@role_required(["admin"])
+@api.validate(
+    json=IdleShutdownSchema,
+    resp=Response(
+        HTTP_200=EnvironmentResponse,
+        HTTP_404=ErrorResponse,
+        HTTP_409=ErrorResponse,
+        HTTP_422=ErrorResponse,
+    ),
+    tags=["Environment"],
+    security=[{"cookieAuth": []}],
+)
+def set_idle_shutdown(
+    challenge_id: Any, environment_id: Any, json: IdleShutdownSchema
+) -> dict[str, Any] | ErrorResult:
+    """Set how long a test stage's server may stay idle before nanoColab stops it; null
+    never stops it. Contest stages never stop idle servers."""
+    env, owner = _environment(challenge_id, environment_id)
+    error = envs.set_idle_shutdown(env, json.idle_shutdown_seconds, request.user["user_id"])
+    if error:
+        return error
     return envs.environment_dict(env, owner)
 
 

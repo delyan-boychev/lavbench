@@ -50,6 +50,9 @@ class EnvironmentResponse(BaseModel):
     workspace_gib: int
     data_gib: int
     disk_gib: int
+    idle_shutdown_seconds: int | None = Field(
+        None, description="Practice rounds only: nanoColab stops servers idle this long"
+    )
     gpu_type: str | None = None
     image_id: str
     image_name: str | None = None

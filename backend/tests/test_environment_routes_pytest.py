@@ -453,7 +453,6 @@ def test_disk_is_the_work_space_plus_the_task_data(
     env = Environment.query.one()
     data = environment_package.data_gib(environment_package.package_plan([task]))
     assert data > 1
-    assert env.disk_gib == 12 + data
     body = _get(client, admin, sample_challenge, stage).get_json()
     assert (body["workspace_gib"], body["data_gib"], body["disk_gib"]) == (12, data, 12 + data)
     with open(f"{Config.UPLOAD_FOLDER}/task_{task.id}/2_extra.csv", "wb") as handle:
@@ -466,7 +465,6 @@ def test_disk_is_the_work_space_plus_the_task_data(
     assert body["data_gib"] == data + 16
     assert body["disk_gib"] == 12 + data + 16
     assert environment_service.sync_environment(env.id) == "ok"
-    assert Environment.query.one().disk_gib == 12 + data + 16
     # nanoColab adds the package to the work space itself
     assert fake.events[f"stage-{stage.id}"]["profile"]["disk_gib"] == 12
 
@@ -925,7 +923,56 @@ def test_publish_sends_published_and_freezes_attendance(
     create_user(username="late_comer", challenge_id=sample_challenge.id)
     db_session.commit()
     assert environment_service.sync_environment(env_id) == "ok"
-    assert fake.events[f"stage-{stage.id}"]["max_attendance"] == 2 + 2
+    # Attendance grows with registrations after publish, and each raise is audited
+    assert fake.events[f"stage-{stage.id}"]["max_attendance"] == 3 + 2
+    raised = AuditLog.query.filter_by(action_type="attendance_raised").one()
+    assert (raised.admin_id, raised.details) == (None, {"old": 4, "new": 5})
+    User.query.filter_by(username="late_comer").delete()
+    db_session.commit()
+    assert environment_service.sync_environment(env_id) == "ok"
+    assert fake.events[f"stage-{stage.id}"]["max_attendance"] == 3 + 2
+
+
+def test_idle_shutdown_is_for_test_stages_only(
+    client,
+    fake,
+    queued,
+    db_session,
+    sample_challenge,
+    stage,
+    task,
+    tokens,
+    jury_token,
+    auth_headers,
+):
+    admin = auth_headers(tokens.admin)
+    env_id = _ready_environment(client, admin, sample_challenge, stage)
+    event = f"stage-{stage.id}"
+    assert fake.events[event]["idle_shutdown_seconds"] is None
+    url = f"/api/challenges/{sample_challenge.id}/environments/{env_id}/idle-shutdown"
+    refused = client.put(url, json={"idle_shutdown_seconds": 1800}, headers=admin)
+    assert (refused.status_code, refused.get_json()["code"]) == (
+        409,
+        "ERR_IDLE_SHUTDOWN_TEST_STAGE_ONLY",
+    )
+    stage.is_test = True
+    db_session.commit()
+    assert environment_service.sync_environment(env_id) == "ok"
+    assert fake.events[event]["idle_shutdown_seconds"] == 3600
+    short = client.put(url, json={"idle_shutdown_seconds": 60}, headers=admin).get_json()
+    assert (short["code"], short["min"], short["max"]) == ("ERR_INVALID_IDLE_SHUTDOWN", 15, 1440)
+    saved = client.put(url, json={"idle_shutdown_seconds": 1800}, headers=admin)
+    assert saved.get_json()["idle_shutdown_seconds"] == 1800
+    assert environment_service.sync_environment(env_id) == "ok"
+    assert fake.events[event]["idle_shutdown_seconds"] == 1800
+    assert _publish(client, admin, sample_challenge, env_id).status_code == 200
+    never = client.put(url, json={"idle_shutdown_seconds": None}, headers=admin)
+    assert never.get_json()["idle_shutdown_seconds"] is None
+    assert environment_service.sync_environment(env_id) == "ok"
+    assert fake.events[event]["idle_shutdown_seconds"] is None
+    assert AuditLog.query.filter_by(action_type="update", target_type="environment").count() == 2
+    jury = auth_headers(jury_token)
+    assert client.put(url, json={"idle_shutdown_seconds": None}, headers=jury).status_code == 403
 
 
 def test_publish_waits_for_the_package(
