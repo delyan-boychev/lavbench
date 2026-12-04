@@ -42,6 +42,16 @@ def utcnow() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
 
 
+def parse_iso_utc(value: object) -> datetime | None:
+    """An RFC 3339 string as a naive UTC datetime; anything else gives None."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return datetime.fromisoformat(value).astimezone(UTC).replace(tzinfo=None)
+    except ValueError:
+        return None
+
+
 def iso_z(moment: datetime | None) -> str | None:
     """A naive UTC datetime as RFC 3339 with ``Z``; None stays None."""
     return moment.isoformat() + "Z" if moment else None

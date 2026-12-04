@@ -1978,3 +1978,256 @@ def test_sync_beat_warms_the_image_names_and_the_limits(
     delete_cached(nanocolab_limits.LIMITS_KEY)
     assert tasks.sync_environments() == {"queued": 0}
     assert nanocolab_limits.current_limits()["roster"]["users_per_request_max"] == 7
+
+
+# ── Live workspaces and staff actions ──
+
+
+LIST_CALL = ("GET", "/v1/events/{external_id}/workspaces")
+
+
+def _opened(client, admin, student, challenge, stage, task):
+    """A published, open stage where the student has launched their workspace."""
+    env_id = _ready_environment(client, admin, challenge, stage)
+    assert _publish(client, admin, challenge, env_id).status_code == 200
+    environment_service.sync_environment(env_id)
+    launch = client.post(f"/api/tasks/{task.id}/environment/launch", headers=student)
+    assert launch.status_code == 200, launch.get_json()
+    return env_id
+
+
+def _ws_url(challenge, env_id, user=None, action=""):
+    base = f"/api/challenges/{challenge.id}/environments/{env_id}/workspaces"
+    return f"{base}/{user.id}/{action}" if user else base
+
+
+def _row_of(body, username):
+    return next(row for row in body["workspaces"] if row["username"] == username)
+
+
+def test_workspace_list_shows_live_state_and_actions_per_viewer(
+    client,
+    fake,
+    queued,
+    sample_challenge,
+    stage,
+    task,
+    sample_competitor,
+    sample_other_competitor,
+    tokens,
+    auth_headers,
+    jury_token,
+):
+    admin = auth_headers(tokens.admin)
+    env_id = _opened(client, admin, auth_headers(tokens.competitor), sample_challenge, stage, task)
+    body = client.get(_ws_url(sample_challenge, env_id), headers=admin).get_json()
+    assert (body["stale"], bool(body["updated_at"])) == (False, True)
+    mine = _row_of(body, sample_competitor.username)
+    assert (mine["state"], mine["actions"]) == ("running", ["open", "restart", "stop"])
+    assert mine["name"] == sample_competitor.username
+    other = _row_of(body, sample_other_competitor.username)
+    assert (other["state"], other["actions"]) == ("not_opened", [])
+    jury = client.get(_ws_url(sample_challenge, env_id), headers=auth_headers(jury_token))
+    assert all(
+        row["actions"] == [] and row["name"] is None for row in jury.get_json()["workspaces"]
+    )
+    # Both views came from one nanoColab call
+    assert fake.calls.count(LIST_CALL) == 1
+
+
+def test_keep_closed_needs_a_reason_and_refuses_launches_until_released(
+    client, fake, queued, sample_challenge, stage, task, sample_competitor, tokens, auth_headers
+):
+    admin = auth_headers(tokens.admin)
+    student = auth_headers(tokens.competitor)
+    env_id = _opened(client, admin, student, sample_challenge, stage, task)
+    url = _ws_url(sample_challenge, env_id, sample_competitor, "stop")
+    refused = client.post(url, json={"keep_closed": True}, headers=admin)
+    assert (refused.status_code, refused.get_json()["code"]) == (422, "ERR_REASON_REQUIRED")
+    closed = client.post(url, json={"keep_closed": True, "reason": "Left the exam"}, headers=admin)
+    assert closed.status_code == 200, closed.get_json()
+    row = closed.get_json()
+    assert (row["state"], row["actions"]) == ("kept_closed", ["release"])
+    assert (row["kept_closed"]["by"], row["kept_closed"]["reason"]) == (
+        "sample_admin",
+        "Left the exam",
+    )
+    launch = client.post(f"/api/tasks/{task.id}/environment/launch", headers=student)
+    assert (launch.status_code, launch.get_json()["code"]) == (409, "ERR_WORKSPACE_KEPT_CLOSED")
+    audit = AuditLog.query.filter_by(action_type="workspace_keep_closed").one()
+    assert (audit.reason, str(audit.target_user_id)) == ("Left the exam", str(sample_competitor.id))
+    released = client.post(
+        _ws_url(sample_challenge, env_id, sample_competitor, "release"), json={}, headers=admin
+    )
+    assert released.get_json()["state"] == "stopped"
+    assert AuditLog.query.filter_by(action_type="workspace_release").count() == 1
+    again = client.post(f"/api/tasks/{task.id}/environment/launch", headers=student)
+    assert again.status_code == 200
+
+
+def test_a_kept_closed_stop_the_hub_did_not_finish_says_so(
+    client, fake, queued, sample_challenge, stage, task, sample_competitor, tokens, auth_headers
+):
+    admin = auth_headers(tokens.admin)
+    env_id = _opened(client, admin, auth_headers(tokens.competitor), sample_challenge, stage, task)
+    fake.fail(
+        "POST",
+        "/v1/workspaces/{workspace_id}/stop",
+        "NOTEBOOK_SERVICE_UNAVAILABLE",
+        block_recorded=True,
+    )
+    url = _ws_url(sample_challenge, env_id, sample_competitor, "stop")
+    response = client.post(
+        url, json={"keep_closed": True, "reason": "Left the exam"}, headers=admin
+    )
+    assert (response.status_code, response.get_json()["code"]) == (
+        503,
+        "ERR_WORKSPACE_STOP_INCOMPLETE",
+    )
+    assert response.headers["Retry-After"]
+    audit = AuditLog.query.filter_by(action_type="workspace_keep_closed").one()
+    assert audit.details == {"server": "NOT_STOPPED"}
+    row = _row_of(
+        client.get(_ws_url(sample_challenge, env_id), headers=admin).get_json(), "sample_comp"
+    )
+    assert row["state"] == "kept_closed"
+
+
+def test_restart_by_staff_repeats_one_key_and_the_student_waits_for_it(
+    client, fake, queued, sample_challenge, stage, task, sample_competitor, tokens, auth_headers
+):
+    admin = auth_headers(tokens.admin)
+    student = auth_headers(tokens.competitor)
+    env_id = _opened(client, admin, student, sample_challenge, stage, task)
+    url = _ws_url(sample_challenge, env_id, sample_competitor, "restart")
+    first = client.post(url, json={}, headers={**admin, "Idempotency-Key": "click-1"})
+    assert (first.status_code, first.get_json()["state"]) == (202, "restarting")
+    again = client.post(url, json={}, headers={**admin, "Idempotency-Key": "click-1"})
+    assert again.status_code == 202
+    keys = {
+        headers["Idempotency-Key"]
+        for _, template, headers, _ in fake.requests
+        if template == "/v1/workspaces/{workspace_id}/restart"
+    }
+    assert len(keys) == 1
+    restart = f"/api/tasks/{task.id}/environment/restart"
+    busy = client.post(restart, headers=student)
+    assert (busy.status_code, busy.get_json()["code"], busy.headers["Retry-After"]) == (
+        409,
+        "ERR_WORKSPACE_BUSY",
+        "5",
+    )
+    workspace_id = Workspace.query.one().workspace_id
+    fake.workspaces[workspace_id]["operation"]["state"] = "SUCCEEDED"
+    mine = client.post(restart, headers=student)
+    assert mine.status_code == 202, mine.get_json()
+    assert mine.get_json() == {"state": "restarting", "actions": [], "staff_access": None}
+    by_student = AuditLog.query.filter_by(action_type="workspace_restart", admin_id=None).one()
+    assert str(by_student.target_user_id) == str(sample_competitor.id)
+
+
+def test_staff_access_names_the_alias_and_the_student_is_told(
+    client,
+    fake,
+    queued,
+    sample_challenge,
+    stage,
+    task,
+    sample_competitor,
+    sample_admin,
+    tokens,
+    auth_headers,
+):
+    admin = auth_headers(tokens.admin)
+    student = auth_headers(tokens.competitor)
+    env_id = _opened(client, admin, student, sample_challenge, stage, task)
+    url = _ws_url(sample_challenge, env_id, sample_competitor, "staff-access")
+    short = client.post(url, json={"reason": "help"}, headers=admin)
+    assert (short.status_code, short.get_json()["code"]) == (422, "ERR_REASON_REQUIRED")
+    opened = client.post(url, json={"reason": "The student asked for help"}, headers=admin)
+    assert opened.status_code == 200, opened.get_json()
+    assert opened.headers["Cache-Control"] == "no-store"
+    body = opened.get_json()
+    assert (bool(body["launch_token"]), body["authorize_access"]) == (True, True)
+    assert body["workspace"]["staff_access"][0]["by"] == "sample_admin"
+    assert "end_access" in body["workspace"]["actions"]
+    sent = next(b for _, t, _, b in fake.requests if t.endswith("/staff-sessions"))
+    assert (sent["subject_label"], sent["staff_external_id"]) == (
+        sample_competitor.alias_id,
+        str(sample_admin.id).lower(),
+    )
+    card = client.get(f"/api/tasks/{task.id}/environment", headers=student).get_json()
+    assert card["workspace"]["staff_access"]["until"] == body["until"]
+    ended = client.post(
+        f"{url}/end", json={"session_id": body["session_id"]}, headers=admin
+    ).get_json()
+    assert (ended["staff_access"], "end_access" in ended["actions"]) == ([], False)
+    card = client.get(f"/api/tasks/{task.id}/environment", headers=student).get_json()
+    assert card["workspace"]["staff_access"] is None
+    assert {a.action_type for a in AuditLog.query.filter_by(target_type="environment")} >= {
+        "staff_access_start",
+        "staff_access_end",
+    }
+
+
+def test_bulk_needs_the_typed_count_and_answers_per_student(
+    client,
+    fake,
+    queued,
+    sample_challenge,
+    stage,
+    task,
+    sample_competitor,
+    sample_other_competitor,
+    tokens,
+    auth_headers,
+):
+    admin = auth_headers(tokens.admin)
+    env_id = _opened(client, admin, auth_headers(tokens.competitor), sample_challenge, stage, task)
+    ids = [str(sample_competitor.id), str(sample_other_competitor.id)]
+    url = f"{_ws_url(sample_challenge, env_id)}/bulk"
+    wrong = client.post(
+        url, json={"action": "stop", "user_ids": ids, "confirm_count": 1}, headers=admin
+    )
+    assert (wrong.status_code, wrong.get_json()["code"], wrong.get_json()["count"]) == (
+        422,
+        "ERR_BULK_CONFIRM_MISMATCH",
+        2,
+    )
+    done = client.post(
+        url, json={"action": "stop", "user_ids": ids, "confirm_count": 2}, headers=admin
+    )
+    assert done.status_code == 200, done.get_json()
+    results = {r["key"]: (r["ok"], r["code"]) for r in done.get_json()["results"]}
+    assert results == {ids[0]: (True, None), ids[1]: (False, "ERR_WORKSPACE_NOT_OPENED")}
+    assert AuditLog.query.filter_by(action_type="workspace_stop").one().details["bulk"] is True
+
+
+def test_workspace_actions_need_a_published_stage_and_a_registered_student(
+    client,
+    fake,
+    queued,
+    create_user,
+    db_session,
+    sample_challenge,
+    stage,
+    task,
+    sample_competitor,
+    tokens,
+    auth_headers,
+    jury_token,
+):
+    admin = auth_headers(tokens.admin)
+    env_id = _ready_environment(client, admin, sample_challenge, stage)
+    url = _ws_url(sample_challenge, env_id, sample_competitor, "restart")
+    early = client.post(url, json={}, headers=admin)
+    assert (early.status_code, early.get_json()["code"]) == (409, "ERR_ENVIRONMENT_NOT_OPEN")
+    assert _publish(client, admin, sample_challenge, env_id).status_code == 200
+    stranger = create_user(username="stranger")
+    db_session.commit()
+    missing = client.post(
+        _ws_url(sample_challenge, env_id, stranger, "restart"), json={}, headers=admin
+    )
+    assert (missing.status_code, missing.get_json()["code"]) == (404, "ERR_USER_NOT_FOUND")
+    jury = client.post(url, json={}, headers=auth_headers(jury_token))
+    assert jury.status_code == 403

@@ -23,7 +23,6 @@ from models import (
     Challenge,
     Environment,
     Stage,
-    Submission,
     Task,
     User,
     Workspace,
@@ -58,9 +57,8 @@ from services.nanocolab_problems import (
     sync_failed,
 )
 from utils.cache_utils import cache_lock, get_cached, get_coordination_client, set_cached
-from utils.dates import to_tz_iso, utcnow
+from utils.dates import parse_iso_utc, to_tz_iso, utcnow
 from utils.error_utils import err, with_retry_after
-from utils.identity import jury_sees_alias, shows_alias
 from utils.request_helpers import end_db_transaction
 from utils.sse_utils import publish_environment_update
 from utils.text import numbered_folder_name
@@ -480,15 +478,6 @@ def _store_readiness(env: Environment, readiness: dict[str, Any]) -> None:
     set_cached(_readiness_key(env.id), entry, timeout=READINESS_TTL)
 
 
-def _parse_iso(value: Any) -> datetime | None:
-    if not isinstance(value, str):
-        return None
-    try:
-        return datetime.fromisoformat(value).astimezone(UTC).replace(tzinfo=None)
-    except ValueError:
-        return None
-
-
 def _error_fields(env: Environment) -> dict[str, Any]:
     fields = env.package_error_fields or {}
     return {key: fields.get(key) for key in ("limit", "detail", "folder", "reason")}
@@ -534,7 +523,7 @@ def environment_status(env: Environment | None, timezone: str = "UTC") -> dict[s
     if not env.is_published:
         return {**status, "state": "ready"}
     readiness = cached_readiness(env)
-    fetched_at = _parse_iso(readiness.get("fetched_at")) if readiness else None
+    fetched_at = parse_iso_utc(readiness.get("fetched_at")) if readiness else None
     if readiness is None or fetched_at is None:
         return {**status, "state": "unknown"}
     status["fetched_at"] = to_tz_iso(fetched_at, timezone)
@@ -544,7 +533,7 @@ def environment_status(env: Environment | None, timezone: str = "UTC") -> dict[s
         return {**status, "state": "ready"}
     if readiness["status"] == "BLOCKED":
         return {**status, "state": "problem", "message": readiness.get("message")}
-    since = _parse_iso(readiness.get("preparing_since")) or fetched_at
+    since = parse_iso_utc(readiness.get("preparing_since")) or fetched_at
     alert_after = timedelta(minutes=Config.NANOCOLAB_PREPARING_ALERT_MINUTES)
     return {
         **status,
@@ -710,7 +699,7 @@ def image_names() -> dict[str, str]:
 def refresh_image_names() -> bool:
     """Ask nanoColab for the catalog when the cached names are missing or old; True if asked."""
     cached = _cached_image_names()
-    fetched_at = _parse_iso(cached.get("fetched_at")) if cached else None
+    fetched_at = parse_iso_utc(cached.get("fetched_at")) if cached else None
     if fetched_at is not None:
         age = (utcnow() - fetched_at).total_seconds()
         if 0 <= age < IMAGE_NAMES_REFRESH_SECONDS:
@@ -1357,62 +1346,6 @@ def launch_workspace(task: Task, user_id: Any) -> dict[str, Any] | ErrorResult:
         "expires_at": str(launch.get("expires_at") or ""),
         "open_path": open_path,
     }
-
-
-def _latest_submissions(task_ids: list[Any]) -> dict[str, Any]:
-    """Each user's latest submission to these tasks, as ``created_at`` and ``status``."""
-    if not task_ids:
-        return {}
-    newest = (
-        db.session.query(Submission.user_id, db.func.max(Submission.created_at).label("latest"))
-        .filter(Submission.task_id.in_(task_ids))
-        .group_by(Submission.user_id)
-        .subquery()
-    )
-    rows = (
-        db.session.query(Submission.user_id, Submission.created_at, Submission.status)
-        .join(
-            newest,
-            (Submission.user_id == newest.c.user_id) & (Submission.created_at == newest.c.latest),
-        )
-        .filter(Submission.task_id.in_(task_ids))
-        .order_by(Submission.id)
-        .all()
-    )
-    return {str(row.user_id): row for row in rows}
-
-
-def workspace_rows(env: Environment, owner: Owner, viewer_role: str) -> list[dict[str, Any]]:
-    """Every registered student with their workspace and latest submission in this owner."""
-    timezone = owner.challenge.timezone or "UTC"
-    by_alias = viewer_role == "jury" and jury_sees_alias(owner.challenge)
-    show_alias = shows_alias(viewer_role, owner.challenge)
-    students = (
-        User.query.filter_by(role="competitor", challenge_id=owner.challenge.id)
-        .order_by(User.alias_id)
-        .all()
-    )
-    workspaces = {str(w.user_id): w for w in Workspace.query.filter_by(environment_id=env.id)}
-    latest = _latest_submissions([task.id for task in owner.tasks()])
-    rows = []
-    for user in students:
-        workspace = workspaces.get(str(user.id))
-        sub = latest.get(str(user.id))
-        rows.append(
-            {
-                "user_id": None if by_alias else user.id,
-                "alias": user.alias_id if show_alias else None,
-                "username": None if by_alias else user.username,
-                "opened": workspace is not None,
-                "created_at": to_tz_iso(workspace.created_at, timezone) if workspace else None,
-                "last_launched_at": to_tz_iso(workspace.last_launched_at, timezone)
-                if workspace and workspace.last_launched_at
-                else None,
-                "last_submission_at": to_tz_iso(sub.created_at, timezone) if sub else None,
-                "last_submission_status": sub.status if sub else None,
-            }
-        )
-    return rows
 
 
 # ── Workspace exports ──
