@@ -352,6 +352,8 @@ class Config:
     NANOCOLAB_SYNC_INTERVAL_SECONDS = int(os.environ.get("NANOCOLAB_SYNC_INTERVAL_SECONDS", 60))
     NANOCOLAB_STATUS_STALE_SECONDS = int(os.environ.get("NANOCOLAB_STATUS_STALE_SECONDS", 180))
     NANOCOLAB_AUTO_PUBLISH_LEAD_HOURS = int(os.environ.get("NANOCOLAB_AUTO_PUBLISH_LEAD_HOURS", 24))
+    # Contest workspaces are created this long before the start; 0 leaves it to the first launch
+    NANOCOLAB_ROSTER_LEAD_HOURS = int(os.environ.get("NANOCOLAB_ROSTER_LEAD_HOURS", 24))
     NANOCOLAB_ATTENDANCE_HEADROOM_PERCENT = int(
         os.environ.get("NANOCOLAB_ATTENDANCE_HEADROOM_PERCENT", 5)
     )

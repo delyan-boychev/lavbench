@@ -25,7 +25,7 @@ from models import (
 from services import environment_package, environment_service, nanocolab_client, nanocolab_limits
 from tests.helpers.nanocolab_fake import IMAGES, install
 from utils.auth_utils import generate_token
-from utils.cache_utils import delete_cached
+from utils.cache_utils import delete_cached, get_cached, set_cached
 from utils.dates import utcnow
 
 NOTEBOOK = json.dumps({"nbformat": 4, "nbformat_minor": 5, "metadata": {}, "cells": []}).encode()
@@ -931,6 +931,96 @@ def test_publish_sends_published_and_freezes_attendance(
     db_session.commit()
     assert environment_service.sync_environment(env_id) == "ok"
     assert fake.events[f"stage-{stage.id}"]["max_attendance"] == 3 + 2
+
+
+def _roster_calls(fake):
+    return [r for r in fake.requests if r[:2] == ("POST", "/v1/events/{external_id}/workspaces")]
+
+
+def test_roster_creates_contest_workspaces_within_the_lead_time(
+    client,
+    fake,
+    queued,
+    db_session,
+    create_user,
+    sample_challenge,
+    stage,
+    task,
+    sample_competitor,
+    tokens,
+    auth_headers,
+):
+    admin = auth_headers(tokens.admin)
+    stage.start_time = utcnow() + timedelta(hours=2)
+    stage.end_time = utcnow() + timedelta(hours=4)
+    db_session.commit()
+    fake.limits["roster"]["users_per_request_max"] = 1
+    env_id = _ready_environment(client, admin, sample_challenge, stage)
+    assert _roster_calls(fake) == []
+    assert _publish(client, admin, sample_challenge, env_id).status_code == 200
+    delete_cached(nanocolab_limits.LIMITS_KEY)
+    nanocolab_limits.refresh_limits()
+    assert environment_service.sync_environment(env_id) == "ok"
+    students = User.query.filter_by(role="competitor", challenge_id=sample_challenge.id).count()
+    calls = _roster_calls(fake)
+    assert len(calls) == students == len(fake.workspaces)
+    assert {(body["actor"], body["actor_role"]) for *_, body in calls} == {
+        ("lavbench:job:sync_roster", "SYSTEM")
+    }
+    synced = AuditLog.query.filter_by(action_type="roster_sync").one()
+    assert synced.details == {
+        "users": students,
+        "used": students,
+        "max": fake.events[f"stage-{stage.id}"]["max_attendance"],
+        "disks": {"PENDING": students},
+    }
+    # Unchanged, it waits ten minutes; a new student goes out at the next sync
+    fake.requests.clear()
+    assert environment_service.sync_environment(env_id) == "ok"
+    assert _roster_calls(fake) == []
+    create_user(username="late_comer", challenge_id=sample_challenge.id)
+    db_session.commit()
+    assert environment_service.sync_environment(env_id) == "ok"
+    assert len(_roster_calls(fake)) == students + 1
+    assert len(fake.workspaces) == students + 1
+    assert AuditLog.query.filter_by(action_type="roster_sync").count() == 2
+    key = f"nanocolab:roster:{env_id}"
+    set_cached(key, {**get_cached(key), "sent_at": 0})
+    fake.requests.clear()
+    assert environment_service.sync_environment(env_id) == "ok"
+    assert len(_roster_calls(fake)) == students + 1
+    assert AuditLog.query.filter_by(action_type="roster_sync").count() == 2
+
+
+@pytest.mark.parametrize("case", ["test_stage", "started", "turned_off", "unpublished"])
+def test_roster_is_only_for_published_contests_before_the_start(
+    client,
+    fake,
+    queued,
+    db_session,
+    monkeypatch,
+    sample_challenge,
+    stage,
+    task,
+    sample_competitor,
+    tokens,
+    auth_headers,
+    case,
+):
+    admin = auth_headers(tokens.admin)
+    if case != "started":
+        stage.start_time = utcnow() + timedelta(hours=2)
+        stage.end_time = utcnow() + timedelta(hours=4)
+    stage.is_test = case == "test_stage"
+    db_session.commit()
+    if case == "turned_off":
+        monkeypatch.setattr(Config, "NANOCOLAB_ROSTER_LEAD_HOURS", 0)
+    env_id = _ready_environment(client, admin, sample_challenge, stage)
+    if case != "unpublished":
+        assert _publish(client, admin, sample_challenge, env_id).status_code == 200
+    assert environment_service.sync_environment(env_id) == "ok"
+    assert _roster_calls(fake) == []
+    assert fake.workspaces == {}
 
 
 def test_idle_shutdown_is_for_test_stages_only(

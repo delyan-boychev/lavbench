@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import math
 import os
 import re
+import time
 import uuid
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -72,6 +75,10 @@ UPLOADING = "UPLOADING"
 VALIDATING = "VALIDATING"
 NANOCOLAB_VALIDATING = frozenset({"UPLOADING", "QUEUED", "PROCESSING"})
 SYNC_ACTOR = "lavbench:job:sync"
+ROSTER_ACTOR = "lavbench:job:sync_roster"
+# A changed roster goes out at the next sync, an unchanged one every ten minutes
+ROSTER_SWEEP_SECONDS = 600
+ROSTER_KEEP_SECONDS = 7 * 86400
 DEFAULT_RETENTION_DAYS = 30
 MIN_ATTENDANCE_HEADROOM = 2
 # Owner decision: test stages stop servers idle for an hour unless the admin changes it
@@ -1000,6 +1007,60 @@ def _audit_publish(env: Environment, actor_id: Any) -> None:
     )
 
 
+def roster_due(env: Environment, owner: Owner, now: datetime) -> bool:
+    """A published contest stage within the roster lead time before its start."""
+    lead = Config.NANOCOLAB_ROSTER_LEAD_HOURS
+    if lead <= 0 or not env.is_published or (owner.stage is not None and owner.stage.is_test):
+        return False
+    return owner.start - timedelta(hours=lead) <= now < owner.start
+
+
+def sync_roster(env: Environment, owner: Owner, client: NanoColabClient) -> None:
+    """Create every registered student's workspace record; a repeat creates nothing."""
+    users = sorted(
+        str(user_id).lower()
+        for (user_id,) in db.session.query(User.id).filter_by(
+            role="competitor", challenge_id=owner.challenge.id
+        )
+    )
+    if not users:
+        return
+    key = f"nanocolab:roster:{env.id}"
+    fingerprint = hashlib.sha256("\n".join(users).encode()).hexdigest()
+    cached = get_cached(key)
+    last: dict[str, Any] = cached if isinstance(cached, dict) else {}
+    changed = last.get("fingerprint") != fingerprint
+    if not changed and 0 <= time.time() - float(last.get("sent_at") or 0) < ROSTER_SWEEP_SECONDS:
+        return
+    size = max(1, int(current_limits()["roster"]["users_per_request_max"]))
+    disks: Counter[str] = Counter()
+    attendance: dict[str, Any] = {}
+    for first in range(0, len(users), size):
+        answer = client.ensure_roster(owner.external_id, users[first : first + size], ROSTER_ACTOR)
+        attendance = answer.get("attendance") or {}
+        disks.update(
+            str((row.get("disk") or {}).get("state"))
+            for row in answer.get("workspaces") or []
+            if isinstance(row, dict)
+        )
+    set_cached(
+        key, {"fingerprint": fingerprint, "sent_at": time.time()}, timeout=ROSTER_KEEP_SECONDS
+    )
+    if changed:
+        log_action(
+            admin_id=None,
+            action_type="roster_sync",
+            target_type="environment",
+            target_id=env.id,
+            details={
+                "users": len(users),
+                "used": attendance.get("used"),
+                "max": attendance.get("max"),
+                "disks": dict(sorted(disks.items())),
+            },
+        )
+
+
 def sync_environment(environment_id: Any) -> str:
     """One sync run: package, event, auto-publish and readiness. Returns a short result."""
     client = NanoColabClient.from_config()
@@ -1028,6 +1089,9 @@ def sync_environment(environment_id: Any) -> str:
                     _audit_publish(env, None)
                 if env.is_published:
                     _store_readiness(env, client.get_readiness(owner.external_id))
+                # After the PUT, so the attendance already covers every registered student
+                if roster_due(env, owner, now):
+                    sync_roster(env, owner, client)
             elif auto_publish_due(env, owner, now) and env.package_state != UPLOADING:
                 env.sync_error = "Automatic publish is due, but the package is not ready."
         except NanoColabError as exc:
