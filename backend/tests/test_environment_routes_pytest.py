@@ -1874,7 +1874,9 @@ def test_reconciliation_has_its_own_beat_entry():
     assert schedule["nanocolab-reconcile"]["schedule"] > schedule["nanocolab-sync"]["schedule"]
 
 
-def test_sync_beat_warms_the_image_names(app, fake, db_session, redis_flush, monkeypatch):
+def test_sync_beat_warms_the_image_names_and_the_limits(
+    app, fake, db_session, redis_flush, monkeypatch
+):
     import tasks
 
     monkeypatch.setattr(tasks, "RUNS_INTERNAL", True)
@@ -1882,3 +1884,7 @@ def test_sync_beat_warms_the_image_names(app, fake, db_session, redis_flush, mon
     delete_cached(environment_service.IMAGE_NAMES_KEY)
     assert tasks.sync_environments() == {"queued": 0}
     assert environment_service.image_names()["python-ml"] == "Python ML (CPU)"
+    fake.limits["roster"]["users_per_request_max"] = 7
+    delete_cached(nanocolab_limits.LIMITS_KEY)
+    assert tasks.sync_environments() == {"queued": 0}
+    assert nanocolab_limits.current_limits()["roster"]["users_per_request_max"] == 7

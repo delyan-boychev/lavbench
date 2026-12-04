@@ -910,6 +910,7 @@ def sync_environments() -> dict[str, Any]:
         nanocolab_enabled,
         refresh_image_names,
     )
+    from services.nanocolab_limits import refresh_limits
     from utils.cache_utils import cache_lock
 
     interval = Config.NANOCOLAB_SYNC_INTERVAL_SECONDS
@@ -924,6 +925,8 @@ def sync_environments() -> dict[str, Any]:
                 sync_environment.apply_async(args=[environment_id], expires=interval)
             # The environment lists read image names only from this cache
             refresh_image_names()
+            # Validation reads the limits only from the cache, so keep it within nanoColab's max-age
+            refresh_limits()
     return {"queued": len(ids)}
 
 
