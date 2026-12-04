@@ -38,8 +38,8 @@ from tests.helpers.nanocolab_fake import (
 )
 from utils import cache_utils
 
-# docs/api/nanocolab-v1.openapi.json of nano-colab feat/contract-v1-1-operations (4b, on dev)
-PINNED_COMMIT = "185bdfd7b3c1ecc58fa0ba3a08ba19d3905cd8ec"
+# docs/api/nanocolab-v1.openapi.json of nano-colab dev after 4b merged (tree of 185bdfd)
+PINNED_COMMIT = "c4591ec7e2a048825f45d4192ceebddc56ad519b"
 PINNED_SHA256 = "909506a8a05d0c65fb2363bf78a041e7b41ea5350ed90b4fccda6a456bc962b8"
 USER = "0192aaaa-bbbb-7ccc-8ddd-eeeeffff0000"
 READINESS = "/v1/events/{external_id}/readiness"
