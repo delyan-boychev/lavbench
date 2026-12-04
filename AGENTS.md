@@ -527,7 +527,7 @@ def test_something(client, db_session, tokens, auth_headers, sample_challenge):
 | Auth | httpOnly cookie + JWT (24h, jti revocation) |
 | AuthZ | Role-based: `@role_required(["admin", "jury", "competitor"])` |
 | CSRF | JWT csrf token in non-GET requests |
-| Rate limiting | Per-user per-endpoint Lua atomic counters (fails open with warning) |
+| Rate limiting | Per-user per-endpoint Lua atomic counters (fails closed: a request Redis cannot count gets 503 `ERR_SERVICE_BUSY` with `Retry-After`) |
 | PII | Fernet-encrypted at rest |
 | Sandbox | `--network none --cap-drop ALL --read-only --security-opt no-new-privileges --pids-limit 64`, no swap, tmpfs /tmp |
 | Ground truth | labels.parquet evaluated server-side, never in sandbox |
