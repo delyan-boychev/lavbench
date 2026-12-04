@@ -648,6 +648,14 @@ def workspace_profiles(listed: Any) -> list[dict[str, Any]]:
     return profiles or [dict(profile) for profile in DEFAULT_PROFILES]
 
 
+def usable_image(image: dict[str, Any]) -> bool:
+    """A base image, or a custom one whose build is READY; events cannot use a Python base."""
+    # An older nanoColab lists only bases, without kind or build_state
+    kind = image.get("kind", "base")
+    state = image.get("build_state", READY if kind == "base" else None)
+    return kind in ("base", "custom") and state == READY
+
+
 def _image_names(images: list[dict[str, Any]]) -> dict[str, str]:
     return {
         str(image["image_id"]): str(image["name"])
@@ -657,7 +665,7 @@ def _image_names(images: list[dict[str, Any]]) -> dict[str, str]:
 
 
 def workspace_catalog() -> dict[str, Any] | ErrorResult:
-    """Images and profiles from nanoColab, for the setting form and its checks."""
+    """The images an event can use and the profiles, for the setting form and its checks."""
     client = NanoColabClient.from_config()
     if client is None:
         return err("ERR_NANOCOLAB_UNAVAILABLE", 503)
@@ -667,9 +675,10 @@ def workspace_catalog() -> dict[str, Any] | ErrorResult:
         # The cached names stay as they are, so an outage does not blank them
         logger.warning("nanoColab image catalog failed: %s", exc.message)
         return err("ERR_NANOCOLAB_UNAVAILABLE", 503)
-    names = {"names": _image_names(catalog["images"]), "fetched_at": _utc_iso(utcnow())}
+    images = [image for image in catalog["images"] if usable_image(image)]
+    names = {"names": _image_names(images), "fetched_at": _utc_iso(utcnow())}
     set_cached(IMAGE_NAMES_KEY, names, timeout=IMAGE_NAMES_TTL)
-    return {"images": catalog["images"], "profiles": workspace_profiles(catalog["profiles"])}
+    return {"images": images, "profiles": workspace_profiles(catalog["profiles"])}
 
 
 def _cached_image_names() -> dict[str, Any] | None:

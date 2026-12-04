@@ -13,7 +13,7 @@ from config import Config
 from models import AuditLog, Challenge, Environment, Stage, Submission, Task, User, Workspace
 from schemas.environment import WORKSPACE_MAX_GIB
 from services import environment_package, environment_service, nanocolab_client
-from tests.helpers.nanocolab_fake import install
+from tests.helpers.nanocolab_fake import IMAGES, install
 from utils.auth_utils import generate_token
 from utils.cache_utils import delete_cached
 from utils.dates import utcnow
@@ -329,6 +329,68 @@ def test_profiles_come_from_nanocolab_with_a_built_in_fallback(
     saved = _set_workspace(client, admin, sample_challenge, profile_id="cpu-large")
     assert saved.status_code == 200
     assert Environment.query.one().memory_gib == 12
+
+
+CUSTOM_DIGEST = "registry.test/env@sha256:" + "c" * 64
+NOT_USABLE = [
+    {**IMAGES[1], "image_id": "py312", "kind": "python", "build_state": "READY"},
+    {**IMAGES[1], "image_id": "env-queued", "kind": "custom", "build_state": "QUEUED"},
+    {**IMAGES[1], "image_id": "env-failed", "kind": "custom", "build_state": "FAILED"},
+]
+READY_CUSTOM = {
+    **IMAGES[1],
+    "image_id": "env-ready",
+    "kind": "custom",
+    "build_state": "READY",
+    "digest": CUSTOM_DIGEST,
+}
+
+
+@pytest.mark.parametrize(
+    ("image", "usable"),
+    [
+        ({"image_id": "legacy"}, True),
+        ({"image_id": "base", "kind": "base", "build_state": "READY"}, True),
+        ({"image_id": "base", "kind": "base"}, True),
+        ({"image_id": "py", "kind": "python", "build_state": "READY"}, False),
+        ({"image_id": "env", "kind": "custom", "build_state": "READY"}, True),
+        ({"image_id": "env", "kind": "custom", "build_state": "BUILDING", "digest": None}, False),
+        ({"image_id": "env", "kind": "custom", "build_state": "FAILED", "digest": None}, False),
+        ({"image_id": "env", "kind": "custom"}, False),
+        ({"image_id": "gpu", "kind": "other", "build_state": "READY"}, False),
+    ],
+)
+def test_only_bases_and_ready_custom_images_are_usable(image, usable):
+    assert environment_service.usable_image(image) is usable
+
+
+def test_image_list_offers_only_images_an_event_can_use(
+    client, fake, sample_challenge, tokens, auth_headers
+):
+    fake.images += [*NOT_USABLE, READY_CUSTOM]
+    listing = client.get("/api/environment/images", headers=auth_headers(tokens.admin))
+    assert listing.status_code == 200, listing.get_json()
+    ids = [image["image_id"] for image in listing.get_json()["images"]]
+    assert ids == ["python-ml", "python-base", "env-ready"]
+    assert set(environment_service.image_names()) == set(ids)
+
+
+def test_setting_refuses_images_an_event_cannot_use(
+    client, fake, queued, sample_challenge, stage, task, tokens, auth_headers
+):
+    admin = auth_headers(tokens.admin)
+    fake.images += [*NOT_USABLE, READY_CUSTOM]
+    for image in NOT_USABLE:
+        body = _set_workspace(client, admin, sample_challenge, image_id=image["image_id"])
+        assert body.status_code == 422, image
+        assert (body.get_json()["code"], body.get_json()["field"]) == (
+            "ERR_INVALID_WORKSPACE_IMAGE",
+            "workspace.image_id",
+        )
+    assert Environment.query.count() == 0
+    saved = _set_workspace(client, admin, sample_challenge, image_id="env-ready")
+    assert saved.status_code == 200, saved.get_json()
+    assert Environment.query.one().image_id == "env-ready"
 
 
 def test_created_competition_takes_the_setting(client, fake, queued, tokens, auth_headers):
