@@ -55,7 +55,7 @@ export default function NotebookSubmit({ task, challenge }) {
   const { currentUser } = useAuth();
   const { showToast } = useApp();
   const { t } = useTranslation();
-  const formatApiError = useApiErrorText();
+  const formatApiError = useApiErrorText({ timeZone: challenge?.timezone });
   const { secondsLeft, waiting, wait } = useRetryAfter();
   const isCompetitor = currentUser?.role === 'competitor';
   const onSubmitted = useSubmitted(challenge?.id, task?.id);

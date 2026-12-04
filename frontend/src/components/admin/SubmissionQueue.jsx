@@ -13,11 +13,15 @@ import { useClearQueue, useKillSubmission } from '../../hooks/useSubmissionMutat
 import LoadingIndicator from '../ui/LoadingIndicator';
 import QueryErrorState from '../ui/QueryErrorState';
 import { useApiError } from '../../hooks/useApiError';
+import { formatDateTime } from '../../utils/formatDate';
 
 export default function SubmissionQueue() {
   const { t } = useTranslation();
   const { currentUser } = useAuth();
-  const { showToast, confirm } = useApp();
+  const { showToast, confirm, challenges } = useApp();
+  // Each run's time reads in its own competition's time zone, the one its header clock shows
+  const timeZoneOf = (challengeId) =>
+    challenges?.find((c) => String(c.id) === String(challengeId))?.timezone;
   const { showApiError } = useApiError();
 
   const [page, setPage] = useState(1);
@@ -140,7 +144,7 @@ export default function SubmissionQueue() {
                   <Badge status={item.status} />
                 </td>
                 <td className="p-3 text-slate-400 text-[10px]">
-                  {item.created_at ? new Date(item.created_at).toLocaleString() : '—'}
+                  {formatDateTime(item.created_at, timeZoneOf(item.challenge_id))}
                 </td>
                 <td className="p-3">
                   <Button

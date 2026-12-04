@@ -79,13 +79,14 @@ describe('FinalizeDialog', () => {
     expect(onConfirm).not.toHaveBeenCalled();
   });
 
-  it('names the stage deadline when a stage is not over', () => {
+  it("names the stage deadline in the competition's time zone when a stage is not over", () => {
     renderDialog({
       isStage: true,
+      timeZone: 'Europe/Sofia',
       readiness: { ready: false, reason: 'not_ended', available_at: '2026-06-13T12:03:00Z' },
     });
     expect(screen.getByRole('status')).toHaveTextContent(
-      /^Finalizing the stage is possible after its deadline and grace period, from /,
+      'Finalizing the stage is possible after its deadline and grace period, from Jun 13, 2026, 15:03 (Europe/Sofia).',
     );
   });
 

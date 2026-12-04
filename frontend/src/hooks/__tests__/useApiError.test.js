@@ -118,4 +118,27 @@ describe('useApiError', () => {
       /^3 submissions are still waiting/,
     );
   });
+
+  it("reads server times in the competition's time zone, named as the header clock is", () => {
+    const { result } = renderHook(() => useApiErrorText({ timeZone: 'Europe/Sofia' }));
+    expect(
+      result.current({
+        code: 'ERR_STAGE_NOT_ENDED',
+        error: 'x',
+        available_at: '2026-06-13T12:06:00Z',
+      }),
+    ).toBe(
+      'Finalizing the stage is possible after its deadline and grace period, from Jun 13, 2026, 15:06 (Europe/Sofia).',
+    );
+    expect(
+      result.current({
+        code: 'ERR_DAILY_LIMIT_REACHED',
+        error: 'x',
+        limit: 2,
+        resets_at: '2026-06-13T21:00:00Z',
+      }),
+    ).toBe(
+      'You have used all 2 runs for this task today. You can submit again from Jun 14, 2026, 00:00 (Europe/Sofia).',
+    );
+  });
 });
