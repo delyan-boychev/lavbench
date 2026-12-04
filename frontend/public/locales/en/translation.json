@@ -1469,15 +1469,14 @@
     },
     "queues": {
       "heading": "Queues",
+      "value": "{{count}} consumers, {{queued}} queued",
       "value_one": "{{count}} consumer, {{queued}} queued",
       "value_other": "{{count}} consumers, {{queued}} queued"
     },
     "workers": {
       "heading": "Workers",
-      "name": "Worker",
       "type": "Type",
       "queues": "Queues",
-      "status": "Status",
       "version": "Version",
       "unknown_version": "unknown",
       "disk_free": "Disk free",

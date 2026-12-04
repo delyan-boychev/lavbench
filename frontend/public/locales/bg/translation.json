@@ -1469,15 +1469,14 @@
     },
     "queues": {
       "heading": "Опашки",
+      "value": "{{count}} консуматора, {{queued}} в опашката",
       "value_one": "{{count}} консуматор, {{queued}} в опашката",
       "value_other": "{{count}} консуматора, {{queued}} в опашката"
     },
     "workers": {
       "heading": "Работни възли",
-      "name": "Работен възел",
       "type": "Тип",
       "queues": "Опашки",
-      "status": "Състояние",
       "version": "Версия",
       "unknown_version": "неизвестна",
       "disk_free": "Свободен диск",
