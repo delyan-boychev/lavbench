@@ -205,6 +205,17 @@ describe('FileSubmit', () => {
     );
   });
 
+  it('offers no submit or file pick once no runs are left today', () => {
+    const uploadRow = { ...row, submit_paths: ['workspace', 'upload'] };
+    renderWithProviders(<FileSubmit task={withUpload} challenge={challenge} taskRow={uploadRow} />);
+    expect(screen.getByRole('button', { name: 'Submit from workspace' })).toBeDisabled();
+    for (const input of screen
+      .getByTestId('emergency-upload-form')
+      .querySelectorAll('input[type="file"]')) {
+      expect(input).toBeDisabled();
+    }
+  });
+
   it('shows a size limit with its value', async () => {
     TaskService.submitWorkspace.mockResolvedValue(
       result(413, {

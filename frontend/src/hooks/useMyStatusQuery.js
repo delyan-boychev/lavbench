@@ -33,3 +33,12 @@ export function useMyStatusQuery(challengeId, { enabled = true } = {}) {
 export function taskStatus(status, taskId) {
   return status?.tasks?.find((row) => String(row.task_id) === String(taskId)) ?? null;
 }
+
+/**
+ * Whether the server counts no runs left today on the task, so picking a notebook or files
+ * would only be refused.
+ * @param {any} row The task's row of my-status
+ */
+export function noRunsLeftToday(row) {
+  return row?.runs_left_today === 0;
+}

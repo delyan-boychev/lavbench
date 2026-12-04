@@ -513,6 +513,9 @@ body {
 .file-drop-zone.is-dragging {
   @apply border-indigo-500 bg-indigo-500/5;
 }
+.file-drop-zone.is-disabled {
+  @apply opacity-50 cursor-not-allowed hover:border-slate-700 hover:bg-slate-900/50;
+}
 
 .toast {
   @apply fixed bottom-6 right-6 flex items-center gap-3 bg-slate-900 border border-slate-800 p-4 rounded-lg shadow-2xl z-50 transition-all duration-300;

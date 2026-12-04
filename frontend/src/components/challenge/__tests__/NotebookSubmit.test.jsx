@@ -141,6 +141,21 @@ describe('NotebookSubmit', () => {
     expect(screen.getByTestId('runs-left')).toHaveTextContent('4 of 5 runs left today');
   });
 
+  it('takes no notebook once the server counts no runs left today', () => {
+    withPaths(['workspace', 'upload'], { runs_used_today: 5, runs_left_today: 0 });
+    renderWithProviders(<NotebookSubmit task={task} challenge={challenge} />);
+    expect(screen.getByTestId('runs-left')).toHaveTextContent(
+      'You have used all 5 runs for this task today.',
+    );
+    expect(screen.getByTestId('load-workspace-notebook')).toBeDisabled();
+    const zone = screen.getByText('Upload Jupyter Notebook (.ipynb)').closest('label');
+    expect(zone).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByLabelText(/Upload Jupyter Notebook/i)).toBeDisabled();
+    const file = new File(['{}'], 'my_solution.ipynb', { type: 'application/json' });
+    fireEvent.drop(zone, { dataTransfer: { types: ['Files'], files: [file] } });
+    expect(ChallengeService.parseNotebook).not.toHaveBeenCalled();
+  });
+
   it('shows the file submit card for a file task', () => {
     withPaths(['workspace']);
     renderWithProviders(

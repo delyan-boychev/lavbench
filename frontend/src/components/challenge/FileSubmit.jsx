@@ -11,6 +11,7 @@ import { useApp } from '../../context/AppContext';
 import { useApiErrorText } from '../../hooks/useApiError';
 import { useRetryAfter } from '../../hooks/useRetryAfter';
 import { useSubmitted } from '../../hooks/useSubmitted';
+import { noRunsLeftToday } from '../../hooks/useMyStatusQuery';
 import RunsLeft from './RunsLeft';
 
 const SUBMISSION_FILE = 'submission.parquet';
@@ -23,7 +24,8 @@ function FilePick({ name, accept, file, onPick, disabled }) {
     <FileDropZone
       className="file-drop-zone"
       accept={accept}
-      onFiles={([picked]) => !disabled && onPick(picked)}
+      onFiles={([picked]) => onPick(picked)}
+      disabled={disabled}
     >
       <div
         className="pointer-events-none"
@@ -94,6 +96,8 @@ export default function FileSubmit({ task, challenge, taskRow = null }) {
     onError,
   });
   const busy = fromWorkspace.isPending || upload.isPending;
+  // The Notice in RunsLeft says why; any send now would be refused
+  const outOfRuns = noRunsLeftToday(taskRow);
   const paths = taskRow?.submit_paths ?? task.submit_paths ?? [];
   // Without workspaces there is nothing to read from; the emergency upload still works
   const noWorkspaces = !paths.includes('workspace');
@@ -133,7 +137,7 @@ export default function FileSubmit({ task, challenge, taskRow = null }) {
           variant="accent"
           onClick={() => fromWorkspace.mutate()}
           isLoading={fromWorkspace.isPending}
-          disabled={busy || waiting || noWorkspaces}
+          disabled={busy || waiting || noWorkspaces || outOfRuns}
         >
           {fromWorkspace.isPending
             ? t('challenge.file_submit.reading')
@@ -169,21 +173,21 @@ export default function FileSubmit({ task, challenge, taskRow = null }) {
               accept=".parquet"
               file={parquet}
               onPick={setParquet}
-              disabled={busy}
+              disabled={busy || outOfRuns}
             />
             <FilePick
               name={NOTEBOOK_FILE}
               accept=".ipynb"
               file={notebook}
               onPick={setNotebook}
-              disabled={busy}
+              disabled={busy || outOfRuns}
             />
           </div>
           <Button
             variant="secondary"
             onClick={() => upload.mutate()}
             isLoading={upload.isPending}
-            disabled={!parquet || !notebook || busy || waiting}
+            disabled={!parquet || !notebook || busy || waiting || outOfRuns}
           >
             {t('challenge.file_submit.upload')}
           </Button>
