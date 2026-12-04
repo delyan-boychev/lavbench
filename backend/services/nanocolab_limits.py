@@ -7,6 +7,7 @@ import logging
 import time
 from typing import Any
 
+from config import Config
 from services.nanocolab_client import REQUIRED_SCOPES, NanoColabClient, NanoColabError
 from utils.cache_utils import cache_lock, get_cached, set_cached
 
@@ -102,8 +103,35 @@ def _cached() -> dict[str, Any] | None:
 
 def current_limits() -> dict[str, Any]:
     """The last limits nanoColab sent, else the fallback; never asks nanoColab."""
-    cached = _cached()
+    cached = _cached() if Config.NANOCOLAB_API_URL else None
     return _merge(FALLBACK_LIMITS, cached["body"] if cached else {})  # type: ignore[no-any-return]
+
+
+def workspace_gib_range() -> tuple[int, int]:
+    """The work space per student nanoColab accepts, in GiB; the package comes on top."""
+    disk = current_limits()["disk"]
+    return int(disk["work_gib_min"]), int(disk["work_gib_max"])
+
+
+def cpu_profiles() -> list[dict[str, Any]]:
+    """nanoColab's compute profiles with the fields LavBench shows; the fallback when none."""
+    profiles = []
+    for item in current_limits()["compute"]["cpu_profiles"]:
+        if not isinstance(item, dict):
+            continue
+        profile: dict[str, Any] = {
+            key: item.get(key) for key in ("id", "name", "cpu_cores", "memory_gib")
+        }
+        named = all(isinstance(profile[key], str) and profile[key] for key in ("id", "name"))
+        sized = all(
+            type(profile[key]) is int and profile[key] > 0 for key in ("cpu_cores", "memory_gib")
+        )
+        if named and sized:
+            profiles.append(profile)
+    fallback = FALLBACK_LIMITS["compute"]["cpu_profiles"]
+    return profiles or [
+        {key: p[key] for key in ("id", "name", "cpu_cores", "memory_gib")} for p in fallback
+    ]
 
 
 def missing_scopes(body: dict[str, Any]) -> list[str]:

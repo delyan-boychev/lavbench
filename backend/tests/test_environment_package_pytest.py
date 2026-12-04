@@ -16,6 +16,7 @@ from services.environment_package import (
     package_entries,
     package_plan,
 )
+from services.nanocolab_limits import FALLBACK_LIMITS
 
 NOTEBOOK = json.dumps({"nbformat": 4, "nbformat_minor": 5, "metadata": {}, "cells": []}).encode()
 
@@ -102,7 +103,7 @@ def test_empty_package_is_refused(db_session, sample_challenge, uploads):
 
 
 def test_too_large_package_names_the_limit(db_session, sample_challenge, uploads, monkeypatch):
-    monkeypatch.setattr(Config, "NANOCOLAB_PACKAGE_MAX_BYTES", 10)
+    monkeypatch.setitem(FALLBACK_LIMITS["assets"], "zip_max_bytes", 10)
     task = make_task(
         db_session, sample_challenge, uploads, "Big", files=[("a.csv", b"x" * 64, None)]
     )

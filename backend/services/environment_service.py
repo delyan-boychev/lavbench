@@ -27,7 +27,7 @@ from models import (
     WorkspaceSetting,
     db,
 )
-from schemas.environment import DEFAULT_PROFILES, WORKSPACE_DEFAULT_GIB
+from schemas.environment import WORKSPACE_DEFAULT_GIB
 from services.audit_service import log_action
 from services.environment_package import (
     PackageError,
@@ -47,7 +47,7 @@ from services.nanocolab_client import (
     NanoColabError,
     NanoColabUnavailableError,
 )
-from services.nanocolab_limits import refresh_limits
+from services.nanocolab_limits import cpu_profiles, current_limits, refresh_limits
 from services.nanocolab_problems import (
     EXPORT_RETRY_SECONDS,
     file_too_large,
@@ -73,8 +73,6 @@ VALIDATING = "VALIDATING"
 NANOCOLAB_VALIDATING = frozenset({"UPLOADING", "QUEUED", "PROCESSING"})
 SYNC_ACTOR = "lavbench:job:sync"
 DEFAULT_RETENTION_DAYS = 30
-MAX_RETENTION_DAYS = 365
-MAX_ATTENDANCE = 10000
 MIN_ATTENDANCE_HEADROOM = 2
 SYNC_LOCK_TTL = 3600
 READINESS_TTL = 86400
@@ -219,7 +217,7 @@ def attendance(owner: Owner) -> int:
         math.ceil(registered * Config.NANOCOLAB_ATTENDANCE_HEADROOM_PERCENT / 100),
         MIN_ATTENDANCE_HEADROOM,
     )
-    return min(registered + headroom, MAX_ATTENDANCE)
+    return min(registered + headroom, int(current_limits()["events"]["max_attendance"]))
 
 
 def default_archive_until(owner: Owner) -> datetime:
@@ -229,7 +227,7 @@ def default_archive_until(owner: Owner) -> datetime:
 def retention_days(env: Environment, owner: Owner) -> int:
     archive_until = env.archive_until or default_archive_until(owner)
     days = math.ceil((archive_until - owner.ends_at).total_seconds() / 86400)
-    return max(1, min(days, MAX_RETENTION_DAYS))
+    return max(1, min(days, int(current_limits()["events"]["retention_days_max"])))
 
 
 def event_payload(
@@ -249,7 +247,8 @@ def event_payload(
             "compute_kind": env.compute_kind,
             "cpu_cores": env.cpu_cores,
             "memory_gib": env.memory_gib,
-            "disk_gib": env.disk_gib,
+            # The work space only: nanoColab adds the package and filesystem overhead
+            "disk_gib": env.workspace_gib,
             "gpu_type": env.gpu_type if env.compute_kind == "GPU" else None,
         },
         "image_id": env.image_id,
@@ -640,24 +639,6 @@ def environment_dict(
 # ── Competition setting ──
 
 
-def workspace_profiles(listed: Any) -> list[dict[str, Any]]:
-    """nanoColab's compute profiles, or the built-in ones when it lists none."""
-    profiles = []
-    for item in listed if isinstance(listed, list) else []:
-        if not isinstance(item, dict):
-            continue
-        profile: dict[str, Any] = {
-            key: item.get(key) for key in ("id", "name", "cpu_cores", "memory_gib")
-        }
-        named = all(isinstance(profile[key], str) and profile[key] for key in ("id", "name"))
-        sized = all(
-            type(profile[key]) is int and profile[key] > 0 for key in ("cpu_cores", "memory_gib")
-        )
-        if named and sized:
-            profiles.append(profile)
-    return profiles or [dict(profile) for profile in DEFAULT_PROFILES]
-
-
 def usable_image(image: dict[str, Any]) -> bool:
     """A base image, or a custom one whose build is READY; events cannot use a Python base."""
     # An older nanoColab lists only bases, without kind or build_state
@@ -688,8 +669,8 @@ def workspace_catalog() -> dict[str, Any] | ErrorResult:
     images = [image for image in catalog["images"] if usable_image(image)]
     names = {"names": _image_names(images), "fetched_at": _utc_iso(utcnow())}
     set_cached(IMAGE_NAMES_KEY, names, timeout=IMAGE_NAMES_TTL)
-    profiles = refresh_limits(client)["compute"]["cpu_profiles"]
-    return {"images": images, "profiles": workspace_profiles(profiles)}
+    refresh_limits(client)
+    return {"images": images, "profiles": cpu_profiles()}
 
 
 def _cached_image_names() -> dict[str, Any] | None:
@@ -729,12 +710,12 @@ def check_workspace_setting(
     stored = _setting_values(setting)
     resolved = {
         **values,
-        "cpu_cores": setting.cpu_cores if setting else DEFAULT_PROFILES[0]["cpu_cores"],
-        "memory_gib": setting.memory_gib if setting else DEFAULT_PROFILES[0]["memory_gib"],
+        "cpu_cores": setting.cpu_cores if setting else cpu_profiles()[0]["cpu_cores"],
+        "memory_gib": setting.memory_gib if setting else cpu_profiles()[0]["memory_gib"],
     }
     if values["enabled"]:
         archive_until = values["archive_until"]
-        latest = ends_at + timedelta(days=MAX_RETENTION_DAYS)
+        latest = ends_at + timedelta(days=int(current_limits()["events"]["retention_days_max"]))
         if archive_until is not None and not ends_at < archive_until <= latest:
             return err(
                 "ERR_INVALID_ARCHIVE_DATE",

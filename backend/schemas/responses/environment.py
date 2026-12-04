@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -107,6 +107,9 @@ class WorkspaceImagesResponse(BaseModel):
     profiles: list[WorkspaceProfileResponse]
     workspace_gib: WorkspaceSizeResponse
     auto_publish_lead_hours: int
+    limits: dict[str, Any] = Field(
+        description="nanoColab's GET /v1/limits as last cached, or its built-in defaults"
+    )
 
     model_config = RESPONSE_CONFIG
 

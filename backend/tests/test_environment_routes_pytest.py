@@ -22,7 +22,6 @@ from models import (
     Workspace,
     db,
 )
-from schemas.environment import WORKSPACE_MAX_GIB
 from services import environment_package, environment_service, nanocolab_client, nanocolab_limits
 from tests.helpers.nanocolab_fake import IMAGES, install
 from utils.auth_utils import generate_token
@@ -305,8 +304,8 @@ def test_field_errors_name_the_field_and_the_allowed_values(
     assert profile["allowed"] == "CPU Compact, CPU Standard"
     assert profile["error"] == "Machine must be one of: CPU Compact, CPU Standard."
     size = _set_workspace(client, admin, sample_challenge, workspace_gib=5).get_json()
-    assert (size["min"], size["max"]) == (10, WORKSPACE_MAX_GIB)
-    assert f"between 10 and {WORKSPACE_MAX_GIB} GiB" in size["error"]
+    assert (size["min"], size["max"]) == (10, 100)
+    assert "between 10 and 100 GiB" in size["error"]
     assert Environment.query.count() == 0
 
 
@@ -327,7 +326,7 @@ def test_profiles_come_from_nanocolab_with_a_built_in_fallback(
     listing = client.get("/api/environment/images", headers=admin).get_json()
     assert listing["available"] is True
     assert [p["id"] for p in listing["profiles"]] == ["cpu-compact", "cpu-standard"]
-    assert listing["workspace_gib"] == {"min": 10, "max": WORKSPACE_MAX_GIB, "default": 10}
+    assert listing["workspace_gib"] == {"min": 10, "max": 100, "default": 10}
     fake.profiles = [
         {"id": "cpu-large", "name": "CPU Large", "cpu_cores": 2, "memory_gib": 12, "per_node": 2},
         {"id": "broken", "name": "", "cpu_cores": 2, "memory_gib": 8, "per_node": 3},
@@ -468,7 +467,8 @@ def test_disk_is_the_work_space_plus_the_task_data(
     assert body["disk_gib"] == 12 + data + 16
     assert environment_service.sync_environment(env.id) == "ok"
     assert Environment.query.one().disk_gib == 12 + data + 16
-    assert fake.events[f"stage-{stage.id}"]["profile"]["disk_gib"] == 12 + data + 16
+    # nanoColab adds the package to the work space itself
+    assert fake.events[f"stage-{stage.id}"]["profile"]["disk_gib"] == 12
 
 
 def test_phase_follows_publish_and_the_stage_window(

@@ -11,12 +11,7 @@ from spectree import Response
 from config import Config
 from models import Challenge, Environment, Task, db
 from routes.tasks import check_task_started
-from schemas.environment import (
-    WORKSPACE_DEFAULT_GIB,
-    WORKSPACE_MAX_GIB,
-    WORKSPACE_MIN_GIB,
-    ExtendEnvironmentSchema,
-)
+from schemas.environment import WORKSPACE_DEFAULT_GIB, ExtendEnvironmentSchema
 from schemas.responses import ErrorResponse
 from schemas.responses.environment import (
     EnvironmentLaunchResponse,
@@ -28,6 +23,7 @@ from schemas.responses.environment import (
 )
 from services import environment_service as envs
 from services.environment_package import solution_path
+from services.nanocolab_limits import current_limits, workspace_gib_range
 from utils.access import ensure_registered
 from utils.auth_utils import jury_access_required, login_required, rate_limit, role_required
 from utils.cache import invalidate_entity_cache
@@ -69,22 +65,22 @@ def _environment(challenge_id: Any, environment_id: Any) -> tuple[Environment, e
     security=[{"cookieAuth": []}],
 )
 def list_workspace_images() -> dict[str, Any] | ErrorResult:
-    """List nanoColab's workspace images and compute profiles, the size limits and publish lead."""
-    limits = {
-        "workspace_gib": {
-            "min": WORKSPACE_MIN_GIB,
-            "max": WORKSPACE_MAX_GIB,
-            "default": WORKSPACE_DEFAULT_GIB,
-        },
+    """List nanoColab's workspace images and compute profiles, its published limits, the
+    work space range and the publish lead."""
+    catalog: dict[str, Any] = {"available": False, "images": [], "profiles": []}
+    if envs.nanocolab_enabled():
+        end_db_transaction()
+        listed = envs.workspace_catalog()
+        if isinstance(listed, tuple):
+            return listed
+        catalog = {"available": True, **listed}
+    low, high = workspace_gib_range()
+    return {
+        **catalog,
+        "workspace_gib": {"min": low, "max": high, "default": WORKSPACE_DEFAULT_GIB},
         "auto_publish_lead_hours": Config.NANOCOLAB_AUTO_PUBLISH_LEAD_HOURS,
+        "limits": current_limits(),
     }
-    if not envs.nanocolab_enabled():
-        return {"available": False, "images": [], "profiles": [], **limits}
-    end_db_transaction()
-    catalog = envs.workspace_catalog()
-    if isinstance(catalog, tuple):
-        return catalog
-    return {"available": True, **catalog, **limits}
 
 
 @environment_bp.route("/challenges/<uuid:challenge_id>/environments", methods=["GET"])

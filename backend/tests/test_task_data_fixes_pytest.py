@@ -24,6 +24,7 @@ from models import (
     db,
 )
 from services import baseline_service, environment_package, environment_service, hf_zip
+from services.nanocolab_limits import FALLBACK_LIMITS
 from services.submission_status import COMPLETED, RUNNING, transition
 from services.task_data import sweep_hf_store, sweep_task_dirs
 from tests.helpers.hf import CONFIG, hf_zip_bytes
@@ -658,7 +659,7 @@ def test_refusals_send_the_fields_their_texts_use(
     assert body["reason"] == "outside_folders"
 
     _environments_on(db_session, sample_challenge)
-    monkeypatch.setattr(Config, "NANOCOLAB_PACKAGE_MAX_BYTES", 10)
+    monkeypatch.setitem(FALLBACK_LIMITS["assets"], "zip_max_bytes", 10)
     large = _put_zip(client, admin, task, hf_zip_bytes())
     body = large.get_json()
     assert body["code"] == "ERR_ENVIRONMENT_PACKAGE_TOO_LARGE"

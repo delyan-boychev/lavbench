@@ -2,43 +2,29 @@
 
 from __future__ import annotations
 
-import math
 import re
 from datetime import datetime
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, field_validator
 
-from config import Config
 from schemas.common import _parse_datetime_strict
 from schemas.exceptions import SchemaError
+from services.nanocolab_limits import cpu_profiles, workspace_gib_range
 
 IMAGE_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9.-]{0,62}$")
 PROFILE_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 GIB = 1024**3
-# The CPU disk range nanoColab accepts; the disk is the work space plus the task data
-MIN_DISK_GIB = 10
-MAX_DISK_GIB = 100
 WORKSPACE_DEFAULT_GIB = 10
-WORKSPACE_MIN_GIB = MIN_DISK_GIB
-WORKSPACE_MAX_GIB = max(
-    WORKSPACE_MIN_GIB, MAX_DISK_GIB - math.ceil(Config.NANOCOLAB_PACKAGE_MAX_BYTES / GIB)
-)
-
-
-# Used when nanoColab's image listing has no profiles yet
-DEFAULT_PROFILES: tuple[dict[str, Any], ...] = (
-    {"id": "cpu-compact", "name": "CPU Compact", "cpu_cores": 2, "memory_gib": 8},
-    {"id": "cpu-standard", "name": "CPU Standard", "cpu_cores": 2, "memory_gib": 12},
-)
 
 
 def workspace_size_error() -> SchemaError:
+    low, high = workspace_gib_range()
     return SchemaError(
         "ERR_INVALID_WORKSPACE_SIZE",
-        f"Storage per student must be between {WORKSPACE_MIN_GIB} and {WORKSPACE_MAX_GIB} GiB.",
-        min=WORKSPACE_MIN_GIB,
-        max=WORKSPACE_MAX_GIB,
+        f"Storage per student must be between {low} and {high} GiB.",
+        min=low,
+        max=high,
     )
 
 
@@ -65,7 +51,7 @@ class WorkspaceSettingSchema(BaseModel):
     @classmethod
     def _check_profile(cls, v: str) -> str:
         if v and not PROFILE_ID_PATTERN.fullmatch(v):
-            names = ", ".join(profile["name"] for profile in DEFAULT_PROFILES)
+            names = ", ".join(str(profile["name"]) for profile in cpu_profiles())
             raise SchemaError(
                 "ERR_INVALID_WORKSPACE_PROFILE",
                 f"Machine must be one of: {names}.",
@@ -78,7 +64,8 @@ class WorkspaceSettingSchema(BaseModel):
     def _check_size(cls, v: Any) -> int:
         if isinstance(v, bool) or not isinstance(v, int):
             raise workspace_size_error()
-        if not WORKSPACE_MIN_GIB <= v <= WORKSPACE_MAX_GIB:
+        low, high = workspace_gib_range()
+        if not low <= v <= high:
             raise workspace_size_error()
         return v
 
