@@ -161,7 +161,7 @@ export default function SystemStatus({ role, onOpenLink }) {
                 key: queue.name,
                 label: <span className="font-mono normal-case">{queue.name}</span>,
                 value: t('status.queues.value', {
-                  consumers: queue.consumers,
+                  count: queue.consumers,
                   queued: queue.queued ?? t('common.not_available'),
                 }),
               }))}

@@ -47,6 +47,12 @@ describe('SystemStatus', () => {
     expect(screen.getByText('Updated 12 seconds ago')).toBeInTheDocument();
   });
 
+  it('says one consumer in the singular', async () => {
+    respond({ ...ADMIN_STATUS, queues: [{ name: 'cpu_queue', consumers: 1, queued: 0 }] });
+    renderWithProviders(<SystemStatus role="admin" />);
+    expect(await screen.findByText('1 consumer, 0 queued')).toBeInTheDocument();
+  });
+
   it('shows the counts with the busy slots', async () => {
     renderWithProviders(<SystemStatus role="admin" />);
     expect(await screen.findByText('8 of 8 slots')).toBeInTheDocument();
