@@ -185,10 +185,10 @@ def test_submit_workspace_uses_only_the_students_own_workspace(
         assert handle.read() == GOOD
     assert submission.notebook_path.endswith("solution.ipynb")
     assert {workspace_id for workspace_id, _body in fake.export_requests} == {"ws-competitor"}
-    assert {body["path"] for _id, body in fake.export_requests} == {
-        f"{FOLDER}/submission.parquet",
-        f"{FOLDER}/solution.ipynb",
-    }
+    paths = [f"{FOLDER}/submission.parquet", f"{FOLDER}/solution.ipynb"]
+    # One describe call for both files, then one raw read each
+    assert [body.get("paths") for _id, body in fake.export_requests[:1]] == [paths]
+    assert {body.get("path") for _id, body in fake.export_requests[1:]} == set(paths)
     assert submission.workspace_meta["source"] == "LIVE"
     assert enqueued.call_args.kwargs["queue"] == "cpu_queue"
     assert AuditLog.query.filter_by(action_type="export").count() == 2
@@ -230,23 +230,28 @@ def test_export_size_cap_answers_413_with_limit(
 
 
 @pytest.mark.parametrize(
-    ("status", "headers", "code"),
+    ("problem", "status", "code"),
     [
-        (409, {"Retry-After": "30"}, "ERR_WORKSPACE_EXPORT_UNAVAILABLE"),
-        (503, {"Retry-After": "30"}, "ERR_WORKSPACE_EXPORT_UNAVAILABLE"),
-        (503, {}, "ERR_NANOCOLAB_UNAVAILABLE"),
-        (410, {}, "ERR_WORKSPACE_ARCHIVE_PURGED"),
+        ("ARCHIVE_NOT_READY", 409, "ERR_WORKSPACE_EXPORT_UNAVAILABLE"),
+        ("SERVER_NOT_RUNNING", 409, "ERR_WORKSPACE_NOT_RUNNING"),
+        ("EXPORTS_BUSY", 503, "ERR_NANOCOLAB_UNAVAILABLE"),
+        ("ARCHIVE_STORAGE_UNAVAILABLE", 503, "ERR_NANOCOLAB_UNAVAILABLE"),
+        (None, 503, "ERR_NANOCOLAB_UNAVAILABLE"),
+        ("WORKSPACE_PURGED", 410, "ERR_WORKSPACE_ARCHIVE_PURGED"),
     ],
 )
 def test_export_failures_map_to_codes(
-    client, tokens, csrf_headers, file_task, workspace, fake, enqueued, status, headers, code
+    client, tokens, csrf_headers, file_task, workspace, fake, enqueued, problem, status, code
 ):
-    template = "/v1/workspaces/{workspace_id}/export/metadata"
-    fake.fail("POST", template, status, "Not now", headers)
+    template = "/v1/workspaces/{workspace_id}/export/describe"
+    retry = {"retry_after_seconds": 2} if problem and problem != "WORKSPACE_PURGED" else {}
+    fake.fail("POST", template, problem, status=None if problem else status, **retry)
     response = _submit(client, _student(tokens, csrf_headers), file_task)
     assert response.get_json()["code"] == code
-    assert response.status_code == (503 if status == 503 else status)
-    if status != 410:
+    assert response.status_code == status
+    if retry:
+        assert response.headers["Retry-After"] == "2"
+    elif status == 503:
         assert response.headers["Retry-After"]
     assert Submission.query.count() == 0
 
@@ -257,7 +262,7 @@ def test_nanocolab_unreachable_answers_unavailable_with_retry_after(
     def unreachable(*_args, **_kwargs):
         raise nanocolab_client.NanoColabUnavailableError(503, "nanoColab is unreachable")
 
-    monkeypatch.setattr(nanocolab_client.NanoColabClient, "export_metadata", unreachable)
+    monkeypatch.setattr(nanocolab_client.NanoColabClient, "export_describe", unreachable)
     response = _submit(client, _student(tokens, csrf_headers), file_task)
     assert response.status_code == 503
     assert response.get_json()["code"] == "ERR_NANOCOLAB_UNAVAILABLE"

@@ -23,7 +23,7 @@ from models import (
     db,
 )
 from schemas.environment import WORKSPACE_MAX_GIB
-from services import environment_package, environment_service, nanocolab_client
+from services import environment_package, environment_service, nanocolab_client, nanocolab_limits
 from tests.helpers.nanocolab_fake import IMAGES, install
 from utils.auth_utils import generate_token
 from utils.cache_utils import delete_cached
@@ -270,7 +270,7 @@ def test_nanocolab_is_asked_only_when_the_image_or_profile_changes(
     admin = auth_headers(tokens.admin)
     assert _set_workspace(client, admin, sample_challenge).status_code == 200
     fake.calls.clear()
-    fake.fail("GET", "/v1/images", 503, "down")
+    fake.fail("GET", "/v1/images", status=503)
     resized = _set_workspace(client, admin, sample_challenge, workspace_gib=30)
     assert resized.status_code == 200
     assert ("GET", "/v1/images") not in fake.calls
@@ -329,9 +329,11 @@ def test_profiles_come_from_nanocolab_with_a_built_in_fallback(
     assert [p["id"] for p in listing["profiles"]] == ["cpu-compact", "cpu-standard"]
     assert listing["workspace_gib"] == {"min": 10, "max": WORKSPACE_MAX_GIB, "default": 10}
     fake.profiles = [
-        {"id": "cpu-large", "name": "CPU Large", "cpu_cores": 2, "memory_gib": 12},
-        {"id": "broken", "name": "", "cpu_cores": 2, "memory_gib": 8},
+        {"id": "cpu-large", "name": "CPU Large", "cpu_cores": 2, "memory_gib": 12, "per_node": 2},
+        {"id": "broken", "name": "", "cpu_cores": 2, "memory_gib": 8, "per_node": 3},
     ]
+    # Five minutes later the cached limits are refreshed
+    delete_cached(nanocolab_limits.LIMITS_KEY)
     listing = client.get("/api/environment/images", headers=admin).get_json()
     assert [p["id"] for p in listing["profiles"]] == ["cpu-large"]
     refused = _set_workspace(client, admin, sample_challenge).get_json()
@@ -632,7 +634,7 @@ def test_environment_list_never_calls_nanocolab_for_image_names(
     delete_cached(environment_service.IMAGE_NAMES_KEY)
     assert _get(client, admin, sample_challenge, stage).get_json()["image_name"] is None
     # Outage
-    fake.fail("GET", "/v1/images", 503, "down")
+    fake.fail("GET", "/v1/images", status=503)
     assert _get(client, admin, sample_challenge, stage).get_json()["image_name"] is None
     # Redis down
     monkeypatch.setattr("utils.cache_utils.get_redis_client", lambda: None)
@@ -654,7 +656,7 @@ def test_sync_beat_refreshes_image_names_and_an_outage_keeps_them(
     assert fake.calls == []
     # Once old, a failed catalog call keeps the good names
     monkeypatch.setattr(environment_service, "IMAGE_NAMES_REFRESH_SECONDS", -1)
-    fake.fail("GET", "/v1/images", 503, "down")
+    fake.fail("GET", "/v1/images", status=503)
     assert environment_service.refresh_image_names() is True
     assert fake.calls and set(fake.calls) == {("GET", "/v1/images")}
     assert environment_service.image_names()["python-ml"] == "Python ML (CPU)"
@@ -747,7 +749,7 @@ def test_sync_uploads_the_package_and_puts_the_event_with_grace(
     assert payload["published"] is False
     assert payload["max_attendance"] == 2 + 2
     assert payload["export_paths"] == ["image-classification/solution.ipynb"]
-    assert payload["actor"] == "lavbench-sync"
+    assert (payload["actor"], payload["actor_role"]) == ("lavbench:job:sync", "SYSTEM")
     names = sorted(_zip_names(fake.uploads[env.asset_version]))
     assert names == ["image-classification/solution.ipynb", "image-classification/train.csv"]
     status = _get(client, auth_headers(tokens.admin), sample_challenge, stage)
@@ -824,7 +826,12 @@ def test_preparing_alerts_after_the_threshold(
 def test_sync_failure_carries_nanocolab_message(
     client, fake, queued, sample_challenge, stage, task, tokens, auth_headers, jury_token
 ):
-    fake.fail("PUT", "/v1/events/{external_id}", 409, "This task package belongs to another owner")
+    fake.fail(
+        "PUT",
+        "/v1/events/{external_id}",
+        "ASSET_OWNED_BY_OTHER_CLIENT",
+        detail="This task package belongs to another owner",
+    )
     response = _save(client, auth_headers(tokens.admin), sample_challenge, stage)
     assert environment_service.sync_environment(response.get_json()["id"]) == "problem"
     status = _get(client, auth_headers(tokens.admin), sample_challenge, stage)
@@ -850,7 +857,7 @@ def test_sync_records_the_last_nanocolab_contact(
     assert set(contact) == {b"ok_at"}
     assert 0 < r.ttl(environment_service.NANOCOLAB_CONTACT_KEY) <= 86400
 
-    fake.fail("PUT", "/v1/events/{external_id}", 503, "maintenance")
+    fake.fail("PUT", "/v1/events/{external_id}", status=503)
     environment_service.sync_environment(env_id)
     contact = r.hgetall(environment_service.NANOCOLAB_CONTACT_KEY)
     assert {b"ok_at", b"unavailable_at", b"unavailable_error"} <= set(contact)
@@ -1461,19 +1468,10 @@ def test_launch_errors(
     assert preparing.headers["Retry-After"] == "15"
     fake.readiness = {"status": "READY", "message": "ok", "retry_after_seconds": 10}
     environment_service.sync_environment(env_id)
-    fake.fail(
-        "PUT",
-        "/v1/events/{external_id}/workspaces/{external_user_id}",
-        409,
-        "The event has reached its maximum attendance",
-    )
+    ensure = "/v1/events/{external_id}/workspaces/{external_user_id}"
+    fake.fail("PUT", ensure, "ATTENDANCE_LIMIT_REACHED", max_attendance=4, used=4, requested_new=1)
     assert client.post(url, headers=student).get_json()["code"] == "ERR_ENVIRONMENT_FULL"
-    fake.fail(
-        "PUT",
-        "/v1/events/{external_id}/workspaces/{external_user_id}",
-        403,
-        "Missing scope workspaces:launch",
-    )
+    fake.fail("PUT", ensure, "INSUFFICIENT_SCOPE", detail="Missing scope workspaces:launch")
     hidden = client.post(url, headers=student).get_json()
     assert hidden["code"] == "ERR_NANOCOLAB_UNAVAILABLE"
     assert "scope" not in hidden["error"]
@@ -1722,6 +1720,7 @@ def _event(fake, external_id):
         "ends_at": "2099-11-16T12:00:00+00:00",
         "max_attendance": 3,
         "image_id": "python-ml",
+        "profile": {"compute_kind": "CPU", "cpu_cores": 2, "memory_gib": 8, "disk_gib": 10},
     }
 
 

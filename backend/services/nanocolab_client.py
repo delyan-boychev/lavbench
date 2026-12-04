@@ -5,17 +5,20 @@ from __future__ import annotations
 import base64
 import binascii
 import contextlib
+import email.utils
 import hashlib
 import logging
+import math
 import os
 import random
 import re
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import IO, Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import requests
 
@@ -25,10 +28,32 @@ from utils.cache_utils import circuit_record, circuit_wait
 logger = logging.getLogger(__name__)
 
 RETRY_STATUS = frozenset({502, 503, 504})
+# An edge rate limit answers 429 without a problem body; it means busy, as a 503 would
+BUSY_STATUS = 429
+# Conflicts that clear when the other request finishes: one more attempt after Retry-After
+RETRY_ONCE_CODES = frozenset({"CONCURRENT_UPDATE", "IDEMPOTENCY_REQUEST_IN_PROGRESS"})
 CIRCUIT_KEY = "nanocolab:circuit"
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 UPLOAD_READ_TIMEOUT_SECONDS = 600.0
 EXPORT_CHUNK = 1024 * 1024
+WORKSPACE_PAGE = 1000
+IDEMPOTENCY_KEY = re.compile(r"[\x20-\x7e]{1,255}")
+# Every scope LavBench's key needs for the calls below; stop with a block needs manage
+REQUIRED_SCOPES = frozenset(
+    {
+        "assets:write",
+        "events:read",
+        "events:write",
+        "workspaces:launch",
+        "workspaces:read",
+        "workspaces:manage",
+        "workspaces:staff-access",
+        "workspaces:export",
+    }
+)
+STAFF = "STAFF"
+STUDENT = "STUDENT"
+SYSTEM = "SYSTEM"
 _SHA256_DIGEST = re.compile(r"(?:^|,)\s*sha-256=:([A-Za-z0-9+/=]+):")
 _rng = random.SystemRandom()
 # A bulkhead per process; gevent patches threading before the web app imports this module
@@ -36,13 +61,25 @@ _slots = threading.BoundedSemaphore(max(1, Config.NANOCOLAB_MAX_CONCURRENT_CALLS
 
 
 class NanoColabError(Exception):
-    """A nanoColab call failed; ``message`` is nanoColab's reason, safe for admins only."""
+    """A nanoColab call failed; ``message`` is nanoColab's reason, safe for admins only.
 
-    def __init__(self, status: int, message: str = "", retry_after: int | None = None) -> None:
+    ``code`` is the RFC 9457 problem code and ``problem`` the whole problem body.
+    """
+
+    def __init__(
+        self,
+        status: int,
+        message: str = "",
+        retry_after: int | None = None,
+        code: str | None = None,
+        problem: dict[str, Any] | None = None,
+    ) -> None:
         super().__init__(f"nanoColab returned status {status}")
         self.status = status
         self.message = message
         self.retry_after = retry_after
+        self.code = code
+        self.problem = problem or {}
 
 
 class NanoColabUnavailableError(NanoColabError):
@@ -86,38 +123,59 @@ def url_allowed(url: str, allow_insecure_http: bool) -> bool:
     return parts.scheme == "http" and allow_insecure_http and host in LOCAL_HOSTS
 
 
-def detail_message(detail: Any) -> str:
-    """Flatten nanoColab's ``detail`` (a string, a dict or a 422 list) into one sentence."""
-    if isinstance(detail, str):
-        return detail[:500]
-    if isinstance(detail, dict):
-        message = str(detail.get("message") or "")
-        fields = detail.get("fields")
-        if isinstance(fields, list) and fields:
-            message = f"{message} ({', '.join(str(f) for f in fields)})"
-        return message[:500]
-    if isinstance(detail, list):
-        parts = []
-        for item in detail:
-            if isinstance(item, dict):
-                location = ".".join(str(p) for p in item.get("loc", []) if p != "body")
-                parts.append(f"{location}: {item.get('msg', '')}".strip(": "))
-        return "; ".join(parts)[:500]
-    return ""
+def detail_message(problem: dict[str, Any]) -> str:
+    """One sentence from a problem: its ``detail``, plus the fields it names."""
+    detail = problem.get("detail")
+    message = detail if isinstance(detail, str) else ""
+    fields = problem.get("fields")
+    if isinstance(fields, list) and fields:
+        message = f"{message} ({', '.join(str(f) for f in fields)})"
+    return message[:500]
 
 
-def _retry_after(response: requests.Response) -> int | None:
-    value = response.headers.get("Retry-After", "")
-    return int(value) if value.isdigit() else None
+def parse_retry_after(value: str, now: datetime | None = None) -> int | None:
+    """Seconds from a ``Retry-After`` header in either RFC 9110 form: delay-seconds or a date."""
+    value = (value or "").strip()
+    if value.isdigit():
+        return int(value)
+    try:
+        when = email.utils.parsedate_to_datetime(value)
+    except (TypeError, ValueError, IndexError):
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=UTC)
+    seconds = (when - (now or datetime.now(UTC))).total_seconds()
+    return max(1, math.ceil(seconds))
+
+
+def _problem(response: requests.Response) -> dict[str, Any]:
+    try:
+        body = response.json()
+    except ValueError:
+        return {}
+    return body if isinstance(body, dict) else {}
 
 
 def _error_from(response: requests.Response) -> NanoColabError:
-    try:
-        message = detail_message(response.json().get("detail"))
-    except (ValueError, AttributeError):
-        message = ""
-    error_class = NanoColabUnavailableError if response.status_code >= 500 else NanoColabError
-    return error_class(response.status_code, message, _retry_after(response))
+    problem = _problem(response)
+    code = problem.get("code")
+    retry_after = parse_retry_after(response.headers.get("Retry-After", ""))
+    member = problem.get("retry_after_seconds")
+    if retry_after is None and type(member) is int and member > 0:
+        retry_after = member
+    status = response.status_code
+    if status == BUSY_STATUS and retry_after is None:
+        retry_after = Config.NANOCOLAB_BUSY_RETRY_SECONDS
+    error_class = (
+        NanoColabUnavailableError if status >= 500 or status == BUSY_STATUS else NanoColabError
+    )
+    return error_class(
+        status,
+        detail_message(problem),
+        retry_after,
+        code=code if isinstance(code, str) else None,
+        problem=problem,
+    )
 
 
 def backoff_delay(retry: int) -> float:
@@ -128,6 +186,15 @@ def backoff_delay(retry: int) -> float:
 def _retryable(exc: NanoColabUnavailableError) -> bool:
     # A Retry-After goes back to the caller instead of being slept on
     return exc.retry_after is None and exc.status in RETRY_STATUS
+
+
+def _retry_delay(exc: NanoColabError, failures: int) -> float | None:
+    """How long to wait before the next attempt, or None when this error is final."""
+    if exc.code in RETRY_ONCE_CODES:
+        return float(exc.retry_after or 1) if failures == 1 else None
+    if isinstance(exc, NanoColabUnavailableError) and _retryable(exc):
+        return backoff_delay(failures - 1)
+    return None
 
 
 def _record(error: NanoColabError | None) -> None:
@@ -191,6 +258,22 @@ class _ProgressReader:
         return chunk
 
 
+@dataclass(frozen=True)
+class Answer:
+    """A 2xx or 304 answer: its status, headers and JSON object body."""
+
+    status: int
+    headers: Mapping[str, str]
+    body: dict[str, Any]
+
+
+def idempotency_header(key: str) -> str:
+    """The key as an RFC 9651 sf-string, the Idempotency-Key header's syntax."""
+    if not IDEMPOTENCY_KEY.fullmatch(key):
+        raise ValueError("An Idempotency-Key is 1 to 255 printable ASCII characters")
+    return '"' + key.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
 def _new_session() -> requests.Session:
     return requests.Session()
 
@@ -221,56 +304,98 @@ class NanoColabClient:
             Config.NANOCOLAB_ALLOW_INSECURE_HTTP,
         )
 
-    def _once(self, method: str, path: str, body: dict[str, Any] | None, timeout: float) -> Any:
+    def _once(
+        self,
+        method: str,
+        path: str,
+        body: dict[str, Any] | None,
+        timeout: float,
+        headers: Mapping[str, str],
+    ) -> Answer:
         try:
             response = self.session.request(
                 method,
                 f"{self.base_url}{path}",
                 json=body,
-                headers={"Authorization": f"Bearer {self.api_key}"},
+                headers={"Authorization": f"Bearer {self.api_key}", **headers},
                 timeout=timeout,
                 allow_redirects=False,
             )
         except requests.RequestException as exc:
             logger.warning("nanoColab %s %s failed: %s", method, path, type(exc).__name__)
             raise NanoColabUnavailableError(503, "nanoColab is unreachable") from None
+        if response.status_code == 304:
+            return Answer(304, response.headers, {})
         if response.status_code >= 300:
             error = _error_from(response)
             logger.warning(
-                "nanoColab %s %s returned %s: %s", method, path, error.status, error.message
+                "nanoColab %s %s returned %s %s: %s",
+                method,
+                path,
+                error.status,
+                error.code,
+                error.message,
             )
             raise error
         try:
-            return response.json()
+            payload = response.json()
         except ValueError:
             raise NanoColabUnavailableError(502, "nanoColab sent an invalid response") from None
+        if not isinstance(payload, dict):
+            raise NanoColabUnavailableError(502, "nanoColab sent an invalid response")
+        return Answer(response.status_code, response.headers, payload)
 
-    def _request(
-        self, method: str, path: str, *, body: dict[str, Any] | None = None, retry: bool
-    ) -> dict[str, Any]:
-        """Every attempt and backoff fits in one deadline, so a timeout leaves no retry."""
+    def _send(
+        self,
+        method: str,
+        path: str,
+        *,
+        body: dict[str, Any] | None = None,
+        headers: Mapping[str, str] | None = None,
+        retry: bool,
+    ) -> Answer:
+        """Every attempt and backoff fits in one deadline, so a timeout leaves no retry.
+
+        The headers, an Idempotency-Key included, are the same on every attempt.
+        """
         deadline = time.monotonic() + self.timeout
         attempts = max(1, Config.NANOCOLAB_MAX_ATTEMPTS) if retry else 1
         failures = 0
         with _guarded():
             while True:
                 try:
-                    return dict(self._once(method, path, body, deadline - time.monotonic()))
-                except NanoColabUnavailableError as exc:
+                    return self._once(
+                        method, path, body, deadline - time.monotonic(), headers or {}
+                    )
+                except NanoColabError as exc:
                     failures += 1
-                    if failures >= attempts or not _retryable(exc):
-                        raise
-                    delay = backoff_delay(failures - 1)
-                    if time.monotonic() + delay >= deadline:
+                    delay = _retry_delay(exc, failures) if failures < attempts else None
+                    if delay is None or time.monotonic() + delay >= deadline:
                         raise
                     time.sleep(delay)
 
+    def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        body: dict[str, Any] | None = None,
+        headers: Mapping[str, str] | None = None,
+        retry: bool,
+    ) -> dict[str, Any]:
+        return self._send(method, path, body=body, headers=headers, retry=retry).body
+
+    def limits(self, etag: str | None = None) -> tuple[dict[str, Any] | None, str | None]:
+        """Every bound nanoColab enforces, and its ETag; None while ``etag`` is still current."""
+        headers = {"If-None-Match": etag} if etag else {}
+        answer = self._send("GET", "/v1/limits", headers=headers, retry=True)
+        tag = answer.headers.get("ETag") or etag
+        return (None if answer.status == 304 else answer.body), tag
+
     def catalog(self) -> dict[str, Any]:
-        """Workspace images, and the compute profiles when this nanoColab lists them."""
+        """Workspace images; the compute profiles come from ``limits``."""
         body = self._request("GET", "/v1/images", retry=True)
-        images = [image for image in body.get("images") or [] if isinstance(image, dict)]
-        profiles = body.get("profiles")
-        return {"images": images, "profiles": profiles if isinstance(profiles, list) else None}
+        return {"images": [image for image in body.get("images") or [] if isinstance(image, dict)]}
 
     def start_asset_upload(self, version: str, size_bytes: int, sha256: str) -> dict[str, Any]:
         return self._request(
@@ -325,12 +450,145 @@ class NanoColabClient:
             "PUT", f"/v1/events/{external_id}/workspaces/{external_user_id}", retry=True
         )
 
+    def ensure_roster(
+        self, external_id: str, external_user_ids: list[str], actor: str
+    ) -> dict[str, Any]:
+        """Create the workspace records of these students; repeating a batch changes nothing."""
+        return self._request(
+            "POST",
+            f"/v1/events/{external_id}/workspaces",
+            body={
+                "users": [{"external_user_id": user} for user in external_user_ids],
+                "actor": actor,
+                "actor_role": SYSTEM,
+            },
+            retry=True,
+        )
+
+    def list_workspaces(self, external_id: str) -> dict[str, Any]:
+        """Every workspace of the event with its live state, all pages joined."""
+        rows: list[dict[str, Any]] = []
+        cursor: str | None = None
+        while True:
+            query = f"limit={WORKSPACE_PAGE}" + (f"&cursor={quote(cursor)}" if cursor else "")
+            page = self._request("GET", f"/v1/events/{external_id}/workspaces?{query}", retry=True)
+            rows.extend(row for row in page.get("workspaces") or [] if isinstance(row, dict))
+            next_cursor = page.get("next_cursor")
+            if not isinstance(next_cursor, str) or not next_cursor or next_cursor == cursor:
+                return {**page, "workspaces": rows, "next_cursor": None}
+            cursor = next_cursor
+
     def launch(self, workspace_id: str, external_user_id: str) -> dict[str, Any]:
         return self._request(
             "POST",
             f"/v1/workspaces/{workspace_id}/launch",
             body={"external_user_id": external_user_id},
             retry=False,
+        )
+
+    def stop_workspace(
+        self,
+        workspace_id: str,
+        external_user_id: str,
+        actor: str,
+        actor_role: str,
+        reason: str | None = None,
+        block: bool = False,
+    ) -> dict[str, Any]:
+        """Stop the server and keep the disk; ``block`` also keeps it closed until released."""
+        return self._request(
+            "POST",
+            f"/v1/workspaces/{workspace_id}/stop",
+            body={
+                "external_user_id": external_user_id,
+                "actor": actor,
+                "actor_role": actor_role,
+                "reason": reason,
+                "block": block,
+            },
+            retry=True,
+        )
+
+    def release_workspace(
+        self, workspace_id: str, external_user_id: str, actor: str, reason: str | None = None
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            f"/v1/workspaces/{workspace_id}/release",
+            body={
+                "external_user_id": external_user_id,
+                "actor": actor,
+                "actor_role": STAFF,
+                "reason": reason,
+            },
+            retry=True,
+        )
+
+    def restart_workspace(
+        self,
+        workspace_id: str,
+        external_user_id: str,
+        actor: str,
+        actor_role: str,
+        idempotency_key: str,
+        reason: str | None = None,
+    ) -> dict[str, Any]:
+        """Queue a restart; the key makes the backoff retries of this one action safe."""
+        return self._request(
+            "POST",
+            f"/v1/workspaces/{workspace_id}/restart",
+            body={
+                "external_user_id": external_user_id,
+                "actor": actor,
+                "actor_role": actor_role,
+                "reason": reason,
+            },
+            headers={"Idempotency-Key": idempotency_header(idempotency_key)},
+            retry=True,
+        )
+
+    def start_staff_session(
+        self,
+        workspace_id: str,
+        external_user_id: str,
+        staff_external_id: str,
+        subject_label: str,
+        actor: str,
+        reason: str,
+    ) -> dict[str, Any]:
+        """A staff member's access to one running workspace, with a single-use launch token."""
+        return self._request(
+            "POST",
+            f"/v1/workspaces/{workspace_id}/staff-sessions",
+            body={
+                "external_user_id": external_user_id,
+                "staff_external_id": staff_external_id,
+                "subject_label": subject_label,
+                "actor": actor,
+                "actor_role": STAFF,
+                "reason": reason,
+            },
+            retry=False,
+        )
+
+    def end_staff_session(
+        self,
+        workspace_id: str,
+        session_id: str,
+        external_user_id: str,
+        actor: str,
+        reason: str | None = None,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            f"/v1/workspaces/{workspace_id}/staff-sessions/{session_id}/end",
+            body={
+                "external_user_id": external_user_id,
+                "actor": actor,
+                "actor_role": STAFF,
+                "reason": reason,
+            },
+            retry=True,
         )
 
     def list_events(self) -> list[dict[str, Any]]:
@@ -342,18 +600,18 @@ class NanoColabClient:
         return self._request(
             "POST",
             f"/v1/events/{external_id}/cancel",
-            body={"actor": actor, "reason": reason},
+            body={"actor": actor, "actor_role": SYSTEM, "reason": reason},
             retry=True,
         )
 
-    def export_metadata(
-        self, workspace_id: str, external_user_id: str, path: str
+    def export_describe(
+        self, workspace_id: str, external_user_id: str, paths: list[str]
     ) -> dict[str, Any]:
-        """Size and sha256 of one declared file, without its content."""
+        """Size and sha256 of declared files in one call, without their content."""
         return self._request(
             "POST",
-            f"/v1/workspaces/{workspace_id}/export/metadata",
-            body={"external_user_id": external_user_id, "path": path},
+            f"/v1/workspaces/{workspace_id}/export/describe",
+            body={"external_user_id": external_user_id, "paths": paths},
             retry=True,
         )
 
@@ -400,7 +658,7 @@ class NanoColabClient:
                 raise ExportIntegrityError("The export has no Content-Length or Repr-Digest")
             expected_size = int(length)
             if expected_size > max_bytes:
-                raise NanoColabError(413, "The file exceeds the export limit")
+                raise NanoColabError(413, "The file exceeds the limit", code="FILE_TOO_LARGE")
             digest = hashlib.sha256()
             received = 0
             try:

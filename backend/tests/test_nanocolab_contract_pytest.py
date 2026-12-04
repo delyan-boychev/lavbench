@@ -4,6 +4,8 @@ import base64
 import hashlib
 import io
 import threading
+from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
 
 import pytest
 import requests
@@ -11,6 +13,7 @@ import requests
 from config import Config
 from services import nanocolab_client
 from services.nanocolab_client import (
+    REQUIRED_SCOPES,
     ExportIntegrityError,
     NanoColabBusyError,
     NanoColabClient,
@@ -18,9 +21,13 @@ from services.nanocolab_client import (
     NanoColabUnavailableError,
     backoff_delay,
     detail_message,
+    idempotency_header,
+    parse_retry_after,
     repr_digest_sha256,
     url_allowed,
 )
+from services.nanocolab_limits import FALLBACK_LIMITS
+from services.nanocolab_problems import PROBLEM_TO_ERR
 from tests.helpers.nanocolab_fake import (
     ROUTES,
     SPEC,
@@ -28,13 +35,16 @@ from tests.helpers.nanocolab_fake import (
     STORAGE_URL,
     install,
     schema_validator,
-    validate_response,
 )
 from utils import cache_utils
 
-# The spec is docs/api/nanocolab-v1.openapi.json of nano-colab fix/lavbench-integration
-PINNED_COMMIT = "543ac6d2b1ead155f9deff4ffefc247dd2c9c4c7"
-PINNED_SHA256 = "081a37e2aeefc8c8e8caa3386e21c2a18de7ba23e964f847718ff75ee23b6dbd"
+# docs/api/nanocolab-v1.openapi.json of nano-colab feat/contract-v1-1-operations (4b, on dev)
+PINNED_COMMIT = "185bdfd7b3c1ecc58fa0ba3a08ba19d3905cd8ec"
+PINNED_SHA256 = "909506a8a05d0c65fb2363bf78a041e7b41ea5350ed90b4fccda6a456bc962b8"
+USER = "0192aaaa-bbbb-7ccc-8ddd-eeeeffff0000"
+READINESS = "/v1/events/{external_id}/readiness"
+LAUNCH = "/v1/workspaces/{workspace_id}/launch"
+RESTART = "/v1/workspaces/{workspace_id}/restart"
 
 
 @pytest.fixture
@@ -51,18 +61,42 @@ def client(fake):
 
 def test_vendored_spec_is_the_pinned_file():
     assert hashlib.sha256(SPEC_PATH.read_bytes()).hexdigest() == PINNED_SHA256
-    assert SPEC["info"]["version"] == "1.0.0"
+    assert SPEC["info"]["version"] == "1.1.0"
 
 
-def test_every_route_the_fake_serves_is_in_the_spec():
+def test_every_route_the_fake_serves_is_in_the_spec_and_current():
     for method, template in ROUTES:
-        assert method.lower() in SPEC["paths"][template]
+        assert not SPEC["paths"][template][method.lower()].get("deprecated")
+
+
+def test_every_mapped_problem_code_is_in_the_catalogue():
+    catalogue = set(SPEC["components"]["schemas"]["ProblemCode"]["enum"])
+    assert set(PROBLEM_TO_ERR) <= catalogue
+
+
+def test_the_key_needs_exactly_the_scopes_of_the_calls_it_makes():
+    needed = set()
+    for method, template in ROUTES:
+        operation = SPEC["paths"][template][method.lower()]
+        accepted = set(operation.get("x-accepted-scopes") or [])
+        accepted |= {operation["x-required-scope"]} if operation.get("x-required-scope") else set()
+        # A block needs manage, so stop's accepted pair resolves to the stronger scope
+        if len(accepted) > 1:
+            assert accepted & REQUIRED_SCOPES == accepted
+        needed |= accepted
+    assert needed == REQUIRED_SCOPES
+
+
+def test_fallback_limits_match_the_schema():
+    schema_validator("/components/schemas/LimitsResponse").validate(FALLBACK_LIMITS)
 
 
 def test_full_client_flow_matches_the_spec(fake, client, tmp_path):
+    limits, etag = client.limits()
+    assert limits["roster"]["users_per_request_max"] == 200
+    assert client.limits(etag) == (None, etag)
     catalog = client.catalog()
     assert catalog["images"][0]["image_id"] == "python-ml"
-    assert [p["id"] for p in catalog["profiles"]] == ["cpu-compact", "cpu-standard"]
 
     package = tmp_path / "package.zip"
     package.write_bytes(b"PK" + b"\0" * 64)
@@ -76,49 +110,87 @@ def test_full_client_flow_matches_the_spec(fake, client, tmp_path):
     assert client.get_asset("lb-abc-v1")["state"] == "READY"
 
     payload = {
+        **_minimal_event(),
         "name": "Olympiad - Round 1",
-        "starts_at": "2026-11-16T08:00:00+00:00",
         "ends_at": "2099-11-16T12:03:00+00:00",
-        "profile": {
-            "compute_kind": "CPU",
-            "cpu_cores": 2,
-            "memory_gib": 8,
-            "disk_gib": 10,
-            "gpu_type": None,
-        },
-        "image_id": "python-ml",
-        "asset_version": "lb-abc-v1",
-        "max_attendance": 3,
         "retention_days": 30,
+        "idle_shutdown_seconds": 3600,
         "published": True,
         "export_paths": ["image-classification/solution.ipynb"],
-        "actor": "lavbench-sync",
     }
     event = client.put_event("stage-1", payload)
     assert event["environment_digest"].endswith("a" * 64)
     assert client.get_readiness("stage-1")["status"] == "READY"
-    workspace = client.ensure_workspace("stage-1", "0192aaaa-bbbb-7ccc-8ddd-eeeeffff0000")
-    launch = client.launch(workspace["workspace_id"], "0192aaaa-bbbb-7ccc-8ddd-eeeeffff0000")
-    assert launch["launch_token"]
+    roster = client.ensure_roster("stage-1", ["user-2", "user-3"], "lavbench:job:sync")
+    assert [row["external_user_id"] for row in roster["workspaces"]] == ["user-2", "user-3"]
+    workspace = client.ensure_workspace("stage-1", USER)
+    workspace_id = workspace["workspace_id"]
+    assert len(client.list_workspaces("stage-1")["workspaces"]) == 3
+    launch = client.launch(workspace_id, USER)
+    assert launch["launch_token"] and launch["session_ends_at"]
+    access = client.start_staff_session(
+        workspace_id, USER, "admin-1", "Alias 7", "lavbench:user:admin-1", "Checking a bug"
+    )
+    assert access["launch_token"]
+    ended = client.end_staff_session(workspace_id, access["session_id"], USER, "lavbench:user:a")
+    assert ended["end_cause"] == "END"
+    restarted = client.restart_workspace(workspace_id, USER, "lavbench:user:a", "STAFF", "k-1")
+    assert restarted["operation"]["kind"] == "RESTART"
     path = "image-classification/solution.ipynb"
-    fake.put_file(workspace["workspace_id"], path, b'{"cells": []}')
-    meta = client.export_metadata(workspace["workspace_id"], USER, path)
+    fake.put_file(workspace_id, path, b'{"cells": []}')
+    described = client.export_describe(workspace_id, USER, [path])
+    [meta] = described["files"]
     assert (meta["status"], meta["size"]) == ("OK", 13)
     target = io.BytesIO()
-    exported = client.export_raw(workspace["workspace_id"], USER, path, target, 1024)
+    exported = client.export_raw(workspace_id, USER, path, target, 1024)
     assert target.getvalue() == b'{"cells": []}'
     assert (exported["sha256"], exported["source"]) == (meta["sha256"], "LIVE")
+    stopped = client.stop_workspace(
+        workspace_id, USER, "lavbench:user:a", "STAFF", "Copying from a phone", block=True
+    )
+    assert stopped["block"]["reason"] == "Copying from a phone"
+    assert client.release_workspace(workspace_id, USER, "lavbench:user:a")["block"] is None
     assert [event["external_id"] for event in client.list_events()] == ["stage-1"]
-    cancelled = client.cancel_event("stage-1", "lavbench-sync", "Stage deleted")
+    cancelled = client.cancel_event("stage-1", "lavbench:job:sync", "Stage deleted")
     assert cancelled["cancelled_at"]
     assert {call[1] for call in fake.calls} == {template for _, template in ROUTES}
 
 
-USER = "0192aaaa-bbbb-7ccc-8ddd-eeeeffff0000"
+def test_list_joins_every_page(fake, client):
+    client.put_event("stage-1", {**_minimal_event(), "max_attendance": 5, "published": True})
+    users = [f"user-{n}" for n in range(5)]
+    client.ensure_roster("stage-1", users, "lavbench:job:sync")
+    fake.page_size = 2
+    listed = client.list_workspaces("stage-1")
+    assert sorted(row["external_user_id"] for row in listed["workspaces"]) == users
+    assert listed["next_cursor"] is None
+    assert sum(1 for call in fake.calls if call[0] == "GET" and "workspaces" in call[1]) == 3
+
+
+def test_restart_sends_one_quoted_key_on_every_attempt(fake, client, monkeypatch):
+    monkeypatch.setattr(nanocolab_client.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(Config, "NANOCOLAB_MAX_ATTEMPTS", 3)
+    fake.fail("POST", RESTART, status=503)
+    with pytest.raises(NanoColabUnavailableError):
+        client.restart_workspace("a" * 64, USER, "lavbench:user:a", "STUDENT", 'k"1')
+    keys = [headers["Idempotency-Key"] for _m, _t, headers, _b in fake.requests]
+    assert keys == ['"k\\"1"'] * 3
+    with pytest.raises(ValueError):
+        idempotency_header("é")
+
+
+def test_a_key_still_in_progress_is_retried_once(fake, client, monkeypatch):
+    slept = []
+    monkeypatch.setattr(nanocolab_client.time, "sleep", slept.append)
+    fake.fail("POST", RESTART, "IDEMPOTENCY_REQUEST_IN_PROGRESS", retry_after_seconds=1)
+    with pytest.raises(NanoColabError) as raised:
+        client.restart_workspace("a" * 64, USER, "lavbench:user:a", "STUDENT", "k-1")
+    assert raised.value.code == "IDEMPOTENCY_REQUEST_IN_PROGRESS"
+    assert (len(fake.calls), slept) == (2, [1.0])
 
 
 def _exporting_workspace(fake, client):
-    client.put_event("stage-1", {**_minimal_event(), "ends_at": "2099-11-16T12:00:00+00:00"})
+    client.put_event("stage-1", {**_minimal_event(), "published": True})
     return client.ensure_workspace("stage-1", USER)["workspace_id"]
 
 
@@ -142,15 +214,16 @@ def test_raw_export_errors_keep_their_status(fake, client):
         client.export_raw(workspace_id, USER, "task/submission.parquet", io.BytesIO(), 100)
     assert raised.value.status == 404
     template = "/v1/workspaces/{workspace_id}/export/raw"
-    fake.fail("POST", template, 409, "The archive is not ready", {"Retry-After": "30"})
+    fake.fail("POST", template, "ARCHIVE_NOT_READY", retry_after_seconds=30)
     with pytest.raises(NanoColabError) as raised:
         client.export_raw(workspace_id, USER, "task/submission.parquet", io.BytesIO(), 100)
     assert (raised.value.status, raised.value.retry_after) == (409, 30)
+    assert raised.value.code == "ARCHIVE_NOT_READY"
 
 
 def test_a_cancelled_event_refuses_later_puts(fake, client):
     client.put_event("stage-1", _minimal_event())
-    client.cancel_event("stage-1", "lavbench-sync", "Stage deleted")
+    client.cancel_event("stage-1", "lavbench:job:sync", "Stage deleted")
     with pytest.raises(NanoColabError) as raised:
         client.put_event("stage-1", _minimal_event())
     assert raised.value.status == 409
@@ -165,30 +238,15 @@ def test_repr_digest_parsing():
     assert repr_digest_sha256("") is None
 
 
-@pytest.mark.parametrize(
-    ("detail", "message"),
-    [
-        ("Unknown workspace image", "Unknown workspace image"),
-        (
-            {"message": "These fields cannot change after the event is published", "fields": ["x"]},
-            "These fields cannot change after the event is published (x)",
-        ),
-        (
-            [{"loc": ["body", "max_attendance"], "msg": "too small", "type": "x"}],
-            "max_attendance: too small",
-        ),
-    ],
-)
-def test_the_three_error_shapes_map_to_one_message(fake, client, detail, message):
+def test_a_problem_gives_its_code_detail_and_fields(fake, client):
     template = "/v1/events/{external_id}"
-    status = 422 if isinstance(detail, list) else 409
-    validate_response(template, "PUT", status, {"detail": detail})
-    fake.fail("PUT", template, status, detail)
+    fake.fail("PUT", template, "EVENT_FIELDS_FROZEN", detail="Published", fields=["image_id"])
     with pytest.raises(NanoColabError) as raised:
         client.put_event("stage-1", _minimal_event())
-    assert raised.value.status == status
-    assert raised.value.message == message
-    assert detail_message(detail) == message
+    assert (raised.value.status, raised.value.code) == (409, "EVENT_FIELDS_FROZEN")
+    assert raised.value.message == "Published (image_id)"
+    assert raised.value.problem["fields"] == ["image_id"]
+    assert detail_message({"detail": {"not": "a string"}}) == ""
 
 
 def test_retry_after_is_kept_and_not_slept_on(fake, client, monkeypatch):
@@ -196,13 +254,42 @@ def test_retry_after_is_kept_and_not_slept_on(fake, client, monkeypatch):
     fake.fail(
         "PUT",
         "/v1/events/{external_id}/workspaces/{external_user_id}",
-        503,
-        "Preparing",
-        {"Retry-After": "30"},
+        "NOTEBOOK_SERVICE_PREPARING",
+        retry_after_seconds=30,
     )
     with pytest.raises(NanoColabUnavailableError) as raised:
         client.ensure_workspace("stage-1", "user-1")
-    assert raised.value.retry_after == 30
+    assert (raised.value.retry_after, raised.value.code) == (30, "NOTEBOOK_SERVICE_PREPARING")
+
+
+def test_retry_after_is_read_in_both_forms():
+    now = datetime(2026, 12, 4, 12, 0, tzinfo=UTC)
+    assert parse_retry_after("120", now) == 120
+    assert parse_retry_after(format_datetime(now + timedelta(seconds=90), usegmt=True), now) == 90
+    assert parse_retry_after(format_datetime(now - timedelta(seconds=90), usegmt=True), now) == 1
+    assert parse_retry_after("soon", now) is None
+
+
+def test_the_edge_rate_limit_is_busy_without_a_body(fake, client, monkeypatch):
+    monkeypatch.setattr(Config, "NANOCOLAB_BUSY_RETRY_SECONDS", 7)
+    fake.fail("GET", READINESS, status=429)
+    with pytest.raises(NanoColabUnavailableError) as raised:
+        client.get_readiness("stage-1")
+    assert (raised.value.status, raised.value.retry_after, raised.value.code) == (429, 7, None)
+    when = format_datetime(datetime.now(UTC) + timedelta(seconds=40), usegmt=True)
+    fake.fail("GET", READINESS, status=429, headers={"Retry-After": when})
+    with pytest.raises(NanoColabUnavailableError) as raised:
+        client.get_readiness("stage-1")
+    assert 30 < raised.value.retry_after <= 41
+
+
+def test_a_concurrent_update_is_retried_once(fake, client, monkeypatch):
+    slept = []
+    monkeypatch.setattr(nanocolab_client.time, "sleep", slept.append)
+    fake.fail("PUT", "/v1/events/{external_id}", "CONCURRENT_UPDATE", retry_after_seconds=1)
+    with pytest.raises(NanoColabError):
+        client.put_event("stage-1", _minimal_event())
+    assert (len(fake.calls), slept) == (2, [1.0])
 
 
 class _Clock:
@@ -259,7 +346,7 @@ def test_5xx_without_retry_after_is_retried_with_full_jitter(fake, client, clock
     monkeypatch.setattr(nanocolab_client, "_rng", jitter)
     monkeypatch.setattr(Config, "NANOCOLAB_MAX_ATTEMPTS", 3)
     monkeypatch.setattr(Config, "NANOCOLAB_RETRY_BASE_SECONDS", 0.5)
-    fake.fail("GET", "/v1/events/{external_id}/readiness", 503, "busy")
+    fake.fail("GET", READINESS, status=503)
     with pytest.raises(NanoColabUnavailableError):
         client.get_readiness("stage-1")
     assert len(fake.calls) == 3
@@ -280,7 +367,7 @@ def test_one_deadline_covers_every_attempt(fake, client, clock, monkeypatch):
     monkeypatch.setattr(Config, "NANOCOLAB_RETRY_BASE_SECONDS", 2.0)
     client.timeout = 5.0
     timeouts = _timed(fake, monkeypatch, clock, 1.0)
-    fake.fail("GET", "/v1/events/{external_id}/readiness", 503, "busy")
+    fake.fail("GET", READINESS, status=503)
     with pytest.raises(NanoColabUnavailableError):
         client.get_readiness("stage-1")
     # 1 s answer, 2 s wait, 1 s answer; the next 4 s wait would pass the 5 s deadline
@@ -299,7 +386,7 @@ def test_a_timeout_spends_the_budget_and_is_not_retried(fake, client, clock, mon
 
 def test_launch_is_never_retried(fake, client, monkeypatch):
     monkeypatch.setattr(nanocolab_client.time, "sleep", lambda _s: pytest.fail("slept"))
-    fake.fail("POST", "/v1/workspaces/{workspace_id}/launch", 503, "busy")
+    fake.fail("POST", LAUNCH, "NOTEBOOK_SERVICE_PREPARING")
     with pytest.raises(NanoColabUnavailableError):
         client.launch("a" * 64, "user-1")
     assert len(fake.calls) == 1
@@ -317,7 +404,7 @@ def test_a_full_process_refuses_at_once(fake, client, monkeypatch):
     slots.release()
     client.catalog()
     # The call gave its slot back, failed or not
-    fake.fail("GET", "/v1/images", 404, "gone")
+    fake.fail("GET", "/v1/images", "INSUFFICIENT_SCOPE")
     with pytest.raises(NanoColabError):
         client.catalog()
     assert slots.acquire(blocking=False)
@@ -328,7 +415,7 @@ def test_the_circuit_opens_after_failures_in_a_row(fake, client, monkeypatch, re
         pytest.skip("Redis unavailable")
     monkeypatch.setattr(Config, "NANOCOLAB_BREAKER_FAILURES", 2)
     monkeypatch.setattr(Config, "NANOCOLAB_BREAKER_COOLDOWN_SECONDS", 30)
-    fake.fail("POST", "/v1/workspaces/{workspace_id}/launch", 503, "down")
+    fake.fail("POST", LAUNCH, status=503)
     for _ in range(2):
         with pytest.raises(NanoColabUnavailableError):
             client.launch("a" * 64, "user-1")
@@ -349,10 +436,10 @@ def test_answers_and_retry_after_never_open_the_circuit(fake, client, monkeypatc
     if cache_utils.get_coordination_client() is None:
         pytest.skip("Redis unavailable")
     monkeypatch.setattr(Config, "NANOCOLAB_BREAKER_FAILURES", 1)
-    fake.fail("GET", "/v1/images", 409, "conflict")
+    fake.fail("GET", "/v1/images", "INSUFFICIENT_SCOPE")
     with pytest.raises(NanoColabError):
         client.catalog()
-    fake.fail("GET", "/v1/images", 503, "preparing", {"Retry-After": "30"})
+    fake.fail("GET", "/v1/images", status=503, headers={"Retry-After": "30"})
     with pytest.raises(NanoColabUnavailableError) as raised:
         client.catalog()
     assert not isinstance(raised.value, NanoColabBusyError)
@@ -372,7 +459,7 @@ class _BrokenRedis:
 def test_the_circuit_fails_open_without_redis(fake, client, monkeypatch, redis):
     monkeypatch.setattr(cache_utils, "get_coordination_client", lambda: redis)
     monkeypatch.setattr(Config, "NANOCOLAB_BREAKER_FAILURES", 1)
-    fake.fail("POST", "/v1/workspaces/{workspace_id}/launch", 503, "down")
+    fake.fail("POST", LAUNCH, status=503)
     for _ in range(2):
         with pytest.raises(NanoColabUnavailableError) as raised:
             client.launch("a" * 64, "user-1")
@@ -381,7 +468,7 @@ def test_the_circuit_fails_open_without_redis(fake, client, monkeypatch, redis):
 
 
 def test_redirects_are_errors(fake, client):
-    fake.fail("GET", "/v1/images", 302, "moved")
+    fake.fail("GET", "/v1/images", status=302)
     with pytest.raises(NanoColabError):
         client.catalog()
 
@@ -450,10 +537,10 @@ def test_transport_errors_become_unavailable(monkeypatch, tmp_path):
         built.catalog()
 
 
-def test_error_schema_accepts_every_detail_shape():
-    validator = schema_validator("/components/schemas/ErrorResponse")
-    for detail in ("text", {"message": "m"}, [{"loc": [], "msg": "m"}]):
-        validator.validate({"detail": detail})
+def test_problem_schema_accepts_extension_members():
+    validator = schema_validator("/components/schemas/Problem")
+    body = {"type": "t", "title": "T", "status": 409, "detail": "d", "code": "EVENT_ENDED"}
+    validator.validate({**body, "fields": ["x"], "retry_after_seconds": 3})
 
 
 def test_fake_storage_checks_hash(fake, client, tmp_path):
@@ -469,10 +556,11 @@ def _minimal_event():
     return {
         "name": "Round",
         "starts_at": "2026-11-16T08:00:00+00:00",
-        "ends_at": "2026-11-16T12:00:00+00:00",
+        "ends_at": "2099-11-16T12:00:00+00:00",
         "profile": {"compute_kind": "CPU", "cpu_cores": 2, "memory_gib": 8, "disk_gib": 10},
         "image_id": "python-ml",
         "asset_version": "lb-abc-v1",
         "max_attendance": 3,
-        "actor": "lavbench-sync",
+        "actor": "lavbench:job:sync",
+        "actor_role": "SYSTEM",
     }

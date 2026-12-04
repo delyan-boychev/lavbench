@@ -1,0 +1,139 @@
+"""nanoColab's published bounds (GET /v1/limits): cached in Redis, refreshed by ETag."""
+
+from __future__ import annotations
+
+import copy
+import logging
+import time
+from typing import Any
+
+from services.nanocolab_client import REQUIRED_SCOPES, NanoColabClient, NanoColabError
+from utils.cache_utils import cache_lock, get_cached, set_cached
+
+logger = logging.getLogger(__name__)
+
+LIMITS_KEY = "nanocolab:limits"
+REFRESH_LOCK = "nanocolab:limits:refresh"
+# Fresh for nanoColab's max-age=300; an outage keeps the last copy for a week
+FRESH_SECONDS = 300
+KEEP_SECONDS = 7 * 86400
+GIB = 1024**3
+
+# The defaults of nanoColab 1.1.0: used until it first answers, and served by the test fake
+FALLBACK_LIMITS: dict[str, Any] = {
+    "api_version": "1.1.0",
+    "client": {"client_id": "", "key_id": "", "key_expires_at": None, "scopes": []},
+    "compute": {
+        "cpu_profiles": [
+            {
+                "id": "cpu-compact",
+                "name": "CPU Compact",
+                "cpu_cores": 2,
+                "memory_gib": 8,
+                "per_node": 3,
+            },
+            {
+                "id": "cpu-standard",
+                "name": "CPU Standard",
+                "cpu_cores": 2,
+                "memory_gib": 12,
+                "per_node": 2,
+            },
+        ],
+        "gpu_types": [],
+    },
+    "disk": {"work_gib_min": 10, "work_gib_max": 100, "package_overhead_note": ""},
+    "events": {
+        "max_attendance": 1000,
+        "retention_days_max": 365,
+        "retention_days_default": 1,
+        "export_paths_max": 16,
+        "idle_shutdown_seconds_min": 900,
+        "idle_shutdown_seconds_max": 86400,
+    },
+    "assets": {
+        "zip_max_bytes": 10 * GIB,
+        "file_max_bytes": 10 * GIB,
+        "files_max": 2000,
+        "notebook_max_bytes": 16 * 1024**2,
+        "directory_max_bytes": 4 * 1024**2,
+    },
+    "images": {
+        "lock_max_bytes": 512 * 1024,
+        "lock_max_packages": 500,
+        "lock_max_hashes": 512,
+        "installed_packages_max": 2000,
+        "active_builds_max": 5,
+    },
+    "export": {
+        "paths_per_request_max": 4,
+        "raw_file_max_bytes": 20 * 1024**2,
+        "json_file_max_bytes": 20 * 1024**2,
+        "concurrent_max": 8,
+    },
+    "launch": {"token_ttl_seconds": 60},
+    "roster": {"users_per_request_max": 200},
+    "staff_sessions": {
+        "duration_seconds_default": 1800,
+        "duration_seconds_max": 3600,
+        "active_per_workspace_max": 2,
+        "active_per_staff_max": 3,
+    },
+    "idempotency": {"key_ttl_seconds": 86400},
+}
+
+
+def _merge(base: Any, update: Any) -> Any:
+    # A member missing or of another type in nanoColab's answer keeps the fallback value
+    if isinstance(base, dict):
+        update = update if isinstance(update, dict) else {}
+        return {key: _merge(value, update.get(key, value)) for key, value in base.items()}
+    if base is None:
+        return update
+    if isinstance(base, list):
+        return copy.deepcopy(update if isinstance(update, list) else base)
+    return update if type(update) is type(base) else base
+
+
+def _cached() -> dict[str, Any] | None:
+    cached = get_cached(LIMITS_KEY)
+    return cached if isinstance(cached, dict) and isinstance(cached.get("body"), dict) else None
+
+
+def current_limits() -> dict[str, Any]:
+    """The last limits nanoColab sent, else the fallback; never asks nanoColab."""
+    cached = _cached()
+    return _merge(FALLBACK_LIMITS, cached["body"] if cached else {})  # type: ignore[no-any-return]
+
+
+def missing_scopes(body: dict[str, Any]) -> list[str]:
+    granted = (body.get("client") or {}).get("scopes") or []
+    return sorted(REQUIRED_SCOPES - {str(scope) for scope in granted})
+
+
+def refresh_limits(client: NanoColabClient | None = None) -> dict[str, Any]:
+    """Ask nanoColab when the cached copy is older than five minutes; one process at a time."""
+    cached = _cached()
+    if cached and 0 <= time.time() - float(cached.get("fetched_at") or 0) < FRESH_SECONDS:
+        return current_limits()
+    client = client or NanoColabClient.from_config()
+    if client is None:
+        return current_limits()
+    with cache_lock(REFRESH_LOCK, ttl=60) as got:
+        if not got:
+            return current_limits()
+        etag = str(cached.get("etag") or "") or None if cached else None
+        try:
+            body, tag = client.limits(etag)
+        except NanoColabError as exc:
+            logger.warning("nanoColab limits are unavailable: %s %s", exc.status, exc.code)
+            return current_limits()
+        if body is None and cached:
+            body = cached["body"]
+        if body is not None:
+            missing = missing_scopes(body)
+            if missing:
+                logger.error("The nanoColab API key lacks scopes: %s", ", ".join(missing))
+            stored = {"body": body, "etag": tag, "fetched_at": time.time()}
+            set_cached(LIMITS_KEY, stored, timeout=KEEP_SECONDS)
+    return current_limits()

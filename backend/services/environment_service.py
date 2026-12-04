@@ -41,15 +41,22 @@ from services.environment_package import (
     solution_path,
 )
 from services.nanocolab_client import (
-    ExportIntegrityError,
-    NanoColabBusyError,
+    STAFF,
+    SYSTEM,
     NanoColabClient,
     NanoColabError,
     NanoColabUnavailableError,
 )
+from services.nanocolab_limits import refresh_limits
+from services.nanocolab_problems import (
+    EXPORT_RETRY_SECONDS,
+    file_too_large,
+    nanocolab_error,
+    sync_failed,
+)
 from utils.cache_utils import cache_lock, get_cached, get_coordination_client, set_cached
 from utils.dates import to_tz_iso, utcnow
-from utils.error_utils import err, format_size, with_retry_after
+from utils.error_utils import err, with_retry_after
 from utils.identity import jury_sees_alias, shows_alias
 from utils.request_helpers import end_db_transaction
 from utils.sse_utils import publish_environment_update
@@ -64,14 +71,13 @@ FAILED = "FAILED"
 UPLOADING = "UPLOADING"
 VALIDATING = "VALIDATING"
 NANOCOLAB_VALIDATING = frozenset({"UPLOADING", "QUEUED", "PROCESSING"})
-SYNC_ACTOR = "lavbench-sync"
+SYNC_ACTOR = "lavbench:job:sync"
 DEFAULT_RETENTION_DAYS = 30
 MAX_RETENTION_DAYS = 365
 MAX_ATTENDANCE = 10000
 MIN_ATTENDANCE_HEADROOM = 2
 SYNC_LOCK_TTL = 3600
 READINESS_TTL = 86400
-EXPORT_RETRY_SECONDS = 10
 RECONCILE_LOCK = "nanocolab_reconcile"
 IMAGE_NAMES_KEY = "nanocolab:image_names"
 # Kept a day so an outage does not blank the names; the sync beat refreshes them hourly
@@ -199,8 +205,9 @@ def _utc_iso(value: datetime) -> str:
     return value.replace(tzinfo=UTC).isoformat()
 
 
-def _actor(user_id: Any) -> str:
-    return str(user_id)
+def user_actor(user_id: Any) -> str:
+    """nanoColab's audit actor for a LavBench user: an opaque id, never a name."""
+    return f"lavbench:user:{str(user_id).lower()}"
 
 
 def attendance(owner: Owner) -> int:
@@ -252,6 +259,7 @@ def event_payload(
         "published": published,
         "export_paths": export_paths(owner.tasks()),
         "actor": actor,
+        "actor_role": SYSTEM if actor.startswith("lavbench:job:") else STAFF,
     }
     if extension_reason:
         payload["extension_reason"] = extension_reason
@@ -629,14 +637,6 @@ def environment_dict(
     }
 
 
-def _guard_refusal(exc: NanoColabError) -> ErrorResult | None:
-    """The client's own refusal (open circuit, no free call slot): 503 with Retry-After."""
-    if isinstance(exc, NanoColabBusyError):
-        seconds = exc.retry_after or Config.NANOCOLAB_BUSY_RETRY_SECONDS
-        return with_retry_after(err("ERR_NANOCOLAB_UNAVAILABLE", 503), seconds)
-    return None
-
-
 # ── Competition setting ──
 
 
@@ -684,11 +684,12 @@ def workspace_catalog() -> dict[str, Any] | ErrorResult:
     except NanoColabError as exc:
         # The cached names stay as they are, so an outage does not blank them
         logger.warning("nanoColab image catalog failed: %s", exc.message)
-        return _guard_refusal(exc) or err("ERR_NANOCOLAB_UNAVAILABLE", 503)
+        return nanocolab_error(exc)
     images = [image for image in catalog["images"] if usable_image(image)]
     names = {"names": _image_names(images), "fetched_at": _utc_iso(utcnow())}
     set_cached(IMAGE_NAMES_KEY, names, timeout=IMAGE_NAMES_TTL)
-    return {"images": images, "profiles": workspace_profiles(catalog["profiles"])}
+    profiles = refresh_limits(client)["compute"]["cpu_profiles"]
+    return {"images": images, "profiles": workspace_profiles(profiles)}
 
 
 def _cached_image_names() -> dict[str, Any] | None:
@@ -1082,14 +1083,6 @@ def package_error(exc: PackageError) -> ErrorResult:
     return err("ERR_ENVIRONMENT_PACKAGE_FAILED", 422, message=exc.message)
 
 
-def _sync_failed(exc: NanoColabError) -> ErrorResult:
-    refused = _guard_refusal(exc)
-    if refused:
-        return refused
-    message = exc.message or f"nanoColab returned {exc.status}"
-    return err("ERR_ENVIRONMENT_SYNC_FAILED", 502, message=message)
-
-
 def _preparing() -> ErrorResult:
     return with_retry_after(
         err("ERR_ENVIRONMENT_PREPARING", 503), Config.NANOCOLAB_SYNC_INTERVAL_SECONDS
@@ -1124,13 +1117,13 @@ def publish_environment(env: Environment, actor_id: Any) -> ErrorResult | None:
     with cache_lock(f"nanocolab_sync:{env.id}", ttl=SYNC_LOCK_TTL) as got:
         if not got:
             return _preparing()
-        payload = event_payload(env, owner, _actor(actor_id), published=True)
+        payload = event_payload(env, owner, user_actor(actor_id), published=True)
         external_id = owner.external_id
         end_db_transaction()
         try:
             event = client.put_event(external_id, payload)
         except NanoColabError as exc:
-            return _sync_failed(exc)
+            return nanocolab_error(exc, fallback=sync_failed)
         _apply_event(env, payload, event)
         env.published_at = utcnow()
         db.session.commit()
@@ -1175,10 +1168,10 @@ def extend_environment(
                 db.session.rollback()
                 return _preparing()
             try:
-                _put_event(env, owner, client, _actor(actor_id), True, reason)
+                _put_event(env, owner, client, user_actor(actor_id), True, reason)
             except NanoColabError as exc:
                 db.session.rollback()
-                return _sync_failed(exc)
+                return nanocolab_error(exc, fallback=sync_failed)
             db.session.commit()
     db.session.commit()
     log_action(
@@ -1197,21 +1190,6 @@ def extend_environment(
 
 
 # ── Students ──
-
-
-def _launch_error(exc: NanoColabError) -> ErrorResult:
-    refused = _guard_refusal(exc)
-    if refused:
-        return refused
-    if isinstance(exc, NanoColabUnavailableError) and exc.retry_after:
-        return with_retry_after(err("ERR_ENVIRONMENT_PREPARING", 503), exc.retry_after)
-    if exc.status == 409 and "maximum attendance" in exc.message:
-        return err("ERR_ENVIRONMENT_FULL", 409)
-    if exc.status == 409 and "window" in exc.message:
-        return err("ERR_ENVIRONMENT_NOT_OPEN", 409)
-    logger.warning("Workspace launch failed with %s: %s", exc.status, exc.message)
-    result = err("ERR_NANOCOLAB_UNAVAILABLE", 503)
-    return with_retry_after(result, exc.retry_after) if exc.retry_after else result
 
 
 def _workspace_row(env_id: Any, user_id: Any, workspace_id: str) -> Workspace:
@@ -1258,7 +1236,7 @@ def launch_workspace(task: Task, user_id: Any) -> dict[str, Any] | ErrorResult:
         workspace_id = str(client.ensure_workspace(external_id, subject)["workspace_id"])
         launch = client.launch(workspace_id, subject)
     except NanoColabError as exc:
-        return _launch_error(exc)
+        return nanocolab_error(exc)
     except KeyError:
         return err("ERR_NANOCOLAB_UNAVAILABLE", 503)
     row = _workspace_row(env_id, user_id, workspace_id)
@@ -1371,41 +1349,6 @@ def _missing(filename: str, folder: str) -> ErrorResult:
     )
 
 
-def _too_large() -> ErrorResult:
-    limit = format_size(Config.NANOCOLAB_EXPORT_MAX_BYTES)
-    return err(
-        "ERR_WORKSPACE_FILE_TOO_LARGE",
-        413,
-        message=f"The file exceeds the {limit} limit.",
-        limit=limit,
-    )
-
-
-def _export_error(exc: NanoColabError, missing: ErrorResult) -> ErrorResult:
-    refused = _guard_refusal(exc)
-    if refused:
-        return refused
-    if isinstance(exc, ExportIntegrityError):
-        return err("ERR_WORKSPACE_EXPORT_INTEGRITY", 502)
-    if isinstance(exc, NanoColabUnavailableError):
-        # A 503 with Retry-After is nanoColab's own "archive storage busy"; the rest is an outage
-        if exc.retry_after:
-            return with_retry_after(err("ERR_WORKSPACE_EXPORT_UNAVAILABLE", 503), exc.retry_after)
-        return with_retry_after(err("ERR_NANOCOLAB_UNAVAILABLE", 503), EXPORT_RETRY_SECONDS)
-    if exc.status == 404:
-        return missing
-    if exc.status == 409:
-        return with_retry_after(
-            err("ERR_WORKSPACE_EXPORT_UNAVAILABLE", 409), exc.retry_after or EXPORT_RETRY_SECONDS
-        )
-    if exc.status == 410:
-        return err("ERR_WORKSPACE_ARCHIVE_PURGED", 410)
-    if exc.status == 413:
-        return _too_large()
-    logger.warning("Workspace export failed with %s: %s", exc.status, exc.message)
-    return with_retry_after(err("ERR_NANOCOLAB_UNAVAILABLE", 503), EXPORT_RETRY_SECONDS)
-
-
 def published_environment(task: Task) -> Environment | ErrorResult:
     """The task's environment when students can read files from it."""
     if not nanocolab_enabled():
@@ -1470,37 +1413,42 @@ def _client() -> NanoColabClient | ErrorResult:
     return client
 
 
-def export_metadata(source: WorkspaceSource, filename: str) -> ExportMeta | ErrorResult:
-    """Ask nanoColab for a file's size and sha256 without moving its content."""
+def export_describe(
+    source: WorkspaceSource, filenames: list[str]
+) -> list[ExportMeta] | ErrorResult:
+    """Size and sha256 of the task folder's files in one call, without moving their content."""
     client = _client()
     if not isinstance(client, NanoColabClient):
         return client
-    remote = f"{source.folder}/{filename}"
-    missing = _missing(filename, source.folder)
+    remotes = [f"{source.folder}/{filename}" for filename in filenames]
     try:
-        meta = client.export_metadata(source.workspace_id, source.subject, remote)
+        described = client.export_describe(source.workspace_id, source.subject, remotes)
     except NanoColabError as exc:
-        if exc.status == 404:
-            logger.warning("nanoColab does not know workspace %s", source.workspace_id)
-            return with_retry_after(err("ERR_NANOCOLAB_UNAVAILABLE", 503), EXPORT_RETRY_SECONDS)
-        return _export_error(exc, missing)
-    size = meta.get("size")
-    if meta.get("status") == "MISSING":
-        return missing
-    if (
-        meta.get("status") == "TOO_LARGE"
-        or not isinstance(size, int)
-        or (size > Config.NANOCOLAB_EXPORT_MAX_BYTES)
-    ):
-        return _too_large()
-    return ExportMeta(
-        filename=filename,
-        remote=remote,
-        size=size,
-        sha256=str(meta.get("sha256") or ""),
-        source=str(meta.get("source") or "") or None,
-        modified_at=str(meta.get("modified_at") or "") or None,
-    )
+        return nanocolab_error(exc, missing=_missing(filenames[0], source.folder))
+    files = {str(item.get("path")): item for item in described.get("files") or []}
+    metas = []
+    for filename, remote in zip(filenames, remotes, strict=True):
+        meta = files.get(remote) or {"status": "MISSING"}
+        size = meta.get("size")
+        if meta.get("status") == "MISSING":
+            return _missing(filename, source.folder)
+        if (
+            meta.get("status") == "TOO_LARGE"
+            or not isinstance(size, int)
+            or size > Config.NANOCOLAB_EXPORT_MAX_BYTES
+        ):
+            return file_too_large()
+        metas.append(
+            ExportMeta(
+                filename=filename,
+                remote=remote,
+                size=size,
+                sha256=str(meta.get("sha256") or ""),
+                source=str(described.get("source") or "") or None,
+                modified_at=str(meta.get("modified_at") or "") or None,
+            )
+        )
+    return metas
 
 
 def fetch_export(
@@ -1519,7 +1467,7 @@ def fetch_export(
         with open(local, "wb") as target:
             got = client.export_raw(source.workspace_id, source.subject, meta.remote, target, limit)
     except NanoColabError as exc:
-        return _export_error(exc, _missing(meta.filename, source.folder))
+        return nanocolab_error(exc, missing=_missing(meta.filename, source.folder))
     if got["sha256"] != meta.sha256 or got["size"] != meta.size:
         return err("ERR_WORKSPACE_EXPORT_INTEGRITY", 502)
     return ExportedFile(
