@@ -45,6 +45,15 @@ scripts/ui_check/run.sh --only competitor--submission-platform-error,admin--pane
 
 Run the full check when a change touches shared layout, navigation or many pages.
 
+The screens of a platform without evaluation workers need the seed first, so restart the
+seeded stack with `NOTEBOOK_RUNNER=none` (it keeps the data) and capture them with the same
+setting:
+
+```bash
+NOTEBOOK_RUNNER=none scripts/ui_check/stack.sh up
+NOTEBOOK_RUNNER=none scripts/ui_check/run.sh --only admin--task-create-no-workers,competitor--notebook-runs-unavailable
+```
+
 Screenshots run in parallel browsers, 6 by default; set `UI_CHECK_WORKERS` to change that
 (1 runs them one at a time). Each role logs in once per phase and its windows share the
 session. After each step the check waits until the page has had no open request for 400 ms,

@@ -8,6 +8,7 @@
 #
 # Never point this at a stack whose data you want to keep: "down" deletes every volume.
 # HTTPS_PORT moves the TLS listener when another service already holds port 443.
+# NOTEBOOK_RUNNER=none starts the platform without evaluation workers (file tasks only).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -23,6 +24,7 @@ export SERVER_ADDRESS=localhost
 export MAIN_SERVER_URL=http://backend:5001
 export SECURE_COOKIES=false
 export HTTPS_PORT="${HTTPS_PORT:-443}"
+export NOTEBOOK_RUNNER="${NOTEBOOK_RUNNER:-workers}"
 
 down() {
   docker rm -f lavbench_eval_worker >/dev/null 2>&1 || true
@@ -37,7 +39,7 @@ up() {
   mkdir -p certs secrets
   docker compose -f docker-compose.yml up -d --build
   for svc in lavbench_db lavbench_redis lavbench_redis_cache lavbench_backend lavbench_beat \
-             lavbench_worker lavbench_worker_long lavbench_frontend; do
+             lavbench_worker lavbench_worker_long lavbench_score lavbench_frontend; do
     for _ in $(seq 1 60); do
       [ "$(docker inspect --format='{{.State.Health.Status}}' "$svc" 2>/dev/null)" = healthy ] && break
       sleep 2
@@ -46,6 +48,10 @@ up() {
       || { echo "$svc is not healthy" >&2; docker logs "$svc" --tail 40; exit 1; }
   done
 
+  if [ "$NOTEBOOK_RUNNER" = none ]; then
+    finish
+    return
+  fi
   local network
   network=$(docker inspect -f '{{.HostConfig.NetworkMode}}' lavbench_backend)
   docker volume create lavbench_task_images >/dev/null
@@ -56,7 +62,7 @@ up() {
     --group-add "$(stat -c %g /var/run/docker.sock)" \
     -e CELERY_BROKER_URL="redis://:${REDIS_PASSWORD}@redis:6379/0" \
     -e CACHE_REDIS_URL="redis://:${REDIS_PASSWORD}@redis-cache:6379/1" \
-    -e SECRET_KEY -e ENCRYPTION_KEY -e WORKER_CAPABILITY_SECRET -e EVALUATION_SPLIT_SECRET \
+    -e SECRET_KEY -e ENCRYPTION_KEY -e WORKER_CAPABILITY_SECRET \
     -e WORKER_PRIVATE_KEY="NaKOt/qVZHOA4rAe6MmGoj/bNkHSG1FjTxrzcYL7zBU=" \
     -e WORKER_ID="ci-eval-worker" -e MAIN_SERVER_URL -e WORKER_ROLE="eval" \
     -e HF_CACHE_DIR="/var/lib/lavbench/hf_cache" \
@@ -75,8 +81,20 @@ up() {
       --scan --pattern 'worker_spec:*' 2>/dev/null | grep -q "cpu@${host}" && break
     sleep 2
   done
-  docker compose exec -T backend python3 /app/scripts/setup-admin.py >/dev/null
-  docker compose cp backend:/app/admin_credentials.txt ./admin_credentials.txt
+  finish
+}
+
+finish() {
+  # A restarted stack keeps its admin, whose credentials a UI check seed.json holds
+  local admins
+  admins=$(docker compose exec -T backend python3 -c 'from app import create_app
+from models import User
+with create_app().app_context(): print(User.query.filter_by(role="admin").count())' 2>/dev/null |
+    tail -1)
+  if [ "$admins" != 1 ]; then
+    docker compose exec -T backend python3 /app/scripts/setup-admin.py >/dev/null
+    docker compose cp backend:/app/admin_credentials.txt ./admin_credentials.txt
+  fi
   echo "stack up on http://localhost:80; admin credentials in admin_credentials.txt"
 }
 

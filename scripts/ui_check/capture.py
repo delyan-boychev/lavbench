@@ -535,6 +535,40 @@ def workspace_scenarios() -> list[tuple]:
     return out
 
 
+def scoring_scenarios() -> list[tuple]:
+    """Scoring on the server: a failing evaluator, the evaluator tab for the jury, no workers."""
+    out: list[tuple] = [
+        (
+            "jury",
+            "task-edit-evaluation",
+            "/admin",
+            [MGMT, ("button", "admin.edit_config"), ("button", "admin.tasks.tabs.evaluation")],
+            {},
+        )
+    ]
+    if "evaluator_submission" in SEED:
+        out.append(
+            (
+                "competitor",
+                "submission-evaluator-error",
+                f"{C}/submissions",
+                [("sub", SEED["evaluator_submission"])],
+                {},
+            )
+        )
+    else:
+        note_once("seed.json predates scoring on the server: re-seed to capture its scenarios")
+    # The stack must run NOTEBOOK_RUNNER=none for these (README.md)
+    if os.environ.get("NOTEBOOK_RUNNER") == "none":
+        out += [
+            ("admin", "task-create-no-workers", "/admin", [MGMT, ("button", "admin.add_task")], {}),
+            ("competitor", "notebook-runs-unavailable", C, [], NOTEBOOK_SUBMIT),
+        ]
+    else:
+        note_once("NOTEBOOK_RUNNER is not none: the no-workers scenarios are skipped")
+    return out
+
+
 def limit_scenarios() -> list[tuple]:
     """Runs left, the daily limit, the final choice with two scored runs and a tie."""
     lim = SEED.get("limits")
@@ -1358,6 +1392,7 @@ def scenarios(phase: str) -> list[tuple]:
         + hf_scenarios()
         + limit_scenarios()
         + message_scenarios()
+        + scoring_scenarios()
     )
 
 
