@@ -1312,8 +1312,8 @@
     "setting": {
       "title": "Student workspaces",
       "environment_title": "Python environment and compute",
-      "environment_hint_stages": "Every stage's workspaces and notebook runs (submissions and baselines) use this. A stage can have its own until it is published.",
-      "environment_hint": "The workspaces and every notebook run (submissions and baselines) use this. Publishing the workspaces freezes it.",
+      "environment_hint_stages": "Every stage's workspaces and notebook runs (submissions and baselines) use this. A stage can have its own until it starts or is published.",
+      "environment_hint": "The workspaces and every notebook run (submissions and baselines) use this. It freezes when the competition starts or its workspaces are published.",
       "python_version": "Python version",
       "python_option": "Python {{python}}",
       "python_hint": "The Python that notebooks run on",
