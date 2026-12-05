@@ -265,25 +265,6 @@ def download_file(
     return True
 
 
-def copy_file_verified(
-    src: str,
-    dest: str,
-    *,
-    size_bytes: int | None = None,
-    sha256: str | None = None,
-    mode: int = 0o644,
-) -> bool:
-    """Copy a local file into a shared cache under the same lock and checks as a download.
-
-    Returns False when *dest* already held the verified content.
-    """
-    with _file_lock(_lock_path(dest)):
-        if _file_matches(dest, size_bytes, sha256):
-            return False
-        _install_verified(_file_chunks(src), dest, size_bytes, sha256, mode)
-    return True
-
-
 def entry_size(entry: dict[str, Any]) -> int | None:
     """Recorded size of a ``Task.files`` entry, or None when missing or invalid."""
     size = entry.get("size_bytes")

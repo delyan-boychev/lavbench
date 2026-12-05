@@ -1755,7 +1755,7 @@ def report_worker_progress(
         if detailed_status in FAILURE_DETAILS and status_val != FAILED:
             return err("ERR_INVALID_REQUEST_BODY", 400)
     # Executed_at anchors the watchdog clock; it must reflect actual container
-    # execution, not pre-execution phases (image build, GPU acquisition) that the
+    # execution, not pre-execution phases (image pull, GPU acquisition) that the
     # runner reports under detailed_status="building_env" while status="running"
     detailed_val = detailed_status or submission.detailed_status
     if (

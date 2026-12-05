@@ -150,7 +150,7 @@ class Config:
     MAX_ACTIVE_RUNS_PER_USER = int(os.environ.get("MAX_ACTIVE_RUNS_PER_USER", 2))
     # Deliveries whose worker process died (out of memory) before a run ends as failed_infra
     EVALUATION_MAX_DELIVERIES = int(os.environ.get("EVALUATION_MAX_DELIVERIES", 3))
-    # Celery limits for one evaluation (image build plus sandbox run). A task's time
+    # Celery limits for one evaluation (image pull plus sandbox run). A task's time
     # limit stays at least 60 s below the soft limit, so the sandbox's own timeout
     # always ends a run before Celery does (R65)
     CELERY_TASK_SOFT_TIME_LIMIT = int(os.environ.get("CELERY_TASK_SOFT_TIME_LIMIT", 1200))
