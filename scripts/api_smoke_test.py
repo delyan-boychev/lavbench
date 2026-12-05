@@ -29,6 +29,13 @@ Set SMOKE_GUARD_CAPS=1 (worker.env with MAX_EXTRACT_MEMBER_BYTES /
 MAX_COLLECT_BUFFER_BYTES tuned small) to run the oversized-archive resilience
 E2E.
 
+Notebook tasks run in an environment image that nanoColab builds per stage (or
+per competition without stages), on an evaluation worker. The first challenge's
+notebook_runs_available decides the run: with workers and nanoColab, each
+competition's environment is saved and its build awaited before its first
+notebook submission; without either, the notebook sections are skipped and only
+file tasks run.
+
 Exit code: 0 = all passed, 1 = at least one FAIL.
 """
 
@@ -314,8 +321,7 @@ def submit_and_poll(submit_client: Api, poll_client: Api, cid: str, tid: str, so
     """Submit a single code cell and poll GET /api/submissions/<id> until a
     terminal state (completed/failed). Returns (reached_terminal, payload).
 
-    The generous poll timeout covers the one-time per-task Docker image build
-    (pip_requirements pandas/pyarrow) the worker performs on first execution.
+    The generous poll timeout covers a worker pulling the environment image on its first run.
     """
     code, data = submit_cells(
         submit_client, tid, {"selected_cells": [{"id": 0, "type": "code", "source": source}]})
@@ -333,6 +339,47 @@ def submit_and_poll(submit_client: Api, poll_client: Api, cid: str, tid: str, so
             if data.get("status") in ("completed", "failed"):
                 return True, data
     return False, last
+
+
+NOTEBOOK_SKIP = "notebook runs unavailable: no evaluation workers or no nanoColab on this stack"
+SMOKE_REQUIREMENTS = "pandas==2.3.3\npyarrow==22.0.0"
+# A first build installs pandas and pyarrow; a cached lock is ready at once
+ENVIRONMENT_BUILD_TIMEOUT = 1200
+
+
+def save_environment(client: Api, cid: str,
+                     requirements: str = SMOKE_REQUIREMENTS) -> tuple[int, dict | str | None]:
+    """PUT the competition environment: nanoColab's default Python and machine, no workspaces."""
+    workspace = {"enabled": False, "python_version": "", "requirements": requirements,
+                 "profile_id": "", "gpu_type": None}
+    # Saving resolves the pins against the package index
+    return client.send("PUT", f"/api/challenges/{cid}", {"workspace": workspace}, timeout=120.0)
+
+
+def ensure_environment(client: Api, cid: str, prefix: str = "") -> None:
+    """Save the competition environment, then wait until every environment image is READY."""
+    code, data = save_environment(client, cid)
+    check(f"{prefix}save the competition environment 200", code == 200,
+          f"got {code} {str(data)[:200]}")
+    if code != 200:
+        return
+    deadline = time.time() + ENVIRONMENT_BUILD_TIMEOUT
+    states: list = []
+    while True:
+        code, data = client.send("GET", f"/api/challenges/{cid}/environments")
+        rows = data.get("environments", []) if code == 200 and isinstance(data, dict) else []
+        builds = [row.get("build") or {} for row in rows if isinstance(row, dict)]
+        if [b.get("state") for b in builds] != states:
+            states = [b.get("state") for b in builds]
+            print(f"    (environment build: {states})")
+        failed = next((b for b in builds if b.get("state") == "FAILED"), None)
+        ready = bool(states) and all(state == "READY" for state in states)
+        if failed or ready or time.time() >= deadline:
+            break
+        time.sleep(10)
+    detail = (f"FAILED {failed.get('error_code')}: {str(failed.get('error'))[:200]}" if failed
+              else f"states={states}")
+    check(f"{prefix}environment image READY (within {ENVIRONMENT_BUILD_TIMEOUT}s)", ready, detail)
 
 
 def _read_env_file_value(path: str, key: str) -> str:
@@ -426,7 +473,7 @@ TINY_LABELS_B64 = (
     "QUE9PQAYIHBhcnF1ZXQtY3BwLWFycm93IHZlcnNpb24gMjUuMC4wGSwcAAAcAAAAPQIAAFBBUjE="
 )
 TINY_LABELS = __import__("base64").b64decode(TINY_LABELS_B64)
-# A baseline that writes those labels as its predictions, so a task without pandas still scores
+# A baseline that writes those labels as its predictions, so it scores 1.0
 SCORED_BASELINE_IPYNB = {
     "cells": [{"cell_type": "code", "execution_count": None, "metadata": {}, "outputs": [],
                "source": ["import base64\n",
@@ -502,7 +549,7 @@ def create_challenge_and_competitor(api: Api, base: str, title: str,
     """
     code, data = api.send("POST", "/api/challenges",
                           {"title": title, "description": "created by api_smoke_test.py",
-                           "start_time": now, "end_time": future, "gpu_required": False})
+                           "start_time": now, "end_time": future})
     cid2 = data.get("id", "") if code == 201 and isinstance(data, dict) else ""
     comp_user = comp_pass = ""
     if cid2:
@@ -573,7 +620,7 @@ def main() -> int:
     check("end<start → 422 ERR_INVALID_DATE_RANGE", code == 422 and expect_error(data, "ERR_INVALID_DATE_RANGE"))
     code, data = api.send("POST", "/api/challenges",
                           {"title": "smoke-test-challenge", "description": "created by api_smoke_test.py",
-                           "start_time": now, "end_time": future, "gpu_required": False, "double_blind": False,
+                           "start_time": now, "end_time": future, "double_blind": False,
                            "max_eval_requests": 2})
     if code == 201 and isinstance(data, dict) and data.get("id"):
         cid = data["id"]
@@ -583,8 +630,10 @@ def main() -> int:
     code, data = api.send("GET", f"/api/challenges/{cid}")
     check("GET /api/challenges/<id> 200", code == 200 and isinstance(data, dict) and data.get("id") == cid)
     runs = data.get("notebook_runs_available") if isinstance(data, dict) else None
-    check(f"challenge payload notebook_runs_available {str(not NO_WORKERS).lower()}",
-          runs is (not NO_WORKERS), f"notebook_runs_available={runs}")
+    check("challenge reports notebook_runs_available", isinstance(runs, bool),
+          f"notebook_runs_available={runs!r}")
+    # One answer for the whole run: without workers or nanoColab only file tasks exist
+    notebook_mode = runs is True
 
     # ── 4. Stages ──────────────────────────────────────────────────────
     section("4. Stages")
@@ -599,30 +648,21 @@ def main() -> int:
     # ── 5. Tasks: multipart create, get, download, parse-notebook ─────
     section("5. Tasks")
     ipynb = json.dumps(MIN_IPYNB).encode()
-    if NO_WORKERS:
+    # Labels are required before competitors may submit, and the baseline must score against them
+    task_fields = {"title": "smoke-task", "stage_id": stage_id, "metrics_config": ACCURACY_METRICS}
+    task_data = [("labels.parquet", TINY_LABELS, "hidden"), ("data.csv", b"id,x\n1,2\n", "public")]
+    code, data = api.create_task(
+        cid, task_fields,
+        {"baseline_notebook": ("baseline.ipynb", json.dumps(SCORED_BASELINE_IPYNB).encode())},
+        task_data)
+    if not notebook_mode:
+        refusal = "ERR_NOTEBOOK_RUNS_UNAVAILABLE" if NO_WORKERS else "ERR_NOTEBOOK_MODE_UNAVAILABLE"
+        check(f"notebook task without workers or nanoColab → 409 {refusal}",
+              code == 409 and expect_error(data, refusal), f"got {code} {str(data)[:200]}")
+        # The labels double as the hidden baseline, so the file task scores 1.0
         code, data = api.create_task(
-            cid,
-            {"title": "smoke-notebook-task", "stage_id": stage_id, "metrics_config": ACCURACY_METRICS},
-            {"baseline_notebook": ("baseline.ipynb", json.dumps(SCORED_BASELINE_IPYNB).encode())})
-        check("notebook task without workers → 409 ERR_NOTEBOOK_RUNS_UNAVAILABLE",
-              code == 409 and expect_error(data, "ERR_NOTEBOOK_RUNS_UNAVAILABLE"), f"got {code}")
-        # The early sections use a file task instead; its labels double as its baseline
-        code, data = api.create_task(
-            cid,
-            {"title": "smoke-task", "stage_id": stage_id, "evaluation_mode": "file",
-             "metrics_config": ACCURACY_METRICS},
-            {},
-            [("labels.parquet", TINY_LABELS, "hidden"),
-             ("baseline_submission.parquet", TINY_LABELS, "hidden"),
-             ("data.csv", b"id,x\n1,2\n", "public")])
-    else:
-        # Labels are required before competitors may submit, and the baseline must score against them
-        code, data = api.create_task(
-            cid,
-            {"title": "smoke-task", "stage_id": stage_id, "gpu_required": "false",
-             "base_docker_image": "python:3.12-slim", "metrics_config": ACCURACY_METRICS},
-            {"baseline_notebook": ("baseline.ipynb", json.dumps(SCORED_BASELINE_IPYNB).encode())},
-            [("labels.parquet", TINY_LABELS, "hidden"), ("data.csv", b"id,x\n1,2\n", "public")])
+            cid, {**task_fields, "evaluation_mode": "file"}, {},
+            [*task_data, ("baseline_submission.parquet", TINY_LABELS, "hidden")])
     if code == 201 and isinstance(data, dict) and data.get("id"):
         tid = data["id"]
     check("POST tasks 201 (multipart)", code == 201 and bool(tid))
@@ -640,14 +680,36 @@ def main() -> int:
     code, data = api.multipart("POST", f"/api/challenges/{cid}/parse-notebook",
                                {}, {"file": ("cells.ipynb", ipynb)})
     check("POST parse-notebook 200", code == 200 and isinstance(data, dict) and "cells" in data)
-    # The CI stack has no nanoColab, so every environment route answers disabled
-    code, data = api.send("GET", f"/api/challenges/{cid}/environments")
-    check("environment off without nanoColab → 404 ERR_NANOCOLAB_DISABLED",
-          code == 404 and expect_error(data, "ERR_NANOCOLAB_DISABLED"))
-    # Except the image list, which tells the admin forms to leave workspaces out
+    # The image list answers either way, so the admin forms know whether to offer workspaces
     code, data = api.send("GET", "/api/environment/images")
-    check("image list without nanoColab → 200 available false",
-          code == 200 and isinstance(data, dict) and data.get("available") is False)
+    nanocolab_on = isinstance(data, dict) and data.get("available") is True
+    check("image list → 200 with available", code == 200 and isinstance(data, dict)
+          and isinstance(data.get("available"), bool), f"got {code}")
+    check("notebook_runs_available needs evaluation workers and nanoColab",
+          notebook_mode is (not NO_WORKERS and nanocolab_on),
+          f"notebook_runs_available={notebook_mode} nanocolab={nanocolab_on}")
+    code, data = api.send("GET", f"/api/challenges/{cid}/environments")
+    if nanocolab_on:
+        rows = data.get("environments") if code == 200 and isinstance(data, dict) else None
+        check("GET environments 200, one row for the one stage",
+              isinstance(rows, list) and len(rows) == 1, f"got {code}")
+        # Requirements are exact pins of packages that exist; nothing is saved on a refusal
+        code, data = save_environment(api, cid, "pandas>=2")
+        check("environment requirement pandas>=2 → 422 not_pinned",
+              code == 422 and expect_error(data, "ERR_ENVIRONMENT_REQUIREMENTS_INVALID")
+              and data.get("field") == "workspace.requirements"
+              and data.get("reason") == "not_pinned" and data.get("line") == 1
+              and data.get("package") == "pandas", f"got {code} {str(data)[:200]}")
+        code, data = save_environment(api, cid, "definitely-not-a-real-package-xyz==1.0")
+        check("environment requirement of an unknown package → 422 not_found",
+              code == 422 and expect_error(data, "ERR_ENVIRONMENT_REQUIREMENTS_INVALID")
+              and data.get("field") == "workspace.requirements"
+              and data.get("reason") == "not_found"
+              and data.get("package") == "definitely-not-a-real-package-xyz",
+              f"got {code} {str(data)[:200]}")
+    else:
+        check("environment off without nanoColab → 404 ERR_NANOCOLAB_DISABLED",
+              code == 404 and expect_error(data, "ERR_NANOCOLAB_DISABLED"))
 
     # ── 6. Competitor lifecycle ────────────────────────────────────────
     section("6. Competitor")
@@ -682,14 +744,15 @@ def main() -> int:
     code, data = comp.send("POST", "/api/tasks/00000000-0000-0000-0000-000000000000/submit",
                            {"selected_cells": cells})
     check("unknown task → 404", code == 404)
-    if NO_WORKERS:
-        # Without nanoColab a competitor reaches a file task through the emergency upload
+    if not notebook_mode:
+        # Without notebook runs a competitor reaches the file task through the emergency upload
         api.send("PUT", f"/api/tasks/{tid}/emergency-upload",
                  {"enabled": True, "reason": "smoke outage drill"})
         code, data = comp.multipart("POST", f"/api/tasks/{tid}/submit-file", {},
                                     {"submission": ("submission.parquet", TINY_LABELS),
                                      "notebook": ("solution.ipynb", ipynb)})
     else:
+        ensure_environment(api, cid)
         code, data = submit_cells(comp, tid, {"selected_cells": cells})
     if code == 202 and isinstance(data, dict) and data.get("submission_id"):
         sid = data["submission_id"]
@@ -708,8 +771,8 @@ def main() -> int:
     check("competitor select-final of an unfinished run → 400 ERR_SUBMISSION_NOT_SELECTABLE",
           (code == 400 and expect_error(data, "ERR_SUBMISSION_NOT_SELECTABLE"))
           or (code == 200 and finished), f"got {code}")
-    if NO_WORKERS:
-        print("  (daily limit and kill of a queued run use notebook runs: skipped, SMOKE_NO_WORKERS=1)")
+    if not notebook_mode:
+        warn("daily limit and kill of a queued notebook run", NOTEBOOK_SKIP)
     else:
         code, data = submit_cells(comp, tid, {"selected_cells": cells})
         sid2 = data.get("submission_id", "") if code == 202 and isinstance(data, dict) else ""
@@ -927,8 +990,7 @@ def main() -> int:
         code, data = comp.send("GET", f"/api/tasks/{tid}/download/{fname}")
         check("competitor downloads baseline file 200", code == 200)
     code, data = api.send("POST", "/api/challenges",
-                          {"title": "edge-other-challenge", "start_time": now, "end_time": future,
-                           "gpu_required": False})
+                          {"title": "edge-other-challenge", "start_time": now, "end_time": future})
     cid2 = data.get("id", "") if isinstance(data, dict) else ""
     if cid2:
         code, data = comp.send("GET", f"/api/challenges/{cid2}")
@@ -1001,8 +1063,8 @@ def main() -> int:
          {"a": (200, None), "c": (403, "ERR_ROLE_REQUIRED"), "n": (401, "ERR_TOKEN_INVALID")}),
         ("POST submit (jury)", "POST", f"/api/tasks/{tid}/submit",
          {"selected_cells": [{"id": 0, "type": "code", "source": "print(1)"}]},
-         # Without workers tid is a file task, which takes no cells
-         {"j": (409, "ERR_TASK_MODE_MISMATCH") if NO_WORKERS else (202, None),
+         # Without notebook runs tid is a file task, which refuses cells after the role check
+         {"j": (202, None) if notebook_mode else (409, "ERR_TASK_MODE_MISMATCH"),
           "n": (401, "ERR_TOKEN_INVALID")}),
         ("POST parse-notebook (multipart)", "POST", f"/api/challenges/{cid}/parse-notebook",
          {}, {"j": (200, None), "c": (200, None), "n": (401, "ERR_TOKEN_INVALID")},
@@ -1013,7 +1075,7 @@ def main() -> int:
                    files=rest[0] if rest else None)
     code, data = api.send("POST", "/api/challenges",
                           {"title": "role-throwaway", "start_time": "2024-01-01T00:00:00Z",
-                           "end_time": "2025-12-31T00:00:00Z", "gpu_required": False})
+                           "end_time": "2025-12-31T00:00:00Z"})
     role_cid = data.get("id", "") if isinstance(data, dict) else ""
     role_sid = ""
     jury2_id = ""
@@ -1135,6 +1197,8 @@ def main() -> int:
             worker_ok = False
             if NO_WORKERS:
                 print("  (notebook sections 15, 15b-15d and 15g skipped: SMOKE_NO_WORKERS=1)")
+            elif not notebook_mode:
+                warn("eval: notebook sections 15, 15b, 15b-hf, 15c, 15d, 15g", NOTEBOOK_SKIP)
             else:
                 code, live = live_cpu_workers(api)
                 worker_ok = bool(live)
@@ -1162,10 +1226,7 @@ def main() -> int:
                 }
                 code, data = api.create_task(
                     cid,
-                    {"title": "smoke-eval-task", "stage_id": stage_id, "gpu_required": "false",
-                     "ram_limit_mb": "512", "time_limit_sec": "60",
-                     "base_docker_image": "python:3.12-slim",
-                     "pip_requirements": "pandas\npyarrow",
+                    {"title": "smoke-eval-task", "stage_id": stage_id, "time_limit_sec": "60",
                      "metrics_config": json.dumps(
                          {"accuracy": {"weight": 1.0, "higher_is_better": True}}),
                      "public_eval_percentage": "50"},
@@ -1254,7 +1315,6 @@ def main() -> int:
             code, data = api.create_task(
                 cid,
                 {"title": "smoke-file-task", "stage_id": stage_id, "evaluation_mode": "file",
-                 "gpu_required": "true",
                  "metrics_config": json.dumps(
                      {"accuracy": {"weight": 1.0, "higher_is_better": True}}),
                  "public_eval_percentage": "50"},
@@ -1373,13 +1433,13 @@ def main() -> int:
                 api.send("DELETE", f"/api/tasks/{ce_file_tid}")
 
             if worker_ok:
-                # ── 15b. Asset pipeline (cache, problem registry, rebuild) ──
+                # ── 15b. Asset pipeline (cache, rebuild) ──
                 section("15b. Asset pipeline (worker-backed)")
                 code, data = api.send("POST", "/api/challenges",
                                       {"title": "smoke-asset-pipeline",
                                        "description": "asset pipeline smoke",
                                        "start_time": now, "end_time": future,
-                                       "gpu_required": False, "max_eval_requests": 50})
+                                       "max_eval_requests": 50})
                 pipe_cid = data.get("id", "") if code == 201 and isinstance(data, dict) else ""
                 check("15b: create pipeline challenge 201", code == 201 and bool(pipe_cid))
                 code, data = api.send("POST", "/api/admin/register-competitor",
@@ -1396,6 +1456,7 @@ def main() -> int:
                 check("15b: pipeline competitor login 200", code == 200 and isinstance(data, dict))
                 code, data = pipe.send("GET", "/api/auth/csrf-token")
                 pipe.csrf = data.get("csrf_token", "") if isinstance(data, dict) else ""
+                ensure_environment(api, pipe_cid, "15b: ")
 
                 pipe_labels = pd.DataFrame({"id": [1], "value": [7]})
                 labels_buf = io.BytesIO()
@@ -1412,9 +1473,7 @@ def main() -> int:
                     "nbformat_minor": 5,
                 }
                 nb_bytes = json.dumps(pipe_nb).encode()
-                pipe_fields = {"gpu_required": "false", "ram_limit_mb": "512",
-                               "time_limit_sec": "60", "base_docker_image": "python:3.12-slim",
-                               "pip_requirements": "pandas\npyarrow",
+                pipe_fields = {"time_limit_sec": "60",
                                "metrics_config": json.dumps(
                                    {"accuracy": {"weight": 1.0, "higher_is_better": True}}),
                                "public_eval_percentage": "50", "max_submissions_per_period": "50"}
@@ -1468,7 +1527,7 @@ def main() -> int:
                       and isinstance(score, (int, float)) and abs(float(score) - 0.0) < 1e-6,
                       f"status={sub.get('status')} score={score}")
 
-                # (c) rebuild published mid-execution must not kill/poison the
+                # (b) rebuild published mid-execution must not kill/poison the
                 # in-flight run; it completes with the data it read at start.
                 code, data = api.create_task(
                     pipe_cid,
@@ -1491,7 +1550,7 @@ def main() -> int:
                 mid_sid = data.get("submission_id", "") if code == 202 and isinstance(data, dict) else ""
                 check("15b: midrun submission 202 queued", code == 202 and bool(mid_sid))
                 # Wait for running_inference: "running" starts earlier, while the worker
-                # builds the image and syncs the task files, so a PUT landing then feeds
+                # pulls the environment image and syncs the task files, so a PUT landing then feeds
                 # the run the new data.txt. By running_inference the files are copied
                 # into the sandbox and a re-upload can no longer reach this run.
                 running = False
@@ -1515,82 +1574,7 @@ def main() -> int:
                       and isinstance(score, (int, float)) and abs(float(score) - 1.0) < 1e-6,
                       f"status={sub.get('status')} score={score}")
 
-                # (b) problem registry: bogus pip package → build failure → strict
-                # 403 gate with problems; fix config → registry clears → allowed.
-                code, data = api.create_task(
-                    pipe_cid,
-                    {"title": "smoke-hf-task", **pipe_fields,
-                     "pip_requirements": "pandas\npyarrow\ndefinitely-not-a-real-package-xyz"},
-                    {"baseline_notebook": ("baseline.ipynb", nb_bytes)},
-                    [("labels.parquet", labels_buf.getvalue(), "hidden")])
-                hf_tid = data.get("id", "") if code == 201 and isinstance(data, dict) else ""
-                check("15b: create bogus-package task 201", code == 201 and bool(hf_tid))
-                code, data = submit_cells(pipe, hf_tid,
-                                       {"selected_cells": [{"id": 0, "type": "code",
-                                                            "source": "print(1)"}]})
-                if code == 403 and expect_error(data, "ERR_TASK_NOT_READY"):
-                    check("15b: bogus-package task already gated (auto-baseline failed first)",
-                          True)
-                else:
-                    hf_sid = data.get("submission_id", "") if code == 202 and isinstance(data, dict) else ""
-                    check("15b: first bogus-package submit 202 (build attempted)",
-                          code == 202 and bool(hf_sid))
-                    if hf_sid:
-                        reached, sub = poll_submission(api, hf_sid, poll_timeout=900.0)
-                        check("15b: bogus-package submission failed (build error)",
-                              reached and sub.get("status") == "failed",
-                              f"status={sub.get('status')}")
-                        logs_l = str(sub.get("logs", "")).lower() if isinstance(sub, dict) else ""
-                        check("15b: package install failure visible in logs",
-                              "definitely-not-a-real-package-xyz" in logs_l
-                              or "build" in logs_l, logs_l[:160])
-                problems = None
-                for _ in range(150):
-                    time.sleep(1)
-                    code, data = api.send("GET", f"/api/tasks/{hf_tid}")
-                    problems = data.get("problem_codes") if code == 200 and isinstance(data, dict) else None
-                    if problems:
-                        break
-                check("15b: problem registry populated after failed build",
-                      isinstance(problems, list) and len(problems) > 0,
-                      f"problem_codes={problems}")
-                code, data = submit_cells(pipe, hf_tid,
-                                       {"selected_cells": [{"id": 0, "type": "code",
-                                                            "source": "print(1)"}]})
-                prob_list = data.get("problems", []) if isinstance(data, dict) else []
-                prob_codes = [p.get("code") for p in prob_list] if isinstance(prob_list, list) else []
-                check("15b: strict gate — 403 ERR_TASK_NOT_READY + ERR_TASK_BUILD_FAILED",
-                      code == 403 and expect_error(data, "ERR_TASK_NOT_READY")
-                      and "ERR_TASK_BUILD_FAILED" in prob_codes,
-                      f"problems={prob_list}")
-                code, data = api.multipart("PUT", f"/api/tasks/{hf_tid}",
-                                           {"title": "smoke-hf-task",
-                                            "pip_requirements": "pandas\npyarrow"}, {})
-                check("15b: fix the package list 200", code == 200 and isinstance(data, dict))
-                hf_fixed_code = (
-                    "import pandas as pd\n"
-                    "pd.DataFrame({'id': [1], 'value': [7]})"
-                    ".to_parquet('submission.parquet')\n"
-                )
-                cleared = False
-                for _ in range(600):
-                    time.sleep(1)
-                    code, data = api.send("GET", f"/api/tasks/{hf_tid}")
-                    problems = data.get("problem_codes") if code == 200 and isinstance(data, dict) else None
-                    if not problems:
-                        cleared = True
-                        break
-                check("15b: registry cleared after fix rebuild",
-                      cleared, f"problem_codes={problems}")
-                reached, sub = submit_and_poll(pipe, api, pipe_cid, hf_tid, hf_fixed_code,
-                                               poll_timeout=900.0)
-                score = sub.get("public_score") if isinstance(sub, dict) else None
-                check("15b: fixed task accepts submissions again (score 1.0)",
-                      reached and sub.get("status") == "completed"
-                      and isinstance(score, (int, float)) and abs(float(score) - 1.0) < 1e-6,
-                      f"status={sub.get('status')} score={score}")
-
-                # (d) verdict replay + enforced run cleanup:
+                # (c) verdict replay + enforced run cleanup:
                 # unchanged task re-runs identically (no-transfer parity) …
                 reached, sub = submit_and_poll(pipe, api, pipe_cid, cache_tid, read_code,
                                                poll_timeout=900.0)
@@ -1631,7 +1615,7 @@ def main() -> int:
                 check("15b: reclaimed run absent from the admin queue",
                       code == 200 and to_sid not in queue_ids,
                       f"queue_len={len(queue_ids)}")
-                for tdel in (cache_tid, mid_tid, hf_tid, to_tid):
+                for tdel in (cache_tid, mid_tid, to_tid):
                     if tdel:
                         api.send("DELETE", f"/api/tasks/{tdel}")
 
@@ -1948,6 +1932,8 @@ def main() -> int:
             "worker-contract",
             "no worker ID/private key in worker.env — skipped",
         )
+    elif not notebook_mode:
+        warn("worker-contract: submission, capabilities, report and kill", NOTEBOOK_SKIP)
     else:
         wc_cid, wc_user, wc_pass = create_challenge_and_competitor(
             api, args.base, "smoke-worker-contract", now, future)
@@ -1965,11 +1951,11 @@ def main() -> int:
             wc_sid = data.get("id", "") if code == 201 and isinstance(data, dict) else ""
             check("worker-contract: create stage 201", code == 201 and bool(wc_sid))
         if wc_cid and wcomp.csrf and wc_sid:
+            ensure_environment(api, wc_cid, "worker-contract: ")
             code, data = api.create_task(
                 wc_cid,
-                {"title": "smoke-contract-task", "stage_id": wc_sid, "gpu_required": "false",
-                 "ram_limit_mb": "512", "time_limit_sec": "600",
-                 "base_docker_image": "python:3.12-slim", "metrics_config": ACCURACY_METRICS},
+                {"title": "smoke-contract-task", "stage_id": wc_sid, "time_limit_sec": "600",
+                 "metrics_config": ACCURACY_METRICS},
                 {"baseline_notebook": ("baseline.ipynb",
                                        json.dumps(SCORED_BASELINE_IPYNB).encode())},
                 [("labels.parquet", TINY_LABELS, "hidden")])
@@ -2096,21 +2082,23 @@ def main() -> int:
                 code, data = api.send("POST", f"/api/submissions/{ksid}/kill")
                 check("re-kill → 400 ERR_SUBMISSION_NOT_KILLABLE",
                       code == 400 and expect_error(data, "ERR_SUBMISSION_NOT_KILLABLE"), f"got {code}")
-                code, data = api.send("POST", "/api/workers/logs",
-                                      gzip.compress(json.dumps(["line1", "line2"]).encode()),
-                                      headers={"X-Worker-Token": _sign_worker_token(worker_id, wpriv)})
-                check("worker logs gzip payload accepted",
-                      code == 200, f"got {code}")
-                code, data = api.send("POST", "/api/workers/logs",
-                                      gzip.compress(b"junk lines"),
-                                      headers={"X-Worker-Token": "not.a.valid.signature"})
-                check("worker logs bad signature rejected 401",
-                      code == 401, f"got {code}")
-                code, data = api.send("POST", "/api/workers/logs",
-                                      gzip.compress(os.urandom(1_100_000)),
-                                      headers={"X-Worker-Token": _sign_worker_token(worker_id, wpriv)})
-                check("oversized log payload rejected (ERR_PAYLOAD_TOO_LARGE)",
-                      code == 413 and expect_error(data, "ERR_PAYLOAD_TOO_LARGE"), f"got {code}")
+    if not NO_WORKERS and wpriv and worker_id:
+        # The log endpoint needs only the worker token, so it runs without notebook runs too
+        code, data = api.send("POST", "/api/workers/logs",
+                              gzip.compress(json.dumps(["line1", "line2"]).encode()),
+                              headers={"X-Worker-Token": _sign_worker_token(worker_id, wpriv)})
+        check("worker logs gzip payload accepted",
+              code == 200, f"got {code}")
+        code, data = api.send("POST", "/api/workers/logs",
+                              gzip.compress(b"junk lines"),
+                              headers={"X-Worker-Token": "not.a.valid.signature"})
+        check("worker logs bad signature rejected 401",
+              code == 401, f"got {code}")
+        code, data = api.send("POST", "/api/workers/logs",
+                              gzip.compress(os.urandom(1_100_000)),
+                              headers={"X-Worker-Token": _sign_worker_token(worker_id, wpriv)})
+        check("oversized log payload rejected (ERR_PAYLOAD_TOO_LARGE)",
+              code == 413 and expect_error(data, "ERR_PAYLOAD_TOO_LARGE"), f"got {code}")
 
     # ── 15f. Oversized-archive resilience (opt-in SMOKE_GUARD_CAPS=1) ──
     if os.environ.get("SMOKE_GUARD_CAPS") == "1":
@@ -2137,6 +2125,8 @@ def main() -> int:
             warn("15f oversized-archive",
                  f"caps not tuned small (extract={caps_env or 'unset'} buffer={caps_buf or 'unset'}) — set "
                  "MAX_EXTRACT_MEMBER_BYTES/MAX_COLLECT_BUFFER_BYTES <= 64KB on the worker to exercise")
+        elif not notebook_mode:
+            warn("15f oversized-archive", NOTEBOOK_SKIP)
         else:
             oc_cid, oc_user, oc_pass = create_challenge_and_competitor(
                 api, args.base, "smoke-oversize-guard", now, future)
@@ -2153,6 +2143,7 @@ def main() -> int:
                 warn("15f oversized-archive",
                      "no CPU worker registered — oversized-collect E2E skipped (needs SMOKE_EVALUATE=1 topology)")
             else:
+                ensure_environment(api, oc_cid, "15f: ")
                 osv_labels = pd.DataFrame({"id": [1], "label": [0]})
                 osv_nb = {
                     "cells": [{"cell_type": "code", "execution_count": None, "metadata": {},
@@ -2166,10 +2157,7 @@ def main() -> int:
                 }
                 code, data = api.create_task(
                     oc_cid,
-                    {"title": "smoke-oversize-task", "stage_id": stage_id, "gpu_required": "false",
-                     "ram_limit_mb": "512", "time_limit_sec": "60",
-                     "base_docker_image": "python:3.12-slim",
-                     "pip_requirements": "pandas\npyarrow",
+                    {"title": "smoke-oversize-task", "time_limit_sec": "60",
                      "metrics_config": json.dumps({"accuracy": {"weight": 1.0, "higher_is_better": True}}),
                      "public_eval_percentage": "50"},
                     {"baseline_notebook": ("baseline.ipynb", json.dumps(osv_nb).encode())},
