@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../services/ApiService';
 import { requireOk } from '../services/apiResult';
+import { environmentKeys } from './useEnvironmentQuery';
 
 const invalidateChallenges = (qc) => {
   qc.invalidateQueries({ queryKey: ['admin-challenges'] });
@@ -22,7 +23,10 @@ export function useUpdateChallenge() {
       const { id, ...body } = variables;
       return api.put(`/challenges/${id}`, body).then(requireOk);
     },
-    onSuccess: () => invalidateChallenges(qc),
+    onSuccess: (_result, variables) => {
+      invalidateChallenges(qc);
+      qc.invalidateQueries({ queryKey: environmentKeys.challenge(variables.id) });
+    },
   });
 }
 

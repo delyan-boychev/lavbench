@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { formatDateTime } from '../../utils/formatDate';
 import { Calendar, Clock } from 'lucide-react';
 
-function StatCard({ label, value, accent = undefined }) {
+function StatCard({ label, value }) {
   return (
     <div
       style={{
@@ -26,7 +26,7 @@ function StatCard({ label, value, accent = undefined }) {
       >
         {label}
       </div>
-      <div style={{ fontSize: '0.9rem', fontWeight: 600, color: accent || 'var(--text-primary)' }}>
+      <div style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--text-primary)' }}>
         {value}
       </div>
     </div>
@@ -111,17 +111,8 @@ export default function ChallengeOverview({ challenge }) {
           value={t('challenge.runs_per_task_day', { count: challenge.max_eval_requests })}
         />
         <StatCard
-          label={t('challenge.ram_limit_label')}
-          value={t('challenge.gb', { count: (challenge.ram_limit_mb / 1024).toFixed(0) })}
-        />
-        <StatCard
           label={t('challenge.time_limit_label')}
           value={t('challenge.seconds_short', { count: challenge.time_limit_sec })}
-        />
-        <StatCard
-          label={t('challenge.hardware_label')}
-          value={challenge.gpu_required ? t('challenge.gpu_cluster') : t('challenge.cpu_only')}
-          accent={challenge.gpu_required ? 'var(--accent)' : undefined}
         />
         <StatCard
           label={t('challenge.tasks_label')}

@@ -14,6 +14,7 @@ export default function InputField({
   id = '',
   multiline = false,
   rows = 4,
+  monospace = false,
   min = undefined,
   max = undefined,
   error = '',
@@ -56,12 +57,13 @@ export default function InputField({
           ref={inputRef}
           id={inputId}
           rows={rows}
-          className={`${sharedClassName} resize-y font-sans`}
+          className={`${sharedClassName} resize-y ${monospace ? 'font-mono' : 'font-sans'}`}
           value={value}
           onChange={onChange}
           placeholder={placeholder}
           required={required}
           disabled={disabled}
+          spellCheck={monospace ? false : undefined}
           onInvalid={required ? handleInvalid : undefined}
           {...errorProps}
         />

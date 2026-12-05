@@ -110,4 +110,13 @@ describe('Badge Component', () => {
     render(<Badge status="anonymous" title="Requested anonymity" />);
     expect(screen.getByText('Anon')).toHaveAttribute('title', 'Requested anonymity');
   });
+
+  it('labels the build states and spins while one runs', () => {
+    const { container, rerender } = render(<Badge status="build_failed" />);
+    expect(screen.getByText('Build failed')).toBeInTheDocument();
+    expect(container.querySelector('svg')).not.toHaveClass('animate-spin');
+    rerender(<Badge status="build_building" />);
+    expect(screen.getByText('Building')).toBeInTheDocument();
+    expect(container.querySelector('svg')).toHaveClass('animate-spin');
+  });
 });

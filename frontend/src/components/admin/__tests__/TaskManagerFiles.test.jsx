@@ -364,14 +364,32 @@ describe('TaskManager file deletions', () => {
     );
   });
 
-  it('sends no sandbox fields for a file task, so a stale image cannot block it', async () => {
+  it('sends no sandbox fields for a file task', async () => {
     const user = userEvent.setup();
-    renderEditor({ ...fileTask, evaluation_mode: 'file', base_docker_image: 'Not A Valid Image' });
+    renderEditor({ ...fileTask, evaluation_mode: 'file', time_limit_sec: 120 });
     await user.click(screen.getByRole('button', { name: 'Save Changes' }));
     await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1));
     const formData = mockUpdate.mock.calls[0][0].formData;
-    expect(formData.get('base_docker_image')).toBeNull();
-    expect(formData.get('gpu_required')).toBeNull();
+    expect(formData.get('time_limit_sec')).toBeNull();
+    expect(formData.get('ban_magic_commands')).toBeNull();
+  });
+
+  it('sends a notebook task its time limit and none of the retired environment fields', async () => {
+    const user = userEvent.setup();
+    renderEditor({ ...fileTask, time_limit_sec: 120 });
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1));
+    const formData = mockUpdate.mock.calls[0][0].formData;
+    expect(formData.get('time_limit_sec')).toBe('120');
+    for (const field of [
+      'ram_limit_mb',
+      'gpu_required',
+      'base_docker_image',
+      'apt_packages',
+      'pip_requirements',
+    ]) {
+      expect(formData.get(field)).toBeNull();
+    }
   });
 
   it('leaves the evaluator to admins', async () => {

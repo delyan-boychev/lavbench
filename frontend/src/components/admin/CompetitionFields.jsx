@@ -48,18 +48,12 @@ export default function CompetitionFields({
         onChange={(e) => onChange({ description: e.target.value })}
         rows={4}
       />
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <InputField
           label={t('admin.daily_limits')}
           type="number"
           value={value.max_eval_requests}
           onChange={number('max_eval_requests')}
-        />
-        <InputField
-          label={t('admin.ram_limit_override')}
-          type="number"
-          value={value.ram_limit_mb ?? ''}
-          onChange={number('ram_limit_mb')}
         />
         <InputField
           label={t('admin.time_limit_override')}
@@ -110,12 +104,6 @@ export default function CompetitionFields({
         />
       </div>
       <div className="flex flex-col gap-3 mt-2.5">
-        <ToggleField
-          label={t('admin.requires_gpu_workers')}
-          id={`${idPrefix}-gpu-req`}
-          checked={value.gpu_required}
-          onChange={(e) => onChange({ gpu_required: e.target.checked })}
-        />
         <ToggleField
           label={t('admin.double_blind_eval')}
           id={`${idPrefix}-double-blind`}

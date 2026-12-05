@@ -293,24 +293,10 @@ export default function TaskDetail({ task }) {
               {t('challenge.resource_limits')}
             </h4>
             <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-              <strong>{t('challenge.ram_limit_label')}:</strong>{' '}
-              {task.ram_limit_mb
-                ? `${task.ram_limit_mb} MB`
-                : t('challenge.default_value', { value: '8192 MB' })}
-            </div>
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
               <strong>{t('challenge.time_limit_label')}:</strong>{' '}
               {task.time_limit_sec
                 ? `${task.time_limit_sec}s`
                 : t('challenge.default_value', { value: '300s' })}
-            </div>
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-              <strong>{t('challenge.gpu_required_label')}:</strong>{' '}
-              {task.gpu_required === true
-                ? t('challenge.yes')
-                : task.gpu_required === false
-                  ? t('challenge.no')
-                  : t('challenge.challenge_default')}
             </div>
           </div>
 
