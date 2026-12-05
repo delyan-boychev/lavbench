@@ -1,47 +1,38 @@
-export const WORKSPACE_WINDOW = 'lavbench-workspace';
-
 /**
- * Open or reuse the workspace tab; call it before any await so pop-up blockers allow it.
- * @param {string} [message] Shown in a new blank tab while the launch request runs
- * @returns {{ win: Window | null, fresh: boolean }} `fresh` is false for a reused workspace tab
+ * Open a new tab for the workspace; call it before any await so pop-up blockers allow it.
+ * @param {string} [message] Shown in the blank tab while the launch request runs
+ * @returns {Window | null} null when the browser blocked the tab
  */
 export function openWorkspaceWindow(message = '') {
-  // An empty URL reuses an open workspace tab without reloading it
-  const win = window.open('', WORKSPACE_WINDOW);
-  if (!win) return { win: null, fresh: false };
-  let fresh = false;
-  try {
-    // The Hub page must not reach back into LavBench; the tab name still targets it
-    win.opener = null;
-    fresh = win.location.href === 'about:blank';
-    if (fresh && message) {
-      win.document.title = message;
-      win.document.body.textContent = message;
-    }
-  } catch {
-    // The reused tab holds the Hub, on another origin
+  const win = window.open('', '_blank');
+  if (!win) return null;
+  // The Hub page must not reach back into LavBench
+  win.opener = null;
+  if (message) {
+    win.document.title = message;
+    win.document.body.textContent = message;
   }
   win.focus();
-  return { win, fresh };
+  return win;
 }
 
 /**
- * Hand the single-use launch token to the Hub in the workspace tab, with a form POST.
+ * Hand the single-use launch token to the Hub with a form POST submitted inside the new tab.
+ * Browsers cannot find a tab by name once its opener is cut, so the form never targets one.
+ * @param {Window} win The tab from openWorkspaceWindow, still on about:blank
  * @param {{ launch_url: string, launch_token: string }} launch
  */
-export function postLaunchForm(launch) {
-  const form = document.createElement('form');
+export function postLaunchForm(win, launch) {
+  const doc = win.document;
+  const form = doc.createElement('form');
   form.method = 'POST';
   form.action = launch.launch_url;
   // No rel="noreferrer": the Hub refuses a launch whose Origin is null
-  form.target = WORKSPACE_WINDOW;
-  form.style.display = 'none';
-  const token = document.createElement('input');
+  const token = doc.createElement('input');
   token.type = 'hidden';
   token.name = 'launch_token';
   token.value = launch.launch_token;
   form.appendChild(token);
-  document.body.appendChild(form);
+  doc.body.appendChild(form);
   form.submit();
-  form.remove();
 }

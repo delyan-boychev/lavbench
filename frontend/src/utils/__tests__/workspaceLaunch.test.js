@@ -1,66 +1,53 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { WORKSPACE_WINDOW, openWorkspaceWindow, postLaunchForm } from '../workspaceLaunch';
+import { openWorkspaceWindow, postLaunchForm } from '../workspaceLaunch';
+
+function blankTab() {
+  return {
+    document: document.implementation.createHTMLDocument(''),
+    focus: vi.fn(),
+    opener: window,
+  };
+}
 
 describe('openWorkspaceWindow', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it('opens a named blank tab and writes the waiting message into it', () => {
-    const doc = document.implementation.createHTMLDocument('');
-    const win = {
-      location: { href: 'about:blank' },
-      document: doc,
-      focus: vi.fn(),
-      opener: window,
-    };
+  it('opens a new blank tab, cuts its opener and writes the waiting message', () => {
+    const win = blankTab();
     const open = vi.spyOn(window, 'open').mockReturnValue(/** @type {any} */ (win));
-    const result = openWorkspaceWindow('Opening your workspace...');
-    expect(open).toHaveBeenCalledWith('', WORKSPACE_WINDOW);
+    expect(openWorkspaceWindow('Opening your workspace...')).toBe(win);
+    expect(open).toHaveBeenCalledWith('', '_blank');
     expect(win.opener).toBeNull();
-    expect(result).toEqual({ win, fresh: true });
-    expect(doc.body.textContent).toBe('Opening your workspace...');
-    expect(win.focus).toHaveBeenCalled();
-  });
-
-  it('reuses an open workspace tab on the Hub without touching it', () => {
-    const win = {
-      get location() {
-        throw new DOMException('cross-origin', 'SecurityError');
-      },
-      set opener(_value) {
-        throw new DOMException('cross-origin', 'SecurityError');
-      },
-      focus: vi.fn(),
-    };
-    vi.spyOn(window, 'open').mockReturnValue(/** @type {any} */ (win));
-    expect(openWorkspaceWindow('Opening')).toEqual({ win, fresh: false });
+    expect(win.document.title).toBe('Opening your workspace...');
+    expect(win.document.body.textContent).toBe('Opening your workspace...');
     expect(win.focus).toHaveBeenCalled();
   });
 
   it('reports a blocked pop-up', () => {
     vi.spyOn(window, 'open').mockReturnValue(null);
-    expect(openWorkspaceWindow('Opening')).toEqual({ win: null, fresh: false });
+    expect(openWorkspaceWindow('Opening')).toBeNull();
   });
 });
 
 describe('postLaunchForm', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  function captureForm() {
+  it('POSTs the token from inside the new tab, with no target and the Origin kept', () => {
     const forms = [];
     vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(function submit() {
-      forms.push(this.cloneNode(true));
+      forms.push(this);
     });
-    return forms;
-  }
-
-  it('POSTs the token to the Hub in the workspace tab, with the Origin kept', () => {
-    const forms = captureForm();
-    postLaunchForm({ launch_url: 'https://hub.example/hub/launch', launch_token: 'tok' });
+    const win = blankTab();
+    postLaunchForm(/** @type {any} */ (win), {
+      launch_url: 'https://hub.example/hub/launch',
+      launch_token: 'tok',
+    });
     expect(forms).toHaveLength(1);
     const form = forms[0];
+    expect(form.ownerDocument).toBe(win.document);
     expect(form.method.toLowerCase()).toBe('post');
     expect(form.action).toBe('https://hub.example/hub/launch');
-    expect(form.target).toBe(WORKSPACE_WINDOW);
+    expect(form.target).toBe('');
     expect(form.getAttribute('rel')).toBeNull();
     const input = form.querySelector('input[name=launch_token]');
     expect(input.type).toBe('hidden');
