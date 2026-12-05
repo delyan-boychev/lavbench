@@ -169,7 +169,7 @@ nanoColab builds every notebook environment, and evaluation workers run the note
 
 If the Python versions and machines cannot load, the field says "Could not load the Python versions and machines from nanoColab." and **Retry** asks again.
 
-Every stage starts with this environment and compute, the test stage included. A stage that keeps it follows your later changes until its workspaces are published. In a competition with stages, a task without a stage (possible while only a test stage exists, or for older tasks) runs in the competition's own environment, which has no workspaces.
+Every stage starts with this environment and compute, the test stage included. A stage that keeps it follows your later changes until it starts or its workspaces are published. In a competition with stages, a task without a stage (possible while only a test stage exists, or for older tasks) runs in the competition's own environment, which has no workspaces.
 
 ### Requirements
 
@@ -224,8 +224,8 @@ When an image becomes **Built**, LavBench runs the baselines of the stage's note
 ### When a Build Fails
 
 1. Read the message under the badge: "The Python environment could not be built. Change the requirements or build it again.", followed by nanoColab's details.
-2. If the requirements caused it, change them and save. The changed requirements get a new build.
-3. Otherwise, for example after a temporary fault at nanoColab, click **Build again**. Only administrators see it, and only until the stage is published.
+2. If the requirements caused it, change them and save, before the stage starts. The changed requirements get a new build.
+3. Otherwise, for example after a temporary fault at nanoColab, click **Build again**. Only administrators see it. It also works once the stage has started, since the requirements stay the same.
 
 A failed build stays failed until you do one of the two. While it does, a stage with workspaces shows the status chip **Problem** with the same message, and **Publish** is refused (`ERR_ENVIRONMENT_BUILD_FAILED`).
 
@@ -234,13 +234,14 @@ A failed build stays failed until you do one of the two. While it does, a stage 
 A stage can have its own Python version, requirements, machine and GPU, for example a final round on a larger machine. Only administrators can change it.
 
 1. Create the stage first: the section appears when you edit a saved stage.
-2. In **Manage Competitions & Tasks**, click **Edit** on the stage. The section **Environment and compute** says "A stage starts with the competition's. Give it its own until its workspaces are published."
+2. In **Manage Competitions & Tasks**, click **Edit** on the stage. The section **Environment and compute** says "A stage starts with the competition's. Give it its own until the stage starts or its workspaces are published."
 3. Turn off **Use the competition's environment and compute**. **Python version**, **Machine**, **GPU** and **Requirements** appear, filled in with the competition's.
 4. Change what the stage needs and click **Save Changes**. The stage's environment is checked and built as above; its badge shows the build.
 5. To go back, turn **Use the competition's environment and compute** on again and save.
 
 - Until the competition has an environment, the section says "The competition has no environment and compute yet. Save them in the competition's settings first." with **Edit workspace settings**, and a stage change is refused with "Save the competition's Python environment first." (`ERR_ENVIRONMENT_NOT_SET`).
-- Publishing a stage's workspaces freezes its environment, image and compute. The section then says "This stage's workspaces are published, so its environment and compute are locked."
+- A stage's environment, image and compute freeze when the stage starts or its workspaces are published, whichever comes first, so every run of the stage uses the same environment. The section then says "This stage has started or its workspaces are published, so its environment and compute are locked.", and a change is refused on the field you changed with "The environment and compute are frozen: the stage has started or its workspaces are published." (`ERR_ENVIRONMENT_FROZEN`).
+- A change to the competition's **Python environment and compute** no longer reaches a stage that has started. Once every stage has started or is published, those fields are locked with "Every stage has started or is published, so the environment and compute are locked." The workspace settings below them stay editable until the workspaces are published.
 - In the **Workspaces** view, each stage says "Uses the competition's environment and compute" or "Has its own environment and compute".
 
 ### Test Stage and Contest Stages

@@ -119,6 +119,7 @@ def list_environments(challenge_id: Any) -> dict[str, Any]:
     return {
         "environments": [envs.environment_dict(env, owner, show_message) for env, owner in rows],
         "setting_locked": envs.setting_locked([env for env, _ in rows]),
+        "environment_locked": envs.every_environment_frozen(rows),
     }
 
 
@@ -156,16 +157,14 @@ def publish_environment(challenge_id: Any, environment_id: Any) -> dict[str, Any
 )
 @role_required(["admin"])
 @api.validate(
-    resp=Response(HTTP_200=EnvironmentResponse, HTTP_404=ErrorResponse, HTTP_409=ErrorResponse),
+    resp=Response(HTTP_200=EnvironmentResponse, HTTP_404=ErrorResponse),
     tags=["Environment"],
     security=[{"cookieAuth": []}],
 )
-def retry_environment_build(challenge_id: Any, environment_id: Any) -> dict[str, Any] | ErrorResult:
+def retry_environment_build(challenge_id: Any, environment_id: Any) -> dict[str, Any]:
     """Ask nanoColab again to build an environment image whose build failed."""
     env, owner = _environment(challenge_id, environment_id)
-    error = envs.retry_build(env, request.user["user_id"])
-    if error:
-        return error
+    envs.retry_build(env, request.user["user_id"])
     return envs.environment_dict(env, owner)
 
 

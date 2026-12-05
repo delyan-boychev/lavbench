@@ -157,6 +157,7 @@ DEFAULT_ERROR_MESSAGES = {
     "ERR_ENVIRONMENT_NOT_ENABLED": "This task has no workspace.",
     "ERR_ENVIRONMENT_SYNC_FAILED": "The workspaces could not be synchronised with nanoColab.",
     "ERR_ENVIRONMENT_LOCKED": "The workspaces are published, so this can no longer change.",
+    "ERR_ENVIRONMENT_FROZEN": "The environment and compute are frozen: the stage has started or its workspaces are published.",
     "ERR_ENVIRONMENT_NOT_OPEN": "The workspace is not open right now.",
     "ERR_ENVIRONMENT_PREPARING": "The workspace is being prepared. Please try again shortly.",
     "ERR_ENVIRONMENT_FULL": "The workspaces have no free places left.",

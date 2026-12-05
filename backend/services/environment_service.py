@@ -34,6 +34,7 @@ from models import (
 from schemas.environment import WORKSPACE_DEFAULT_GIB
 from services import environment_build as builds
 from services.audit_service import log_action
+from services.contest_rules import NOT_STARTED, window_state
 from services.environment_package import (
     PackageError,
     build,
@@ -597,6 +598,19 @@ def setting_locked(envs: list[Environment | None]) -> bool:
     return bool(envs) and all(env is not None and env.is_published for env in envs)
 
 
+def environment_frozen(env: Environment | None, owner: Owner) -> bool:
+    """A chosen environment and compute freeze once the workspaces are published or the stage
+    (or the competition without stages) starts; one not chosen yet still takes its first."""
+    if env is None or not env.lock:
+        return False
+    return env.is_published or window_state(owner.challenge, owner.stage).state != NOT_STARTED
+
+
+def every_environment_frozen(rows: list[tuple[Environment | None, Owner]]) -> bool:
+    """True when no stage's environment can change, so the competition's choice is locked."""
+    return bool(rows) and all(environment_frozen(env, owner) for env, owner in rows)
+
+
 def environment_data_gib(owner: Owner) -> int:
     """The task data's size in GiB, measured from the files, which publishing freezes."""
     try:
@@ -643,6 +657,7 @@ def environment_dict(
         "auto_publish": bool(env and env.auto_publish),
         "published_at": to_tz_iso(env.published_at, timezone) if env and env.published_at else None,
         "follows_default": env.follows_default if env else True,
+        "locked": environment_frozen(env, owner),
         "python_version": source.python_version if source else "",
         "requirements": source.requirements if source else "",
         "profile_id": source.profile_id if source else "",
@@ -730,7 +745,7 @@ def check_choice(
     field: str,
     name: str,
     actor: str,
-    locked: bool,
+    frozen: bool,
 ) -> dict[str, Any] | ErrorResult:
     """Check a Python version, requirements and compute against what is stored.
 
@@ -752,8 +767,15 @@ def check_choice(
     choice = dict(stored or {})
     if not environment_changed and not compute_changed:
         return choice
-    if locked and stored is not None:
-        return err("ERR_ENVIRONMENT_LOCKED", 409)
+    if frozen and stored is not None:
+        changed = {
+            "python_version": python_version,
+            "requirements": requirements,
+            "profile_id": profile_id,
+            "gpu_type": gpu_type,
+        }
+        first = next(key for key, value in changed.items() if value != stored[key])
+        return err("ERR_ENVIRONMENT_FROZEN", 409, field=f"{field}{first}")
     # Nothing is written yet, so no connection waits on nanoColab or the package index
     end_db_transaction()
     if compute_changed:
@@ -789,8 +811,9 @@ def check_workspace_setting(
                 422,
                 field="workspace.archive_until",
             )
-    locked = setting_locked([owner.environment() for owner in workspace_owners(challenge)])
+    rows = [(owner.environment(), owner) for owner in workspace_owners(challenge)]
     workspace_keys = ("enabled", "auto_publish", "workspace_gib", "archive_until")
+    locked = setting_locked([env for env, _ in rows])
     if stored is not None and locked and any(values[key] != stored[key] for key in workspace_keys):
         return err("ERR_ENVIRONMENT_LOCKED", 409)
     choice = check_choice(
@@ -799,7 +822,7 @@ def check_workspace_setting(
         field="workspace.",
         name=challenge.title,
         actor=actor,
-        locked=locked,
+        frozen=every_environment_frozen(rows),
     )
     if isinstance(choice, tuple):
         return choice
@@ -837,14 +860,16 @@ def _take_choice(env: Environment, choice: dict[str, Any], actor_id: Any) -> Non
     env.requested_by = actor_id
 
 
-def _derive(env: Environment, setting: WorkspaceSetting | None, actor_id: Any) -> None:
+def _derive(
+    env: Environment, owner: Owner, setting: WorkspaceSetting | None, actor_id: Any
+) -> None:
     if setting is None:
         env.enabled = False
         return
     for key in ("enabled", "auto_publish", "workspace_gib", "archive_until"):
         setattr(env, key, getattr(setting, key))
     env.sync_error = None
-    if env.follows_default:
+    if env.follows_default and not environment_frozen(env, owner):
         _take_choice(env, {key: getattr(setting, key) for key in CHOICE_FIELDS}, actor_id)
 
 
@@ -882,7 +907,7 @@ def apply_workspace_setting(challenge: Challenge, actor_id: Any = None) -> None:
                 continue
             env = new_environment(owner)
         if not env.is_published:
-            _derive(env, setting, actor_id)
+            _derive(env, owner, setting, actor_id)
             if staged and owner.stage is None:
                 # Once the competition has stages, its own environment has no workspaces
                 env.enabled = False
@@ -907,10 +932,10 @@ def check_stage_choice(
         return err("ERR_ENVIRONMENT_NOT_SET", 409, field="environment.use_default")
     owner = Owner(challenge=stage.challenge, stage=stage)
     env = owner.environment()
-    published = bool(env and env.is_published)
+    frozen = environment_frozen(env, owner)
     follows = env is None or env.follows_default
-    if published and follows != values["use_default"]:
-        return err("ERR_ENVIRONMENT_LOCKED", 409)
+    if frozen and follows != values["use_default"]:
+        return err("ERR_ENVIRONMENT_FROZEN", 409, field="environment.use_default")
     if values["use_default"]:
         return {"use_default": True}
     # A stage that follows the competition starts its own choice from the competition's
@@ -921,7 +946,7 @@ def check_stage_choice(
         field="environment.",
         name=owner.name,
         actor=actor,
-        locked=published,
+        frozen=frozen,
     )
     if isinstance(choice, tuple):
         return choice
@@ -932,7 +957,7 @@ def save_stage_choice(stage: Stage, checked: dict[str, Any], actor_id: Any) -> b
     """Store a checked stage choice; True when it changed. The caller applies the setting."""
     owner = Owner(challenge=stage.challenge, stage=stage)
     env = owner.environment(for_update=True) or new_environment(owner)
-    if env.is_published:
+    if environment_frozen(env, owner):
         return False
     before = (env.follows_default, stage_choice_values(env))
     env.follows_default = bool(checked["use_default"])
@@ -941,13 +966,14 @@ def save_stage_choice(stage: Stage, checked: dict[str, Any], actor_id: Any) -> b
     return before != (env.follows_default, stage_choice_values(env))
 
 
-def retry_build(env: Environment, actor_id: Any) -> ErrorResult | None:
-    """Ask nanoColab again for a failed build; it rebuilds a failed environment on request."""
+def retry_build(env: Environment, actor_id: Any) -> None:
+    """Ask nanoColab again for a failed build; it rebuilds a failed environment on request.
+
+    A frozen environment may build again, since the requirements it builds stay the same.
+    """
     env = builds.row_for_update(env)
-    if env.is_published or not env.lock:
-        return err("ERR_ENVIRONMENT_LOCKED", 409)
     if env.build_state != builds.FAILED:
-        return None
+        return
     env.build_state = builds.WAITING
     env.build_error_code = env.build_error = None
     env.requested_by = actor_id

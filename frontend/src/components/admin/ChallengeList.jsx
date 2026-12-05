@@ -141,11 +141,11 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
     editingChallenge?.id ?? (editingStage ? stageChallengeId : null),
     { enabled: isAdmin && workspacesOffered(workspaceCatalog) },
   );
-  const workspaceLocked = workspaceList.data
-    ? workspaceList.data.setting_locked
-    : workspaceList.isError
-      ? false
-      : null;
+  // Null while the list loads keeps the fields disabled; a failed list leaves them to the save
+  const listedLock = (/** @type {string} */ key) =>
+    workspaceList.data ? workspaceList.data[key] : workspaceList.isError ? false : null;
+  const workspaceLocked = listedLock('setting_locked');
+  const environmentLocked = listedLock('environment_locked');
 
   /** @param {any} challenge @param {{ workspace?: boolean }} [options] */
   const openEditChallenge = (challenge, { workspace = false } = {}) => {
@@ -623,6 +623,7 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
             timezone={editingChallenge.timezone || 'UTC'}
             environments={workspaceList.data?.environments}
             settingLocked={workspaceLocked}
+            environmentLocked={environmentLocked}
             hasStages={(editingChallenge.stages?.length ?? 0) > 0}
             differences={editedChallenge?.workspace?.test_stage_differences}
             reveal={revealWorkspace}

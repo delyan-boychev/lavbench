@@ -517,6 +517,14 @@ def workspace_scenarios() -> list[tuple]:
             [edit(stage_titles["live"])],
             STAGE_FORM,
         ),
+        # The closed stage started without being published, which froze it too
+        (
+            "admin",
+            "stage-form-environment-frozen",
+            "/admin",
+            [edit(stage_titles["closed"])],
+            STAGE_FORM,
+        ),
         ("admin", "workspaces-view", "/admin", [trial], WORKSPACES_VIEW),
         (
             "admin",

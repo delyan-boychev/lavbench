@@ -113,7 +113,6 @@ describe('EnvironmentBuild', () => {
 
   it.each([
     ['read only', { readOnly: true }, FAILED],
-    ['published', {}, { ...FAILED, published_at: '2026-01-01T00:00:00Z' }],
     ['not saved', {}, { ...FAILED, id: null }],
   ])('offers no retry when %s', (_name, props, env) => {
     renderWithProviders(<EnvironmentBuild env={env} {...props} />);

@@ -35,8 +35,7 @@ export default function EnvironmentBuild({
   const build = env.build || {};
   const state = STATES.has(build.state) ? build.state : 'NONE';
   const failed = state === 'FAILED';
-  // Publishing freezes the image, so only an unpublished stage builds again
-  const canRetry = failed && !readOnly && Boolean(env.id) && !env.published_at;
+  const canRetry = failed && !readOnly && Boolean(env.id);
 
   const handleRetry = async () => {
     try {

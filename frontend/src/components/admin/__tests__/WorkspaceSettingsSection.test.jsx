@@ -217,6 +217,7 @@ describe('WorkspaceSettingsSection', () => {
         initial={{ ...workspaceDraft(null), enabled: true }}
         hasStages
         settingLocked
+        environmentLocked
         environments={[
           { ...published, stage_id: 's1', stage_title: 'Round 1' },
           { ...published, stage_id: 's2', stage_title: 'Round 2' },
@@ -238,6 +239,7 @@ describe('WorkspaceSettingsSection', () => {
         initial={{ ...workspaceDraft(null), enabled: true }}
         hasStages
         settingLocked={false}
+        environmentLocked={false}
         environments={[{ ...published, stage_id: 's1', stage_title: 'Round 1' }]}
       />,
     );
@@ -246,9 +248,32 @@ describe('WorkspaceSettingsSection', () => {
     expect(screen.queryByText(/Infinity/)).not.toBeInTheDocument();
   });
 
+  it('locks only the environment and compute once every stage has started', () => {
+    renderWithProviders(
+      <Harness
+        initial={{ ...workspaceDraft(null), enabled: true }}
+        hasStages
+        settingLocked={false}
+        environmentLocked
+      />,
+    );
+    expect(
+      screen.getByText(
+        'Every stage has started or is published, so the environment and compute are locked.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText(/Requirements/)).toBeDisabled();
+    expect(screen.getByLabelText('Give students a workspace')).toBeEnabled();
+    expect(screen.getByLabelText(/Storage per student/)).toBeEnabled();
+  });
+
   it('keeps the fields disabled without a lock notice while the lock is loading', () => {
     renderWithProviders(
-      <Harness initial={{ ...workspaceDraft(null), enabled: true }} settingLocked={null} />,
+      <Harness
+        initial={{ ...workspaceDraft(null), enabled: true }}
+        settingLocked={null}
+        environmentLocked={null}
+      />,
     );
     expect(screen.getByLabelText('Give students a workspace')).toBeDisabled();
     expect(screen.getByLabelText(/Storage per student/)).toBeDisabled();
@@ -260,6 +285,7 @@ describe('WorkspaceSettingsSection', () => {
       <Harness
         initial={{ ...workspaceDraft(null), enabled: true, auto_publish: true }}
         settingLocked
+        environmentLocked
       />,
     );
     expect(screen.getByText('Applies to the whole competition.')).toBeInTheDocument();
