@@ -18,6 +18,7 @@ from typing import Any
 
 from flask import Response, current_app
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import defer
 
 from config import Config
 from models import (
@@ -44,7 +45,7 @@ from services.environment_package import (
     package_plan,
     solution_path,
 )
-from services.environment_resolver import normalized_requirements
+from services.environment_resolver import Pin, normalized_requirements, parse_requirements
 from services.nanocolab_client import (
     STAFF,
     SYSTEM,
@@ -963,29 +964,34 @@ def retry_build(env: Environment, actor_id: Any) -> ErrorResult | None:
     return None
 
 
-# What a test stage may differ in from a contest stage, each named in the setup's warning
-DIFFERENCE_KEYS = (
-    ("python_version", ("python_version",)),
-    ("packages", ("requirements", "lock")),
-    ("compute", ("profile_id", "cpu_cores", "memory_gib", "gpu_type")),
-)
+COMPUTE_KEYS = ("profile_id", "cpu_cores", "memory_gib", "gpu_type")
+
+
+def _pins(env: Environment) -> set[Pin]:
+    return set(parse_requirements(env.requirements or ""))
 
 
 def differences_from_test_stage(challenge: Challenge) -> list[dict[str, Any]]:
-    """Each contest stage whose environment or compute differs from the test stage's."""
-    stages = [owner.stage for owner in workspace_owners(challenge) if owner.stage is not None]
+    """Each contest stage whose Python, listed packages or compute differ from the test stage's.
+
+    Packages compare the listed pins, not the lock, since another Python resolves another
+    lock from the same pins.
+    """
+    stages = list(challenge.stages)
     test_stage = next((stage for stage in stages if stage.is_test), None)
     if test_stage is None:
         return []
-    # One query for every stage's environment, since admin lists build this per competition
-    stage_ids = [stage.id for stage in stages]
+    # One query for every stage, without the locks, since admin lists build this per competition
     envs = {
         env.stage_id: env
-        for env in Environment.query.filter(Environment.stage_id.in_(stage_ids)).all()
+        for env in Environment.query.filter(Environment.stage_id.in_([s.id for s in stages]))
+        .options(defer(Environment.lock))
+        .all()
     }
     test_env = envs.get(test_stage.id)
     if test_env is None:
         return []
+    test_pins = _pins(test_env)
     differences = []
     for stage in stages:
         env = envs.get(stage.id)
@@ -993,12 +999,13 @@ def differences_from_test_stage(challenge: Challenge) -> list[dict[str, Any]]:
             continue
         differs = [
             name
-            for name, keys in DIFFERENCE_KEYS
-            if any(getattr(test_env, key) != getattr(env, key) for key in keys)
+            for name, differ in (
+                ("python_version", env.python_version != test_env.python_version),
+                ("packages", _pins(env) != test_pins),
+                ("compute", any(getattr(env, k) != getattr(test_env, k) for k in COMPUTE_KEYS)),
+            )
+            if differ
         ]
-        if "python_version" in differs and test_env.requirements == env.requirements:
-            # Another Python always resolves another lock; the listed packages are the same
-            differs = [name for name in differs if name != "packages"]
         if differs:
             differences.append({"stage_title": stage.title, "differs": differs})
     return differences
