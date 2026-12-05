@@ -112,6 +112,9 @@ describe('CompetitionBar Component', () => {
     const badge = screen.getByTestId('competitor-competition-label');
     expect(badge).toBeInTheDocument();
     expect(badge).toHaveTextContent('Challenge Alpha');
+    // Theme classes the light theme overrides, not fixed colours
+    expect(badge).toHaveClass('bg-indigo-500/10', 'text-indigo-400');
+    expect(badge.style.color).toBe('');
     expect(screen.getByTitle('Your assigned competition')).toBeInTheDocument();
   });
 

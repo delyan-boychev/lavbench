@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { formatLocalizedDate } from '../../utils/formatDate';
-import { Star, Download, ChevronRight } from 'lucide-react';
+import { Download, ChevronRight } from 'lucide-react';
+import Badge from '../ui/Badge';
 import { formatScore } from '../../utils/formatScore';
 
 export default function BestSubmissionCard({
@@ -29,10 +30,7 @@ export default function BestSubmissionCard({
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-sm font-bold text-slate-200 truncate">{task.title}</span>
             {sub.is_final_selection && (
-              <span className="flex items-center gap-0.5 text-[10px] font-bold text-indigo-400">
-                <Star className="w-3 h-3" />
-                {t('submissions.final_selection_label')}
-              </span>
+              <Badge status="final_selection" label={t('submissions.final_selection_label')} />
             )}
           </div>
           <div className="flex items-center gap-3 text-xs text-slate-400 flex-wrap">

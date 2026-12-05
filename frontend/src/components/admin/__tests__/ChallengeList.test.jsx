@@ -19,9 +19,10 @@ vi.mock('../../../hooks/useAdminChallengesQuery', () => ({
   useAdminChallengesQuery: vi.fn(),
 }));
 
-const { mockUpdateChallenge, mockImportChallenge } = vi.hoisted(() => ({
+const { mockUpdateChallenge, mockImportChallenge, mockArchiveToggle } = vi.hoisted(() => ({
   mockUpdateChallenge: vi.fn(),
   mockImportChallenge: vi.fn(),
+  mockArchiveToggle: vi.fn(),
 }));
 
 vi.mock('../../../hooks/useChallengeMutations', () => {
@@ -31,7 +32,7 @@ vi.mock('../../../hooks/useChallengeMutations', () => {
     useDeleteChallenge: mutation,
     useFinalizeChallenge: mutation,
     useToggleRevealChallenge: mutation,
-    useArchiveToggle: mutation,
+    useArchiveToggle: () => ({ mutateAsync: mockArchiveToggle, isPending: false }),
     useExportChallenge: mutation,
     useImportChallenge: () => ({ mutateAsync: mockImportChallenge, isPending: false }),
   };
@@ -189,6 +190,22 @@ describe('ChallengeList role-based actions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Task Problems' }));
     const problem = screen.getByText('The task has no labels.parquet.');
     expect(problem.parentElement).toHaveClass('text-amber-300');
+  });
+
+  it.each([
+    [true, 'Competition archived.'],
+    [false, 'Competition restored.'],
+  ])('confirms the archive toggle in its own words (archived: %s)', async (archived, text) => {
+    const showToast = vi.fn();
+    useApp.mockReturnValue({ showToast, confirm: vi.fn(), selectedChallenge: challenge });
+    mockArchiveToggle.mockResolvedValue({
+      ok: true,
+      data: { message: 'Server English', challenge: { ...challenge, is_archived: archived } },
+    });
+    const { header } = renderAs('admin');
+
+    fireEvent.click(within(header).getByRole('button', { name: 'Archive' }));
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith(text));
   });
 
   it('imports the picked challenge file', async () => {

@@ -259,7 +259,13 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
     try {
       const res = await archiveToggleAct(id);
       if (res.ok) {
-        showToast(res.data?.message || t('admin.notifications.archive_toggle_success'));
+        showToast(
+          t(
+            res.data.challenge.is_archived
+              ? 'admin.notifications.challenge_archived'
+              : 'admin.notifications.challenge_restored',
+          ),
+        );
       } else {
         showApiError(res.data, 'admin.notifications.archive_failed');
       }

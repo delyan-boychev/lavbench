@@ -5,6 +5,7 @@ import { useAuth } from '../../AuthContext';
 import Navbar from './Navbar';
 import CompetitionBar from './CompetitionBar';
 import LoadingIndicator from '../ui/LoadingIndicator';
+import QueryErrorState from '../ui/QueryErrorState';
 import ErrorBoundary from '../ErrorBoundary';
 
 export default function ProtectedLayout() {
@@ -40,27 +41,7 @@ export default function ProtectedLayout() {
           background: 'var(--bg-base)',
         }}
       >
-        <div
-          role="alert"
-          style={{
-            maxWidth: 420,
-            padding: 24,
-            textAlign: 'center',
-            color: 'var(--text-muted)',
-            background: 'var(--bg-surface)',
-            border: '1px solid var(--border)',
-            borderRadius: 12,
-          }}
-        >
-          <p style={{ marginBottom: 16 }}>{t('api.ERR_AUTH_UNAVAILABLE')}</p>
-          <button
-            type="button"
-            onClick={fetchUser}
-            className="px-4 py-2 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-500 rounded-lg cursor-pointer transition-colors"
-          >
-            {t('common.retry')}
-          </button>
-        </div>
+        <QueryErrorState message={t('api.ERR_AUTH_UNAVAILABLE')} onRetry={fetchUser} />
       </div>
     );
   }

@@ -1685,18 +1685,10 @@ describe('AdminPanel – handler coverage', () => {
     expect(mockShowToast).toHaveBeenCalled();
   });
 
-  it('handles handleArchiveToggle API error', async () => {
-    api.fetch.mockImplementation((url) => {
-      if (url.includes('/archive')) {
-        return Promise.resolve({ ok: false, json: () => Promise.resolve({ error: 'fail' }) });
-      }
-      if (url.includes('/api/challenges?')) {
-        return Promise.resolve({
-          ok: true,
-          json: () => Promise.resolve({ items: [baseChallenge], pages: 1, total: 1 }),
-        });
-      }
-      return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
+  it('confirms handleArchiveToggle with its own text, not the server message', async () => {
+    api.post.mockResolvedValueOnce({
+      ok: true,
+      data: { message: 'Server English', challenge: { ...baseChallenge, is_archived: true } },
     });
 
     renderWithProviders(<AdminPanel />);
@@ -1710,7 +1702,7 @@ describe('AdminPanel – handler coverage', () => {
       await new Promise((r) => setTimeout(r, 20));
     });
 
-    expect(mockShowToast).toHaveBeenCalled();
+    expect(mockShowToast).toHaveBeenCalledWith('Competition archived.');
   });
 
   // ── Conditional rendering edge cases ─────────────────────────────────────

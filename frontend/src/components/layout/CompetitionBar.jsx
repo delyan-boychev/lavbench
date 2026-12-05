@@ -143,17 +143,15 @@ export default function CompetitionBar() {
           </span>
           {currentUser?.role === 'competitor' ? (
             <div
+              className="bg-indigo-500/10 border border-indigo-500/20 text-indigo-400"
               style={{
                 display: 'flex',
                 alignItems: 'center',
                 gap: 6,
                 padding: '4px 12px',
-                background: 'rgba(99, 102, 241, 0.08)',
-                border: '1px solid rgba(99, 102, 241, 0.2)',
                 borderRadius: 'var(--radius-sm)',
                 fontSize: '0.72rem',
                 fontWeight: 700,
-                color: 'rgb(129, 140, 248)',
                 userSelect: 'none',
                 minWidth: 0,
               }}

@@ -820,6 +820,10 @@ describe('SubmissionsView Page', () => {
         expect(screen.getByText('Task 1')).toBeInTheDocument();
         expect(screen.getAllByText('Final').length).toBeGreaterThanOrEqual(1);
       });
+      // The final marker is the shared status badge
+      for (const marker of screen.getAllByText('Final')) {
+        expect(marker.closest('span')).toHaveClass('rounded-full');
+      }
     });
 
     it('handles empty submissions list', async () => {

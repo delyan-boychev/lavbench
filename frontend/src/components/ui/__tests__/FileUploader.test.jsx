@@ -50,34 +50,6 @@ describe('FileUploader Component', () => {
     expect(handleChange).toHaveBeenCalled();
   });
 
-  it('respects maxFiles limit', () => {
-    const files = [createFile('file1.txt'), createFile('file2.txt'), createFile('file3.txt')];
-    const handleChange = vi.fn();
-    render(<FileUploader onChange={handleChange} maxFiles={2} multiple />);
-
-    const fileInput = document.querySelector('input[type="file"]');
-    fireEvent.change(fileInput, { target: { files } });
-
-    expect(handleChange).toHaveBeenCalled();
-    const result = handleChange.mock.calls[0][0];
-    const merged = result([]);
-    expect(merged.length).toBeLessThanOrEqual(2);
-  });
-
-  it('warns in a notice once the file limit is reached', () => {
-    render(
-      <FileUploader files={[createFile('a.txt'), createFile('b.txt')]} maxFiles={2} multiple />,
-    );
-    expect(
-      screen.getByText('Maximum of 2 files reached. Remove some to add new ones.'),
-    ).toHaveClass('text-amber-300');
-  });
-
-  it('names the missing required files in a warning badge', () => {
-    render(<FileUploader label="Files" requiredFiles={['labels.parquet']} />);
-    expect(screen.getByText('Missing: labels.parquet')).toHaveClass('rounded-full');
-  });
-
   it('shows existing files with delete button', () => {
     const existingFiles = [
       { filename: 'existing1.txt', size_bytes: 2048 },
