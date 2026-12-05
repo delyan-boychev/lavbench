@@ -1,6 +1,6 @@
 # Jury Portal Complete Guide
 
-Welcome to the LavBench Platform Jury Portal. As a member of the competition jury, you oversee competition progress, register competitors, inspect live submission logs, audit task environment build statuses, analyze custom evaluator metrics, conduct score audits, and issue final competition results.
+Welcome to the LavBench Platform Jury Portal. As a member of the competition jury, you oversee competition progress, register competitors, inspect live submission logs, check the build of each stage's Python environment, analyze custom evaluator metrics, conduct score audits, and issue final competition results.
 
 ---
 
@@ -10,7 +10,7 @@ Welcome to the LavBench Platform Jury Portal. As a member of the competition jur
 2. [Challenge Assignment and JuryChallenge Mapping](#2-challenge-assignment-and-jurychallenge-mapping)
 3. [Competitor Onboarding and One-Time Credential Slips](#3-competitor-onboarding-and-one-time-credential-slips)
 4. [Live Submission Tracking and Baseline Verification](#4-live-submission-tracking-and-baseline-verification)
-5. [Task Environment Build Error Diagnostics](#5-task-environment-build-error-diagnostics)
+5. [Platform and Task Problems](#5-platform-and-task-problems)
 6. [Custom Evaluator Scoring and Leaderboard Inspection](#6-custom-evaluator-scoring-and-leaderboard-inspection)
 7. [Manual Scoring and Score Justification Audit Trail](#7-manual-scoring-and-score-justification-audit-trail)
 8. [Data Exports](#8-data-exports)
@@ -38,7 +38,8 @@ Jury members possess specialized operational privileges to manage competitors, r
 | Edit finalized scores with mandatory audit justifications | **Yes** | **Yes** |
 | Finalize a stage or the whole competition (locks the ranking) | **Yes** | **No** |
 | Download Scores CSV and Submissions ZIP archives | **Yes** | **Yes** |
-| Create, edit, or delete challenges, stages, tasks, or Docker images | **No** | **Yes** |
+| Create, edit, or delete competitions | **No** | **Yes** |
+| Set the Python environment and compute of a competition or stage, or click **Build again** | **No** (read-only in **Workspaces**) | **Yes** |
 | Upload, replace or remove a task's custom evaluator | **No** | **Yes** |
 | Manage admin or jury user accounts | **No** | **Yes** |
 | Trigger database backups or configure worker nodes | **No** | **Yes** |
@@ -144,7 +145,7 @@ The platform enforces double-blind privacy controls during active competition:
 - the **Submissions** counts: queued, running, the oldest wait, and completions, failures and platform failures in the last 15 minutes;
 - the **Workspaces** of your own competitions.
 
-Workers, queues, checks and backups are for administrators; tell an administrator about an alert you cannot act on. The task editor's "No GPU worker online" hint reads the same data.
+Workers, queues, checks and backups are for administrators; tell an administrator about an alert you cannot act on.
 
 ### File-Task Submissions
 
@@ -163,36 +164,24 @@ Jury members can review organizer baseline submissions:
 
 ---
 
-## 5. Task Environment Build Error Diagnostics
+## 5. Platform and Task Problems
 
-During competition monitoring, jury members must quickly identify whether submission issues stem from competitor code defects or platform environment failures.
+During competition monitoring, jury members must quickly identify whether a failure comes from the competitor's code or from the platform.
 
-### Distinguishing Build Errors from Competitor Submission Errors
-
-| Diagnostic Parameter | Competitor Submission Error | Task Environment Build Error (problem registry) |
+| Diagnostic Parameter | Competitor Submission Error | Platform or Task Problem |
 | :--- | :--- | :--- |
-| **Failure Scope** | Isolated to a single competitor submission or notebook file. | Affects **all** competitor submissions for the target task. |
-| **Status Indicator** | Marked as `Failed` on the submission list view. | Task shows a warning indicator; problem codes like `ERR_TASK_BUILD_FAILED` or `ERR_BASELINE_FAILED` are listed in the task overview. Submissions are blocked with `ERR_TASK_NOT_READY`. |
-| **Root Causes** | Syntax errors, unhandled Python exceptions, missing `submission.parquet`, kernel OOM, or wall-clock runtime timeouts. | Invalid APT packages, Pip requirement version conflicts, or base image pull failures. |
-| **Log Locations** | **Execution Log** in the submission viewer (notebook stdout/stderr output inside container). | **Task Overview** problems banner or worker log feed (`[build lavbench_task_<id>]`). |
+| **Failure Scope** | Isolated to a single competitor submission or notebook file. | Affects **all** notebook submissions of a stage, or **all** submissions of one task. |
+| **Status Indicator** | Marked as `Failed` on the submission list view. | The stage's environment shows **Build failed**, or the task lists problem codes such as `ERR_BASELINE_FAILED` or `ERR_TASK_FILE_SYNC_FAILED` and refuses submissions with `ERR_TASK_NOT_READY`. A run that failed on the platform's side shows **Platform error**. |
+| **Root Causes** | Syntax errors, unhandled Python exceptions, missing `submission.parquet`, kernel OOM, or wall-clock runtime timeouts. | The stage's Python environment could not be built, a worker could not pull the environment image or sync the task's files, or the baseline failed. |
+| **Log Locations** | **Execution Log** in the submission viewer (notebook stdout/stderr output inside container). | The build message under the stage in **Workspaces**, the task's **Task Problems**, or the **Execution Log** of a **Platform error** run. |
 | **Quota Impact** | The submission counts toward the competitor's limits. A notebook rejected by AST validation creates no submission and does not count. | Submissions are blocked before they are created, so nothing counts. A run that failed on the platform's side (**Platform error**, `failed_infra`) never counts either. |
 
----
+### Checking a Problem Step by Step
 
-### Step-by-Step Guide for Inspecting Execution & Build Logs
-
-When troubleshooting a failed submission or blocked task queue:
-
-1. **Check Task Environment Status**:
-   - Open **Task Overview** or **Submissions** tab.
-   - Look for the environment warning indicator. If the problem registry lists **`ERR_TASK_BUILD_FAILED`**, the task image failed to compile on the worker; **`ERR_BASELINE_FAILED`** means the baseline run failed, was killed or was cleared from the queue.
-2. **Inspect Submission Logs**:
-   - Click the failed submission row to show it in the submission viewer.
-   - Read its **Execution Log** to examine stdout/stderr output produced during container execution.
-   - If the log indicates `Docker image lavbench_task_<id> not found` or `Environment setup failed`, the issue is a task environment failure.
-3. **Escalation Protocol to System Administrators**:
-   - When a task environment build failure occurs, copy the build error snippet from the submission log or task overview.
-   - Ask an administrator to fix the task's environment settings. Saving the fix queues a new baseline run about 60 seconds after the last change, and its success clears the task's build and baseline problem codes.
+1. **Check the environment.** Open **Workspaces** on the competition card (section 9). Until a stage's environment is **Built**, its notebook submissions are refused with "The Python environment for this task is not built yet. Please try again once it is ready."; **Build failed** shows nanoColab's message. Only an administrator changes an environment or clicks **Build again**.
+2. **Check the task.** Open the task's **Edit Config**. **Task Problems** lists its problem codes; **`ERR_BASELINE_FAILED`** means the baseline run failed, was killed or was cleared from the queue.
+3. **Read the logs.** Click the failed submission row to show it in the submission viewer and read its **Execution Log**. A **Platform error** run names the step that failed, for example "The environment image is not available".
+4. **Tell an administrator.** Copy the build message, the problem code or the log line. When the environment is built again, or the task is fixed and saved, the baseline runs again, and its success clears the task's baseline problem.
 
 ---
 
@@ -296,7 +285,8 @@ When the platform is connected to nanoColab, students can work in a JupyterLab w
 
 - **Where:** click **Workspaces** on the competition card in **Manage Competitions & Tasks**. The view lists each stage, or the whole competition when it has no stages, opening at its top; **Back** returns to the competition card.
 - **Status chip and phase line:** the same as the administrators see. The chip is **Off**, **Uploading**, **Preparing**, **Ready**, **Problem** or **Unknown**, with how old the status is ("Checked 20 seconds ago"); the line under the stage's title gives the phase, for example "Not published - opens ...", "Not published yet" (the start has passed without a publish), "Open - closes ..." or "Ended ..." (an ended stage shows no chip). For a problem the jury sees the reason without nanoColab's technical details; ask an administrator to fix it.
-- **Facts:** **Open** (the window, its end including the grace period), **Image** (by name), **Machine** (vCPU, memory and disk), **Places** and **Task folders**; **More details** shows **Keep archives until**. The jury has no **Publish**, **Extend** or **Edit settings** buttons.
+- **Environment:** the Python version, the machine and the GPU with the build badge (for example **Building**, **Built** or **Build failed**), and whether the stage uses the competition's environment and compute or its own.
+- **Facts:** **Open** (the window, its end including the grace period), **Disk per student**, **Places** and **Task folders**; **More details** shows **Keep archives until**. The jury has no **Publish**, **Extend**, **Build again** or **Edit settings** buttons.
 - **Show student workspaces:** every registered student with **First opened** (or **Not opened**), **Last opened** and the **Latest submission**. While the competition is double-blind, students appear by alias only.
 
 ---
@@ -308,7 +298,7 @@ Jury members create and edit tasks like administrators. The task editor starts w
 - A file task needs `labels.parquet` and `baseline_submission.parquet` in **Hidden: labels, baseline submission**; a notebook task needs `labels.parquet` there and a baseline notebook in **Students get these**. A missing file shows under **Task Problems** until it is uploaded; until then the task refuses every submission, your test runs included.
 - Saving sends the settings and notebooks first; the **Uploads** list at the top of the editor then removes the files marked for deletion and uploads the data files and the Hugging Face ZIP, one at a time, with progress, **Cancel** and **Retry** per row (administrator guide, "The Upload List").
 - The **Environment** tab holds the task's **Hugging Face data**, one ZIP of `models/<org>/<name>` and `datasets/<org>/<name>` folders (administrator guide, section 3). The jury can upload and remove it like an administrator until the workspaces are published; **Remove** takes effect on **Save Changes**.
-- The mode is locked once a competitor has submitted. So is the scoring: the metrics, the custom evaluator file, the public split percentage and `labels.parquet` are refused with "Scoring cannot change after competitors have submitted." and the editor disables them. Limits (RAM, time, GPU) and the import rules stay editable. Rescoring comes in a later release, so check the scoring with the baseline and in the test stage first.
+- The mode is locked once a competitor has submitted. So is the scoring: the metrics, the custom evaluator file, the public split percentage and `labels.parquet` are refused with "Scoring cannot change after competitors have submitted." and the editor disables them. The time limit and the import rules stay editable. Rescoring comes in a later release, so check the scoring with the baseline and in the test stage first.
 - After the workspaces are published, the folder and the public files are fixed, and only an administrator can replace hidden files. The jury sees **Reason for changing hidden files** disabled; ask an administrator for such a fix.
 - Only an administrator can upload, replace or remove the custom evaluator, at any time, because it runs on the server.
 - Assigned jury members can download every task file, hidden ones included, at any time.
