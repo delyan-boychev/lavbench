@@ -276,7 +276,7 @@ Competitor code runs within a hardened, zero-trust Docker container enforcing th
 
 ### Task Files on the Workers
 
-Each worker keeps a cache of every task's public files under `TASK_CACHE_DIR/task_{id}/data` and copies it into the run directory `/app/data` when a run starts. **Re-uploading a task file (or `labels.parquet`) under the same filename always replaces the previous copy**: the platform stores uploads under unique `saved_name`s, so the worker cache detects the change and syncs the new bytes; students always see the current file, never a stale copy. A file or labels sync that fails sets `ERR_TASK_FILE_SYNC_FAILED` or `ERR_TASK_LABELS_SYNC_FAILED` under **Task Problems**, and the next run that gets past that step clears it.
+Each worker keeps a cache of every task's public files under `TASK_CACHE_DIR/task_{id}/data` and copies it into the run directory `/app/data` when a run starts. **Re-uploading a task file (or `labels.parquet`) under the same filename always replaces the previous copy**: the platform stores uploads under unique `saved_name`s, so the worker cache detects the change and syncs the new bytes; students always see the current file, never a stale copy. A file sync that fails sets `ERR_TASK_FILE_SYNC_FAILED` under **Task Problems**, and the next run that gets past that step clears it. Labels never reach a worker: the server scores every run.
 
 ---
 
