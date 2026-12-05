@@ -208,6 +208,7 @@ Depending on the change, also:
 | `frontend-types` | `npm run check-types` (tsc --noEmit) |
 | `docker-build` | Image builds with Trivy scans, `docker compose up`, an evaluation worker, `scripts/api_smoke_test.py` with evaluation, then the `api.d.ts` and `docs/source/api` drift gates |
 | `docs-build` | Sphinx `make html` |
+| `nanocolab-contract` | Fails when `backend/tests/contracts/nanocolab-v1.openapi.json` differs from the contract on nanoColab's `dev` (`check_nanocolab_contract.py`, order-insensitive); skips with a notice without the `NANOCOLAB_CONTRACT_TOKEN` secret (CONTRIBUTING.md); advisory, never a required check |
 | `workflow-security` | `zizmor` on the workflows and `dependabot.yml`; actions are pinned by commit SHA with the version as a comment, and every workflow starts from `permissions: contents: read` |
 
 ### Pre-commit hooks

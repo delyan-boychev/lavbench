@@ -137,6 +137,33 @@ jobs:
           ignore-unfixed: true
           exit-code: "1"
 
+  nanocolab-contract:
+    name: nanoColab contract drift
+    runs-on: ubuntu-latest
+    env:
+      NANOCOLAB_REPOSITORY: Aleksis99/nano-colab
+      NANOCOLAB_REF: dev
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # nanoColab is private: a read-only token from this secret reads its contract (CONTRIBUTING.md)
+      - name: Compare the snapshot with the contract on nanoColab's dev
+        env:
+          NANOCOLAB_CONTRACT_TOKEN: ${{ secrets.NANOCOLAB_CONTRACT_TOKEN }}
+        run: |
+          if [[ -z "$NANOCOLAB_CONTRACT_TOKEN" ]]; then
+            echo "::notice title=nanoColab contract drift::Skipped: the NANOCOLAB_CONTRACT_TOKEN secret is not available to this run (a fork, or the secret is not added yet)"
+            exit 0
+          fi
+          upstream="$RUNNER_TEMP/nanocolab-v1.openapi.json"
+          curl -fsSL --retry 3 -o "$upstream" \
+            -H "Authorization: Bearer $NANOCOLAB_CONTRACT_TOKEN" \
+            -H "Accept: application/vnd.github.raw+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/$NANOCOLAB_REPOSITORY/contents/docs/api/nanocolab-v1.openapi.json?ref=$NANOCOLAB_REF"
+          python3 backend/scripts/check_nanocolab_contract.py "$upstream"
+
   workflow-security:
     name: Workflow security (zizmor)
     runs-on: ubuntu-latest
