@@ -101,8 +101,8 @@ export function useWorkspacesQuery(challengeId, environmentId, options = {}) {
 }
 
 /**
- * nanoColab's images and profiles and the work space limits; `available: false` means
- * workspaces are off on this platform.
+ * nanoColab's Python versions, machines and GPU types and the work space limits;
+ * `available: false` means the platform has no nanoColab.
  * @param {boolean} enabled
  */
 export function useWorkspaceCatalogQuery(enabled) {

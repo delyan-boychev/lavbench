@@ -13,6 +13,7 @@ vi.mock('../../../services/EnvironmentService', () => ({
     list: vi.fn(),
     getCatalog: vi.fn(),
     publish: vi.fn(),
+    retryBuild: vi.fn(),
     extend: vi.fn(),
     getWorkspaces: vi.fn(),
     liveUrl: (id) => `/api/challenges/${id}/environment/live`,
@@ -63,6 +64,10 @@ const READY = {
   enabled: true,
   auto_publish: false,
   published_at: null,
+  follows_default: true,
+  python_version: '3.12',
+  requirements: 'pandas==2.3.3\npyarrow==21.0.0',
+  profile_id: 'cpu-compact',
   compute_kind: 'CPU',
   cpu_cores: 2,
   memory_gib: 8,
@@ -70,8 +75,9 @@ const READY = {
   data_gib: 3,
   disk_gib: 13,
   gpu_type: null,
-  image_id: 'python-ml',
-  image_digest: null,
+  image_id: 'lavbench-env-1',
+  image_digest: 'sha256:abc',
+  build: { state: 'READY', error_code: null, error: null, digest: 'sha256:abc' },
   archive_until: '2099-05-31T17:03:00+03:00',
   max_attendance: 12,
   starts_at: '2099-05-01T09:00:00+03:00',
@@ -79,7 +85,6 @@ const READY = {
   asset_version: null,
   folders: ['image-classification'],
   status: STATUS,
-  image_name: 'Python ML (CPU)',
   phase: 'unpublished',
   auto_publish_at: null,
 };
@@ -117,9 +122,6 @@ const card = async (title, options = undefined) =>
 describe('WorkspacesPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    EnvironmentService.getCatalog.mockReturnValue(
-      ok({ images: [{ image_id: 'python-ml', name: 'Python ML (CPU)' }], profiles: [] }),
-    );
     EnvironmentService.getWorkspaces.mockReturnValue(ok({ workspaces: [] }));
   });
 
@@ -130,10 +132,14 @@ describe('WorkspacesPanel', () => {
     expect(within(first).getByTestId('environment-phase')).toHaveTextContent(
       /^Not published - opens May 1, 2099, 09:00/,
     );
-    expect(within(first).getByText('2 vCPU, 8 GiB memory, 13 GiB disk')).toBeInTheDocument();
-    expect(within(first).getByText('Python ML (CPU)')).toBeInTheDocument();
+    expect(within(first).getByText('13 GiB')).toBeInTheDocument();
+    expect(within(first).getByText('Python 3.12 · 2 vCPU, 8 GiB memory')).toBeInTheDocument();
+    expect(
+      within(first).getByText("Uses the competition's environment and compute"),
+    ).toBeInTheDocument();
+    expect(within(first).getByText('Built')).toBeInTheDocument();
     expect(within(first).getByText('12')).toBeInTheDocument();
-    expect(within(first).getAllByRole('term')).toHaveLength(5);
+    expect(within(first).getAllByRole('term')).toHaveLength(4);
     expect(within(first).queryByText('Keep archives until')).not.toBeInTheDocument();
     fireEvent.click(within(first).getByRole('button', { name: 'More details' }));
     expect(within(first).getByText('Keep archives until')).toBeInTheDocument();
@@ -273,20 +279,75 @@ describe('WorkspacesPanel', () => {
     }
   });
 
-  it('shows the jury the status and image name without actions', async () => {
+  it('shows the jury the status and what the stage runs without actions', async () => {
     renderPanel([READY, PUBLISHED], { readOnly: true, onEditSettings: vi.fn() });
     const first = await card('Round 1');
     expect(within(first).getByText('Ready')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Publish/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Extend' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Edit settings' })).not.toBeInTheDocument();
-    expect(within(first).getByText('Python ML (CPU)')).toBeInTheDocument();
+    expect(within(first).getByText('Python 3.12 · 2 vCPU, 8 GiB memory')).toBeInTheDocument();
   });
 
-  it('falls back to the image id without a name', async () => {
-    renderPanel([{ ...READY, image_name: null }], { readOnly: true });
+  it('names a GPU and a stage with its own environment', async () => {
+    renderPanel([{ ...READY, follows_default: false, compute_kind: 'GPU', gpu_type: 'L4' }]);
     const first = await card('Round 1');
-    expect(within(first).getByText('python-ml')).toBeInTheDocument();
+    expect(
+      within(first).getByText('Python 3.12 · 2 vCPU, 8 GiB memory · GPU L4'),
+    ).toBeInTheDocument();
+    expect(within(first).getByText('Has its own environment and compute')).toBeInTheDocument();
+  });
+
+  it('shows a failed build with its error and builds it again for the admin', async () => {
+    const failed = {
+      ...READY,
+      build: { state: 'FAILED', error_code: 'BUILD_FAILED', error: 'pip exited 1', digest: null },
+    };
+    EnvironmentService.retryBuild.mockReturnValue(
+      ok({ ...failed, build: { state: 'WAITING', error_code: null, error: null, digest: null } }),
+    );
+    renderPanel([failed]);
+    const first = await card('Round 1');
+    expect(within(first).getByText('Build failed')).toBeInTheDocument();
+    expect(
+      within(first).getByText(
+        'The Python environment could not be built. Change the requirements or build it again.',
+      ),
+    ).toBeInTheDocument();
+    expect(within(first).getByText('Details: pip exited 1')).toBeInTheDocument();
+    fireEvent.click(within(first).getByRole('button', { name: 'Build again' }));
+    await waitFor(() => expect(EnvironmentService.retryBuild).toHaveBeenCalledWith('c1', 'e1'));
+    expect(await within(first).findByText('Waiting to build')).toBeInTheDocument();
+    expect(mockShowToast).toHaveBeenCalledWith('The environment is being built again.');
+    expect(within(first).queryByRole('button', { name: 'Build again' })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['the jury', READY, { readOnly: true }],
+    ['a published stage', PUBLISHED, {}],
+  ])('offers no retry to %s', async (_who, base, props) => {
+    const build = { state: 'FAILED', error_code: 'BUILD_FAILED', error: null, digest: null };
+    renderPanel([{ ...base, build }], props);
+    const only = await card(base.stage_title);
+    expect(within(only).getByText('Build failed')).toBeInTheDocument();
+    expect(within(only).queryByRole('button', { name: 'Build again' })).not.toBeInTheDocument();
+  });
+
+  it('shows the environment of a competition whose workspaces are off', async () => {
+    renderPanel([
+      {
+        ...READY,
+        enabled: false,
+        phase: 'off',
+        status: { ...STATUS, state: 'off' },
+        build: { state: 'BUILDING', error_code: null, error: null, digest: null },
+      },
+    ]);
+    const first = await card('Round 1');
+    expect(within(first).getByText('Workspaces are off')).toBeInTheDocument();
+    expect(within(first).getByText('Python 3.12 · 2 vCPU, 8 GiB memory')).toBeInTheDocument();
+    expect(within(first).getByText('Building')).toBeInTheDocument();
+    expect(within(first).queryAllByRole('term')).toHaveLength(0);
   });
 
   it('names a competition without stages', async () => {

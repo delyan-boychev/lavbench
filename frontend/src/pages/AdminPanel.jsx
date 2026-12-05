@@ -37,15 +37,13 @@ import { useDiscardGuard } from '../hooks/useUnsavedChanges';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-/** A blank competition: in the browser's time zone, on CPU workers. */
+/** A blank competition, in the browser's time zone. */
 function newChallengeForm() {
   return {
     title: '',
     description: '',
     max_eval_requests: 10,
-    ram_limit_mb: 8192,
     time_limit_sec: 300,
-    gpu_required: false,
     start_time: '',
     end_time: '',
     is_frozen: false,

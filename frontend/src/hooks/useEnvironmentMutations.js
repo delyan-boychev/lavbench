@@ -33,6 +33,12 @@ export function usePublishEnvironment(challengeId) {
   );
 }
 
+export function useRetryEnvironmentBuild(challengeId) {
+  return useEnvironmentAction(challengeId, (environmentId) =>
+    EnvironmentService.retryBuild(challengeId, environmentId),
+  );
+}
+
 export function useExtendEnvironment(challengeId) {
   return useEnvironmentAction(
     challengeId,

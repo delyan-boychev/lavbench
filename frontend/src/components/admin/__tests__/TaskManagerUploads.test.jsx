@@ -68,14 +68,20 @@ function holdUploads() {
   );
 }
 
-function renderManager({ mode = 'edit', task = saved, onClose = vi.fn(), isAdmin = true } = {}) {
+function renderManager({
+  mode = 'edit',
+  task = saved,
+  onClose = vi.fn(),
+  isAdmin = true,
+  challenge = { id: 1, title: 'C', stages: [] },
+} = {}) {
   renderWithProviders(
     <TaskManager
       mode={mode}
       isAdmin={isAdmin}
       initialTask={mode === 'edit' ? task : undefined}
-      challenges={[{ id: 1, title: 'C', stages: [] }]}
-      selectedChallenge={{ id: 1, title: 'C' }}
+      challenges={[challenge]}
+      selectedChallenge={challenge}
       availableMetrics={{}}
       onClose={onClose}
     />,
@@ -370,7 +376,20 @@ describe('TaskManager upload list', () => {
     renderManager({ task: { ...saved, evaluation_mode: 'file' }, isAdmin: false });
     await tab(user, 'Environment');
     expect(screen.getByTestId('hf-data')).toBeInTheDocument();
-    expect(screen.queryByText('Docker Sandbox')).toBeNull();
+    expect(screen.queryByText(/Notebooks run in the Python environment/)).toBeNull();
+  });
+
+  it('creates a file task where the platform runs no notebooks', async () => {
+    const user = userEvent.setup();
+    renderManager({
+      mode: 'create',
+      challenge: { id: 1, title: 'C', stages: [], notebook_mode_available: false },
+    });
+    expect(screen.getByRole('combobox', { name: /Evaluation mode/ })).toHaveTextContent('File');
+    await user.type(screen.getByRole('textbox', { name: /Task Title/ }), 'Sentiment');
+    await user.click(screen.getByRole('button', { name: 'Create Task' }));
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+    expect(mockCreate.mock.calls[0][0].formData.get('evaluation_mode')).toBe('file');
   });
 
   it('shows the readiness problems the latest upload answered with', async () => {
