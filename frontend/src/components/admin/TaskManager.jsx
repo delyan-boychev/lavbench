@@ -10,6 +10,7 @@ import {
 import { useUploadQueue } from '../../hooks/useUploadQueue';
 import TaskService from '../../services/TaskService';
 import TaskForm from './TaskForm';
+import { notebookModeOn } from '../../utils/notebookMode';
 import { formatDateTime } from '../../utils/formatDate';
 import { formatMetricName } from '../../utils/metrics';
 import { useApiError, useApiErrorText } from '../../hooks/useApiError';
@@ -21,6 +22,7 @@ import { LABELS_FILE, parseTaskFiles, storedVisibility } from '../../utils/taskF
 const CODE_FIELDS = {
   ERR_TASK_MODE_LOCKED: 'evaluation_mode',
   ERR_NOTEBOOK_RUNS_UNAVAILABLE: 'evaluation_mode',
+  ERR_NOTEBOOK_MODE_UNAVAILABLE: 'evaluation_mode',
   ERR_EVALUATOR_SCRIPT_INVALID: 'evaluator_script',
   ERR_REASON_REQUIRED: 'reason',
   ERR_TASK_FOLDER_TAKEN: 'folder_name',
@@ -33,20 +35,14 @@ const CODE_FIELDS = {
 const FIELD_KEYS = { baseline_notebook: 'baseline' };
 
 /** The form fields of a stored task. */
-function formOfTask(task, selectedChallenge) {
+function formOfTask(task) {
   return {
     title: task.title || '',
     evaluation_mode: task.evaluation_mode || 'notebook',
     folder_name: task.folder_name || '',
     reason: '',
     description: task.description || '',
-    ram_limit_mb: task.ram_limit_mb != null ? task.ram_limit_mb : '',
     time_limit_sec: task.time_limit_sec != null ? task.time_limit_sec : '',
-    // A task without its own GPU flag inherits the challenge's, which defaults to CPU
-    gpu_required: task.gpu_required ?? selectedChallenge?.gpu_required ?? false,
-    base_docker_image: task.base_docker_image || '',
-    apt_packages: task.apt_packages || '',
-    pip_requirements: task.pip_requirements || '',
     ban_magic_commands: task.ban_magic_commands || false,
     banned_imports: task.banned_imports || '',
     whitelisted_imports: task.whitelisted_imports || '',
@@ -66,17 +62,11 @@ function formOfTask(task, selectedChallenge) {
 function emptyForm(selectedChallenge) {
   return {
     title: '',
-    // Without evaluation workers only file tasks run
-    evaluation_mode: selectedChallenge?.notebook_runs_available === false ? 'file' : 'notebook',
+    evaluation_mode: notebookModeOn(selectedChallenge) ? 'notebook' : 'file',
     folder_name: '',
     reason: '',
     description: '',
-    ram_limit_mb: '',
     time_limit_sec: '',
-    gpu_required: selectedChallenge?.gpu_required ?? false,
-    base_docker_image: '',
-    apt_packages: '',
-    pip_requirements: '',
     ban_magic_commands: false,
     banned_imports: '',
     whitelisted_imports: '',
@@ -133,7 +123,7 @@ export default function TaskManager({
   const fieldErrors = useFieldErrors();
   const { reset: resetErrors } = fieldErrors;
   const [taskForm, setTaskFormState] = useState(() =>
-    editingTask ? formOfTask(editingTask, selectedChallenge) : emptyForm(selectedChallenge),
+    editingTask ? formOfTask(editingTask) : emptyForm(selectedChallenge),
   );
 
   const [initialForm, setInitialForm] = useState(() => JSON.stringify(taskForm));
@@ -197,6 +187,10 @@ export default function TaskManager({
 
   // The server reports both locks with the task; a refusal still lands under its field
   const modeLocked = Boolean(editingTask?.mode_locked);
+  // The task's competition, found once for the form
+  const taskChallengeId = editingTask ? editingTask.challenge_id : selectedChallenge?.id;
+  const taskChallenge =
+    (challenges || []).find((c) => String(c.id) === String(taskChallengeId)) || selectedChallenge;
   const published = Boolean(editingTask?.files_locked);
   const storedFiles = parseTaskFiles(editingTask?.files);
   const deletedNames = editingTask?.filesToDelete || [];
@@ -217,11 +211,6 @@ export default function TaskManager({
   /** The fields this form shows an error under in its current state. */
   const shownFields = () => {
     const fields = new Set(['title', 'folder_name', 'evaluation_mode', 'stage_id']);
-    if (!fileMode) {
-      ['base_docker_image', 'apt_packages', 'pip_requirements'].forEach((field) =>
-        fields.add(field),
-      );
-    }
     if (!published) ['files', 'baseline'].forEach((field) => fields.add(field));
     if (!published || isAdmin) fields.add('hidden_files');
     if (isAdmin) fields.add('evaluator_script');
@@ -262,44 +251,6 @@ export default function TaskManager({
     if (needsReason && isAdmin && !taskForm.reason.trim()) {
       errors.reason = t('admin.tasks.hidden_reason_required');
     }
-    // File tasks show no sandbox or image fields, so nothing there can be fixed
-    if (fileMode) return errors;
-
-    const DOCKER_IMAGE_RE =
-      /^[a-z0-9]+(?:[._-][a-z0-9]+)*\/?[a-z0-9]+(?:[._-][a-z0-9]+)*(?::[a-zA-Z0-9_.-]+)?$/;
-    const APT_PACKAGE_RE = /^[a-zA-Z0-9.+-]+$/;
-    const PIP_REQUIREMENT_RE =
-      /^\s*([a-zA-Z0-9_.-]+)\s*(([><=!~]+)\s*[\w.*-]+(?:\s*,\s*[><=!~]+\s*[\w.*-]+)*)?\s*(#.*)?$/;
-
-    if (taskForm.base_docker_image && !DOCKER_IMAGE_RE.test(taskForm.base_docker_image)) {
-      errors.base_docker_image = t('admin.tasks.validation_invalid_docker_image');
-    }
-
-    if (taskForm.apt_packages) {
-      const packages = taskForm.apt_packages
-        .split('\n')
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const invalid = packages.filter((p) => !APT_PACKAGE_RE.test(p));
-      if (invalid.length > 0) {
-        errors.apt_packages = t('admin.tasks.validation_invalid_apt', {
-          packages: invalid.join(', '),
-        });
-      }
-    }
-
-    if (taskForm.pip_requirements) {
-      const lines = taskForm.pip_requirements
-        .split('\n')
-        .filter((l) => l.trim() && !l.trim().startsWith('#'));
-      const invalid = lines.filter((l) => !PIP_REQUIREMENT_RE.test(l.trim()));
-      if (invalid.length > 0) {
-        errors.pip_requirements = t('admin.tasks.validation_invalid_pip', {
-          requirements: invalid.join('; '),
-        });
-      }
-    }
-
     return errors;
   };
 
@@ -317,13 +268,8 @@ export default function TaskManager({
 
     // A file task runs no code, so its hidden sandbox fields are never sent or checked
     if (!fileMode) {
-      if (taskForm.ram_limit_mb) formData.append('ram_limit_mb', taskForm.ram_limit_mb);
       if (taskForm.time_limit_sec)
         formData.append('time_limit_sec', String(taskForm.time_limit_sec));
-      formData.append('gpu_required', String(taskForm.gpu_required));
-      formData.append('base_docker_image', taskForm.base_docker_image);
-      formData.append('apt_packages', taskForm.apt_packages);
-      formData.append('pip_requirements', taskForm.pip_requirements);
       formData.append('ban_magic_commands', String(taskForm.ban_magic_commands));
       formData.append('banned_imports', taskForm.banned_imports);
     }
@@ -421,7 +367,7 @@ export default function TaskManager({
 
   /** Show the saved task as the form's new starting point, with nothing left to send. */
   const adoptSavedTask = (saved) => {
-    const form = formOfTask(saved, selectedChallenge);
+    const form = formOfTask(saved);
     setIsCreatingTask(false);
     // The marks for deletion were sent; the copy starts clean
     setEditingTask({ ...saved, filesToDelete: [], baselineDeleted: false });
@@ -591,8 +537,7 @@ export default function TaskManager({
       onClose={handleClose}
       handleSaveCreateTask={handleSaveCreateTask}
       handleSaveUpdateTask={handleSaveUpdateTask}
-      challenges={challenges}
-      selectedChallenge={selectedChallenge}
+      taskChallenge={taskChallenge}
       availableMetrics={availableMetrics}
       formatMetricName={formatMetricName}
       taskFiles={taskFiles}

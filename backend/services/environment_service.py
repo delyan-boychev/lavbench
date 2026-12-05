@@ -1,4 +1,5 @@
-"""nanoColab environments: derived from the competition setting, synced, published and launched."""
+"""nanoColab environments: derived from the competition setting, built, synced, published and
+launched."""
 
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ from typing import Any
 
 from flask import Response, current_app
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import defer
 
 from config import Config
 from models import (
@@ -30,7 +32,9 @@ from models import (
     db,
 )
 from schemas.environment import WORKSPACE_DEFAULT_GIB
+from services import environment_build as builds
 from services.audit_service import log_action
+from services.contest_rules import NOT_STARTED, window_state
 from services.environment_package import (
     PackageError,
     build,
@@ -42,6 +46,7 @@ from services.environment_package import (
     package_plan,
     solution_path,
 )
+from services.environment_resolver import Pin, normalized_requirements, parse_requirements
 from services.nanocolab_client import (
     STAFF,
     SYSTEM,
@@ -49,7 +54,7 @@ from services.nanocolab_client import (
     NanoColabError,
     NanoColabUnavailableError,
 )
-from services.nanocolab_limits import cpu_profiles, current_limits, refresh_limits
+from services.nanocolab_limits import cpu_profiles, current_limits, gpu_types, refresh_limits
 from services.nanocolab_problems import (
     EXPORT_RETRY_SECONDS,
     file_too_large,
@@ -84,10 +89,6 @@ TEST_STAGE_IDLE_SHUTDOWN_SECONDS = 3600
 SYNC_LOCK_TTL = 3600
 READINESS_TTL = 86400
 RECONCILE_LOCK = "nanocolab_reconcile"
-IMAGE_NAMES_KEY = "nanocolab:image_names"
-# Kept a day so an outage does not blank the names; the sync beat refreshes them hourly
-IMAGE_NAMES_TTL = 86400
-IMAGE_NAMES_REFRESH_SECONDS = 3600
 # Last answer from nanoColab and last time it could not be reached, for the status page
 NANOCOLAB_CONTACT_KEY = "nanocolab:contact"
 NANOCOLAB_CONTACT_TTL = 86400
@@ -95,16 +96,17 @@ MAX_CANCELS_PER_RUN = 20
 EXTERNAL_ID_RE = re.compile(
     r"(stage|challenge)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 )
-SETTING_FIELDS = (
-    "enabled",
-    "auto_publish",
-    "image_id",
+# The environment and compute a stage runs in: the competition's default, or its own
+CHOICE_FIELDS = (
+    "python_version",
+    "requirements",
+    "lock",
     "profile_id",
     "cpu_cores",
     "memory_gib",
-    "workspace_gib",
-    "archive_until",
+    "gpu_type",
 )
+SETTING_FIELDS = ("enabled", "auto_publish", "workspace_gib", "archive_until", *CHOICE_FIELDS)
 
 
 def event_external_id(stage_id: Any, challenge_id: Any) -> str:
@@ -155,11 +157,15 @@ class Owner:
             query = query.filter(Task.stage_id.is_(None))
         return list(query.order_by(Task.id).all())
 
-    def environment(self) -> Environment | None:
+    def environment(self, for_update: bool = False) -> Environment | None:
+        """The owner's environment; ``for_update`` reads it again and locks its row to write."""
         if self.stage is not None:
-            env: Environment | None = Environment.query.filter_by(stage_id=self.stage.id).first()
+            query = Environment.query.filter_by(stage_id=self.stage.id)
         else:
-            env = Environment.query.filter_by(challenge_id=self.challenge.id).first()
+            query = Environment.query.filter_by(challenge_id=self.challenge.id)
+        if for_update:
+            query = query.with_for_update().populate_existing()
+        env: Environment | None = query.first()
         return env
 
 
@@ -509,6 +515,13 @@ def environment_status(env: Environment | None, timezone: str = "UTC") -> dict[s
             "message": env.package_error,
             **_error_fields(env),
         }
+    if env.build_state == builds.FAILED and not env.is_published:
+        return {
+            **status,
+            "state": "problem",
+            "code": "ERR_ENVIRONMENT_BUILD_FAILED",
+            "message": env.build_error,
+        }
     if env.sync_error:
         return {
             **status,
@@ -518,7 +531,7 @@ def environment_status(env: Environment | None, timezone: str = "UTC") -> dict[s
         }
     if env.package_state == UPLOADING:
         return {**status, "state": "uploading", "progress": env.package_progress}
-    if env.package_state != READY or not env.event_id:
+    if not draft_ready(env):
         return {**status, "state": "preparing"}
     if not env.is_published:
         return {**status, "state": "ready"}
@@ -585,6 +598,19 @@ def setting_locked(envs: list[Environment | None]) -> bool:
     return bool(envs) and all(env is not None and env.is_published for env in envs)
 
 
+def environment_frozen(env: Environment | None, owner: Owner) -> bool:
+    """A chosen environment and compute freeze once the workspaces are published or the stage
+    (or the competition without stages) starts; one not chosen yet still takes its first."""
+    if env is None or not env.lock:
+        return False
+    return env.is_published or window_state(owner.challenge, owner.stage).state != NOT_STARTED
+
+
+def every_environment_frozen(rows: list[tuple[Environment | None, Owner]]) -> bool:
+    """True when no stage's environment can change, so the competition's choice is locked."""
+    return bool(rows) and all(environment_frozen(env, owner) for env, owner in rows)
+
+
 def environment_data_gib(owner: Owner) -> int:
     """The task data's size in GiB, measured from the files, which publishing freezes."""
     try:
@@ -593,15 +619,23 @@ def environment_data_gib(owner: Owner) -> int:
         return 0
 
 
+def build_dict(env: Environment | None, show_message: bool) -> dict[str, Any]:
+    """The environment image's build, as the setup screens show it."""
+    if env is None:
+        return {"state": builds.NONE, "error_code": None, "error": None, "digest": None}
+    return {
+        "state": env.build_state,
+        "error_code": env.build_error_code,
+        "error": env.build_error if show_message else None,
+        "digest": env.image_digest if env.build_state == builds.READY else None,
+    }
+
+
 def environment_dict(
-    env: Environment | None,
-    owner: Owner,
-    show_message: bool = True,
-    names: dict[str, str] | None = None,
+    env: Environment | None, owner: Owner, show_message: bool = True
 ) -> dict[str, Any]:
-    """Settings and status; the status message, nanoColab's raw text, is for admins only."""
+    """Settings and status; nanoColab's raw texts (status message, build error) are for admins."""
     timezone = owner.challenge.timezone or "UTC"
-    names = image_names() if names is None else names
     setting = owner.challenge.workspace_setting
     source: Environment | WorkspaceSetting | None = env or setting
     archive_until = env.archive_until if env else None
@@ -610,7 +644,6 @@ def environment_dict(
         status["message"] = None
     workspace_gib = int(source.workspace_gib) if source else WORKSPACE_DEFAULT_GIB
     data = environment_data_gib(owner)
-    image_id = source.image_id if source else ""
     publish_at = auto_publish_at(env, owner)
     # Once due it is no longer a time ahead; the phase line then says it publishes when ready
     if publish_at is not None and utcnow() >= publish_at:
@@ -623,17 +656,22 @@ def environment_dict(
         "enabled": bool(env and env.enabled),
         "auto_publish": bool(env and env.auto_publish),
         "published_at": to_tz_iso(env.published_at, timezone) if env and env.published_at else None,
-        "compute_kind": env.compute_kind if env else "CPU",
+        "follows_default": env.follows_default if env else True,
+        "locked": environment_frozen(env, owner),
+        "python_version": source.python_version if source else "",
+        "requirements": source.requirements if source else "",
+        "profile_id": source.profile_id if source else "",
+        "compute_kind": "GPU" if source and source.gpu_type else "CPU",
         "cpu_cores": source.cpu_cores if source else 2,
         "memory_gib": source.memory_gib if source else 8,
+        "gpu_type": source.gpu_type if source else None,
         "workspace_gib": workspace_gib,
         "data_gib": data,
         "disk_gib": workspace_gib + data,
         "idle_shutdown_seconds": idle_shutdown_seconds(env, owner) if env else None,
-        "gpu_type": env.gpu_type if env else None,
-        "image_id": image_id,
-        "image_name": names.get(image_id),
+        "image_id": env.image_id if env else "",
         "image_digest": env.image_digest if env else None,
+        "build": build_dict(env, show_message),
         "archive_until": to_tz_iso(archive_until or default_archive_until(owner), timezone),
         "max_attendance": env.max_attendance if env and env.is_published else attendance(owner),
         "starts_at": to_tz_iso(owner.start, timezone),
@@ -646,66 +684,112 @@ def environment_dict(
     }
 
 
-# ── Competition setting ──
-
-
-def usable_image(image: dict[str, Any]) -> bool:
-    """A base image, or a custom one whose build is READY; events cannot use a Python base."""
-    # An older nanoColab lists only bases, without kind or build_state
-    kind = image.get("kind", "base")
-    state = image.get("build_state", READY if kind == "base" else None)
-    return kind in ("base", "custom") and state == READY
-
-
-def _image_names(images: list[dict[str, Any]]) -> dict[str, str]:
-    return {
-        str(image["image_id"]): str(image["name"])
-        for image in images
-        if image.get("image_id") and image.get("name")
-    }
+# ── Competition setting and stage choices ──
 
 
 def workspace_catalog() -> dict[str, Any] | ErrorResult:
-    """The images an event can use and the profiles, for the setting form and its checks."""
+    """The Python versions nanoColab builds and the compute it offers, for the setup forms."""
     client = NanoColabClient.from_config()
     if client is None:
         return err("ERR_NANOCOLAB_UNAVAILABLE", 503)
     try:
         catalog = client.catalog()
     except NanoColabError as exc:
-        # The cached names stay as they are, so an outage does not blank them
         logger.warning("nanoColab image catalog failed: %s", exc.message)
         return nanocolab_error(exc)
-    images = [image for image in catalog["images"] if usable_image(image)]
-    names = {"names": _image_names(images), "fetched_at": _utc_iso(utcnow())}
-    set_cached(IMAGE_NAMES_KEY, names, timeout=IMAGE_NAMES_TTL)
     refresh_limits(client)
-    return {"images": images, "profiles": cpu_profiles()}
+    versions = [
+        {key: base[key] for key in ("version", "python", "name", "default")}
+        for base in builds.python_bases(catalog["images"])
+    ]
+    return {"python_versions": versions, "profiles": cpu_profiles(), "gpu_types": gpu_types()}
 
 
-def _cached_image_names() -> dict[str, Any] | None:
-    cached = get_cached(IMAGE_NAMES_KEY)
-    if isinstance(cached, dict) and isinstance(cached.get("names"), dict):
-        return cached
-    return None
+def compute_choice(
+    profile_id: str, gpu_type: str | None, field: str
+) -> dict[str, Any] | ErrorResult:
+    """nanoColab's CPU profile (the first when none is named) and an offered GPU type."""
+    profiles = cpu_profiles()
+    profile = next((p for p in profiles if p["id"] == (profile_id or profiles[0]["id"])), None)
+    if profile is None:
+        names = ", ".join(str(p["name"]) for p in profiles)
+        return err(
+            "ERR_INVALID_WORKSPACE_PROFILE",
+            422,
+            message=f"Machine must be one of: {names}.",
+            field=f"{field}profile_id",
+            allowed=names,
+        )
+    offered = gpu_types()
+    if gpu_type and gpu_type not in offered:
+        allowed = ", ".join(offered)
+        return err(
+            "ERR_INVALID_GPU_TYPE",
+            422,
+            message=f"GPU must be one of: {allowed}." if offered else "nanoColab offers no GPU.",
+            field=f"{field}gpu_type",
+            allowed=allowed,
+        )
+    return {
+        "profile_id": profile["id"],
+        "cpu_cores": profile["cpu_cores"],
+        "memory_gib": profile["memory_gib"],
+        "gpu_type": gpu_type or None,
+    }
 
 
-def image_names() -> dict[str, str]:
-    """Image names by id from the cached catalog only; never asks nanoColab."""
-    cached = _cached_image_names()
-    return dict(cached["names"]) if cached else {}
+def check_choice(
+    stored: dict[str, Any] | None,
+    values: dict[str, Any],
+    *,
+    field: str,
+    name: str,
+    actor: str,
+    frozen: bool,
+) -> dict[str, Any] | ErrorResult:
+    """Check a Python version, requirements and compute against what is stored.
 
-
-def refresh_image_names() -> bool:
-    """Ask nanoColab for the catalog when the cached names are missing or old; True if asked."""
-    cached = _cached_image_names()
-    fetched_at = parse_iso_utc(cached.get("fetched_at")) if cached else None
-    if fetched_at is not None:
-        age = (utcnow() - fetched_at).total_seconds()
-        if 0 <= age < IMAGE_NAMES_REFRESH_SECONDS:
-            return False
-    workspace_catalog()
-    return True
+    Only a changed choice asks nanoColab, so other edits work while it is down. Returns the
+    stored values with the changes and the resolved lock.
+    """
+    requirements = normalized_requirements(values.get("requirements") or "")
+    python_version = values.get("python_version") or (stored or {}).get("python_version") or ""
+    profile_id = values.get("profile_id") or (stored or {}).get("profile_id") or ""
+    gpu_type = values.get("gpu_type") or None
+    environment_changed = stored is None or (python_version, requirements) != (
+        stored["python_version"],
+        stored["requirements"],
+    )
+    compute_changed = stored is None or (profile_id, gpu_type) != (
+        stored["profile_id"],
+        stored["gpu_type"],
+    )
+    choice = dict(stored or {})
+    if not environment_changed and not compute_changed:
+        return choice
+    if frozen and stored is not None:
+        changed = {
+            "python_version": python_version,
+            "requirements": requirements,
+            "profile_id": profile_id,
+            "gpu_type": gpu_type,
+        }
+        first = next(key for key, value in changed.items() if value != stored[key])
+        return err("ERR_ENVIRONMENT_FROZEN", 409, field=f"{field}{first}")
+    # Nothing is written yet, so no connection waits on nanoColab or the package index
+    end_db_transaction()
+    if compute_changed:
+        refresh_limits()
+        compute = compute_choice(profile_id, gpu_type, field)
+        if isinstance(compute, tuple):
+            return compute
+        choice.update(compute)
+    if environment_changed:
+        prepared = builds.prepare(python_version, requirements, field=field, name=name, actor=actor)
+        if isinstance(prepared, tuple):
+            return prepared
+        choice.update(prepared)
+    return choice
 
 
 def _setting_values(setting: WorkspaceSetting | None) -> dict[str, Any] | None:
@@ -713,16 +797,11 @@ def _setting_values(setting: WorkspaceSetting | None) -> dict[str, Any] | None:
 
 
 def check_workspace_setting(
-    challenge: Challenge, values: dict[str, Any], ends_at: datetime
+    challenge: Challenge, values: dict[str, Any], ends_at: datetime, actor: str
 ) -> dict[str, Any] | ErrorResult:
-    """Check a setting against the competition's end plus grace; adds the profile's resources."""
+    """Check a setting against the competition's end plus grace; adds the lock and resources."""
     setting = challenge.workspace_setting
     stored = _setting_values(setting)
-    resolved = {
-        **values,
-        "cpu_cores": setting.cpu_cores if setting else cpu_profiles()[0]["cpu_cores"],
-        "memory_gib": setting.memory_gib if setting else cpu_profiles()[0]["memory_gib"],
-    }
     if values["enabled"]:
         archive_until = values["archive_until"]
         latest = ends_at + timedelta(days=int(current_limits()["events"]["retention_days_max"]))
@@ -732,41 +811,22 @@ def check_workspace_setting(
                 422,
                 field="workspace.archive_until",
             )
-        choice_changed = (
-            stored is None
-            or not stored["enabled"]
-            or values["image_id"] != stored["image_id"]
-            or values["profile_id"] != stored["profile_id"]
-        )
-        # Only a new image or profile asks nanoColab, so other edits work while it is down
-        if choice_changed:
-            # Nothing is written yet, so no connection waits on nanoColab
-            end_db_transaction()
-            catalog = workspace_catalog()
-            if isinstance(catalog, tuple):
-                return catalog
-            if not any(i.get("image_id") == values["image_id"] for i in catalog["images"]):
-                return err("ERR_INVALID_WORKSPACE_IMAGE", 422, field="workspace.image_id")
-            profiles = catalog["profiles"]
-            profile = next((p for p in profiles if p["id"] == values["profile_id"]), None)
-            if profile is None:
-                names = ", ".join(p["name"] for p in profiles)
-                return err(
-                    "ERR_INVALID_WORKSPACE_PROFILE",
-                    422,
-                    message=f"Machine must be one of: {names}.",
-                    field="workspace.profile_id",
-                    allowed=names,
-                )
-            resolved["cpu_cores"] = profile["cpu_cores"]
-            resolved["memory_gib"] = profile["memory_gib"]
-    if (
-        stored is not None
-        and resolved != stored
-        and setting_locked([owner.environment() for owner in workspace_owners(challenge)])
-    ):
+    rows = [(owner.environment(), owner) for owner in workspace_owners(challenge)]
+    workspace_keys = ("enabled", "auto_publish", "workspace_gib", "archive_until")
+    locked = setting_locked([env for env, _ in rows])
+    if stored is not None and locked and any(values[key] != stored[key] for key in workspace_keys):
         return err("ERR_ENVIRONMENT_LOCKED", 409)
-    return resolved
+    choice = check_choice(
+        {key: stored[key] for key in CHOICE_FIELDS} if stored else None,
+        values,
+        field="workspace.",
+        name=challenge.title,
+        actor=actor,
+        frozen=every_environment_frozen(rows),
+    )
+    if isinstance(choice, tuple):
+        return choice
+    return {**{key: values[key] for key in workspace_keys}, **choice}
 
 
 def save_workspace_setting(challenge: Challenge, values: dict[str, Any]) -> bool:
@@ -776,52 +836,205 @@ def save_workspace_setting(challenge: Challenge, values: dict[str, Any]) -> bool
         setting = WorkspaceSetting(challenge_id=challenge.id)
         db.session.add(setting)
         challenge.workspace_setting = setting
-    changed = _setting_values(setting) != values
+    changed = _setting_values(setting) != {key: values[key] for key in SETTING_FIELDS}
     for key in SETTING_FIELDS:
         setattr(setting, key, values[key])
     return changed
 
 
-def _derive(env: Environment, setting: WorkspaceSetting | None, owner: Owner) -> None:
+def _take_choice(env: Environment, choice: dict[str, Any], actor_id: Any) -> None:
+    """Give the environment a Python version, requirements and compute; a new lock rebuilds."""
+    env.profile_id = choice["profile_id"]
+    env.cpu_cores = choice["cpu_cores"]
+    env.memory_gib = choice["memory_gib"]
+    env.gpu_type = choice["gpu_type"] or None
+    env.compute_kind = "GPU" if env.gpu_type else "CPU"
+    env.python_version = choice["python_version"]
+    env.requirements = choice["requirements"]
+    if env.lock == choice["lock"] and env.build_state != builds.NONE:
+        return
+    env.lock = choice["lock"]
+    env.image_id, env.image_digest = "", None
+    env.build_state = builds.WAITING if env.lock else builds.NONE
+    env.build_error_code = env.build_error = None
+    env.requested_by = actor_id
+
+
+def _derive(
+    env: Environment, owner: Owner, setting: WorkspaceSetting | None, actor_id: Any
+) -> None:
     if setting is None:
         env.enabled = False
         return
-    for key in ("enabled", "auto_publish", "image_id", "cpu_cores", "memory_gib"):
+    for key in ("enabled", "auto_publish", "workspace_gib", "archive_until"):
         setattr(env, key, getattr(setting, key))
-    env.compute_kind, env.gpu_type = "CPU", None
-    env.workspace_gib = setting.workspace_gib
-    env.archive_until = setting.archive_until
     env.sync_error = None
+    if env.follows_default and not environment_frozen(env, owner):
+        _take_choice(env, {key: getattr(setting, key) for key in CHOICE_FIELDS}, actor_id)
 
 
-def apply_workspace_setting(challenge: Challenge) -> None:
+def needs_sync(env: Environment) -> bool:
+    """Workspaces to keep in step with nanoColab, or an image still to build."""
+    return bool(env.enabled or env.build_state in builds.ACTIVE_STATES)
+
+
+def new_environment(owner: Owner) -> Environment:
+    # Column defaults apply only at insert, and the derivation reads these before it
+    env = Environment(
+        stage_id=owner.stage.id if owner.stage else None,
+        challenge_id=None if owner.stage else owner.challenge.id,
+        follows_default=True,
+        build_state=builds.NONE,
+        enabled=False,
+    )
+    db.session.add(env)
+    return env
+
+
+def apply_workspace_setting(challenge: Challenge, actor_id: Any = None) -> None:
     """Derive every unpublished environment of the competition from its setting, then sync."""
     setting = challenge.workspace_setting
     owners = workspace_owners(challenge)
+    staged = owners[0].stage is not None
+    if staged:
+        # Tasks without a stage still run in the competition's own environment
+        owners.append(Owner(challenge=challenge, stage=None))
     to_sync = []
     for owner in owners:
-        env = owner.environment()
+        env = owner.environment(for_update=True)
         if env is None:
-            if setting is None or not setting.enabled:
+            if setting is None:
                 continue
-            env = Environment(
-                stage_id=owner.stage.id if owner.stage else None,
-                challenge_id=None if owner.stage else challenge.id,
-            )
-            db.session.add(env)
+            env = new_environment(owner)
         if not env.is_published:
-            _derive(env, setting, owner)
-        if env.enabled:
+            _derive(env, owner, setting, actor_id)
+            if staged and owner.stage is None:
+                # Once the competition has stages, its own environment has no workspaces
+                env.enabled = False
+        if needs_sync(env):
             to_sync.append(env)
-    if owners[0].stage is not None:
-        # Once the competition has stages, its own environment no longer serves anyone
-        own = Owner(challenge=challenge, stage=None).environment()
-        if own is not None and not own.is_published:
-            own.enabled = False
     db.session.commit()
     for env in to_sync:
         enqueue_sync(env.id)
     publish_environment_update(challenge.id)
+
+
+def stage_choice_values(env: Environment) -> dict[str, Any]:
+    return {key: getattr(env, key) for key in CHOICE_FIELDS}
+
+
+def check_stage_choice(
+    stage: Stage, values: dict[str, Any], actor: str
+) -> dict[str, Any] | ErrorResult:
+    """Check a stage's own environment and compute, or its return to the competition's."""
+    setting = stage.challenge.workspace_setting
+    if setting is None:
+        return err("ERR_ENVIRONMENT_NOT_SET", 409, field="environment.use_default")
+    owner = Owner(challenge=stage.challenge, stage=stage)
+    env = owner.environment()
+    frozen = environment_frozen(env, owner)
+    follows = env is None or env.follows_default
+    if frozen and follows != values["use_default"]:
+        return err("ERR_ENVIRONMENT_FROZEN", 409, field="environment.use_default")
+    if values["use_default"]:
+        return {"use_default": True}
+    # A stage that follows the competition starts its own choice from the competition's
+    source = env if env is not None and env.lock else setting
+    choice = check_choice(
+        {key: getattr(source, key) for key in CHOICE_FIELDS},
+        values,
+        field="environment.",
+        name=owner.name,
+        actor=actor,
+        frozen=frozen,
+    )
+    if isinstance(choice, tuple):
+        return choice
+    return {"use_default": False, **choice}
+
+
+def save_stage_choice(stage: Stage, checked: dict[str, Any], actor_id: Any) -> bool:
+    """Store a checked stage choice; True when it changed. The caller applies the setting."""
+    owner = Owner(challenge=stage.challenge, stage=stage)
+    env = owner.environment(for_update=True) or new_environment(owner)
+    if environment_frozen(env, owner):
+        return False
+    before = (env.follows_default, stage_choice_values(env))
+    env.follows_default = bool(checked["use_default"])
+    if not env.follows_default:
+        _take_choice(env, {key: checked[key] for key in CHOICE_FIELDS}, actor_id)
+    return before != (env.follows_default, stage_choice_values(env))
+
+
+def retry_build(env: Environment, actor_id: Any) -> None:
+    """Ask nanoColab again for a failed build; it rebuilds a failed environment on request.
+
+    A frozen environment may build again, since the requirements it builds stay the same.
+    """
+    env = builds.row_for_update(env)
+    if env.build_state != builds.FAILED:
+        return
+    env.build_state = builds.WAITING
+    env.build_error_code = env.build_error = None
+    env.requested_by = actor_id
+    log_action(
+        admin_id=actor_id,
+        action_type="retry_build",
+        target_type="environment",
+        target_id=env.id,
+        details={"python_version": env.python_version},
+    )
+    db.session.commit()
+    enqueue_sync(env.id)
+    publish_environment_update(owner_of(env).challenge.id)
+    return None
+
+
+COMPUTE_KEYS = ("profile_id", "cpu_cores", "memory_gib", "gpu_type")
+
+
+def _pins(env: Environment) -> set[Pin]:
+    return set(parse_requirements(env.requirements or ""))
+
+
+def differences_from_test_stage(challenge: Challenge) -> list[dict[str, Any]]:
+    """Each contest stage whose Python, listed packages or compute differ from the test stage's.
+
+    Packages compare the listed pins, not the lock, since another Python resolves another
+    lock from the same pins.
+    """
+    stages = list(challenge.stages)
+    test_stage = next((stage for stage in stages if stage.is_test), None)
+    if test_stage is None:
+        return []
+    # One query for every stage, without the locks, since admin lists build this per competition
+    envs = {
+        env.stage_id: env
+        for env in Environment.query.filter(Environment.stage_id.in_([s.id for s in stages]))
+        .options(defer(Environment.lock))
+        .all()
+    }
+    test_env = envs.get(test_stage.id)
+    if test_env is None:
+        return []
+    test_pins = _pins(test_env)
+    differences = []
+    for stage in stages:
+        env = envs.get(stage.id)
+        if env is None or stage.is_test:
+            continue
+        differs = [
+            name
+            for name, differ in (
+                ("python_version", env.python_version != test_env.python_version),
+                ("packages", _pins(env) != test_pins),
+                ("compute", any(getattr(env, k) != getattr(test_env, k) for k in COMPUTE_KEYS)),
+            )
+            if differ
+        ]
+        if differs:
+            differences.append({"stage_title": stage.title, "differs": differs})
+    return differences
 
 
 def enqueue_sync(environment_id: Any) -> None:
@@ -960,7 +1173,6 @@ def _apply_event(
     env: Environment, payload: dict[str, Any], event: dict[str, Any], actor_id: Any = None
 ) -> None:
     env.event_id = str(event.get("event_id") or "")[:64] or None
-    env.image_digest = str(event.get("environment_digest") or "")[:500] or None
     if env.is_published:
         _audit_growth(env, payload, actor_id)
     env.max_attendance = payload["max_attendance"]
@@ -1051,7 +1263,7 @@ def sync_roster(env: Environment, owner: Owner, client: NanoColabClient) -> None
 
 
 def sync_environment(environment_id: Any) -> str:
-    """One sync run: package, event, auto-publish and readiness. Returns a short result."""
+    """One sync run: image build, package, event, auto-publish and readiness."""
     client = NanoColabClient.from_config()
     if client is None:
         return "disabled"
@@ -1059,30 +1271,26 @@ def sync_environment(environment_id: Any) -> str:
         if not got:
             return "busy"
         env = db.session.get(Environment, environment_id)
-        if env is None or not env.enabled:
+        if env is None or not needs_sync(env):
             return "skipped"
         owner = owner_of(env)
         now = utcnow()
-        if now >= owner.ends_at:
+        # An ended owner's workspaces are done, but its image still builds for staff runs
+        ended = now >= owner.ends_at
+        if ended and env.build_state not in builds.ACTIVE_STATES:
             return "ended"
         before = _problem_signature(env)
         unreachable: NanoColabUnavailableError | None = None
+        built = False
         try:
+            # The error shown is this run's; a call that fails below sets it again
+            env.sync_error = None
             if not env.is_published:
-                ensure_package(env, owner, client)
-            if env.package_state == READY:
-                publish_now = env.is_published or auto_publish_due(env, owner, now)
-                _put_event(env, owner, client, SYNC_ACTOR, publish_now)
-                if publish_now and not env.is_published:
-                    env.published_at = now
-                    _audit_publish(env, None)
-                if env.is_published:
-                    _store_readiness(env, client.get_readiness(owner.external_id))
-                # After the PUT, so the attendance already covers every registered student
-                if roster_due(env, owner, now):
-                    sync_roster(env, owner, client)
-            elif auto_publish_due(env, owner, now) and env.package_state != UPLOADING:
-                env.sync_error = "Automatic publish is due, but the package is not ready."
+                built = builds.ensure_image(env, client, owner.name, SYNC_ACTOR)
+                # Releases the row ensure_image locked before the package and event calls
+                db.session.commit()
+            if env.enabled and not ended:
+                _sync_event(env, owner, client, now)
         except NanoColabError as exc:
             env.sync_error = (exc.message or f"nanoColab returned {exc.status}")[:500]
             if isinstance(exc, NanoColabUnavailableError):
@@ -1098,8 +1306,52 @@ def sync_environment(environment_id: Any) -> str:
                 details={"code": after[0], "message": after[1] or env.package_error},
             )
         db.session.commit()
+        if built:
+            rerun_baselines(owner, env.requested_by)
     publish_environment_update(owner.challenge.id)
     return "problem" if any(after) else "ok"
+
+
+def _sync_event(env: Environment, owner: Owner, client: NanoColabClient, now: datetime) -> None:
+    """Package, event, auto-publish and roster; the event waits for a READY image."""
+    if not env.is_published:
+        ensure_package(env, owner, client)
+    if env.package_state == READY and image_ready(env):
+        publish_now = env.is_published or auto_publish_due(env, owner, now)
+        _put_event(env, owner, client, SYNC_ACTOR, publish_now)
+        if publish_now and not env.is_published:
+            env.published_at = now
+            _audit_publish(env, None)
+        if env.is_published:
+            _store_readiness(env, client.get_readiness(owner.external_id))
+        # After the PUT, so the attendance already covers every registered student
+        if roster_due(env, owner, now):
+            sync_roster(env, owner, client)
+    elif auto_publish_due(env, owner, now) and env.package_state != UPLOADING:
+        env.sync_error = "Automatic publish is due, but the package or environment is not ready."
+
+
+def image_ready(env: Environment) -> bool:
+    return env.build_state == builds.READY and bool(env.image_id and env.image_digest)
+
+
+def draft_ready(env: Environment) -> bool:
+    """The package, the image and the draft event are all in place, so it can be published."""
+    return env.package_state == READY and bool(env.event_id) and image_ready(env)
+
+
+def rerun_baselines(owner: Owner, user_id: Any) -> None:
+    """A new environment image reruns the owner's notebook baselines, which settle readiness."""
+    from services.baseline_service import schedule_baseline
+
+    user_id = (
+        user_id or db.session.query(User.id).filter_by(role="admin").order_by(User.id).scalar()
+    )
+    if user_id is None:
+        return
+    for task in owner.tasks():
+        if not task.is_file_mode:
+            schedule_baseline(task, user_id)
 
 
 def _note_contact(unreachable: NanoColabUnavailableError | None) -> None:
@@ -1122,15 +1374,20 @@ def _note_contact(unreachable: NanoColabUnavailableError | None) -> None:
 
 
 def enabled_environment_ids() -> list[str]:
-    """Enabled environments whose owner has not yet passed its end plus the grace period."""
+    """Environments with an image to build, or with workspaces whose owner has not yet ended."""
     cutoff = utcnow() - timedelta(seconds=Config.DEADLINE_GRACE_PERIOD_SECONDS)
     query = (
         db.session.query(Environment.id)
         .outerjoin(Stage, Environment.stage_id == Stage.id)
         .outerjoin(Challenge, Environment.challenge_id == Challenge.id)
         .filter(
-            Environment.enabled.is_(True),
-            db.func.coalesce(Stage.end_time, Challenge.end_time) > cutoff,
+            db.or_(
+                Environment.build_state.in_(sorted(builds.ACTIVE_STATES)),
+                db.and_(
+                    Environment.enabled.is_(True),
+                    db.func.coalesce(Stage.end_time, Challenge.end_time) > cutoff,
+                ),
+            )
         )
     )
     return [str(env_id) for (env_id,) in query.all()]
@@ -1174,7 +1431,9 @@ def publish_environment(env: Environment, actor_id: Any) -> ErrorResult | None:
     if current != env.package_fingerprint:
         enqueue_sync(env.id)
         return _preparing()
-    if env.package_state != READY or not env.event_id:
+    if env.build_state == builds.FAILED:
+        return err("ERR_ENVIRONMENT_BUILD_FAILED", 409, detail=env.build_error)
+    if not draft_ready(env):
         return _preparing()
     other = find_overlap(owner.challenge.id, owner.start, owner.ends_at, exclude_id=env.id)
     if other is not None:

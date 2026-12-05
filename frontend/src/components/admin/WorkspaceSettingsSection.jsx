@@ -4,9 +4,9 @@ import Button from '../ui/Button';
 import Disclosure from '../ui/Disclosure';
 import InputField from '../ui/InputField';
 import Notice from '../ui/Notice';
-import SelectField from '../ui/SelectField';
 import ToggleField from '../ui/ToggleField';
-import WorkspaceImagePicker from './WorkspaceImagePicker';
+import EnvironmentBuild from './EnvironmentBuild';
+import EnvironmentFields from './EnvironmentFields';
 import { useGuide } from '../../context/GuideContext';
 import { workspacesOffered } from '../../hooks/useEnvironmentQuery';
 import { revealElement } from '../../utils/reveal';
@@ -16,9 +16,10 @@ import { diskSummary, withCatalogDefaults } from '../../utils/workspaceSetting';
 const GUIDE_SECTION = '10';
 
 /**
- * The "Student workspaces" section of the competition create and edit forms, saved with them.
- * `settingLocked` comes from the environment list (null while it loads keeps the fields
- * disabled); `reveal` scrolls to the section and focuses its heading when the form opens.
+ * The environment, compute and student workspaces of the competition forms, saved with them.
+ * `settingLocked` (every stage published) and `environmentLocked` (every stage's environment
+ * frozen) come from the environment list, null while it loads keeps the fields disabled;
+ * `reveal` scrolls to the section and focuses its heading when the form opens.
  * @param {{
  *   draft: import('../../utils/workspaceSetting').WorkspaceDraft,
  *   onChange: (draft: import('../../utils/workspaceSetting').WorkspaceDraft) => void,
@@ -26,7 +27,9 @@ const GUIDE_SECTION = '10';
  *   timezone: string,
  *   environments?: any[],
  *   settingLocked?: boolean | null,
+ *   environmentLocked?: boolean | null,
  *   hasStages?: boolean,
+ *   differences?: { stage_title: string, differs: string[] }[],
  *   reveal?: boolean,
  *   errors?: Record<string, string>,
  *   onFieldEdit?: (field: string) => void,
@@ -39,7 +42,9 @@ export default function WorkspaceSettingsSection({
   timezone,
   environments = [],
   settingLocked = false,
+  environmentLocked = false,
   hasStages = false,
+  differences = [],
   reveal = false,
   errors = /** @type {Record<string, string>} */ ({}),
   onFieldEdit = undefined,
@@ -62,7 +67,7 @@ export default function WorkspaceSettingsSection({
     if (reveal) revealElement(sectionRef.current, { focus: 'heading' });
   }, [reveal]);
 
-  // Empty choices take the catalog's defaults once it arrives
+  // An empty storage takes the catalog's default once it arrives
   useEffect(() => {
     if (!data || !draft.enabled) return;
     const filled = withCatalogDefaults(draft, data);
@@ -76,24 +81,11 @@ export default function WorkspaceSettingsSection({
     onChange({ ...draft, [key]: value });
   };
   const locked = settingLocked === true;
-  // Until the lock is known the fields stay disabled instead of flickering
+  // Until the locks are known the fields stay disabled instead of flickering
   const disabled = settingLocked !== false;
-  const profiles = data?.profiles || [];
-  const profileOptions = profiles.map((profile) => ({
-    value: profile.id,
-    label: t('environment.setting.profile_option', {
-      name: profile.name,
-      cpu: profile.cpu_cores,
-      memory: profile.memory_gib,
-    }),
-  }));
-  // A stored profile nanoColab no longer lists stays visible instead of silently changing
-  if (draft.profile_id && !profiles.some((profile) => profile.id === draft.profile_id)) {
-    profileOptions.push({
-      value: draft.profile_id,
-      label: data ? t('environment.image_retired', { id: draft.profile_id }) : draft.profile_id,
-    });
-  }
+  const environmentDisabled = environmentLocked !== false;
+  // Rows without an id have nothing built yet
+  const builds = environments.filter((env) => env.id);
   const limits = data?.workspace_gib;
   const { disk, published } = diskSummary(environments, Number(draft.workspace_gib) || 0);
   const leadHours = data?.auto_publish_lead_hours;
@@ -105,6 +97,67 @@ export default function WorkspaceSettingsSection({
       data-testid="workspace-settings"
     >
       <div className="flex flex-col gap-1">
+        <h3 className="text-sm font-bold text-white">
+          {t('environment.setting.environment_title')}
+        </h3>
+        <p className="text-xs text-slate-400">
+          {hasStages
+            ? t('environment.setting.environment_hint_stages')
+            : t('environment.setting.environment_hint')}
+        </p>
+      </div>
+      {locked ? (
+        <Notice tone="warning">
+          {hasStages
+            ? t('environment.setting.locked')
+            : t('environment.setting.locked_competition')}
+        </Notice>
+      ) : (
+        environmentLocked && (
+          <Notice tone="warning">
+            {hasStages
+              ? t('environment.setting.environment_locked')
+              : t('environment.setting.environment_locked_competition')}
+          </Notice>
+        )
+      )}
+      {differences.length > 0 && (
+        <Notice tone="warning">
+          <p className="font-semibold">{t('environment.setting.test_stage_differs')}</p>
+          <ul className="mt-1 list-disc pl-4" data-testid="test-stage-differences">
+            {differences.map((difference) => (
+              <li key={difference.stage_title}>
+                {t('environment.setting.test_stage_difference', {
+                  stage: difference.stage_title,
+                  items: difference.differs
+                    .map((item) => t(`environment.setting.differs.${item}`))
+                    .join(', '),
+                })}
+              </li>
+            ))}
+          </ul>
+        </Notice>
+      )}
+      <EnvironmentFields
+        value={draft}
+        onChange={set}
+        catalog={catalog}
+        disabled={environmentDisabled}
+        errors={errors}
+      />
+      {builds.length > 0 && (
+        <div className="flex flex-col gap-3" data-testid="environment-builds">
+          {builds.map((env) => (
+            <EnvironmentBuild
+              key={env.id}
+              env={env}
+              profiles={data?.profiles}
+              title={env.stage_title || t('environment.view.competition')}
+            />
+          ))}
+        </div>
+      )}
+      <div className="flex flex-col gap-1 border-t border-white/5 pt-4">
         <div className="flex flex-wrap items-center justify-between gap-x-3">
           <h3 className="text-sm font-bold text-white">{t('environment.setting.title')}</h3>
           <Button
@@ -123,13 +176,6 @@ export default function WorkspaceSettingsSection({
             : t('environment.setting.hint_competition')}
         </p>
       </div>
-      {locked && (
-        <Notice tone="warning">
-          {hasStages
-            ? t('environment.setting.locked')
-            : t('environment.setting.locked_competition')}
-        </Notice>
-      )}
       <ToggleField
         id={`${fieldId}-enabled`}
         label={t('environment.setting.enabled')}
@@ -140,30 +186,6 @@ export default function WorkspaceSettingsSection({
       {errors.enabled && <Notice tone="error">{errors.enabled}</Notice>}
       {draft.enabled && (
         <>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <WorkspaceImagePicker
-              images={data?.images}
-              loadFailed={catalog.isError}
-              onRetry={catalog.refetch}
-              value={draft.image_id}
-              onChange={(value) => set('image_id', value)}
-              disabled={disabled}
-              error={errors.image_id}
-            />
-            <SelectField
-              label={t('environment.setting.profile')}
-              value={draft.profile_id}
-              onChange={(value) => set('profile_id', value)}
-              options={profileOptions}
-              placeholder={
-                data ? t('environment.setting.profile_placeholder') : t('common.loading')
-              }
-              hint={t('environment.setting.profile_hint')}
-              error={errors.profile_id || false}
-              disabled={disabled}
-              required
-            />
-          </div>
           <div className="flex flex-col gap-1">
             <InputField
               label={t('environment.setting.workspace_gib')}

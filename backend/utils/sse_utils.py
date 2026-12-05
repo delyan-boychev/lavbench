@@ -260,15 +260,18 @@ def publish_queue_update() -> None:
         logger.exception("Redis publish queue update error")
 
 
-def environment_channel(challenge_id: Any) -> str:
-    return f"environment_{challenge_id}"
+def environment_channel(challenge_id: Any, user_id: Any = None) -> str:
+    """The competition's channel, or one student's; ``user_id="*"`` is the staff's pattern."""
+    base = f"environment_{challenge_id}"
+    return base if user_id is None else f"{base}_user_{str(user_id).lower()}"
 
 
-def publish_environment_update(challenge_id: Any) -> None:
-    """Signal open pages that an environment of the competition changed."""
+def publish_environment_update(challenge_id: Any, user_id: Any = None) -> None:
+    """Signal open pages that an environment of the competition changed; with ``user_id``
+    only that student's pages and the staff's."""
     try:
         r = _redis()
         if r:
-            r.publish(environment_channel(challenge_id), json.dumps({"event": "update"}))
+            r.publish(environment_channel(challenge_id, user_id), json.dumps({"event": "update"}))
     except Exception:
         logger.exception("Redis publish environment update error for %s", challenge_id)

@@ -23,7 +23,6 @@ from utils.worker_utils import (
     MockModel,
     SandboxStartError,
     StreamingLogList,
-    copy_file_verified,
     download_file,
     fetch_submission_run_content,
     joined_log,
@@ -193,21 +192,6 @@ class TestDownloadLocking:
         mock_matches.assert_not_called()
         assert dest.read_bytes() == b"fresh"
 
-    def test_copy_file_verified_rejects_a_corrupted_source(self, tmp_path, dest):
-        src = tmp_path / "upload.csv"
-        src.write_bytes(b"changed")
-        dest.write_bytes(b"previous")
-        with pytest.raises(DownloadError, match="sha256 mismatch"):
-            copy_file_verified(str(src), str(dest), sha256=_sha(b"original"))
-        assert dest.read_bytes() == b"previous"
-        assert os.listdir(dest.parent) == ["data.csv"]
-
-    def test_copy_file_verified_reuses_a_matching_file(self, tmp_path, dest):
-        src = tmp_path / "upload.csv"
-        src.write_bytes(b"same")
-        assert copy_file_verified(str(src), str(dest), sha256=_sha(b"same")) is True
-        assert copy_file_verified(str(src), str(dest), sha256=_sha(b"same")) is False
-
 
 def test_file_sha256_matches_hashlib(tmp_path):
     path = tmp_path / "blob"
@@ -268,7 +252,7 @@ class TestAssetsCache:
 
     @pytest.fixture
     def cache_env(self, monkeypatch, tmp_path):
-        monkeypatch.setattr("utils.worker_utils.Config.TASK_IMAGES_DIR", str(tmp_path))
+        monkeypatch.setattr("utils.worker_utils.Config.TASK_CACHE_DIR", str(tmp_path))
         return tmp_path
 
     @patch("utils.worker_utils.requests.get")
@@ -519,8 +503,30 @@ class TestRunCommandStreaming:
         assert create_kwargs["user"] == "65534:65534"
         assert create_kwargs["read_only"] is True
         assert create_kwargs["storage_opt"] == {"size": Config.WORKER_SANDBOX_STORAGE_OPT}
-        # Per-run anonymous volume, never a host-path bind
-        assert create_kwargs["volumes"] == {"lavbench_seed_vol": {"bind": "/app", "mode": "rw"}}
+        # Per-run anonymous volume, never a host-path bind, and no copy-up from the image
+        seed_mount = create_kwargs["mounts"][0]
+        assert (seed_mount["Source"], seed_mount["Target"], seed_mount["Type"]) == (
+            "lavbench_seed_vol",
+            "/app",
+            "volume",
+        )
+        assert seed_mount["VolumeOptions"] == {"NoCopy": True}
+        assert "volumes" not in create_kwargs
+        # Before the run, a root helper with only CAP_CHOWN gives the volume to the sandbox user
+        helper = mock_client.containers.run.call_args.kwargs
+        assert helper["entrypoint"] == ["/bin/chown", "65534:65534", "/app"]
+        assert (helper["user"], helper["cap_drop"], helper["cap_add"]) == (
+            "0:0",
+            ["ALL"],
+            ["CHOWN"],
+        )
+        assert (helper["network_mode"], helper["read_only"], helper["remove"]) == (
+            "none",
+            True,
+            True,
+        )
+        assert helper["security_opt"] == ["no-new-privileges:true"]
+        assert helper["mounts"] == [seed_mount]
 
     def test_a_long_run_log_keeps_its_end_and_says_so(self, mocker, tmp_path):
         seed = tmp_path / "seed"
@@ -809,10 +815,12 @@ class TestSeededRunCommandStreaming:
 
         assert retcode == 0
         assert is_timeout is False
-        mock_client.containers.run.assert_not_called()
+        # The only other container is the helper that hands the volume to the sandbox user
+        mock_client.containers.run.assert_called_once()
+        assert mock_client.containers.run.call_args.kwargs["entrypoint"][0] == "/bin/chown"
         mock_client.containers.create.assert_called_once()
         create_kwargs = mock_client.containers.create.call_args[1]
-        assert create_kwargs["volumes"] == {"lavbench_seed_vol": {"bind": "/app", "mode": "rw"}}
+        assert create_kwargs["mounts"][0]["Source"] == "lavbench_seed_vol"
         mock_container.put_archive.assert_called_once()
         call = mock_container.put_archive.call_args
         assert call.args[0] == "/app"
@@ -880,9 +888,8 @@ class TestSeededRunCommandStreaming:
         finally:
             Config.MAX_EXTRACT_MEMBER_BYTES = original
 
-    def test_seed_tar_has_writable_root_entry(self, mocker, tmp_path):
-        """put_archive ignores '.' root metadata, so a leading '/' entry must
-        chown/chmod the /app mount point itself (writable by the sandbox user)."""
+    def test_seed_tar_belongs_to_the_sandbox_user(self, mocker, tmp_path):
+        """The seed is host-owned; every archived entry is handed to the sandbox user."""
         import tarfile
 
         from utils.worker_utils import SANDBOX_GID, SANDBOX_UID
@@ -915,12 +922,8 @@ class TestSeededRunCommandStreaming:
 
         with tarfile.open(fileobj=io.BytesIO(captured["tar"]), mode="r") as tar:
             members = tar.getmembers()
-        assert members[0].name in ("", "/")  # tarfile normalizes "/" to ""
-        assert members[0].type == tarfile.DIRTYPE
-        assert members[0].type == tarfile.DIRTYPE
-        assert members[0].mode == 0o777
-        assert members[0].uid == SANDBOX_UID
-        assert members[0].gid == SANDBOX_GID
+        assert [m.name for m in members] == [".", "./script.py"]
+        assert {(m.uid, m.gid) for m in members} == {(SANDBOX_UID, SANDBOX_GID)}
 
     def test_put_archive_failure_removes_container(self, mocker, tmp_path):
         seed = tmp_path / "seed"

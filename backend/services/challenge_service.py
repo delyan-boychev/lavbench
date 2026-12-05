@@ -77,6 +77,19 @@ def generate_scores_csv(challenge: Challenge) -> str:
     return output.getvalue()
 
 
+def imported_mode(t_data: dict[str, Any]) -> str:
+    """An exported task's mode; exports from before file tasks hold notebook tasks."""
+    mode = t_data.get("evaluation_mode")
+    return mode if mode in EVALUATION_MODES else "notebook"
+
+
+def imports_notebook_tasks(data: dict[str, Any]) -> bool:
+    tasks = data.get("tasks")
+    return isinstance(tasks, list) and any(
+        isinstance(t, dict) and imported_mode(t) == "notebook" for t in tasks
+    )
+
+
 def import_challenge_from_dict(
     data: dict[str, Any], zip_ref: zipfile.ZipFile | None = None
 ) -> Challenge:
@@ -137,9 +150,7 @@ def import_challenge_from_dict(
         title=title,
         description=data.get("description"),
         max_eval_requests=int(data.get("max_eval_requests", 10)),
-        ram_limit_mb=int(data.get("ram_limit_mb", 8192)),
         time_limit_sec=int(data.get("time_limit_sec", 300)),
-        gpu_required=bool(data.get("gpu_required", False)),
         is_active=bool(data.get("is_active", True)),
         is_archived=False,
         scores_finalized=False,
@@ -236,21 +247,12 @@ def import_challenge_from_dict(
             challenge_id=challenge.id,
             stage_id=stage_id,
             title=t_data["title"],
-            evaluation_mode=(
-                t_data["evaluation_mode"]
-                if t_data.get("evaluation_mode") in EVALUATION_MODES
-                else "notebook"
-            ),
+            evaluation_mode=imported_mode(t_data),
             folder_name=unique_folder_name(challenge.id, stage_id, folder_name),
             folder_name_custom=folder_name_custom,
             description=t_data.get("description"),
             files=files_str,
-            ram_limit_mb=t_data.get("ram_limit_mb"),
             time_limit_sec=t_data.get("time_limit_sec"),
-            gpu_required=t_data.get("gpu_required"),
-            base_docker_image=t_data.get("base_docker_image"),
-            apt_packages=t_data.get("apt_packages"),
-            pip_requirements=t_data.get("pip_requirements"),
             ban_magic_commands=bool(t_data.get("ban_magic_commands", False)),
             banned_imports=t_data.get("banned_imports"),
             whitelisted_imports=t_data.get("whitelisted_imports"),

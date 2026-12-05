@@ -45,6 +45,10 @@ docker>=7.2.0
 # ── Logging (cross-process safe rotating file handler) ────────────
 concurrent-log-handler>=0.9.31
 
+# ── Competition environments: exact pins resolved into a hashed lock ──
+packaging>=26.2
+uv>=0.13.13
+
 # ── Validation ─────────────────────────────────────────────────────
 pydantic>=2.14.3
 pydantic-extra-types>=2.0

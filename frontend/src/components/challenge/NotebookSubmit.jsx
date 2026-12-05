@@ -18,6 +18,7 @@ import { useSubmitted } from '../../hooks/useSubmitted';
 import { useMyStatusQuery, taskStatus, noRunsLeftToday } from '../../hooks/useMyStatusQuery';
 import { requireOk } from '../../services/apiResult';
 import { formatDateTime } from '../../utils/formatDate';
+import { notebookModeOn } from '../../utils/notebookMode';
 
 // Large notebooks start collapsed so uploading does not syntax-highlight every cell at once
 const COLLAPSE_THRESHOLD = 20;
@@ -151,7 +152,7 @@ export default function NotebookSubmit({ task, challenge }) {
   if (task?.evaluation_mode === 'file') {
     return <FileSubmit task={task} challenge={challenge} taskRow={taskRow} />;
   }
-  if (challenge?.notebook_runs_available === false) {
+  if (!notebookModeOn(challenge)) {
     return (
       <div className="surface" style={{ padding: '22px 26px' }} data-testid="notebook-submit">
         <Notice tone="warning">{t('challenge.notebook.runs_unavailable')}</Notice>

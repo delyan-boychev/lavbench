@@ -12,7 +12,6 @@ import Badge from '../ui/Badge';
 import HfDataSection from './HfDataSection';
 import UploadList from '../ui/UploadList';
 import { isActive } from '../../hooks/useUploadQueue';
-import { useSystemStatusQuery } from '../../hooks/useSystemStatusQuery';
 import { useTaskProblemText } from '../../hooks/useApiError';
 import {
   BASELINE_SUBMISSION_FILE,
@@ -20,18 +19,8 @@ import {
   storedVisibility,
   uploadVisibility,
 } from '../../utils/taskFiles';
-import {
-  Pencil,
-  BarChart3,
-  Lock,
-  Box,
-  Folder,
-  Plus,
-  FileText,
-  X,
-  Trash2,
-  Package,
-} from 'lucide-react';
+import { notebookModeOn } from '../../utils/notebookMode';
+import { Pencil, BarChart3, Lock, Box, Folder, Plus, FileText, X, Trash2 } from 'lucide-react';
 import CodeHighlight from '../ui/CodeHighlight';
 
 // The tab that holds each field, so a failed save can open the tab of its first error
@@ -45,19 +34,15 @@ const FIELD_TABS = {
   public_eval_percentage: 'evaluation',
   metrics_config: 'evaluation',
   evaluator_script: 'evaluation',
-  ram_limit_mb: 'sandbox',
   time_limit_sec: 'sandbox',
   banned_imports: 'sandbox',
   whitelisted_imports: 'sandbox',
-  base_docker_image: 'environment',
-  apt_packages: 'environment',
-  pip_requirements: 'environment',
   files: 'files',
   hidden_files: 'files',
   baseline: 'files',
   reason: 'files',
 };
-// File tasks run no code, so they have no sandbox tab; their environment tab holds only HF data
+// File tasks run no code, so they have no sandbox tab
 const MODE_TABS = {
   notebook: ['general', 'evaluation', 'sandbox', 'environment', 'files'],
   file: ['general', 'evaluation', 'environment', 'files'],
@@ -74,19 +59,6 @@ function tabOfFirstError(errors) {
     .map((field) => FIELD_TABS[field])
     .filter(Boolean);
   return TAB_ORDER.find((tab) => tabs.includes(tab)) || null;
-}
-
-/** Shown next to the GPU switch: GPU tasks wait in the queue while no GPU worker reports in. */
-function GpuWorkerHint({ isAdmin }) {
-  const { t } = useTranslation();
-  // The jury reads its own projection of the status, which carries the same flag
-  const { data } = useSystemStatusQuery({ role: isAdmin ? 'admin' : 'jury' });
-  if (!data || data.gpu_worker_online) return null;
-  return (
-    <p className="text-[11px] text-amber-300 mt-2" data-testid="gpu-worker-hint">
-      {t('admin.tasks.no_gpu_worker')}
-    </p>
-  );
 }
 
 /** Stored files with a delete toggle, then newly picked files with a remove button. */
@@ -178,8 +150,7 @@ export default function TaskForm({
   onClose,
   handleSaveCreateTask,
   handleSaveUpdateTask,
-  challenges,
-  selectedChallenge,
+  taskChallenge = null,
   availableMetrics,
   formatMetricName,
   taskFiles,
@@ -218,12 +189,16 @@ export default function TaskForm({
   const evaluatorLocked = !isAdmin;
   // The server reports when competitor runs lock the scoring of this task
   const scoringLocked = Boolean(editingTask?.scoring_locked);
-  const taskChallengeId = editingTask ? editingTask.challenge_id : selectedChallenge?.id;
-  const taskChallenge = (challenges || []).find((c) => c.id === taskChallengeId);
   const workspacesOn = Boolean(taskChallenge?.workspaces_enabled);
-  // A platform set up without evaluation workers runs only file tasks
-  const notebookRuns = taskChallenge?.notebook_runs_available !== false;
+  const notebookModeAvailable = notebookModeOn(taskChallenge);
   const visibleTabs = MODE_TABS[fileMode ? 'file' : 'notebook'];
+  // Without workers or nanoColab only file tasks run; a stored notebook task keeps its mode
+  const modeOptions = [
+    ...(notebookModeAvailable || editingTask?.evaluation_mode === 'notebook'
+      ? [{ value: 'notebook', label: t('admin.tasks.mode.notebook') }]
+      : []),
+    { value: 'file', label: t('admin.tasks.mode.file') },
+  ];
   const shownTab = visibleTabs.includes(activeTab) ? activeTab : 'general';
   // Switch tabs during render, so the field is on screen when FormView focuses it
   const [shownErrors, setShownErrors] = useState(errors);
@@ -871,7 +846,7 @@ export default function TaskForm({
     <FormView
       title={
         isCreatingTask
-          ? t('admin.tasks.create_task_under', { title: selectedChallenge?.title })
+          ? t('admin.tasks.create_task_under', { title: taskChallenge?.title })
           : t('admin.tasks.edit_task', { title: editingTask?.title })
       }
       onSubmit={isCreatingTask ? handleSaveCreateTask : handleSaveUpdateTask}
@@ -887,19 +862,14 @@ export default function TaskForm({
         label={t('admin.tasks.mode.label')}
         value={taskForm.evaluation_mode}
         onChange={(val) => setTaskForm({ ...taskForm, evaluation_mode: val })}
-        options={[
-          ...(notebookRuns || !fileMode
-            ? [{ value: 'notebook', label: t('admin.tasks.mode.notebook') }]
-            : []),
-          { value: 'file', label: t('admin.tasks.mode.file') },
-        ]}
-        disabled={modeLocked}
+        options={modeOptions}
+        disabled={modeLocked || modeOptions.length === 1}
         error={errors.evaluation_mode}
         hint={
           modeLocked
             ? t('admin.tasks.mode.locked_hint')
-            : !notebookRuns
-              ? t('admin.tasks.mode.no_workers_hint')
+            : !notebookModeAvailable
+              ? t('admin.tasks.mode.notebook_unavailable')
               : t(fileMode ? 'admin.tasks.mode.file_hint' : 'admin.tasks.mode.notebook_hint')
         }
       />
@@ -974,26 +944,15 @@ export default function TaskForm({
               hint={published ? t('admin.tasks.folder_name_locked') : ''}
               options={[
                 { value: '', label: t('admin.tasks.stage_none') },
-                ...(
-                  challenges.find(
-                    (c) =>
-                      c.id === (editingTask ? editingTask.challenge_id : selectedChallenge?.id),
-                  )?.stages || []
-                ).map((st) => {
-                  const challenge = challenges.find(
-                    (c) =>
-                      c.id === (editingTask ? editingTask.challenge_id : selectedChallenge?.id),
-                  );
-                  return {
-                    value: st.id.toString(),
-                    label: t('admin.tasks.stage_option_label', {
-                      number: st.stage_number,
-                      title: st.title,
-                      start: formatDateTime(st.start_time, challenge?.timezone),
-                      end: formatDateTime(st.end_time, challenge?.timezone),
-                    }),
-                  };
-                }),
+                ...(taskChallenge?.stages || []).map((st) => ({
+                  value: st.id.toString(),
+                  label: t('admin.tasks.stage_option_label', {
+                    number: st.stage_number,
+                    title: st.title,
+                    start: formatDateTime(st.start_time, taskChallenge.timezone),
+                    end: formatDateTime(st.end_time, taskChallenge.timezone),
+                  }),
+                })),
               ]}
             />
 
@@ -1209,16 +1168,7 @@ export default function TaskForm({
               <h3 className="text-sm font-bold text-slate-200 uppercase tracking-wider mb-2">
                 {t('admin.tasks.resource_limits')}
               </h3>
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                <InputField
-                  label={t('admin.tasks.override_ram')}
-                  type="number"
-                  value={taskForm.ram_limit_mb}
-                  onChange={(e) => setTaskForm({ ...taskForm, ram_limit_mb: e.target.value })}
-                  placeholder={t('admin.tasks.ram_limit_placeholder')}
-                  min={128}
-                  max={8192}
-                />
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 <InputField
                   label={t('admin.tasks.override_timeout')}
                   type="number"
@@ -1226,18 +1176,8 @@ export default function TaskForm({
                   onChange={(e) => setTaskForm({ ...taskForm, time_limit_sec: e.target.value })}
                   placeholder={t('admin.tasks.time_limit_placeholder')}
                   min={1}
+                  hint={t('admin.tasks.compute_from_stage')}
                 />
-                <div className="flex items-center h-full pt-5">
-                  <div className="bg-slate-900/50 p-3 w-full rounded-xl border border-white/5 h-full flex flex-col justify-center">
-                    <ToggleField
-                      label={t('admin.tasks.requires_gpu_worker_node')}
-                      id="task-gpu-req"
-                      checked={taskForm.gpu_required}
-                      onChange={(e) => setTaskForm({ ...taskForm, gpu_required: e.target.checked })}
-                    />
-                    {taskForm.gpu_required && <GpuWorkerHint isAdmin={isAdmin} />}
-                  </div>
-                </div>
               </div>
             </div>
 
@@ -1284,45 +1224,7 @@ export default function TaskForm({
         {/* TAB: ENVIRONMENT */}
         {shownTab === 'environment' && (
           <div className="animate-fadein flex flex-col gap-8">
-            {!fileMode && (
-              <div className="flex flex-col gap-4 bg-slate-900/30 p-6 rounded-2xl border border-white/5">
-                <div className="flex items-center gap-3 mb-2">
-                  <div className="bg-blue-500/20 p-2 rounded-lg">
-                    <Package className="w-5 h-5 text-blue-400" />
-                  </div>
-                  <h3 className="text-sm font-bold text-slate-200 uppercase tracking-wider">
-                    {t('admin.tasks.docker_sandbox')}
-                  </h3>
-                </div>
-                <p className="text-xs text-slate-400 mb-4">
-                  {t('admin.tasks.docker_sandbox_desc')}
-                </p>
-
-                <InputField
-                  label={t('admin.tasks.base_image')}
-                  value={taskForm.base_docker_image}
-                  onChange={(e) => setTaskForm({ ...taskForm, base_docker_image: e.target.value })}
-                  placeholder={t('admin.tasks.base_image_placeholder')}
-                  error={errors.base_docker_image}
-                />
-                <InputField
-                  label={t('admin.tasks.apt_packages')}
-                  value={taskForm.apt_packages}
-                  onChange={(e) => setTaskForm({ ...taskForm, apt_packages: e.target.value })}
-                  placeholder={t('admin.tasks.apt_packages_placeholder')}
-                  error={errors.apt_packages}
-                />
-                <InputField
-                  multiline
-                  label={t('admin.tasks.pip_requirements')}
-                  value={taskForm.pip_requirements}
-                  onChange={(e) => setTaskForm({ ...taskForm, pip_requirements: e.target.value })}
-                  placeholder={t('admin.tasks.pip_requirements_placeholder')}
-                  error={errors.pip_requirements}
-                  rows={4}
-                />
-              </div>
-            )}
+            {!fileMode && <Notice tone="info">{t('admin.tasks.environment_from_stage')}</Notice>}
 
             <HfDataSection
               task={editingTask}

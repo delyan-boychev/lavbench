@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import Button from '../ui/Button';
 import Disclosure from '../ui/Disclosure';
 import SummaryList from '../ui/SummaryList';
+import EnvironmentBuild from './EnvironmentBuild';
 import EnvironmentStatus from './EnvironmentStatus';
 import ExtendEnvironmentModal from './ExtendEnvironmentModal';
 import WorkspaceList from './WorkspaceList';
@@ -11,6 +12,7 @@ import { useApiError } from '../../hooks/useApiError';
 import { useExtendEnvironment, usePublishEnvironment } from '../../hooks/useEnvironmentMutations';
 import { useFieldErrors } from '../../hooks/useFieldErrors';
 import { formatDateTime } from '../../utils/formatDate';
+import { environmentSummary } from '../../utils/workspaceSetting';
 
 const TICK_MS = 30_000;
 
@@ -91,12 +93,9 @@ export default function EnvironmentCard({ env, challenge, readOnly, refetchInter
     start: formatDateTime(env.starts_at, timezone),
     end: formatDateTime(env.ends_at, timezone),
   });
-  const image = env.image_name || env.image_id || '—';
-  const machine = t('environment.resources_value', {
-    cpu: env.cpu_cores,
-    memory: env.memory_gib,
-    disk: env.disk_gib,
-  });
+  // The view loads no catalog, so the machine is named by its size
+  const runs = environmentSummary(env, undefined, t);
+  const disk = t('environment.disk_value', { disk: env.disk_gib });
   const folders = (env.folders || []).filter(Boolean);
 
   const handlePublish = async () => {
@@ -109,8 +108,8 @@ export default function EnvironmentCard({ env, challenge, readOnly, refetchInter
           <SummaryList
             className="grid grid-cols-1 gap-2"
             items={[
-              { key: 'image', label: t('environment.image'), value: image },
-              { key: 'machine', label: t('environment.setting.profile'), value: machine },
+              { key: 'environment', label: t('environment.environment'), value: runs },
+              { key: 'disk', label: t('environment.disk'), value: disk },
             ]}
           />
           <p>
@@ -161,13 +160,13 @@ export default function EnvironmentCard({ env, challenge, readOnly, refetchInter
         {/* Readiness means nothing once a stage is over, and ended stages are no longer synced */}
         {env.phase !== 'ended' && <EnvironmentStatus status={env.status} nowMs={nowMs} />}
       </div>
+      <EnvironmentBuild env={env} readOnly={readOnly} />
       {env.enabled && (
         <>
           <SummaryList
             items={[
               { key: 'window', label: t('environment.window'), value: openWindow },
-              { key: 'image', label: t('environment.image'), value: image },
-              { key: 'machine', label: t('environment.setting.profile'), value: machine },
+              { key: 'disk', label: t('environment.disk'), value: disk },
               { key: 'places', label: t('environment.places'), value: env.max_attendance },
               {
                 key: 'folders',

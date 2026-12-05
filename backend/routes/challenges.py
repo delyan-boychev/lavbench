@@ -49,6 +49,7 @@ from services.audit_service import challenge_audit_conditions
 from services.file_submission import labels_sha256, prune_label_cache
 from services.file_validation import validate_extension
 from services.leaderboard_service import record_result_snapshot
+from services.notebook_mode import notebook_mode_available, notebook_mode_unavailable
 from services.submission_service import my_status
 from services.task_data import export_files, remove_unreferenced_hf_zip
 from utils.access import ensure_registered
@@ -91,7 +92,8 @@ def _check_workspace(
     if values["archive_until"] is not None:
         values["archive_until"] = _to_utc(values["archive_until"], timezone)
     ends_at = end_time + timedelta(seconds=Config.DEADLINE_GRACE_PERIOD_SECONDS)
-    return environment_service.check_workspace_setting(challenge, values, ends_at)
+    actor = environment_service.user_actor(request.user["user_id"])
+    return environment_service.check_workspace_setting(challenge, values, ends_at, actor)
 
 
 def _save_workspace(challenge: Challenge, values: dict[str, Any]) -> dict[str, Any] | None:
@@ -100,10 +102,17 @@ def _save_workspace(challenge: Challenge, values: dict[str, Any]) -> dict[str, A
     if challenge.workspace_setting is None:
         return None
     db.session.commit()
-    environment_service.apply_workspace_setting(challenge)
+    environment_service.apply_workspace_setting(challenge, request.user["user_id"])
     if not changed:
         return None
-    keys = ("enabled", "auto_publish", "image_id", "profile_id", "workspace_gib")
+    keys = (
+        "enabled",
+        "auto_publish",
+        "python_version",
+        "profile_id",
+        "gpu_type",
+        "workspace_gib",
+    )
     return {key: values[key] for key in keys}
 
 
@@ -317,12 +326,8 @@ def get_my_status(challenge_id: Any) -> dict[str, Any] | tuple[FlaskResponse, in
 def create_challenge(json: CreateChallengeSchema) -> dict[str, Any] | tuple[FlaskResponse, int]:
     """Create a new competition with start/end times, resource limits, and privacy settings."""
     title, description = json.title, json.description
-    max_eval_requests, ram_limit_mb, time_limit_sec = (
-        json.max_eval_requests,
-        json.ram_limit_mb,
-        json.time_limit_sec,
-    )
-    gpu_required, double_blind, is_frozen = json.gpu_required, json.double_blind, json.is_frozen
+    max_eval_requests, time_limit_sec = json.max_eval_requests, json.time_limit_sec
+    double_blind, is_frozen = json.double_blind, json.is_frozen
     start_time, end_time = (
         _to_utc(json.start_time, json.timezone),
         _to_utc(json.end_time, json.timezone),
@@ -338,9 +343,7 @@ def create_challenge(json: CreateChallengeSchema) -> dict[str, Any] | tuple[Flas
         title=title,
         description=description,
         max_eval_requests=max_eval_requests,
-        ram_limit_mb=ram_limit_mb,
         time_limit_sec=time_limit_sec,
-        gpu_required=gpu_required,
         start_time=start_time,
         end_time=end_time,
         is_frozen=is_frozen,
@@ -431,10 +434,6 @@ def _create_test_stage_for_challenge(challenge: Any, start_time: Any, end_time: 
         title=task_config.get("title", "Warm-up Test Task"),
         description=task_config.get("description"),
         custom_eval_code=None,
-        gpu_required=task_config.get("gpu_required"),
-        base_docker_image=task_config.get("base_docker_image"),
-        pip_requirements=task_config.get("pip_requirements"),
-        ram_limit_mb=task_config.get("ram_limit_mb"),
         time_limit_sec=task_config.get("time_limit_sec"),
         public_eval_percentage=task_config.get("public_eval_percentage", 30),
         ban_magic_commands=task_config.get("ban_magic_commands", True),
@@ -563,12 +562,8 @@ def update_challenge(
         challenge.description = json.description
     if "max_eval_requests" in fields and json.max_eval_requests is not None:
         challenge.max_eval_requests = json.max_eval_requests
-    if "ram_limit_mb" in fields and json.ram_limit_mb is not None:
-        challenge.ram_limit_mb = json.ram_limit_mb
     if "time_limit_sec" in fields and json.time_limit_sec is not None:
         challenge.time_limit_sec = json.time_limit_sec
-    if "gpu_required" in fields:
-        challenge.gpu_required = json.gpu_required
 
     if "start_time" in fields:
         challenge.start_time = effective_start
@@ -1017,12 +1012,36 @@ def create_stage(
     return stage.to_dict(challenge.timezone or "UTC"), 201
 
 
+def _checked_stage_environment(
+    stage: Stage, json: UpdateStageSchema
+) -> dict[str, Any] | tuple[FlaskResponse, int] | None:
+    """The stage environment the request sets, checked; None when it sets none."""
+    if "environment" not in json.model_fields_set or json.environment is None:
+        return None
+    if request.user["role"] != "admin":
+        return err("ERR_ACCESS_DENIED", 403)
+    if not environment_service.nanocolab_enabled():
+        return err("ERR_NANOCOLAB_DISABLED", 422, field="environment.use_default")
+    return environment_service.check_stage_choice(
+        stage,
+        json.environment.model_dump(),
+        environment_service.user_actor(request.user["user_id"]),
+    )
+
+
 @challenges_bp.route("/<uuid:challenge_id>/stages/<uuid:stage_id>", methods=["PUT"])
 @role_required(["admin", "jury"])
 @jury_access_required
 @api.validate(
     json=UpdateStageSchema,
-    resp=Response(HTTP_200=StageResponse, HTTP_400=ErrorResponse, HTTP_409=ErrorResponse),
+    resp=Response(
+        HTTP_200=StageResponse,
+        HTTP_400=ErrorResponse,
+        HTTP_403=ErrorResponse,
+        HTTP_409=ErrorResponse,
+        HTTP_422=ErrorResponse,
+        HTTP_503=ErrorResponse,
+    ),
     tags=["Challenges"],
     security=[{"cookieAuth": []}],
 )
@@ -1063,6 +1082,10 @@ def update_stage(
     if blocked:
         return blocked
 
+    checked_env = _checked_stage_environment(stage, json)
+    if isinstance(checked_env, tuple):
+        return checked_env
+
     if "title" in fields:
         stage.title = json.title
     if "stage_number" in fields:
@@ -1072,18 +1095,20 @@ def update_stage(
     if "end_time" in fields:
         stage.end_time = effective_end
 
+    details: dict[str, Any] = {"title": stage.title, "challenge_id": challenge_id}
+    if checked_env is not None and environment_service.save_stage_choice(
+        stage, checked_env, request.user["user_id"]
+    ):
+        details["environment"] = {
+            key: checked_env.get(key)
+            for key in ("use_default", "python_version", "profile_id", "gpu_type")
+        }
     db.session.commit()
 
-    log_audit(
-        request.user["user_id"],
-        "update",
-        "stage",
-        target_id=stage.id,
-        details={"title": stage.title, "challenge_id": challenge_id},
-    )
+    log_audit(request.user["user_id"], "update", "stage", target_id=stage.id, details=details)
     db.session.commit()
     if challenge.workspace_setting is not None:
-        environment_service.apply_workspace_setting(challenge)
+        environment_service.apply_workspace_setting(challenge, request.user["user_id"])
 
     invalidate_entity_cache(challenge_id)
 
@@ -1348,7 +1373,11 @@ def import_challenge() -> tuple[dict[str, Any], int] | tuple[FlaskResponse, int]
         if not isinstance(import_data, dict):
             return err("ERR_INVALID_IMPORT_DATA", 400)
 
-        from services.challenge_service import import_challenge_from_dict
+        from services.challenge_service import import_challenge_from_dict, imports_notebook_tasks
+
+        # The same rule as creating a task: without workers or nanoColab only file tasks run
+        if imports_notebook_tasks(import_data) and not notebook_mode_available():
+            return notebook_mode_unavailable(422)
 
         try:
             challenge = import_challenge_from_dict(import_data, zip_ref=zip_ref)

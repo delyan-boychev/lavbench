@@ -81,9 +81,7 @@ class TestDoubleBlindAndLeaderboardRules:
             challenge_id=self.challenge.id,
             title="DB Task",
             description="Task for testing",
-            ram_limit_mb=4096,
             time_limit_sec=60,
-            gpu_required=False,
             files="[]",
         )
         db_session.add(self.task)

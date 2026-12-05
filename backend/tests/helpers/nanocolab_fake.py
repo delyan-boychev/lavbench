@@ -57,7 +57,29 @@ IMAGES = [
         "accelerator": "cpu",
         "build_state": "READY",
     },
+    *(
+        {
+            "image_id": f"python-{version}",
+            "name": f"Python {version}",
+            "description": "",
+            "digest": f"python:{version}-slim@sha256:" + digit * 64,
+            "packages": [],
+            "default": False,
+            "kind": "python",
+            "accelerator": "cpu",
+            "build_state": "READY",
+            "python": f"{version}.{patch}",
+            "required_packages": [
+                {"name": "ipykernel", "version": "6.30.1"},
+                {"name": "jupyterhub", "version": "5.5.0"},
+                {"name": "jupyterlab", "version": "4.4.9"},
+            ],
+            "system_packages": ["libgomp1", "tini"],
+        }
+        for version, patch, digit in (("3.12", 16, "c"), ("3.13", 18, "d"))
+    ),
 ]
+ENVIRONMENT_REGISTRY = "registry.test/nanocolab"
 
 
 def schema_validator(pointer: str) -> Draft202012Validator:
@@ -130,6 +152,8 @@ class ProblemError(Exception):
 ROUTES = [
     ("GET", "/v1/limits"),
     ("GET", "/v1/images"),
+    ("POST", "/v1/images"),
+    ("GET", "/v1/images/{image_id}"),
     ("POST", "/v1/assets/{version}/uploads"),
     ("POST", "/v1/assets/{version}/complete"),
     ("GET", "/v1/assets/{version}"),
@@ -212,6 +236,9 @@ class FakeNanoColab(requests.adapters.BaseAdapter):
             "scopes": sorted(nanocolab_client.REQUIRED_SCOPES),
         }
         self.images: list[dict[str, Any]] = [dict(i) for i in IMAGES]
+        # The state a new environment build reaches at once; tests move it on by hand
+        self.build_state = "READY"
+        self.build_requests: list[dict[str, Any]] = []
         self.page_size = 1000
         self.idempotency: dict[str, tuple[str, dict[str, Any]]] = {}
         self.status_observed_at: str | None = _now()
@@ -424,8 +451,15 @@ class FakeNanoColab(requests.adapters.BaseAdapter):
     def _handle_events(
         self, method: str, template: str, params: dict[str, str], body: Any
     ) -> tuple[int, Any]:
+        if template == "/v1/images" and method == "POST":
+            return self._request_image(body)
         if template == "/v1/images":
             return 200, {"images": self.images, "profiles": []}
+        if template == "/v1/images/{image_id}":
+            image = self.image(params["image_id"])
+            if image is None:
+                raise ProblemError("IMAGE_NOT_FOUND", "Image not found")
+            return 200, image
         if template == "/v1/assets/{version}/uploads":
             version = params["version"]
             if version in self.assets and self.assets[version]["state"] != "UPLOADING":
@@ -522,12 +556,62 @@ class FakeNanoColab(requests.adapters.BaseAdapter):
         response._content_consumed = True
         return response
 
+    def image(self, image_id: str) -> dict[str, Any] | None:
+        return next((i for i in self.images if i["image_id"] == image_id), None)
+
+    def set_build(self, image_id: str, state: str, error: dict[str, str] | None = None) -> None:
+        """Move a requested environment build to another state."""
+        image = self.image(image_id)
+        assert image is not None
+        digest = hashlib.sha256(image_id.encode()).hexdigest()
+        image.update(
+            build_state=state,
+            digest=f"{ENVIRONMENT_REGISTRY}/environments@sha256:{digest}"
+            if state == "READY"
+            else None,
+            error=error if state == "FAILED" else None,
+        )
+
+    def _request_image(self, body: dict[str, Any]) -> tuple[int, Any]:
+        self.build_requests.append(body)
+        base = self.image(body["base_image_id"])
+        if base is None or base["kind"] != "python":
+            raise ProblemError("PYTHON_BASE_UNKNOWN", "Unknown Python base")
+        key = hashlib.sha256(f"{body['base_image_id']}\n{body['lock']}".encode()).hexdigest()
+        image_id = f"env-{key[:16]}"
+        existing = self.image(image_id)
+        if existing is not None:
+            if existing["build_state"] == "FAILED":
+                self.set_build(image_id, self.build_state)
+            return 200, existing
+        self.images.append(
+            {
+                "image_id": image_id,
+                "name": body["name"],
+                "description": "",
+                "digest": None,
+                "packages": [],
+                "default": False,
+                "kind": "custom",
+                "accelerator": "cpu",
+                "build_state": "QUEUED",
+                "python": base["python"],
+                "base_image_id": base["image_id"],
+                "lock_sha256": hashlib.sha256(body["lock"].encode()).hexdigest(),
+            }
+        )
+        self.set_build(image_id, self.build_state)
+        return 201, self.image(image_id)
+
     def put_file(self, workspace_id: str, path: str, data: bytes) -> None:
         self.files[(workspace_id, path)] = data
 
     def _put_event(self, external_id: str, body: dict[str, Any]) -> tuple[int, Any]:
-        if body["image_id"] not in {i["image_id"] for i in self.images}:
+        image = self.image(body["image_id"])
+        if image is None:
             raise ProblemError("IMAGE_UNKNOWN", "Unknown workspace image")
+        if image["kind"] == "python":
+            raise ProblemError("IMAGE_IS_PYTHON_BASE", "A Python base cannot run an event")
         disk = self.limits["disk"]
         if not disk["work_gib_min"] <= body["profile"]["disk_gib"] <= disk["work_gib_max"]:
             raise ProblemError("VALUE_OUT_OF_LIMITS", "disk_gib is out of limits")

@@ -105,20 +105,20 @@ deploy_docker() {
   fi
 
   # ── Prepare persistent volumes ────────────────────────────────
-  # Task images, HF cache and the workspace live in Docker named volumes
+  # The task cache, HF cache and the workspace live in Docker named volumes
   # (persistent, managed by Docker) instead of host-path binds. Sandboxes
   # are seeded via put_archive/get_archive (see run_command_streaming), so
   # no path needs to be visible to the host daemon.
-  docker volume create lavbench_task_images >/dev/null 2>&1 || true
+  docker volume create lavbench_task_cache >/dev/null 2>&1 || true
   docker volume create lavbench_hf_cache >/dev/null 2>&1 || true
   docker volume create lavbench_workspace >/dev/null 2>&1 || true
-  TASK_IMAGES_DIR="/var/lib/lavbench/task_images"
+  TASK_CACHE_DIR="/var/lib/lavbench/task_cache"
   LAVBENCH_WORKSPACE_DIR="/var/lib/lavbench/workspace"
   HF_CACHE_DIR="/var/lib/lavbench/hf_cache"
 
   # Legacy volumes are root-owned; make them writable by the worker's
-  # non-root user (uid 10001) so celery can persist task images and caches.
-  for vol in lavbench_task_images lavbench_hf_cache lavbench_workspace; do
+  # non-root user (uid 10001) so celery can persist the task files and caches.
+  for vol in lavbench_task_cache lavbench_hf_cache lavbench_workspace; do
     docker run --rm --user root --entrypoint chown \
       -v "$vol":/var/lib/lavbench/data "$WORKER_IMAGE" \
       -R 10001:10001 /var/lib/lavbench/data 2>/dev/null || true
@@ -128,6 +128,14 @@ deploy_docker() {
   # must run in the host's docker-socket group (Linux: `stat -c %g`;
   # macOS: `stat -f %g`).
   DOCKER_SOCK_GID=$(stat -c %g /var/run/docker.sock 2>/dev/null || stat -f %g /var/run/docker.sock 2>/dev/null || true)
+
+  # Pull credentials for the environment registry, when it needs any: the
+  # password file is mounted read-only and only its in-container path is passed
+  REGISTRY_SECRET="/run/secrets/lavbench/environment_registry_password"
+  REGISTRY_PASSWORD_ARGS=""
+  if [ -n "${ENVIRONMENT_REGISTRY_PASSWORD_FILE:-}" ]; then
+    REGISTRY_PASSWORD_ARGS="-v ${ENVIRONMENT_REGISTRY_PASSWORD_FILE}:${REGISTRY_SECRET}:ro -e ENVIRONMENT_REGISTRY_PASSWORD_FILE=${REGISTRY_SECRET}"
+  fi
 
   # ── Run container ──────────────────────────────────────────────
   echo "  → Starting container..."
@@ -144,7 +152,10 @@ deploy_docker() {
     -e WORKER_SANDBOX_STORAGE_OPT \
     -e CELERY_TASK_SOFT_TIME_LIMIT \
     -e CELERY_TASK_TIME_LIMIT \
-    -e IMAGE_BUILD_WAIT_SECONDS \
+    -e ENVIRONMENT_REGISTRY \
+    -e ENVIRONMENT_REGISTRY_USERNAME \
+    -e ENVIRONMENT_IMAGE_KEEP_DAYS \
+    $REGISTRY_PASSWORD_ARGS \
     -e EVALUATION_MAX_DELIVERIES \
     -e MAX_WORKER_LOG_BYTES \
     -e MAX_COLLECT_BUFFER_BYTES \
@@ -154,14 +165,13 @@ deploy_docker() {
     -e HF_CACHE_UNUSED_DAYS \
     -e HF_ZIP_MAX_BYTES \
     -e LAVBENCH_WORKSPACE_DIR="${LAVBENCH_WORKSPACE_DIR}" \
-    -e TASK_IMAGES_DIR="${TASK_IMAGES_DIR}" \
+    -e TASK_CACHE_DIR="${TASK_CACHE_DIR}" \
     -e GPU_CORES_PER_TASK \
     -e CPU_CORES_PER_TASK \
     -e GPU_RAM_PER_TASK_GB \
     -e CPU_RAM_PER_TASK_GB \
     -e RESERVED_RAM_GB \
     -e RESERVED_CPU_CORES \
-    -e RAM_CLAMP_FACTOR \
     -e GPU_WORKER_CONCURRENCY="$GPU_COUNT" \
     -e CPU_WORKER_CONCURRENCY="$CPU_CONCURRENCY" \
     $( [ -n "${REDIS_SSL_CA_CERTS:-}" ] && echo "-e REDIS_SSL_CA_CERTS=${REDIS_SSL_CA_CERTS}" || true ) \
@@ -171,7 +181,7 @@ deploy_docker() {
     -e PYTHONPATH=/app \
     $( [ -n "$DOCKER_SOCK_GID" ] && echo "--group-add $DOCKER_SOCK_GID" || true ) \
     -v /var/run/docker.sock:/var/run/docker.sock \
-    -v lavbench_task_images:/var/lib/lavbench/task_images \
+    -v lavbench_task_cache:/var/lib/lavbench/task_cache \
     -v lavbench_hf_cache:/var/lib/lavbench/hf_cache \
     -v lavbench_workspace:/var/lib/lavbench/workspace \
     $( [ -n "${REDIS_SSL_CA_CERTS:-}" ] && echo "-v $(pwd)/certs:/etc/ssl/certs/redis:ro" || true ) \

@@ -97,7 +97,7 @@ def _task(db_session, challenge, title="BERT", folder="bert", mode="notebook", s
 
 
 def _environments_on(db_session, challenge):
-    db_session.add(WorkspaceSetting(challenge_id=challenge.id, enabled=True, image_id="py"))
+    db_session.add(WorkspaceSetting(challenge_id=challenge.id, enabled=True))
     db_session.commit()
 
 
@@ -555,20 +555,6 @@ def test_missing_files_show_as_problem_codes_for_staff_only(
     assert competitor.get("problem_codes") is None
 
 
-def test_a_successful_build_clears_an_hf_sync_failure(client, db_session, sample_challenge):
-    task = _task(db_session, sample_challenge)
-    task.problem_codes = ["ERR_HF_DATA_SYNC_FAILED"]
-    db_session.commit()
-    with patch("routes.tasks._task_capability", return_value={"attempt_id": "a"}):
-        response = client.post(
-            f"/api/worker/tasks/{task.id}/report-build-error",
-            json={"error": ""},
-            headers={"X-Worker-Token": "valid-token"},
-        )
-    assert response.status_code == 200
-    assert db.session.get(Task, task.id).problem_codes is None
-
-
 def test_a_run_that_prepared_the_hf_data_clears_a_recorded_hf_failure(
     client, db_session, sample_challenge, sample_competitor
 ):
@@ -771,3 +757,21 @@ def test_notebook_tasks_are_not_ready_without_a_notebook_runner(
     assert "ERR_NOTEBOOK_RUNS_UNAVAILABLE" not in readiness_problems(file_task)
     # Derived from the platform, never stored with the task
     assert not db.session.get(Task, notebook.id).problem_codes
+
+
+def test_notebook_tasks_are_not_ready_without_nanocolab(
+    client, admin, db_session, sample_challenge, monkeypatch
+):
+    from services.task_data import readiness_problems
+
+    notebook = _task(db_session, sample_challenge)
+    file_task = _task(db_session, sample_challenge, title="File", folder="file", mode="file")
+    assert "ERR_NOTEBOOK_MODE_UNAVAILABLE" not in readiness_problems(notebook)
+    monkeypatch.setattr("services.notebook_mode.nanocolab_enabled", lambda: False)
+    assert "ERR_NOTEBOOK_MODE_UNAVAILABLE" in readiness_problems(notebook)
+    assert "ERR_NOTEBOOK_MODE_UNAVAILABLE" in _view(client, admin, notebook)["problem_codes"]
+    assert "ERR_NOTEBOOK_MODE_UNAVAILABLE" not in readiness_problems(file_task)
+    # Without workers too, the refusal names the missing workers first
+    monkeypatch.setattr(Config, "NOTEBOOK_RUNNER", "none")
+    assert "ERR_NOTEBOOK_RUNS_UNAVAILABLE" in readiness_problems(notebook)
+    assert "ERR_NOTEBOOK_MODE_UNAVAILABLE" not in readiness_problems(notebook)

@@ -7,12 +7,10 @@ const value = {
   title: 'Spring Cup',
   description: 'Machine learning',
   max_eval_requests: 5,
-  ram_limit_mb: null,
   time_limit_sec: 600,
   start_time: '2026-05-01T09:00:00Z',
   end_time: '2026-05-03T18:00:00Z',
   timezone: 'Europe/Sofia',
-  gpu_required: false,
   is_frozen: false,
 };
 
@@ -76,7 +74,6 @@ describe('CompetitionFields', () => {
 
   it('gives the toggles ids from idPrefix', () => {
     const { container } = renderFields({ idPrefix: 'create' });
-    expect(container.querySelector('#create-gpu-req')).toBeInTheDocument();
     expect(container.querySelector('#create-double-blind')).toBeInTheDocument();
     expect(container.querySelector('#create-is-frozen')).toBeInTheDocument();
   });
@@ -84,7 +81,12 @@ describe('CompetitionFields', () => {
   it('defaults double-blind evaluation to on', () => {
     renderFields();
     expect(screen.getByLabelText('Double-Blind Evaluation')).toBeChecked();
-    expect(screen.getByLabelText('Requires GPU Workers')).not.toBeChecked();
+  });
+
+  it('leaves memory and GPU to the environment and compute', () => {
+    renderFields();
+    expect(screen.queryByText(/RAM Limit|Requires GPU/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/^Time limit override/)).toHaveValue(600);
   });
 
   it('patches only the edited field', () => {

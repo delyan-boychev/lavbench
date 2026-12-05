@@ -91,7 +91,7 @@ The **Challenge** page lists the competition's stages, each with its state (see 
 
 Clicking a task displays full details (on a narrow screen such as a phone, the page scrolls down to them):
 - **Problem Description & Rules**: Target objectives, input formats, evaluation metric weighting.
-- **Resource Allocations**: Container memory cap (RAM), wall-clock time limit, GPU hardware accelerator requirement, CPU core allocation.
+- **Resource Limits**: the time limit of a run. Notebook runs use the stage's Python environment and machine, as your workspace does.
 - **Security & Import Rules**: Banned modules (e.g., `os, sys, subprocess, requests`) or strict whitelisted libraries.
 - **Downloadable Assets**: Training/test datasets and the starter notebook.
 - **Hugging Face data**: models and datasets the organisers prepared for the task, listed with the path your notebook opens them by (see [Hugging Face Models and Datasets](#hugging-face-models-and-datasets)).
@@ -338,9 +338,10 @@ When a stage closes, its state turns to **Results pending** while the jury check
 | `submission.parquet not found` | Notebook executed without error, but failed to create `submission.parquet` in root. | Ensure `submission.to_parquet("submission.parquet", index=False)` executes at the end of your selected cells. |
 | `Submission schema validation failed` | Output file exists but has incorrect columns, missing `id` column, or bad dtypes. | Compare your output DataFrame schema against task description specifications and baseline starter code. |
 | `TIMEOUT EXPIRED` | Wall-clock execution exceeded task time limit. | Optimize inference code, reduce batch overhead, or switch to lighter pre-trained backbone models. |
-| `Out of Memory (OOM)` | Memory footprint exceeded container RAM cap. | Free intermediate tensors, invoke `gc.collect()`, or process test data in smaller batches. |
+| `Out of Memory (OOM)` | Memory footprint exceeded the run's memory limit. | Free intermediate tensors, invoke `gc.collect()`, or process test data in smaller batches. |
 | "Your code breaks a rule of this task: ..." (banned import, forbidden call or attribute, library not allowed) | The AST rule checks refused the code. No submission is created. | Remove what the message names. Use the libraries the task allows. |
-| `ImportError: No module named 'X'` | Library requested is not pre-installed in container image. | Check task description for available image libraries. Package installation inside container is disabled (`--network none`). |
+| `ImportError: No module named 'X'` | The library is not in the stage's Python environment. | Use the libraries your workspace has: runs use the same environment. Installing packages in a run is impossible (`--network none`); ask the organisers if a library is missing. |
+| "The Python environment for this task is not built yet. Please try again once it is ready." | The organisers' environment for this stage is still being built. Nothing is created. | Try again later. |
 | "Your code breaks a rule of this task: The code has a syntax error ..." | Selected cells contain invalid Python. No submission is created. | Run the notebook cleanly before submitting. |
 | "You have used all N runs for this task today. You can submit again from DATE, HH:MM (timezone)." / "... of this task's period ..." | The daily limit of the task, or its limit over a period of hours, is used up. | Wait until the date and time the message gives, in the competition's timezone. |
 | `ERR_TASK_NOT_READY` | The organisers' setup for this task has a recorded problem (for example, its reference solution failed). | Wait; the organisers fix the task and submissions open again. |

@@ -16,6 +16,7 @@ from services.evaluation import (
 )
 from services.scoring import calculate_weighted_score
 from services.submission_status import WORKER_FAILURE_CODES
+from tests.helpers.environment import TEST_ENVIRONMENT_IMAGE
 
 
 @pytest.fixture(autouse=True)
@@ -158,9 +159,10 @@ class TestSubmissionRunnerDocker:
             return_value=mock_docker_client,
         )
         mocker.patch(
-            "tasks.task_modules.image_builder.ensure_task_image",
-            return_value=True,
+            "tasks.task_modules.submission_runner.ensure_environment_image",
+            return_value=TEST_ENVIRONMENT_IMAGE,
         )
+        mocker.patch("tasks.task_modules.submission_runner.note_use")
         mocker.patch(
             "tasks.task_modules.submission_runner.report_status_to_server",
             return_value=True,
@@ -187,11 +189,9 @@ class TestSubmissionRunnerDocker:
         metadata = {
             "task_id": 456,
             "time_limit": 30,
-            "ram_limit": 4096,
-            "gpu_required": False,
-            "base_docker_image": "python:3.10-slim",
-            "apt_packages": "",
-            "pip_requirements": "",
+            "memory_gib": 4,
+            "gpu_type": None,
+            "environment_image": TEST_ENVIRONMENT_IMAGE,
             "challenge_id": 789,
             "user_code": "print('user code')",
             "submission_id": "sub_123",
@@ -244,9 +244,9 @@ class TestSubmissionRunnerDocker:
         metadata = {
             "task_id": 456,
             "time_limit": 30,
-            "ram_limit": 4096,
-            "gpu_required": False,
-            "base_docker_image": "python:3.10-slim",
+            "memory_gib": 4,
+            "gpu_type": None,
+            "environment_image": TEST_ENVIRONMENT_IMAGE,
             "user_code": "print('user code')",
             "submission_id": "sub_fail",
             "main_server_url": "http://localhost:5000",
@@ -268,7 +268,7 @@ class TestSubmissionRunnerDocker:
     def test_asset_cache_snapshotted_into_sandbox(self, mocker, tmp_path):
         from tasks.task_modules.submission_runner import run_notebook_submission
 
-        mocker.patch.object(Config, "TASK_IMAGES_DIR", str(tmp_path))
+        mocker.patch.object(Config, "TASK_CACHE_DIR", str(tmp_path))
         copy2_mock = mocker.patch("shutil.copy2", wraps=shutil.copy2)
         data_dir = tmp_path / "task_456" / "data"
         data_dir.mkdir(parents=True)
@@ -277,11 +277,9 @@ class TestSubmissionRunnerDocker:
         metadata = {
             "task_id": 456,
             "time_limit": 30,
-            "ram_limit": 4096,
-            "gpu_required": False,
-            "base_docker_image": "python:3.10-slim",
-            "apt_packages": "",
-            "pip_requirements": "",
+            "memory_gib": 4,
+            "gpu_type": None,
+            "environment_image": TEST_ENVIRONMENT_IMAGE,
             "challenge_id": 789,
             "user_code": "print('user code')",
             "submission_id": "sub_mount",
@@ -320,11 +318,9 @@ class TestSubmissionRunnerDocker:
         metadata = {
             "task_id": 456,
             "time_limit": 30,
-            "ram_limit": 2048,
-            "gpu_required": False,
-            "base_docker_image": "python:3.10-slim",
-            "apt_packages": "",
-            "pip_requirements": "",
+            "memory_gib": 2,
+            "gpu_type": None,
+            "environment_image": TEST_ENVIRONMENT_IMAGE,
             "challenge_id": 789,
             "user_code": "print('user code')",
             "submission_id": "sub_123",
@@ -343,6 +339,53 @@ class TestSubmissionRunnerDocker:
 
         assert captured_run_kwargs.get("mem_limit") == "2048m"
 
+    @pytest.mark.parametrize(
+        ("compute", "expected", "note"),
+        [
+            ({"memory_gib": 8, "cpu_cores": 2}, ("8192m", 2), None),
+            ({"memory_gib": 64, "cpu_cores": 2}, ("16384m", 2), "16384 MB of memory"),
+            ({"memory_gib": 8, "cpu_cores": 16}, ("8192m", 4), "4 CPU cores"),
+        ],
+    )
+    def test_the_stage_compute_sizes_the_sandbox_within_the_worker_budget(
+        self, mocker, compute, expected, note
+    ):
+        from tasks.task_modules.submission_runner import run_notebook_submission
+
+        mocker.patch.object(Config, "CPU_RAM_PER_TASK_GB", 16)
+        mocker.patch.object(Config, "CPU_CORES_PER_TASK", 4)
+        logged = []
+
+        def sandbox(docker_client, image_tag, command, logs_list, **kwargs):
+            logged.extend(logs_list)
+            captured_run_kwargs.update(kwargs, image_tag=image_tag)
+            raise CommandInterruptedError("docker run")
+
+        mocker.patch("tasks.task_modules.submission_runner.run_sandbox", side_effect=sandbox)
+        metadata = {
+            "task_id": 456,
+            "time_limit": 30,
+            "gpu_type": None,
+            "environment_image": TEST_ENVIRONMENT_IMAGE,
+            "user_code": "print('user code')",
+            "submission_id": "sub_compute",
+            "main_server_url": "http://localhost:5000",
+            **compute,
+        }
+        with pytest.raises(CommandInterruptedError):
+            run_notebook_submission(
+                self_task=None,
+                submission_id="sub_compute",
+                metadata=metadata,
+                app=None,
+                db=None,
+                submission_cls=None,
+            )
+        assert (captured_run_kwargs["mem_limit"], captured_run_kwargs["cpu_count"]) == expected
+        assert captured_run_kwargs["image_tag"] == TEST_ENVIRONMENT_IMAGE
+        notes = [line for line in logged if line.startswith("Note: this worker")]
+        assert [note in line for line in notes] == ([True] if note else [])
+
     def test_gpu_routing_all(self):
         from tasks.task_modules.submission_runner import run_notebook_submission
 
@@ -351,11 +394,9 @@ class TestSubmissionRunnerDocker:
         metadata = {
             "task_id": 456,
             "time_limit": 30,
-            "ram_limit": 4096,
-            "gpu_required": True,
-            "base_docker_image": "python:3.10-slim",
-            "apt_packages": "",
-            "pip_requirements": "",
+            "memory_gib": 4,
+            "gpu_type": "nvidia-l4",
+            "environment_image": TEST_ENVIRONMENT_IMAGE,
             "challenge_id": 789,
             "user_code": "print('user code')",
             "submission_id": "sub_123",
@@ -382,11 +423,9 @@ class TestSubmissionRunnerDocker:
         metadata = {
             "task_id": 456,
             "time_limit": 30,
-            "ram_limit": 4096,
-            "gpu_required": True,
-            "base_docker_image": "python:3.10-slim",
-            "apt_packages": "",
-            "pip_requirements": "",
+            "memory_gib": 4,
+            "gpu_type": "nvidia-l4",
+            "environment_image": TEST_ENVIRONMENT_IMAGE,
             "challenge_id": 789,
             "user_code": "print('user code')",
             "submission_id": "sub_123",
@@ -413,11 +452,9 @@ class TestSubmissionRunnerDocker:
         metadata = {
             "task_id": 456,
             "time_limit": 30,
-            "ram_limit": 4096,
-            "gpu_required": False,
-            "base_docker_image": "python:3.10-slim",
-            "apt_packages": "",
-            "pip_requirements": "",
+            "memory_gib": 4,
+            "gpu_type": None,
+            "environment_image": TEST_ENVIRONMENT_IMAGE,
             "challenge_id": 789,
             "user_code": "print('user code')",
             "submission_id": "sub_123",
@@ -482,36 +519,6 @@ class TestCalculateWeightedScoreEdgeCases:
         assert exc_info.value.code == "EVALUATION_METRIC_FAILED"
 
 
-class TestImageExists:
-    """Unit tests for docker_utils.image_exists."""
-
-    def test_image_found_returns_true(self, mocker):
-        mock_client = mocker.MagicMock()
-        mock_client.images.get.return_value = "image_obj"
-        mocker.patch("tasks.task_modules.docker_utils._get_client", return_value=mock_client)
-        from tasks.task_modules.docker_utils import image_exists
-
-        assert image_exists("lavbench_task_42") is True
-
-    def test_image_not_found_returns_false(self, mocker):
-        from docker.errors import ImageNotFound
-
-        mock_client = mocker.MagicMock()
-        mock_client.images.get.side_effect = ImageNotFound("not found")
-        mocker.patch("tasks.task_modules.docker_utils._get_client", return_value=mock_client)
-        from tasks.task_modules.docker_utils import image_exists
-
-        assert image_exists("nonexistent_image:v1") is False
-
-    def test_image_exception_returns_false(self, mocker):
-        mock_client = mocker.MagicMock()
-        mock_client.images.get.side_effect = Exception("connection error")
-        mocker.patch("tasks.task_modules.docker_utils._get_client", return_value=mock_client)
-        from tasks.task_modules.docker_utils import image_exists
-
-        assert image_exists("any_image") is False
-
-
 class TestDockerNotAvailable:
     """Test that run_notebook_submission fails gracefully when Docker is unavailable."""
 
@@ -519,11 +526,9 @@ class TestDockerNotAvailable:
         return {
             "task_id": 1,
             "time_limit": 30,
-            "ram_limit": 4096,
-            "gpu_required": False,
-            "base_docker_image": "python:3.10-slim",
-            "apt_packages": "",
-            "pip_requirements": "",
+            "memory_gib": 4,
+            "gpu_type": None,
+            "environment_image": TEST_ENVIRONMENT_IMAGE,
             "challenge_id": 1,
             "user_code": "print('hi')",
             "submission_id": "sub_docker_test",
@@ -542,9 +547,10 @@ class TestDockerNotAvailable:
             return_value=mock_docker_client,
         )
         mocker.patch(
-            "tasks.task_modules.image_builder.ensure_task_image",
-            return_value=True,
+            "tasks.task_modules.submission_runner.ensure_environment_image",
+            return_value=TEST_ENVIRONMENT_IMAGE,
         )
+        mocker.patch("tasks.task_modules.submission_runner.note_use")
         mocker.patch(
             "tasks.task_modules.submission_runner.report_status_to_server",
             return_value=True,
@@ -620,9 +626,10 @@ class TestCodeCellsParseError:
             return_value=mock_docker_client,
         )
         mocker.patch(
-            "tasks.task_modules.image_builder.ensure_task_image",
-            return_value=True,
+            "tasks.task_modules.submission_runner.ensure_environment_image",
+            return_value=TEST_ENVIRONMENT_IMAGE,
         )
+        mocker.patch("tasks.task_modules.submission_runner.note_use")
         mocker.patch(
             "tasks.task_modules.submission_runner.report_status_to_server",
             return_value=True,
@@ -651,11 +658,9 @@ class TestCodeCellsParseError:
         metadata = {
             "task_id": 1,
             "time_limit": 30,
-            "ram_limit": 4096,
-            "gpu_required": False,
-            "base_docker_image": "python:3.10-slim",
-            "apt_packages": "",
-            "pip_requirements": "",
+            "memory_gib": 4,
+            "gpu_type": None,
+            "environment_image": TEST_ENVIRONMENT_IMAGE,
             "challenge_id": 1,
             "user_code": "print('hi')",
             "submission_id": "sub_json_err",
@@ -690,31 +695,22 @@ class TestReportRuntimeSyncFailure:
     def test_noop_without_metadata(self, mocker):
         from tasks.task_modules.submission_runner import _report_runtime_sync_failure
 
-        mock_report = mocker.patch("tasks.task_modules.image_builder._report_build_error")
+        mock_report = mocker.patch("tasks.task_modules.submission_runner.report_task_problem")
         _report_runtime_sync_failure(1, None, ["ERR_TASK_FILE_SYNC_FAILED"])
         _report_runtime_sync_failure(1, {}, ["ERR_TASK_FILE_SYNC_FAILED"])
         mock_report.assert_not_called()
 
-    def test_reports_problem_codes_via_build_error(self, mocker):
+    def test_reports_problem_codes_to_the_server(self, mocker):
         from tasks.task_modules.submission_runner import _report_runtime_sync_failure
 
-        mock_report = mocker.patch("tasks.task_modules.image_builder._report_build_error")
+        mock_report = mocker.patch("tasks.task_modules.submission_runner.report_task_problem")
         metadata = {
             "main_server_url": "http://server:5000",
             "submission_id": "sub-9",
-            "worker_capabilities": {"report_build_error": "scoped-capability"},
+            "worker_capabilities": {"report_problem": "scoped-capability"},
         }
         _report_runtime_sync_failure(7, metadata, ["ERR_HF_DATA_SYNC_FAILED"])
-        block_msg = (
-            "Task resource synchronization failed; submissions are blocked until the task is fixed."
-        )
-        mock_report.assert_called_once_with(
-            "7",
-            block_msg,
-            "http://server:5000",
-            metadata,
-            problem_codes=["ERR_HF_DATA_SYNC_FAILED"],
-        )
+        mock_report.assert_called_once_with("7", metadata, ["ERR_HF_DATA_SYNC_FAILED"])
 
     def test_file_sync_failure_arms_code_through_run(self, mocker):
         from tasks.task_modules.submission_runner import run_notebook_submission
@@ -748,11 +744,9 @@ class TestReportRuntimeSyncFailure:
         metadata = {
             "task_id": 1,
             "time_limit": 30,
-            "ram_limit": 4096,
-            "gpu_required": False,
-            "base_docker_image": "python:3.10-slim",
-            "apt_packages": "",
-            "pip_requirements": "",
+            "memory_gib": 4,
+            "gpu_type": None,
+            "environment_image": TEST_ENVIRONMENT_IMAGE,
             "challenge_id": 1,
             "user_code": "print('hi')",
             "submission_id": "sub_sync_fail",

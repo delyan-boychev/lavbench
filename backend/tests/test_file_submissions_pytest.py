@@ -20,7 +20,8 @@ from models import (
     WorkspaceSetting,
 )
 from services import environment_package, file_submission, nanocolab_client
-from services.submission_service import resolve_gpu_required, submit_paths
+from services.notebook_mode import ExecutionEnvironment
+from services.submission_service import submit_paths
 from services.submission_status import INFRA_FAILURE, QUEUED, RUNNING, transition
 from tests.helpers.nanocolab_fake import install
 from tests.helpers.task_files import LABELLED
@@ -531,11 +532,16 @@ def test_quota_is_per_task_shared_across_routes_and_skips_baselines_and_platform
     assert upload.get_json()["code"] == "ERR_DAILY_LIMIT_REACHED"
 
 
-def test_file_tasks_never_need_a_gpu(file_task, sample_challenge, db_session):
-    file_task.gpu_required = True
-    sample_challenge.gpu_required = True
-    db_session.commit()
-    assert resolve_gpu_required(file_task, sample_challenge) is False
+def test_file_tasks_go_to_the_score_queue_with_no_image_whatever_the_compute(
+    client, tokens, csrf_headers, file_task, workspace, enqueued, db_session, monkeypatch
+):
+    gpu = ExecutionEnvironment(image="unused", cpu_cores=4, memory_gib=16, gpu_type="nvidia-l4")
+    monkeypatch.setattr("services.submission_service.execution_environment", lambda task: gpu)
+    response = _submit(client, _student(tokens, csrf_headers), file_task)
+    assert response.status_code == 202, response.get_json()
+    submission = db_session.get(Submission, response.get_json()["submission_id"])
+    assert (submission.queue_name, submission.environment_digest) == ("score", None)
+    assert enqueued.call_args.kwargs["queue"] == "score"
 
 
 def test_file_tasks_still_run_without_a_notebook_runner(
@@ -1476,7 +1482,7 @@ NOTEBOOK_SHA = hashlib.sha256(NOTEBOOK_BYTES).hexdigest()
 @pytest.fixture
 def notebook_task(db_session, file_task, workspace, fake, sample_challenge):
     file_task.evaluation_mode = "notebook"
-    db_session.add(WorkspaceSetting(challenge_id=sample_challenge.id, enabled=True, image_id="py"))
+    db_session.add(WorkspaceSetting(challenge_id=sample_challenge.id, enabled=True))
     db_session.commit()
     fake.put_file(workspace, f"{FOLDER}/solution.ipynb", NOTEBOOK_BYTES)
     return file_task

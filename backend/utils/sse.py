@@ -7,7 +7,7 @@ import json
 import logging
 import random
 import time
-from collections.abc import Callable, Generator, Iterator
+from collections.abc import Callable, Generator, Iterator, Sequence
 from typing import Any
 
 from flask import Response, stream_with_context
@@ -80,10 +80,11 @@ def sse_response(
     return body, 200, headers  # type: ignore[return-value]
 
 
-def subscribe_channel(channel: str) -> Any | None:
-    """Subscribe to a broker pub/sub channel; None when the broker is unreachable.
+def subscribe_channel(*channels: str, patterns: Sequence[str] = ()) -> Any | None:
+    """Subscribe to broker pub/sub channels and glob patterns; None when the broker is
+    unreachable.
 
-    Returns once the broker confirmed the subscription (or after a short wait), so
+    Returns once the broker confirmed every subscription (or after a short wait), so
     every message published afterwards reaches the returned pub/sub.
     """
     client = get_sse_client()
@@ -91,11 +92,15 @@ def subscribe_channel(channel: str) -> Any | None:
         return None
     pubsub = client.pubsub()
     try:
-        pubsub.subscribe(channel)
-        # SUBSCRIBE is only sent; its confirmation is the first reply on this connection
-        pubsub.get_message(ignore_subscribe_messages=False, timeout=_SUBSCRIBE_CONFIRM_SECONDS)
+        if channels:
+            pubsub.subscribe(*channels)
+        if patterns:
+            pubsub.psubscribe(*patterns)
+        # Subscribing is only sent; each confirmation is a reply on this connection
+        for _ in range(len(channels) + len(patterns)):
+            pubsub.get_message(ignore_subscribe_messages=False, timeout=_SUBSCRIBE_CONFIRM_SECONDS)
     except Exception as e:
-        logger.warning("SSE subscribe to %s failed: %s", channel, e)
+        logger.warning("SSE subscribe to %s failed: %s", channels or patterns, e)
         close_pubsub(pubsub)
         return None
     return pubsub
@@ -121,8 +126,11 @@ def _drain(pubsub: Any) -> None:
                 return
 
 
-def signal_stream(channel: str, user_id: Any) -> Callable[[], Generator[str, None, None]]:
-    """Build a stream that turns every message on ``channel`` into ``{"event": "update"}``.
+def signal_stream(
+    channel: str, user_id: Any, *, also: Sequence[str] = (), patterns: Sequence[str] = ()
+) -> Callable[[], Generator[str, None, None]]:
+    """Build a stream that turns every message on ``channel``, the ``also`` channels and the
+    ``patterns`` into ``{"event": "update"}``.
 
     Clients refetch over REST when signalled, so the stream builds no payload and
     never touches the database. Without a broker connection it sends only keep-alive
@@ -134,7 +142,7 @@ def signal_stream(channel: str, user_id: Any) -> Callable[[], Generator[str, Non
         with sse_connection_limit(user_id=user_id) as member:
             yield sse_retry_field()
             yield sse_data({"info": "connected"})
-            pubsub = subscribe_channel(channel)
+            pubsub = subscribe_channel(channel, *also, patterns=patterns)
             deadline = time.monotonic() + jittered_idle_timeout()
             try:
                 while True:

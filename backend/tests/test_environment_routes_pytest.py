@@ -22,6 +22,7 @@ from models import (
     Workspace,
     db,
 )
+from routes import environment as environment_routes
 from services import (
     environment_package,
     environment_service,
@@ -33,6 +34,8 @@ from tests.helpers.nanocolab_fake import IMAGES, install
 from utils.auth_utils import generate_token
 from utils.cache_utils import delete_cached, get_cached, set_cached
 from utils.dates import utcnow
+from utils.sse import close_pubsub, subscribe_channel
+from utils.sse_utils import environment_channel
 
 NOTEBOOK = json.dumps({"nbformat": 4, "nbformat_minor": 5, "metadata": {}, "cells": []}).encode()
 
@@ -100,7 +103,8 @@ def jury_token(create_user, db_session, sample_challenge):
 
 WORKSPACE = {
     "enabled": True,
-    "image_id": "python-ml",
+    "python_version": "3.12",
+    "requirements": "pandas==2.3.3\npyarrow==22.0.0",
     "profile_id": "cpu-compact",
     "workspace_gib": 10,
 }
@@ -116,6 +120,13 @@ class _Found:
 
     def get_json(self):
         return self._body
+
+
+def _not_started(db_session, stage):
+    """Move the stage ahead, inside the competition, since its environment freezes at its start."""
+    stage.start_time = utcnow() + timedelta(minutes=30)
+    stage.end_time = utcnow() + timedelta(minutes=60)
+    db_session.commit()
 
 
 def _environments(client, headers, challenge):
@@ -168,7 +179,7 @@ def test_image_list_answers_unavailable_without_url(client, tokens, auth_headers
     assert response.status_code == 200
     body = response.get_json()
     assert body["available"] is False
-    assert (body["images"], body["profiles"]) == ([], [])
+    assert (body["python_versions"], body["profiles"], body["gpu_types"]) == ([], [], [])
 
 
 def test_challenge_reports_workspaces_off_without_url(
@@ -211,13 +222,18 @@ def test_setting_derives_each_stage_environment_and_queues_a_sync(
     admin = auth_headers(tokens.admin)
     response = _set_workspace(client, admin, sample_challenge, profile_id="cpu-standard")
     assert response.status_code == 200, response.get_json()
-    assert response.get_json()["workspace"]["profile_id"] == "cpu-standard"
-    env = Environment.query.one()
-    assert env.stage_id == stage.id
-    assert (env.enabled, env.image_id, env.cpu_cores, env.memory_gib) == (True, "python-ml", 2, 12)
-    assert queued == [env.id]
+    workspace = response.get_json()["workspace"]
+    assert (workspace["profile_id"], workspace["python_version"]) == ("cpu-standard", "3.12")
+    env = Environment.query.filter_by(stage_id=stage.id).one()
+    assert (env.enabled, env.cpu_cores, env.memory_gib) == (True, 2, 12)
+    assert (env.python_version, env.build_state, env.image_digest) == ("3.12", "WAITING", None)
+    assert "pandas==2.3.3" in env.lock
+    assert env.follows_default is True
+    own = Environment.query.filter_by(challenge_id=sample_challenge.id).one()
+    assert queued == [env.id, own.id]
     body = _get(client, admin, sample_challenge, stage).get_json()
     assert body["folders"] == ["image-classification"]
+    assert (body["python_version"], body["build"]["state"]) == ("3.12", "WAITING")
     entry = AuditLog.query.filter_by(target_type="challenge", action_type="update").one()
     assert entry.details["workspace"]["profile_id"] == "cpu-standard"
 
@@ -238,7 +254,8 @@ def test_new_stages_inherit_the_setting_and_follow_its_edits(
     )
     assert created.status_code == 201, created.get_json()
     second = db_session.get(Stage, created.get_json()["id"])
-    assert second.environment.enabled and second.environment.image_id == "python-ml"
+    assert second.environment.enabled and second.environment.python_version == "3.12"
+    assert second.environment.lock == Environment.query.filter_by(stage_id=stage.id).one().lock
     edited = _set_workspace(client, admin, sample_challenge, workspace_gib=20, auto_publish=True)
     assert edited.status_code == 200
     for env in Environment.query.all():
@@ -269,17 +286,25 @@ def test_published_stages_keep_their_settings_while_others_follow(
     assert Environment.query.filter_by(stage_id=later.id).one().workspace_gib == 40
 
 
-def test_nanocolab_is_asked_only_when_the_image_or_profile_changes(
-    client, fake, queued, sample_challenge, stage, task, tokens, auth_headers
+def test_nanocolab_is_asked_only_when_the_environment_or_compute_changes(
+    client, db_session, fake, queued, sample_challenge, stage, task, tokens, auth_headers
 ):
     admin = auth_headers(tokens.admin)
+    _not_started(db_session, stage)
     assert _set_workspace(client, admin, sample_challenge).status_code == 200
     fake.calls.clear()
     fake.fail("GET", "/v1/images", status=503)
     resized = _set_workspace(client, admin, sample_challenge, workspace_gib=30)
     assert resized.status_code == 200
+    # Trailing spaces and blank lines do not change the requirements
+    spaced = "pandas==2.3.3  \npyarrow==22.0.0\n\n"
+    same = _set_workspace(client, admin, sample_challenge, workspace_gib=30, requirements=spaced)
+    assert same.status_code == 200
+    assert fake.calls == []
+    moved = _set_workspace(client, admin, sample_challenge, profile_id="cpu-standard")
+    assert moved.status_code == 200
     assert ("GET", "/v1/images") not in fake.calls
-    changed = _set_workspace(client, admin, sample_challenge, profile_id="cpu-standard")
+    changed = _set_workspace(client, admin, sample_challenge, python_version="3.13")
     assert changed.status_code == 503
     assert changed.get_json()["code"] == "ERR_NANOCOLAB_UNAVAILABLE"
 
@@ -288,11 +313,15 @@ def test_field_errors_name_the_field_and_the_allowed_values(
     client, fake, queued, sample_challenge, stage, tokens, auth_headers
 ):
     admin = auth_headers(tokens.admin)
+    requirements_error = ("ERR_ENVIRONMENT_REQUIREMENTS_INVALID", "workspace.requirements")
     cases = [
-        ({"image_id": "nope"}, "ERR_INVALID_WORKSPACE_IMAGE", "workspace.image_id"),
-        ({"image_id": ""}, "ERR_INVALID_WORKSPACE_IMAGE", "workspace.image_id"),
-        ({"image_id": "Bad Image"}, "ERR_INVALID_WORKSPACE_IMAGE", "workspace.image_id"),
+        ({"python_version": "3.9"}, "ERR_INVALID_PYTHON_VERSION", "workspace.python_version"),
+        ({"python_version": "three"}, "ERR_INVALID_PYTHON_VERSION", "workspace.python_version"),
+        ({"requirements": "pandas>=2"}, *requirements_error),
+        ({"requirements": "-r other.txt"}, *requirements_error),
+        ({"requirements": "pandas==2.3.3\npandas==2.3.3"}, *requirements_error),
         ({"profile_id": "gpu-huge"}, "ERR_INVALID_WORKSPACE_PROFILE", "workspace.profile_id"),
+        ({"gpu_type": "nvidia-h100"}, "ERR_INVALID_GPU_TYPE", "workspace.gpu_type"),
         ({"workspace_gib": 5}, "ERR_INVALID_WORKSPACE_SIZE", "workspace.workspace_gib"),
         ({"workspace_gib": 500}, "ERR_INVALID_WORKSPACE_SIZE", "workspace.workspace_gib"),
         ({"workspace_gib": "ten"}, "ERR_INVALID_WORKSPACE_SIZE", "workspace.workspace_gib"),
@@ -309,6 +338,16 @@ def test_field_errors_name_the_field_and_the_allowed_values(
     profile = _set_workspace(client, admin, sample_challenge, profile_id="gpu-huge").get_json()
     assert profile["allowed"] == "CPU Compact, CPU Standard"
     assert profile["error"] == "Machine must be one of: CPU Compact, CPU Standard."
+    version = _set_workspace(client, admin, sample_challenge, python_version="3.9").get_json()
+    assert version["allowed"] == "3.12, 3.13"
+    unpinned = _set_workspace(
+        client, admin, sample_challenge, requirements="numpy==2.3.4\npandas>=2"
+    ).get_json()
+    assert (unpinned["reason"], unpinned["line"], unpinned["package"]) == (
+        "not_pinned",
+        2,
+        "pandas",
+    )
     size = _set_workspace(client, admin, sample_challenge, workspace_gib=5).get_json()
     assert (size["min"], size["max"]) == (10, 100)
     assert "between 10 and 100 GiB" in size["error"]
@@ -346,69 +385,39 @@ def test_profiles_come_from_nanocolab_with_a_built_in_fallback(
     assert refused["allowed"] == "CPU Large"
     saved = _set_workspace(client, admin, sample_challenge, profile_id="cpu-large")
     assert saved.status_code == 200
-    assert Environment.query.one().memory_gib == 12
+    assert Environment.query.filter_by(stage_id=stage.id).one().memory_gib == 12
 
 
-CUSTOM_DIGEST = "registry.test/env@sha256:" + "c" * 64
-NOT_USABLE = [
-    {**IMAGES[1], "image_id": "py312", "kind": "python", "build_state": "READY"},
-    {**IMAGES[1], "image_id": "env-queued", "kind": "custom", "build_state": "QUEUED"},
-    {**IMAGES[1], "image_id": "env-failed", "kind": "custom", "build_state": "FAILED"},
-]
-READY_CUSTOM = {
-    **IMAGES[1],
-    "image_id": "env-ready",
-    "kind": "custom",
-    "build_state": "READY",
-    "digest": CUSTOM_DIGEST,
-}
-
-
-@pytest.mark.parametrize(
-    ("image", "usable"),
-    [
-        ({"image_id": "legacy"}, True),
-        ({"image_id": "base", "kind": "base", "build_state": "READY"}, True),
-        ({"image_id": "base", "kind": "base"}, True),
-        ({"image_id": "py", "kind": "python", "build_state": "READY"}, False),
-        ({"image_id": "env", "kind": "custom", "build_state": "READY"}, True),
-        ({"image_id": "env", "kind": "custom", "build_state": "BUILDING", "digest": None}, False),
-        ({"image_id": "env", "kind": "custom", "build_state": "FAILED", "digest": None}, False),
-        ({"image_id": "env", "kind": "custom"}, False),
-        ({"image_id": "gpu", "kind": "other", "build_state": "READY"}, False),
-    ],
-)
-def test_only_bases_and_ready_custom_images_are_usable(image, usable):
-    assert environment_service.usable_image(image) is usable
-
-
-def test_image_list_offers_only_images_an_event_can_use(
+def test_image_list_offers_one_python_version_per_minor_and_the_gpus(
     client, fake, sample_challenge, tokens, auth_headers
 ):
-    fake.images += [*NOT_USABLE, READY_CUSTOM]
+    fake.images += [
+        {**IMAGES[2], "image_id": "python-3.12-old", "python": "3.12.3"},
+        {**IMAGES[2], "image_id": "env-custom", "kind": "custom", "build_state": "READY"},
+    ]
+    fake.limits["compute"]["gpu_types"] = ["nvidia-l4"]
     listing = client.get("/api/environment/images", headers=auth_headers(tokens.admin))
     assert listing.status_code == 200, listing.get_json()
-    ids = [image["image_id"] for image in listing.get_json()["images"]]
-    assert ids == ["python-ml", "python-base", "env-ready"]
-    assert set(environment_service.image_names()) == set(ids)
+    body = listing.get_json()
+    assert [(v["version"], v["python"], v["default"]) for v in body["python_versions"]] == [
+        ("3.12", "3.12.16", True),
+        ("3.13", "3.13.18", False),
+    ]
+    assert body["gpu_types"] == ["nvidia-l4"]
+    assert [p["id"] for p in body["profiles"]] == ["cpu-compact", "cpu-standard"]
 
 
-def test_setting_refuses_images_an_event_cannot_use(
+def test_a_gpu_stage_keeps_its_cpu_profile_and_names_the_gpu(
     client, fake, queued, sample_challenge, stage, task, tokens, auth_headers
 ):
     admin = auth_headers(tokens.admin)
-    fake.images += [*NOT_USABLE, READY_CUSTOM]
-    for image in NOT_USABLE:
-        body = _set_workspace(client, admin, sample_challenge, image_id=image["image_id"])
-        assert body.status_code == 422, image
-        assert (body.get_json()["code"], body.get_json()["field"]) == (
-            "ERR_INVALID_WORKSPACE_IMAGE",
-            "workspace.image_id",
-        )
-    assert Environment.query.count() == 0
-    saved = _set_workspace(client, admin, sample_challenge, image_id="env-ready")
+    fake.limits["compute"]["gpu_types"] = ["nvidia-l4"]
+    saved = _set_workspace(client, admin, sample_challenge, gpu_type="nvidia-l4")
     assert saved.status_code == 200, saved.get_json()
-    assert Environment.query.one().image_id == "env-ready"
+    env = Environment.query.filter_by(stage_id=stage.id).one()
+    assert (env.profile_id, env.gpu_type, env.compute_kind) == ("cpu-compact", "nvidia-l4", "GPU")
+    body = _get(client, admin, sample_challenge, stage).get_json()
+    assert (body["gpu_type"], body["compute_kind"]) == ("nvidia-l4", "GPU")
 
 
 def test_created_competition_takes_the_setting(client, fake, queued, tokens, auth_headers):
@@ -433,11 +442,11 @@ def test_created_competition_takes_the_setting(client, fake, queued, tokens, aut
             "title": "Refused",
             "start_time": (utcnow() + timedelta(days=1)).isoformat(),
             "end_time": (utcnow() + timedelta(days=2)).isoformat(),
-            "workspace": {**WORKSPACE, "image_id": "nope"},
+            "workspace": {**WORKSPACE, "python_version": "3.9"},
         },
         headers=auth_headers(tokens.admin),
     )
-    assert invalid.get_json()["code"] == "ERR_INVALID_WORKSPACE_IMAGE"
+    assert invalid.get_json()["code"] == "ERR_INVALID_PYTHON_VERSION"
     assert Challenge.query.filter_by(title="Refused").count() == 0
 
 
@@ -456,7 +465,7 @@ def test_disk_is_the_work_space_plus_the_task_data(
     admin = auth_headers(tokens.admin)
     monkeypatch.setattr(environment_package, "GIB", 4)
     assert _set_workspace(client, admin, sample_challenge, workspace_gib=12).status_code == 200
-    env = Environment.query.one()
+    env = Environment.query.filter_by(stage_id=stage.id).one()
     data = environment_package.data_gib(environment_package.package_plan([task]))
     assert data > 1
     body = _get(client, admin, sample_challenge, stage).get_json()
@@ -547,7 +556,7 @@ def test_auto_publish_time_is_gone_once_due_and_after_publish(
         True,
         None,
     )
-    env = Environment.query.one()
+    env = Environment.query.filter_by(stage_id=stage.id).one()
     assert environment_service.auto_publish_due(env, environment_service.owner_of(env), utcnow())
     environment_service.sync_environment(body["id"])
     body = _get(client, admin, sample_challenge, stage).get_json()
@@ -599,73 +608,6 @@ def test_setting_locked_is_sent_once_every_stage_is_published(
     assert refused.get_json()["code"] == "ERR_ENVIRONMENT_LOCKED"
 
 
-def test_image_names_reach_the_jury_from_the_cached_catalog(
-    client,
-    fake,
-    queued,
-    redis_flush,
-    sample_challenge,
-    stage,
-    task,
-    tokens,
-    auth_headers,
-    jury_token,
-):
-    admin, jury = auth_headers(tokens.admin), auth_headers(jury_token)
-    assert _set_workspace(client, admin, sample_challenge).status_code == 200
-    fake.calls.clear()
-    body = _get(client, jury, sample_challenge, stage).get_json()
-    assert (body["image_id"], body["image_name"]) == ("python-ml", "Python ML (CPU)")
-    assert ("GET", "/v1/images") not in fake.calls
-
-
-def test_environment_list_never_calls_nanocolab_for_image_names(
-    client,
-    fake,
-    queued,
-    monkeypatch,
-    redis_flush,
-    sample_challenge,
-    stage,
-    task,
-    tokens,
-    auth_headers,
-):
-    admin = auth_headers(tokens.admin)
-    assert _set_workspace(client, admin, sample_challenge).status_code == 200
-    fake.calls.clear()
-    # Cold cache
-    delete_cached(environment_service.IMAGE_NAMES_KEY)
-    assert _get(client, admin, sample_challenge, stage).get_json()["image_name"] is None
-    # Outage
-    fake.fail("GET", "/v1/images", status=503)
-    assert _get(client, admin, sample_challenge, stage).get_json()["image_name"] is None
-    # Redis down
-    monkeypatch.setattr("utils.cache_utils.get_redis_client", lambda: None)
-    response = _environments(client, admin, sample_challenge)
-    assert response.status_code == 200
-    assert response.get_json()["environments"][0]["image_name"] is None
-    assert ("GET", "/v1/images") not in fake.calls
-
-
-def test_sync_beat_refreshes_image_names_and_an_outage_keeps_them(
-    fake, db_session, redis_flush, monkeypatch
-):
-    delete_cached(environment_service.IMAGE_NAMES_KEY)
-    assert environment_service.refresh_image_names() is True
-    assert environment_service.image_names()["python-ml"] == "Python ML (CPU)"
-    # Fresh names are not asked for again on every beat tick
-    fake.calls.clear()
-    assert environment_service.refresh_image_names() is False
-    assert fake.calls == []
-    # Once old, a failed catalog call keeps the good names
-    monkeypatch.setattr(environment_service, "IMAGE_NAMES_REFRESH_SECONDS", -1)
-    fake.fail("GET", "/v1/images", status=503)
-    assert environment_service.refresh_image_names() is True
-    assert fake.calls and set(fake.calls) == {("GET", "/v1/images")}
-    assert environment_service.image_names()["python-ml"] == "Python ML (CPU)"
-
-
 def test_jury_reads_but_cannot_write(
     client, fake, queued, sample_challenge, stage, task, tokens, auth_headers, jury_token
 ):
@@ -687,14 +629,18 @@ def test_jury_reads_but_cannot_write(
     assert listing.status_code == 200
 
 
-def test_competition_with_stages_has_no_environment_of_its_own(
+def test_competition_with_stages_keeps_its_environment_only_for_tasks_without_a_stage(
     client, fake, queued, sample_challenge, stage, tokens, auth_headers
 ):
     admin = auth_headers(tokens.admin)
     assert _set_workspace(client, admin, sample_challenge).status_code == 200
     rows = _environments(client, admin, sample_challenge).get_json()["environments"]
     assert [row["stage_id"] for row in rows] == [str(stage.id)]
-    assert Environment.query.filter_by(challenge_id=sample_challenge.id).count() == 0
+    own = Environment.query.filter_by(challenge_id=sample_challenge.id).one()
+    assert own.enabled is False
+    assert own.lock == Environment.query.filter_by(stage_id=stage.id).one().lock
+    environment_service.sync_environment(own.id)
+    assert f"challenge-{sample_challenge.id}" not in fake.events
 
 
 def test_overlapping_stages_are_refused_while_workspaces_are_on(
@@ -888,19 +834,59 @@ def test_beat_skips_environments_past_their_end_and_grace(
         )
         for title, number, age in (("In grace", 2, grace / 2), ("Ended", 3, grace * 2))
     )
-    db_session.add_all([in_grace, ended])
+    building = Stage(
+        title="Ended, still building",
+        challenge_id=sample_challenge.id,
+        stage_number=4,
+        start_time=utcnow() - timedelta(hours=1),
+        end_time=utcnow() - grace * 2,
+    )
+    db_session.add_all([in_grace, ended, building])
     db_session.flush()
     envs = {
         "current": Environment(stage_id=stage.id, enabled=True),
         "in_grace": Environment(stage_id=in_grace.id, enabled=True),
         "ended": Environment(stage_id=ended.id, enabled=True),
+        "ended_building": Environment(stage_id=building.id, enabled=True, build_state="WAITING"),
         "future_competition": Environment(challenge_id=sample_future_challenge.id, enabled=True),
         "ended_competition": Environment(challenge_id=archived_challenge.id, enabled=True),
     }
     db_session.add_all(envs.values())
     db_session.commit()
-    expected = {str(envs[key].id) for key in ("current", "in_grace", "future_competition")}
+    expected = {
+        str(envs[key].id) for key in ("current", "in_grace", "future_competition", "ended_building")
+    }
     assert set(environment_service.enabled_environment_ids()) == expected
+
+
+def test_an_ended_stage_still_builds_its_image_but_sends_no_event(
+    client,
+    fake,
+    queued,
+    monkeypatch,
+    db_session,
+    sample_challenge,
+    stage,
+    task,
+    tokens,
+    auth_headers,
+):
+    monkeypatch.setattr("services.baseline_service.schedule_baseline", lambda *a: None)
+    admin = auth_headers(tokens.admin)
+    fake.build_state = "BUILDING"
+    env_id = _save(client, admin, sample_challenge, stage).get_json()["id"]
+    grace = timedelta(seconds=Config.DEADLINE_GRACE_PERIOD_SECONDS)
+    stage.start_time = utcnow() - timedelta(hours=2)
+    stage.end_time = utcnow() - grace * 2
+    db_session.commit()
+    assert environment_service.sync_environment(env_id) == "ok"
+    env = db.session.get(Environment, env_id)
+    fake.set_build(env.image_id, "READY")
+    assert environment_service.sync_environment(env_id) == "ok"
+    assert db.session.get(Environment, env_id).build_state == "READY"
+    assert f"stage-{stage.id}" not in fake.events
+    # Once built, there is nothing left to do for an ended stage
+    assert environment_service.sync_environment(env_id) == "ended"
 
 
 # ── Publish ──
@@ -1087,7 +1073,7 @@ def test_publish_waits_when_a_public_file_changed_since_the_sync(
 ):
     admin = auth_headers(tokens.admin)
     env_id = _ready_environment(client, admin, sample_challenge, stage)
-    old_asset = Environment.query.one().asset_version
+    old_asset = Environment.query.filter_by(stage_id=stage.id).one().asset_version
     with open(f"{Config.UPLOAD_FOLDER}/task_{task.id}/0_train.csv", "wb") as handle:
         handle.write(b"id,x\n1,2\n3,4\n")
     event_puts = fake.calls.count(("PUT", "/v1/events/{external_id}"))
@@ -1095,7 +1081,7 @@ def test_publish_waits_when_a_public_file_changed_since_the_sync(
     response = _publish(client, admin, sample_challenge, env_id)
     assert response.status_code == 503
     assert response.get_json()["code"] == "ERR_ENVIRONMENT_PREPARING"
-    assert queued == [Environment.query.one().id]
+    assert queued == [env_id]
     assert fake.calls.count(("PUT", "/v1/events/{external_id}")) == event_puts
     assert fake.events[f"stage-{stage.id}"]["published"] is False
     assert environment_service.sync_environment(env_id) == "ok"
@@ -1142,7 +1128,7 @@ def test_auto_publish_inside_the_lead_time(
 ):
     response = _save(client, auth_headers(tokens.admin), sample_challenge, stage, auto_publish=True)
     environment_service.sync_environment(response.get_json()["id"])
-    env = Environment.query.one()
+    env = Environment.query.filter_by(stage_id=stage.id).one()
     assert env.published_at is not None
     assert fake.events[f"stage-{stage.id}"]["published"] is True
     entry = AuditLog.query.filter_by(action_type="publish").one()
@@ -1150,15 +1136,22 @@ def test_auto_publish_inside_the_lead_time(
 
 
 def test_published_environment_locks_settings_stage_times_and_files(
-    client, fake, queued, sample_challenge, stage, task, tokens, auth_headers
+    client, db_session, fake, queued, sample_challenge, stage, task, tokens, auth_headers
 ):
     admin = auth_headers(tokens.admin)
+    _not_started(db_session, stage)
     env_id = _ready_environment(client, admin, sample_challenge, stage)
     _publish(client, admin, sample_challenge, env_id)
 
+    assert _get(client, admin, sample_challenge, stage).get_json()["locked"] is True
     changed = _set_workspace(client, admin, sample_challenge, profile_id="cpu-standard")
     assert changed.status_code == 409
-    assert changed.get_json()["code"] == "ERR_ENVIRONMENT_LOCKED"
+    assert (changed.get_json()["code"], changed.get_json()["field"]) == (
+        "ERR_ENVIRONMENT_FROZEN",
+        "workspace.profile_id",
+    )
+    resized = _set_workspace(client, admin, sample_challenge, workspace_gib=30)
+    assert resized.get_json()["code"] == "ERR_ENVIRONMENT_LOCKED"
     assert _set_workspace(client, admin, sample_challenge).status_code == 200
     moved = client.put(
         f"/api/challenges/{sample_challenge.id}/stages/{stage.id}",
@@ -1271,15 +1264,15 @@ def test_archive_date_defaults_per_stage_until_chosen(
 ):
     admin = auth_headers(tokens.admin)
     shown = _save(client, admin, sample_challenge, stage).get_json()["archive_until"]
-    assert Environment.query.one().archive_until is None
+    assert Environment.query.filter_by(stage_id=stage.id).one().archive_until is None
     default = stage.end_time + timedelta(days=30, seconds=Config.DEADLINE_GRACE_PERIOD_SECONDS)
     assert _naive_utc(shown) == default
     chosen = sample_challenge.end_time + timedelta(days=5)
     response = _save(client, admin, sample_challenge, stage, archive_until=chosen.isoformat())
     assert response.status_code == 200
-    assert Environment.query.one().archive_until == chosen
+    assert Environment.query.filter_by(stage_id=stage.id).one().archive_until == chosen
     assert _set_workspace(client, admin, sample_challenge).status_code == 200
-    assert Environment.query.one().archive_until is None
+    assert Environment.query.filter_by(stage_id=stage.id).one().archive_until is None
 
 
 @pytest.mark.parametrize("chosen_minutes", [None, 10])
@@ -1302,11 +1295,11 @@ def test_extension_moves_the_archive_date_and_saving_still_works(
         headers=admin,
     )
     assert extended.status_code == 200, extended.get_json()
-    stored = Environment.query.one().archive_until
+    stored = Environment.query.filter_by(stage_id=stage.id).one().archive_until
     assert stored == (chosen + timedelta(minutes=30) if chosen else None)
     resaved = _set_workspace(client, admin, sample_challenge, **extra)
     assert resaved.status_code == 200, resaved.get_json()
-    assert Environment.query.one().archive_until == stored
+    assert Environment.query.filter_by(stage_id=stage.id).one().archive_until == stored
 
 
 # ── Students ──
@@ -1422,18 +1415,34 @@ def _watch_transactions(fake, monkeypatch):
 
 
 def test_admin_calls_hold_no_transaction_while_nanocolab_answers(
-    client, fake, queued, monkeypatch, sample_challenge, stage, task, tokens, auth_headers
+    client,
+    db_session,
+    fake,
+    queued,
+    monkeypatch,
+    sample_challenge,
+    stage,
+    task,
+    tokens,
+    auth_headers,
 ):
     admin = auth_headers(tokens.admin)
+    _not_started(db_session, stage)
     env_id = _ready_environment(client, admin, sample_challenge, stage)
     open_during = _watch_transactions(fake, monkeypatch)
     assert client.get("/api/environment/images", headers=admin).status_code == 200
-    changed = _set_workspace(client, admin, sample_challenge, profile_id="cpu-standard")
+    changed = _set_workspace(
+        client, admin, sample_challenge, profile_id="cpu-standard", python_version="3.13"
+    )
     assert changed.status_code == 200, changed.get_json()
+    # The image list, then the Python bases and the build request of the new environment
+    assert open_during == [False] * 3
+    assert environment_service.sync_environment(env_id) == "ok"
+    open_during.clear()
     published = _publish(client, admin, sample_challenge, env_id)
     assert published.status_code == 200, published.get_json()
     assert published.get_json()["status"]["state"] != "off"
-    assert open_during == [False] * 3
+    assert open_during == [False]
     env = db.session.get(Environment, env_id)
     assert env.published_at is not None
     assert (env.memory_gib, env.event_id) == (
@@ -1970,16 +1979,12 @@ def test_reconciliation_has_its_own_beat_entry():
     assert schedule["nanocolab-reconcile"]["schedule"] > schedule["nanocolab-sync"]["schedule"]
 
 
-def test_sync_beat_warms_the_image_names_and_the_limits(
-    app, fake, db_session, redis_flush, monkeypatch
-):
+def test_sync_beat_warms_the_limits(app, fake, db_session, redis_flush, monkeypatch):
     import tasks
 
     monkeypatch.setattr(tasks, "RUNS_INTERNAL", True)
     monkeypatch.setattr(tasks, "app", app)
-    delete_cached(environment_service.IMAGE_NAMES_KEY)
     assert tasks.sync_environments() == {"queued": 0}
-    assert environment_service.image_names()["python-ml"] == "Python ML (CPU)"
     fake.limits["roster"]["users_per_request_max"] = 7
     delete_cached(nanocolab_limits.LIMITS_KEY)
     assert tasks.sync_environments() == {"queued": 0}
@@ -2209,6 +2214,81 @@ def test_bulk_needs_the_typed_count_and_answers_per_student(
     assert AuditLog.query.filter_by(action_type="workspace_stop").one().details["bulk"] is True
 
 
+def _heard(pubsub):
+    """Every signal received until the broker is quiet, as (kind, channel)."""
+    heard = []
+    while message := pubsub.get_message(ignore_subscribe_messages=True, timeout=0.3):
+        heard.append((message["type"], message["channel"].decode()))
+    return sorted(heard)
+
+
+def test_a_workspace_action_signals_only_its_student_and_the_staff(
+    client,
+    fake,
+    queued,
+    sample_challenge,
+    stage,
+    task,
+    sample_competitor,
+    sample_other_competitor,
+    tokens,
+    auth_headers,
+):
+    admin = auth_headers(tokens.admin)
+    student = auth_headers(tokens.competitor)
+    env_id = _opened(client, admin, student, sample_challenge, stage, task)
+    everyone = environment_channel(sample_challenge.id)
+    mine = environment_channel(sample_challenge.id, sample_competitor.id)
+    other = environment_channel(sample_challenge.id, sample_other_competitor.id)
+    staff = environment_channel(sample_challenge.id, "*")
+    pubsub = subscribe_channel(everyone, mine, other, patterns=[staff])
+    try:
+        own = client.post(f"/api/tasks/{task.id}/environment/restart", headers=student)
+        assert own.status_code == 202, own.get_json()
+        by_student = _heard(pubsub)
+        fake.workspaces[Workspace.query.one().workspace_id]["operation"]["state"] = "SUCCEEDED"
+        url = _ws_url(sample_challenge, env_id, sample_competitor, "restart")
+        assert client.post(url, json={}, headers=admin).status_code == 202
+        by_staff = _heard(pubsub)
+        bulk = client.post(
+            f"{_ws_url(sample_challenge, env_id)}/bulk",
+            json={"action": "stop", "user_ids": [str(sample_competitor.id)], "confirm_count": 1},
+            headers=admin,
+        )
+        assert bulk.status_code == 200, bulk.get_json()
+        by_bulk = _heard(pubsub)
+    finally:
+        close_pubsub(pubsub)
+    # The student's own channel, heard by the staff's pattern too; a bulk tells everyone
+    assert by_student == by_staff == [("message", mine), ("pmessage", mine)]
+    assert by_bulk == [("message", everyone)]
+
+
+def test_the_live_stream_adds_a_students_own_channel_and_the_staffs_pattern(
+    client, fake, db_session, sample_challenge, sample_competitor, tokens, auth_headers, monkeypatch
+):
+    # The stream ends the session before streaming, so the users must be committed
+    db_session.commit()
+    streams = []
+
+    def stream(channel, user_id, **extra):
+        streams.append((channel, extra))
+        return lambda: iter([": keep-alive\n\n"])
+
+    monkeypatch.setattr(environment_routes, "signal_stream", stream)
+    everyone = environment_channel(sample_challenge.id)
+    mine = environment_channel(sample_challenge.id, sample_competitor.id)
+    url = f"/api/challenges/{sample_challenge.id}/environment/live"
+    for token in (tokens.competitor, tokens.admin):
+        response = client.get(url, headers=auth_headers(token))
+        assert response.status_code == 200
+        response.close()
+    assert streams == [
+        (everyone, {"also": [mine]}),
+        (everyone, {"patterns": [f"{everyone}_user_*"]}),
+    ]
+
+
 def test_bulk_restarts_two_thousand_students_from_one_list_read(
     client,
     fake,
@@ -2290,3 +2370,393 @@ def test_workspace_actions_need_a_published_stage_and_a_registered_student(
     assert (missing.status_code, missing.get_json()["code"]) == (404, "ERR_USER_NOT_FOUND")
     jury = client.post(url, json={}, headers=auth_headers(jury_token))
     assert jury.status_code == 403
+
+
+# ── Environment images, stage choices and the test stage ──
+
+
+def _stage_url(challenge, stage):
+    return f"/api/challenges/{challenge.id}/stages/{stage.id}"
+
+
+def _set_stage(client, headers, challenge, stage, **environment):
+    return client.put(
+        _stage_url(challenge, stage), json={"environment": environment}, headers=headers
+    )
+
+
+def test_sync_builds_the_image_then_reruns_the_notebook_baselines(
+    client,
+    fake,
+    queued,
+    monkeypatch,
+    sample_admin,
+    sample_challenge,
+    stage,
+    task,
+    tokens,
+    auth_headers,
+):
+    reruns = []
+    monkeypatch.setattr(
+        "services.baseline_service.schedule_baseline",
+        lambda rerun, user_id: reruns.append((rerun.id, user_id)),
+    )
+    admin = auth_headers(tokens.admin)
+    body = _save(client, admin, sample_challenge, stage).get_json()
+    assert (body["build"]["state"], body["build"]["digest"]) == ("WAITING", None)
+    assert environment_service.sync_environment(body["id"]) == "ok"
+    env = db.session.get(Environment, body["id"])
+    assert env.build_state == "READY"
+    assert env.image_digest.startswith("registry.test/nanocolab/environments@sha256:")
+    assert fake.events[f"stage-{stage.id}"]["image_id"] == env.image_id
+    assert fake.build_requests[-1]["base_image_id"] == "python-3.12"
+    assert reruns == [(task.id, sample_admin.id)]
+    # A built image is neither requested again nor followed by more reruns
+    requests = len(fake.build_requests)
+    assert environment_service.sync_environment(body["id"]) == "ok"
+    assert (len(fake.build_requests), len(reruns)) == (requests, 1)
+
+
+@pytest.mark.real_execution_environment
+@pytest.mark.parametrize("enabled", [False, True])
+def test_one_environment_path_whether_workspaces_are_on_or_off(
+    enabled,
+    client,
+    fake,
+    queued,
+    monkeypatch,
+    sample_challenge,
+    stage,
+    task,
+    tokens,
+    auth_headers,
+):
+    """Workspaces only add the event: the choice, the build and the run digest never branch."""
+    monkeypatch.setattr("services.baseline_service.schedule_baseline", lambda *a: None)
+    runs = []
+    monkeypatch.setattr("tasks.execute_submission.apply_async", lambda *a, **k: runs.append(k))
+    admin = auth_headers(tokens.admin)
+    response = _set_workspace(
+        client,
+        admin,
+        sample_challenge,
+        enabled=enabled,
+        python_version="3.13",
+        requirements="pandas==2.3.3",
+    )
+    assert response.status_code == 200, response.get_json()
+    env = Environment.query.filter_by(stage_id=stage.id).one()
+    assert env.enabled is enabled
+    assert (env.python_version, env.build_state, env.follows_default) == ("3.13", "WAITING", True)
+    assert "pandas==2.3.3" in env.lock
+    assert env.id in queued
+    assert environment_service.sync_environment(env.id) == "ok"
+    env = db.session.get(Environment, env.id)
+    assert fake.build_requests[-1]["base_image_id"] == "python-3.13"
+    assert env.build_state == "READY"
+    assert env.image_digest.startswith("registry.test/nanocolab/environments@sha256:")
+    assert (f"stage-{stage.id}" in fake.events) is enabled
+    submitted = client.post(
+        f"/api/tasks/{task.id}/submit",
+        json={"selected_cells": [{"source": "print(1)"}]},
+        headers=admin,
+    )
+    assert submitted.status_code == 202, submitted.get_json()
+    submission = db.session.get(Submission, submitted.get_json()["submission_id"])
+    assert submission.environment_digest == env.image_digest
+    assert runs[-1]["args"][1]["environment_image"] == env.image_digest
+
+
+def test_a_failed_build_refuses_publish_until_an_admin_retries(
+    client,
+    fake,
+    queued,
+    monkeypatch,
+    sample_challenge,
+    stage,
+    task,
+    tokens,
+    auth_headers,
+    jury_token,
+):
+    monkeypatch.setattr("services.baseline_service.schedule_baseline", lambda *a: None)
+    admin = auth_headers(tokens.admin)
+    fake.build_state = "BUILDING"
+    env_id = _save(client, admin, sample_challenge, stage).get_json()["id"]
+    assert environment_service.sync_environment(env_id) == "ok"
+    env = db.session.get(Environment, env_id)
+    assert env.build_state == "BUILDING"
+    assert fake.events.get(f"stage-{stage.id}") is None
+    fake.set_build(env.image_id, "FAILED", {"code": "BUILD_FAILED", "message": "pip failed"})
+    environment_service.sync_environment(env_id)
+    body = _get(client, admin, sample_challenge, stage).get_json()
+    assert body["build"] == {
+        "state": "FAILED",
+        "error_code": "BUILD_FAILED",
+        "error": "pip failed",
+        "digest": None,
+    }
+    assert body["status"]["code"] == "ERR_ENVIRONMENT_BUILD_FAILED"
+    # The jury sees the code, not nanoColab's text
+    seen = _get(client, auth_headers(jury_token), sample_challenge, stage).get_json()
+    assert (seen["build"]["error_code"], seen["build"]["error"]) == ("BUILD_FAILED", None)
+    assert seen["status"]["message"] is None
+    refused = _publish(client, admin, sample_challenge, env_id)
+    assert (refused.status_code, refused.get_json()["code"]) == (
+        409,
+        "ERR_ENVIRONMENT_BUILD_FAILED",
+    )
+    # A failed build is not requested again until an admin asks
+    requests = len(fake.build_requests)
+    environment_service.sync_environment(env_id)
+    assert len(fake.build_requests) == requests
+    queued.clear()
+    fake.build_state = "READY"
+    url = f"/api/challenges/{sample_challenge.id}/environments/{env_id}/build"
+    assert client.post(url, headers=auth_headers(jury_token)).status_code == 403
+    retried = client.post(url, headers=admin)
+    assert retried.status_code == 200, retried.get_json()
+    assert retried.get_json()["build"]["state"] == "WAITING"
+    assert queued == [env_id]
+    assert AuditLog.query.filter_by(action_type="retry_build").count() == 1
+    assert environment_service.sync_environment(env_id) == "ok"
+    assert _publish(client, admin, sample_challenge, env_id).status_code == 200
+
+
+def test_requirements_nanocolab_refuses_are_a_field_error(
+    client, fake, queued, sample_challenge, stage, task, tokens, auth_headers
+):
+    fake.fail("POST", "/v1/images", "LOCK_TOO_LARGE", detail="The lock is over 512 KiB.")
+    body = _set_workspace(client, auth_headers(tokens.admin), sample_challenge).get_json()
+    assert (body["code"], body["field"], body["reason"]) == (
+        "ERR_ENVIRONMENT_REQUIREMENTS_INVALID",
+        "workspace.requirements",
+        "lock_too_large",
+    )
+    assert Environment.query.count() == 0
+
+
+def test_busy_builds_still_save_and_the_sync_asks_again(
+    client, fake, queued, sample_challenge, stage, task, tokens, auth_headers
+):
+    admin = auth_headers(tokens.admin)
+    fake.fail("POST", "/v1/images", "IMAGE_BUILDS_BUSY")
+    env_id = _save(client, admin, sample_challenge, stage).get_json()["id"]
+    assert db.session.get(Environment, env_id).build_state == "WAITING"
+    environment_service.sync_environment(env_id)
+    assert db.session.get(Environment, env_id).build_state == "WAITING"
+    fake.failures.clear()
+    environment_service.sync_environment(env_id)
+    assert db.session.get(Environment, env_id).build_state == "READY"
+
+
+def test_a_passing_contact_failure_clears_while_the_image_builds(
+    client, fake, queued, sample_challenge, stage, task, tokens, auth_headers
+):
+    admin = auth_headers(tokens.admin)
+    fake.build_state = "BUILDING"
+    env_id = _save(client, admin, sample_challenge, stage).get_json()["id"]
+    assert environment_service.sync_environment(env_id) == "ok"
+    fake.fail("GET", "/v1/images/{image_id}", status=503)
+    assert environment_service.sync_environment(env_id) == "problem"
+    assert _get(client, admin, sample_challenge, stage).get_json()["status"]["state"] == "problem"
+    fake.failures.clear()
+    assert environment_service.sync_environment(env_id) == "ok"
+    body = _get(client, admin, sample_challenge, stage).get_json()
+    assert (body["build"]["state"], body["status"]["state"]) == ("BUILDING", "preparing")
+
+
+def test_a_draft_whose_image_is_rebuilding_is_not_ready(
+    client,
+    db_session,
+    fake,
+    queued,
+    monkeypatch,
+    sample_challenge,
+    stage,
+    task,
+    tokens,
+    auth_headers,
+):
+    monkeypatch.setattr("services.baseline_service.schedule_baseline", lambda *a: None)
+    admin = auth_headers(tokens.admin)
+    _not_started(db_session, stage)
+    env_id = _ready_environment(client, admin, sample_challenge, stage)
+    assert _get(client, admin, sample_challenge, stage).get_json()["status"]["state"] == "ready"
+    fake.build_state = "BUILDING"
+    changed = _set_workspace(client, admin, sample_challenge, requirements="pandas==2.3.3")
+    assert changed.status_code == 200, changed.get_json()
+    environment_service.sync_environment(env_id)
+    body = _get(client, admin, sample_challenge, stage).get_json()
+    assert (body["build"]["state"], body["status"]["state"]) == ("BUILDING", "preparing")
+    refused = _publish(client, admin, sample_challenge, env_id)
+    assert (refused.status_code, refused.get_json()["code"]) == (503, "ERR_ENVIRONMENT_PREPARING")
+
+
+def test_a_stage_takes_its_own_environment_until_published(
+    client,
+    fake,
+    queued,
+    db_session,
+    sample_challenge,
+    stage,
+    task,
+    tokens,
+    auth_headers,
+    jury_token,
+):
+    admin = auth_headers(tokens.admin)
+    _not_started(db_session, stage)
+    refused = _set_stage(client, admin, sample_challenge, stage, use_default=False)
+    assert refused.get_json()["code"] == "ERR_ENVIRONMENT_NOT_SET"
+    assert _set_workspace(client, admin, sample_challenge).status_code == 200
+    own = {
+        "use_default": False,
+        "python_version": "3.13",
+        "requirements": "polars==1.35.2",
+        "profile_id": "cpu-standard",
+    }
+    assert (
+        _set_stage(client, auth_headers(jury_token), sample_challenge, stage, **own).status_code
+        == 403
+    )
+    saved = _set_stage(client, admin, sample_challenge, stage, **own)
+    assert saved.status_code == 200, saved.get_json()
+    env = Environment.query.filter_by(stage_id=stage.id).one()
+    assert (env.follows_default, env.python_version, env.memory_gib) == (False, "3.13", 12)
+    assert "polars==1.35.2" in env.lock
+    # The competition's edits no longer reach the stage
+    assert (
+        _set_workspace(client, admin, sample_challenge, profile_id="cpu-compact").status_code == 200
+    )
+    db_session.refresh(env)
+    assert (env.python_version, env.profile_id) == ("3.13", "cpu-standard")
+    body = _get(client, admin, sample_challenge, stage).get_json()
+    assert (body["follows_default"], body["requirements"]) == (False, "polars==1.35.2")
+    invalid = _set_stage(client, admin, sample_challenge, stage, **{**own, "requirements": "x"})
+    assert (invalid.get_json()["code"], invalid.get_json()["field"]) == (
+        "ERR_ENVIRONMENT_REQUIREMENTS_INVALID",
+        "environment.requirements",
+    )
+    back = _set_stage(client, admin, sample_challenge, stage, use_default=True)
+    assert back.status_code == 200, back.get_json()
+    db_session.refresh(env)
+    assert (env.follows_default, env.python_version, env.profile_id) == (
+        True,
+        "3.12",
+        "cpu-compact",
+    )
+    assert environment_service.sync_environment(env.id) == "ok"
+    assert _publish(client, admin, sample_challenge, env.id).status_code == 200
+    locked = _set_stage(client, admin, sample_challenge, stage, **own)
+    assert (locked.get_json()["code"], locked.get_json()["field"]) == (
+        "ERR_ENVIRONMENT_FROZEN",
+        "environment.use_default",
+    )
+
+
+def test_the_environment_freezes_when_the_stage_starts(
+    client, fake, queued, db_session, sample_challenge, stage, task, tokens, auth_headers
+):
+    admin = auth_headers(tokens.admin)
+    _not_started(db_session, stage)
+    assert _set_workspace(client, admin, sample_challenge).status_code == 200
+    listed = _environments(client, admin, sample_challenge).get_json()
+    assert (listed["environment_locked"], listed["environments"][0]["locked"]) == (False, False)
+    own = {"use_default": False, "python_version": "3.13", "requirements": "polars==1.35.2"}
+    assert _set_stage(client, admin, sample_challenge, stage, **own).status_code == 200
+    stage.start_time = utcnow() - timedelta(minutes=1)
+    db_session.commit()
+    listed = _environments(client, admin, sample_challenge).get_json()
+    assert (listed["environment_locked"], listed["setting_locked"]) == (True, False)
+    assert listed["environments"][0]["locked"] is True
+    refused = [
+        (_set_stage(client, admin, sample_challenge, stage, **own, profile_id="cpu-standard")),
+        (_set_stage(client, admin, sample_challenge, stage, use_default=True)),
+        (_set_workspace(client, admin, sample_challenge, requirements="pandas==2.3.3")),
+    ]
+    assert [(r.status_code, r.get_json()["code"], r.get_json()["field"]) for r in refused] == [
+        (409, "ERR_ENVIRONMENT_FROZEN", "environment.profile_id"),
+        (409, "ERR_ENVIRONMENT_FROZEN", "environment.use_default"),
+        (409, "ERR_ENVIRONMENT_FROZEN", "workspace.requirements"),
+    ]
+    # The workspaces themselves still change until they are published
+    resized = _set_workspace(client, admin, sample_challenge, workspace_gib=30)
+    assert resized.status_code == 200, resized.get_json()
+    env = Environment.query.filter_by(stage_id=stage.id).one()
+    assert (env.workspace_gib, env.python_version) == (30, "3.13")
+
+
+def test_a_frozen_environment_takes_its_first_choice_and_builds_again(
+    client, fake, queued, monkeypatch, sample_challenge, stage, task, tokens, auth_headers
+):
+    monkeypatch.setattr("services.baseline_service.schedule_baseline", lambda *a: None)
+    admin = auth_headers(tokens.admin)
+    fake.build_state = "BUILDING"
+    # The stage has started, but nothing was chosen before
+    env_id = _save(client, admin, sample_challenge, stage).get_json()["id"]
+    environment_service.sync_environment(env_id)
+    env = db.session.get(Environment, env_id)
+    fake.set_build(env.image_id, "FAILED", {"code": "BUILD_FAILED", "message": "pip failed"})
+    environment_service.sync_environment(env_id)
+    body = _get(client, admin, sample_challenge, stage).get_json()
+    assert (body["locked"], body["build"]["state"]) == (True, "FAILED")
+    fake.build_state = "READY"
+    url = f"/api/challenges/{sample_challenge.id}/environments/{env_id}/build"
+    retried = client.post(url, headers=admin)
+    assert retried.status_code == 200, retried.get_json()
+    assert retried.get_json()["build"]["state"] == "WAITING"
+    assert environment_service.sync_environment(env_id) == "ok"
+    assert db.session.get(Environment, env_id).build_state == "READY"
+
+
+def test_the_setup_warns_while_a_test_stage_differs_from_a_contest_stage(
+    client, fake, queued, db_session, sample_challenge, stage, task, tokens, auth_headers
+):
+    admin = auth_headers(tokens.admin)
+    _not_started(db_session, stage)
+    warm_up = Stage(
+        title="Warm-up",
+        challenge_id=sample_challenge.id,
+        stage_number=0,
+        is_test=True,
+        start_time=stage.start_time - timedelta(minutes=20),
+        end_time=stage.start_time - timedelta(minutes=10),
+    )
+    db_session.add(warm_up)
+    db_session.commit()
+    url = f"/api/challenges/{sample_challenge.id}"
+
+    def differences():
+        return client.get(url, headers=admin).get_json()["workspace"]["test_stage_differences"]
+
+    assert _set_workspace(client, admin, sample_challenge).status_code == 200
+    assert differences() == []
+    changed = _set_stage(
+        client,
+        admin,
+        sample_challenge,
+        warm_up,
+        use_default=False,
+        python_version="3.13",
+        requirements=WORKSPACE["requirements"],
+        profile_id="cpu-standard",
+    )
+    assert changed.status_code == 200, changed.get_json()
+    expected = [{"stage_title": "Round 1", "differs": ["python_version", "compute"]}]
+    assert differences() == expected
+    assert environment_service.differences_from_test_stage(sample_challenge) == expected
+    # The same pins in another order, with a comment, are the same packages
+    own = {"use_default": False, "python_version": "3.13", "profile_id": "cpu-standard"}
+    reordered = "# The warm-up\npyarrow==22.0.0\npandas==2.3.3"
+    changed = _set_stage(client, admin, sample_challenge, warm_up, **own, requirements=reordered)
+    assert changed.status_code == 200, changed.get_json()
+    assert differences() == expected
+    changed = _set_stage(
+        client, admin, sample_challenge, warm_up, **own, requirements="pandas==2.3.3"
+    )
+    assert changed.status_code == 200, changed.get_json()
+    assert differences()[0]["differs"] == ["python_version", "packages", "compute"]
+    assert _set_stage(client, admin, sample_challenge, warm_up, use_default=True).status_code == 200
+    assert differences() == []

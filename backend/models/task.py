@@ -47,13 +47,8 @@ class Task(db.Model):  # type: ignore[misc, name-defined]
     evaluator_metric_name = db.Column(db.String(128), nullable=True)
     evaluator_options_schema = db.Column(db.Text, nullable=True)
 
-    ram_limit_mb = db.Column(db.Integer, nullable=True)
     time_limit_sec = db.Column(db.Integer, nullable=True)
-    gpu_required = db.Column(db.Boolean, nullable=True)
 
-    base_docker_image = db.Column(db.String(255), nullable=True)
-    apt_packages = db.Column(db.Text, nullable=True)
-    pip_requirements = db.Column(db.Text, nullable=True)
     problem_codes = db.Column(db.JSON, nullable=True)
     # Message fields of some stored codes, by code (e.g. a baseline mismatch's id counts)
     problem_fields = db.Column(db.JSON, nullable=True)
@@ -201,12 +196,7 @@ class Task(db.Model):  # type: ignore[misc, name-defined]
             "files_locked": locks["files_locked"],
             "description": self.description,
             "files": files_list,
-            "ram_limit_mb": self.ram_limit_mb,
             "time_limit_sec": self.time_limit_sec,
-            "gpu_required": self.gpu_required,
-            "base_docker_image": self.base_docker_image,
-            "apt_packages": self.apt_packages,
-            "pip_requirements": self.pip_requirements,
             "ban_magic_commands": self.ban_magic_commands,
             "banned_imports": self.banned_imports,
             "whitelisted_imports": self.whitelisted_imports,

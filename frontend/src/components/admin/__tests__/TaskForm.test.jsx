@@ -9,23 +9,13 @@ vi.mock('../../../context/NotificationsContext', async (importOriginal) => ({
   useNotifications: () => ({ showToast: vi.fn(), confirm: mockConfirm }),
 }));
 
-const mockSystemStatus = vi.fn(() => ({ data: undefined }));
-vi.mock('../../../hooks/useSystemStatusQuery', () => ({
-  useSystemStatusQuery: (opts) => mockSystemStatus(opts),
-}));
-
 const mockFormatMetricName = vi.fn((name) => name.replace(/_/g, ' '));
 const mockFormatDateTime = vi.fn(() => '2025-01-01 00:00');
 
 const defaultTaskForm = {
   title: '',
   description: '',
-  ram_limit_mb: '',
   time_limit_sec: '',
-  gpu_required: true,
-  base_docker_image: '',
-  apt_packages: '',
-  pip_requirements: '',
   ban_magic_commands: false,
   banned_imports: '',
   whitelisted_imports: '',
@@ -48,8 +38,7 @@ const defaultProps = {
   setIsCreatingTask: vi.fn(),
   handleSaveCreateTask: vi.fn((e) => e.preventDefault()),
   handleSaveUpdateTask: vi.fn((e) => e.preventDefault()),
-  challenges: [],
-  selectedChallenge: null,
+  taskChallenge: null,
   availableMetrics: {},
   formatMetricName: mockFormatMetricName,
   taskFiles: [],
@@ -125,7 +114,6 @@ describe('TaskForm', () => {
     vi.clearAllMocks();
     mockConfirm.mockResolvedValue(true);
     mockUploaderFiles = [{ name: 'test.parquet', size: 1024 }];
-    mockSystemStatus.mockReturnValue({ data: undefined });
   });
 
   describe('Evaluation mode', () => {
@@ -164,19 +152,33 @@ describe('TaskForm', () => {
       );
     });
 
-    it('offers only file tasks on a platform without evaluation workers', () => {
-      renderTaskForm({
-        taskForm: fileForm,
-        challenges: [{ id: 7, notebook_runs_available: false }],
-        selectedChallenge: { id: 7 },
-      });
-      fireEvent.click(screen.getByRole('combobox', { name: /Evaluation mode/ }));
-      expect(screen.queryByRole('option', { name: 'Notebook' })).toBeNull();
+    it('offers only file tasks without workers or nanoColab and says why', () => {
+      renderTaskForm({ taskForm: fileForm, taskChallenge: { notebook_runs_available: false } });
+      const mode = screen.getByRole('combobox', { name: /Evaluation mode/ });
+      expect(mode).toHaveTextContent('File');
+      expect(mode).toBeDisabled();
       expect(
         screen.getByText(
-          'This platform has no evaluation workers, so only file tasks run: students submit the Parquet their notebook writes.',
+          'Notebook tasks need evaluation workers and nanoColab, and this platform lacks one of them, so tasks are file tasks: students submit the Parquet their notebook writes.',
         ),
       ).toBeInTheDocument();
+    });
+
+    it('keeps a stored notebook task visible so it can become a file task', () => {
+      const setTaskForm = vi.fn();
+      renderTaskForm({
+        setTaskForm,
+        taskChallenge: { notebook_runs_available: false },
+        isCreatingTask: false,
+        editingTask: { id: 1, title: 'Old', challenge_id: 1, evaluation_mode: 'notebook' },
+      });
+      const mode = screen.getByRole('combobox', { name: /Evaluation mode/ });
+      expect(mode).toHaveTextContent('Notebook');
+      fireEvent.click(mode);
+      fireEvent.click(screen.getByRole('option', { name: 'File' }));
+      expect(setTaskForm).toHaveBeenCalledWith(
+        expect.objectContaining({ evaluation_mode: 'file' }),
+      );
     });
 
     it('shows a locked mode as read-only with the reason', () => {
@@ -226,39 +228,6 @@ describe('TaskForm', () => {
       expect(
         screen.getAllByText(/Only an administrator can replace hidden files/).length,
       ).toBeGreaterThan(0);
-    });
-  });
-
-  describe('GPU hint', () => {
-    it('warns when no GPU worker is online', () => {
-      mockSystemStatus.mockReturnValue({ data: { gpu_worker_online: false } });
-      renderTaskForm();
-      fireEvent.click(screen.getByText('Sandbox'));
-      expect(screen.getByTestId('gpu-worker-hint')).toBeInTheDocument();
-    });
-
-    it('says nothing while the task does not ask for a GPU', () => {
-      mockSystemStatus.mockReturnValue({ data: { gpu_worker_online: false } });
-      renderTaskForm({ taskForm: { ...defaultTaskForm, gpu_required: false } });
-      fireEvent.click(screen.getByText('Sandbox'));
-      expect(screen.queryByTestId('gpu-worker-hint')).not.toBeInTheDocument();
-    });
-
-    it('stays quiet while a GPU worker reports in', () => {
-      mockSystemStatus.mockReturnValue({ data: { gpu_worker_online: true } });
-      renderTaskForm();
-      fireEvent.click(screen.getByText('Sandbox'));
-      expect(screen.queryByTestId('gpu-worker-hint')).not.toBeInTheDocument();
-    });
-
-    it.each([
-      [true, 'admin'],
-      [false, 'jury'],
-    ])('reads the status the role may see (admin: %s)', (isAdmin, role) => {
-      mockSystemStatus.mockReturnValue({ data: { gpu_worker_online: false } });
-      renderTaskForm({ isAdmin });
-      fireEvent.click(screen.getByText('Sandbox'));
-      expect(mockSystemStatus).toHaveBeenCalledWith({ role });
     });
   });
 
@@ -313,7 +282,7 @@ describe('TaskForm', () => {
         editingTask: { ...fileTask, evaluation_mode: 'notebook' },
         isCreatingTask: false,
         isAdmin: true,
-        challenges: [{ id: 1, workspaces_enabled: true }],
+        taskChallenge: { id: 1, workspaces_enabled: true },
       });
       expect(screen.getByTestId('emergency-upload')).toBeInTheDocument();
     });
@@ -323,7 +292,7 @@ describe('TaskForm', () => {
         editingTask: { ...fileTask, evaluation_mode: 'notebook' },
         isCreatingTask: false,
         isAdmin: true,
-        challenges: [{ id: 1, workspaces_enabled: false }],
+        taskChallenge: { id: 1, workspaces_enabled: false },
       });
       expect(screen.queryByTestId('emergency-upload')).not.toBeInTheDocument();
     });
@@ -418,7 +387,11 @@ describe('TaskForm', () => {
     it('switches to Environment tab when clicked', () => {
       renderTaskForm();
       fireEvent.click(screen.getByText('Environment'));
-      expect(screen.getByText('Docker Sandbox')).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "Notebooks run in the Python environment of the task's stage, set in the competition setup.",
+        ),
+      ).toBeInTheDocument();
     });
 
     it('switches to Files tab when clicked', () => {
@@ -543,22 +516,14 @@ describe('TaskForm', () => {
   });
 
   describe('Sandbox Tab', () => {
-    it('renders RAM limit input', () => {
-      renderTaskForm();
-      fireEvent.click(screen.getByText('Sandbox'));
-      expect(screen.getByText('Override RAM Limit (MB)')).toBeInTheDocument();
-    });
-
-    it('renders Timeout limit input', () => {
+    it('keeps only the time limit, with memory and GPU left to the stage', () => {
       renderTaskForm();
       fireEvent.click(screen.getByText('Sandbox'));
       expect(screen.getByText('Override Timeout Limit (sec)')).toBeInTheDocument();
-    });
-
-    it('renders GPU toggle', () => {
-      renderTaskForm();
-      fireEvent.click(screen.getByText('Sandbox'));
-      expect(screen.getByText('Requires GPU Worker Node')).toBeInTheDocument();
+      expect(
+        screen.getByText("Memory, CPU and GPU come from the stage's environment and compute"),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/RAM Limit|Requires GPU/)).not.toBeInTheDocument();
     });
 
     it('renders ban magic commands toggle', () => {
@@ -587,22 +552,10 @@ describe('TaskForm', () => {
   });
 
   describe('Environment Tab', () => {
-    it('renders Docker base image input', () => {
+    it('has no image, system or Python package fields', () => {
       renderTaskForm();
       fireEvent.click(screen.getByText('Environment'));
-      expect(screen.getByText('Base Image')).toBeInTheDocument();
-    });
-
-    it('renders APT packages input', () => {
-      renderTaskForm();
-      fireEvent.click(screen.getByText('Environment'));
-      expect(screen.getByText('APT System Packages (comma-separated)')).toBeInTheDocument();
-    });
-
-    it('renders PIP requirements input', () => {
-      renderTaskForm();
-      fireEvent.click(screen.getByText('Environment'));
-      expect(screen.getByText('PIP Packages requirements.txt content')).toBeInTheDocument();
+      expect(screen.queryByText(/Base Image|APT System Packages|PIP Packages/)).toBeNull();
     });
 
     it('renders the Hugging Face data section with its build hint', () => {
@@ -616,7 +569,7 @@ describe('TaskForm', () => {
       renderTaskForm({ taskForm: { ...defaultTaskForm, evaluation_mode: 'file' } });
       fireEvent.click(screen.getByText('Environment'));
       expect(screen.getByTestId('hf-data')).toBeInTheDocument();
-      expect(screen.queryByText('PIP Packages requirements.txt content')).toBeNull();
+      expect(screen.queryByText(/Notebooks run in the Python environment/)).toBeNull();
       expect(screen.queryByText('Sandbox')).toBeNull();
     });
 
@@ -951,15 +904,9 @@ describe('TaskForm', () => {
     it('opens the tab of the first error when new errors arrive', () => {
       const { rerender } = renderTaskForm();
       expect(screen.getByRole('textbox', { name: /Task Title/ })).toBeInTheDocument();
-      rerender(
-        <TaskForm {...defaultProps} errors={{ base_docker_image: 'Invalid image name.' }} />,
-      );
-      expect(screen.getByRole('button', { name: /Environment/ })).toHaveAttribute(
-        'aria-pressed',
-        'true',
-      );
-      expect(screen.getByText('Base Image')).toBeInTheDocument();
-      expect(screen.getByText('Invalid image name.')).toBeInTheDocument();
+      rerender(<TaskForm {...defaultProps} errors={{ files: 'Invalid file name.' }} />);
+      expect(screen.getByRole('button', { name: /Files/ })).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByTestId('public-files')).toBeInTheDocument();
     });
 
     it('opens the earliest tab when errors span several tabs', () => {
@@ -968,7 +915,7 @@ describe('TaskForm', () => {
       rerender(
         <TaskForm
           {...defaultProps}
-          errors={{ base_docker_image: 'Invalid image name.', title: 'Title is required.' }}
+          errors={{ files: 'Invalid file name.', title: 'Title is required.' }}
         />,
       );
       expect(screen.getByRole('button', { name: /General/ })).toHaveAttribute(

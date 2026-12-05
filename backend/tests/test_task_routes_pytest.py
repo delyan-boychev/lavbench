@@ -14,7 +14,9 @@ from utils.dates import utcnow
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from models import Challenge, Stage, Submission, Task, User, db
+from services.notebook_mode import ExecutionEnvironment
 from services.submission_service import create_submission
+from tests.helpers.environment import TEST_ENVIRONMENT_IMAGE
 from utils.auth_utils import generate_token
 
 
@@ -35,9 +37,7 @@ class TestCheckTaskStarted:
         self.task = Task(
             title="T1",
             challenge_id=self.challenge.id,
-            base_docker_image="python:3.10-slim",
             time_limit_sec=300,
-            ram_limit_mb=512,
             max_submissions_per_period=10,
         )
         db.session.add(self.task)
@@ -106,13 +106,10 @@ class TestCreateBaselineSubmission:
         self.task = Task(
             title="Task 1",
             challenge_id=self.challenge.id,
-            base_docker_image="python:3.10-slim",
             time_limit_sec=300,
-            ram_limit_mb=512,
             max_submissions_per_period=10,
             metrics_config='{"accuracy": {"weight": 1.0}}',
             public_eval_percentage=50,
-            gpu_required=False,
         )
         db.session.add(self.task)
         self.admin = User(username="admin", password_hash="x", role="admin", alias_id="A1")
@@ -139,9 +136,11 @@ class TestCreateBaselineSubmission:
         mock_apply.assert_called_once()
 
     @patch("tasks.execute_submission.apply_async")
-    def test_gpu_queue_when_required(self, mock_apply):
-        self.task.gpu_required = True
-        db.session.commit()
+    def test_gpu_queue_when_the_stage_compute_has_a_gpu(self, mock_apply, monkeypatch):
+        gpu = ExecutionEnvironment(
+            image=TEST_ENVIRONMENT_IMAGE, cpu_cores=4, memory_gib=16, gpu_type="nvidia-l4"
+        )
+        monkeypatch.setattr("services.submission_service.execution_environment", lambda t: gpu)
         create_submission(
             self.task,
             self.challenge,
@@ -152,11 +151,15 @@ class TestCreateBaselineSubmission:
             origin="baseline",
         )
         assert mock_apply.call_args[1]["queue"] == "gpu_queue"
+        metadata = mock_apply.call_args[1]["args"][1]
+        assert (metadata["gpu_type"], metadata["cpu_cores"], metadata["memory_gib"]) == (
+            "nvidia-l4",
+            4,
+            16,
+        )
 
     @patch("tasks.execute_submission.apply_async")
     def test_celery_queue_by_default(self, mock_apply):
-        self.task.gpu_required = False
-        db.session.commit()
         create_submission(
             self.task,
             self.challenge,
@@ -191,11 +194,15 @@ class TestCreateBaselineSubmission:
         )
         metadata = mock_apply.call_args[1]["args"][1]
         assert metadata["time_limit"] == 300
-        assert metadata["ram_limit"] == 512
-        assert metadata["gpu_required"] is False
-        assert metadata["base_docker_image"] == "python:3.10-slim"
+        assert metadata["environment_image"] == TEST_ENVIRONMENT_IMAGE
+        assert (metadata["cpu_cores"], metadata["memory_gib"], metadata["gpu_type"]) == (2, 8, None)
+        for gone in ("ram_limit", "gpu_required", "base_docker_image", "apt_packages"):
+            assert gone not in metadata
         # Hidden files never reach a worker
         assert [entry["filename"] for entry in metadata["task_files"]] == ["train.csv"]
+        # The digest the run used stays on the submission
+        sub = Submission.query.filter_by(task_id=self.task.id).one()
+        assert sub.environment_digest == TEST_ENVIRONMENT_IMAGE
 
     @patch("tasks.execute_submission.apply_async")
     @patch("routes.tasks.extract_code_from_cells")
@@ -323,9 +330,7 @@ class TestMaybeQueueBaseline:
         self.task = Task(
             title="Task 1",
             challenge_id=self.challenge.id,
-            base_docker_image="python:3.10-slim",
             time_limit_sec=300,
-            ram_limit_mb=512,
             max_submissions_per_period=10,
         )
         db.session.add(self.task)
@@ -468,11 +473,8 @@ class TestGetTask:
         self.task = Task(
             title="Task 1",
             challenge_id=self.challenge.id,
-            base_docker_image="python:3.10-slim",
             time_limit_sec=300,
-            ram_limit_mb=512,
             max_submissions_per_period=10,
-            gpu_required=False,
         )
         db.session.add(self.task)
         self.admin = User(username="admin", password_hash="x", role="admin", alias_id="A1")
@@ -535,11 +537,8 @@ class TestDeleteTask:
         self.task = Task(
             title="Task 1",
             challenge_id=self.challenge.id,
-            base_docker_image="python:3.10-slim",
             time_limit_sec=300,
-            ram_limit_mb=512,
             max_submissions_per_period=10,
-            gpu_required=False,
         )
         db.session.add(self.task)
         self.admin = User(username="admin", password_hash="x", role="admin", alias_id="A1")
@@ -610,11 +609,8 @@ class TestDownloadTaskFile:
         self.task = Task(
             title="Task 1",
             challenge_id=self.challenge.id,
-            base_docker_image="python:3.10-slim",
             time_limit_sec=300,
-            ram_limit_mb=512,
             max_submissions_per_period=10,
-            gpu_required=False,
         )
         db.session.add(self.task)
         self.admin = User(username="admin", password_hash="x", role="admin", alias_id="A1")
@@ -692,11 +688,8 @@ class TestGetTaskSubmissions:
         self.task = Task(
             title="Task 1",
             challenge_id=self.challenge.id,
-            base_docker_image="python:3.10-slim",
             time_limit_sec=300,
-            ram_limit_mb=512,
             max_submissions_per_period=10,
-            gpu_required=False,
         )
         db.session.add(self.task)
         self.admin = User(username="admin", password_hash="x", role="admin", alias_id="A1")
@@ -825,11 +818,8 @@ class TestWorkerDownloadTaskFile:
         self.task = Task(
             title="Task 1",
             challenge_id=self.challenge.id,
-            base_docker_image="python:3.10-slim",
             time_limit_sec=300,
-            ram_limit_mb=512,
             max_submissions_per_period=10,
-            gpu_required=False,
         )
         db.session.add(self.task)
         db.session.commit()
@@ -888,11 +878,8 @@ class TestGetActiveTasks:
         self.task = Task(
             title="Task With Files",
             challenge_id=self.challenge.id,
-            base_docker_image="python:3.10-slim",
             time_limit_sec=300,
-            ram_limit_mb=512,
             max_submissions_per_period=10,
-            gpu_required=False,
             files=json.dumps([{"filename": "data.csv", "saved_name": "data.csv"}]),
             custom_eval_code="def evaluate(): pass",
         )
@@ -943,10 +930,7 @@ class TestGetSubmissionRunContent:
         self.task = Task(
             title="Task 1",
             challenge_id=self.challenge.id,
-            base_docker_image="python:3.10-slim",
             time_limit_sec=300,
-            ram_limit_mb=512,
-            gpu_required=False,
             custom_eval_code="def evaluate(): pass",
         )
         db.session.add(self.task)
@@ -1009,3 +993,95 @@ class TestGetSubmissionRunContent:
         assert data["user_code"] == "x=1y=2\n\nprint(y)"
         # The task's evaluator runs on the server only
         assert "custom_eval_code" not in data
+
+
+@pytest.mark.real_execution_environment
+class TestNotebookRunsNeedTheEnvironmentImage:
+    """Notebook runs use the image nanoColab built; without nanoColab only file mode works."""
+
+    @pytest.fixture(autouse=True)
+    def setup(self, db_session, redis_flush, monkeypatch):
+        from config import Config
+
+        monkeypatch.setattr(Config, "NANOCOLAB_API_URL", "https://nanocolab.test")
+        self.challenge = Challenge(
+            title="Environment",
+            start_time=utcnow() - timedelta(hours=2),
+            end_time=utcnow() + timedelta(hours=2),
+            timezone="UTC",
+        )
+        db.session.add(self.challenge)
+        db.session.flush()
+        self.task = Task(title="Task 1", challenge_id=self.challenge.id, time_limit_sec=300)
+        self.admin = User(username="admin", password_hash="x", role="admin", alias_id="A1")
+        db.session.add_all([self.task, self.admin])
+        db.session.commit()
+
+    def _submit(self):
+        return create_submission(
+            self.task,
+            self.challenge,
+            self.admin.id,
+            "admin",
+            [{"cell_type": "code", "source": ["x=1"]}],
+            is_baseline=True,
+            origin="baseline",
+        )
+
+    def _refused(self, code):
+        result = self._submit()
+        assert isinstance(result, tuple)
+        assert (result[1], result[0].get_json()["code"]) == (409, code)
+        assert Submission.query.count() == 0
+
+    def test_without_nanocolab_notebook_mode_is_unavailable(self, monkeypatch):
+        from config import Config
+        from services.notebook_mode import notebook_mode_available
+
+        monkeypatch.setattr(Config, "NANOCOLAB_API_URL", "")
+        assert notebook_mode_available() is False
+        self._refused("ERR_NOTEBOOK_MODE_UNAVAILABLE")
+
+    def test_a_run_waits_for_the_built_image(self):
+        from models import Environment
+
+        self._refused("ERR_ENVIRONMENT_NOT_READY")
+        env = Environment(
+            challenge_id=self.challenge.id,
+            enabled=False,
+            python_version="3.12",
+            lock="pandas==2.3.3",
+            build_state="BUILDING",
+            image_id="env-0123",
+        )
+        db.session.add(env)
+        db.session.commit()
+        self._refused("ERR_ENVIRONMENT_NOT_READY")
+
+    @patch("tasks.execute_submission.apply_async")
+    def test_a_run_takes_the_digest_and_the_compute_of_its_environment(self, mock_apply):
+        from models import Environment
+
+        db.session.add(
+            Environment(
+                challenge_id=self.challenge.id,
+                enabled=False,
+                python_version="3.12",
+                lock="pandas==2.3.3",
+                build_state="READY",
+                image_id="env-0123",
+                image_digest=TEST_ENVIRONMENT_IMAGE,
+                cpu_cores=4,
+                memory_gib=16,
+                gpu_type="nvidia-l4",
+                compute_kind="GPU",
+            )
+        )
+        db.session.commit()
+        submission = self._submit()
+        assert isinstance(submission, Submission), submission
+        assert submission.environment_digest == TEST_ENVIRONMENT_IMAGE
+        assert mock_apply.call_args[1]["queue"] == "gpu_queue"
+        metadata = mock_apply.call_args[1]["args"][1]
+        assert metadata["environment_image"] == TEST_ENVIRONMENT_IMAGE
+        assert (metadata["cpu_cores"], metadata["memory_gib"]) == (4, 16)

@@ -171,7 +171,7 @@ describe('NotebookSubmit', () => {
     );
     expect(
       screen.getByText(
-        'Notebook submissions are not available: this platform has no evaluation workers to run them. Ask the organisers.',
+        'Notebook submissions are not available: this platform cannot run notebooks. Ask the organisers.',
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText('Upload Jupyter Notebook (.ipynb)')).toBeNull();

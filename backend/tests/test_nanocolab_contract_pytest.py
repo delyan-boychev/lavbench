@@ -98,6 +98,11 @@ def test_full_client_flow_matches_the_spec(fake, client, tmp_path):
     assert client.limits(etag) == (None, etag)
     catalog = client.catalog()
     assert catalog["images"][0]["image_id"] == "python-ml"
+    lock = "pandas==2.3.3 \\\n    --hash=sha256:" + "e" * 64 + "\n"
+    built = client.request_image("python-3.12", lock, "Olympiad", "lavbench:user:a")
+    assert built["kind"] == "custom" and built["build_state"] == "READY"
+    assert client.request_image("python-3.12", lock, "Olympiad", "lavbench:user:a") == built
+    assert client.get_image(built["image_id"])["digest"] == built["digest"]
 
     package = tmp_path / "package.zip"
     package.write_bytes(b"PK" + b"\0" * 64)

@@ -63,19 +63,24 @@ vi.mock('../../../services/ApiService', () => ({
 }));
 
 const catalogState = vi.hoisted(() => ({ isError: false, error: null, data: {} }));
-const resetCatalog = () => Object.assign(catalogState, { isError: false, error: null, data: {} });
+const listState = vi.hoisted(() => ({ environments: [], setting_locked: false }));
+const resetCatalog = () => {
+  Object.assign(catalogState, { isError: false, error: null, data: {} });
+  Object.assign(listState, { environments: [], setting_locked: false });
+};
 vi.mock('../../../hooks/useEnvironmentQuery', async (importOriginal) => ({
   ...(await importOriginal()),
   useWorkspaceCatalogQuery: () => catalogState,
-  useEnvironmentListQuery: () => ({ data: { environments: [], setting_locked: false } }),
+  useEnvironmentListQuery: () => ({ data: listState }),
 }));
 
 vi.mock('../WorkspaceSettingsSection', () => ({
-  default: ({ draft, onChange, errors, reveal, hasStages, settingLocked }) => (
+  default: ({ draft, onChange, errors, reveal, hasStages, settingLocked, differences }) => (
     <div
       data-testid="workspace-settings"
       data-draft={JSON.stringify(draft)}
       data-errors={JSON.stringify(errors)}
+      data-differences={JSON.stringify(differences)}
       data-reveal={String(reveal)}
       data-has-stages={String(hasStages)}
       data-locked={String(settingLocked)}
@@ -306,12 +311,15 @@ describe('ChallengeList role-based actions', () => {
     const setting = {
       enabled: true,
       auto_publish: false,
-      image_id: 'python-ml',
+      python_version: '3.12',
+      requirements: 'pandas==2.3.3',
       profile_id: 'cpu-compact',
       cpu_cores: 2,
       memory_gib: 8,
+      gpu_type: null,
       workspace_gib: 10,
       archive_until: null,
+      test_stage_differences: [{ stage_title: 'Stage 1', differs: ['packages'] }],
     };
     const withWorkspaces = { ...challenge, workspace: setting };
 
@@ -370,21 +378,32 @@ describe('ChallengeList role-based actions', () => {
       const section = screen.getByTestId('workspace-settings');
       expect(JSON.parse(section.getAttribute('data-draft'))).toMatchObject({
         enabled: true,
-        image_id: 'python-ml',
+        python_version: '3.12',
+        requirements: 'pandas==2.3.3',
         profile_id: 'cpu-compact',
+        gpu_type: '',
         workspace_gib: 10,
       });
+      // The section warns about the test stage with what the API computed
+      expect(JSON.parse(section.getAttribute('data-differences'))).toEqual([
+        { stage_title: 'Stage 1', differs: ['packages'] },
+      ]);
       fireEvent.click(screen.getByRole('button', { name: 'resize work space' }));
       saveCompetition();
       await waitFor(() => expect(mockUpdateChallenge).toHaveBeenCalledTimes(1));
-      expect(mockUpdateChallenge.mock.calls[0][0].workspace).toEqual({
+      const body = mockUpdateChallenge.mock.calls[0][0];
+      expect(body.workspace).toEqual({
         enabled: true,
-        image_id: 'python-ml',
+        python_version: '3.12',
+        requirements: 'pandas==2.3.3',
         profile_id: 'cpu-compact',
+        gpu_type: null,
         workspace_gib: 30,
         auto_publish: false,
         archive_until: null,
       });
+      expect(body).not.toHaveProperty('ram_limit_mb');
+      expect(body).not.toHaveProperty('gpu_required');
     });
 
     it('shows a refused value under its field and keeps the form open', async () => {
@@ -406,7 +425,7 @@ describe('ChallengeList role-based actions', () => {
     });
 
     it('sends no workspace section when the platform has no workspaces', async () => {
-      catalogState.data = { available: false, images: [], profiles: [] };
+      catalogState.data = { available: false, python_versions: [], profiles: [], gpu_types: [] };
       mockUpdateChallenge.mockResolvedValue({ ok: true });
       const { header } = renderWith('admin');
       fireEvent.click(within(header).getByRole('button', { name: 'Edit' }));
@@ -483,6 +502,145 @@ describe('ChallengeList role-based actions', () => {
       await waitFor(() => expect(screen.queryByTestId('stage-form')).not.toBeInTheDocument());
       expect(screen.getByText('Task 1')).toBeInTheDocument();
       expect(mockUpdateStage).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('stage environment and compute', () => {
+    const withSetting = {
+      ...challenge,
+      workspace: { enabled: false, python_version: '3.12', profile_id: 'cpu-compact' },
+    };
+    const row = {
+      id: 'e1',
+      challenge_id: 'c1',
+      stage_id: 's1',
+      stage_title: 'Stage 1',
+      follows_default: true,
+      published_at: null,
+      python_version: '3.12',
+      requirements: 'pandas==2.3.3',
+      profile_id: 'cpu-compact',
+      compute_kind: 'CPU',
+      cpu_cores: 2,
+      memory_gib: 8,
+      gpu_type: null,
+      build: { state: 'READY', error_code: null, error: null, digest: 'sha256:abc' },
+    };
+
+    async function openStage(role = 'admin', environments = [row]) {
+      catalogState.data = {
+        available: true,
+        python_versions: [{ version: '3.12', python: '3.12.16', name: 'Python', default: true }],
+        profiles: [{ id: 'cpu-compact', name: 'CPU Compact', cpu_cores: 2, memory_gib: 8 }],
+        gpu_types: [],
+      };
+      listState.environments = environments;
+      useApp.mockReturnValue({
+        showToast: vi.fn(),
+        confirm: vi.fn(),
+        selectedChallenge: withSetting,
+      });
+      useAdminChallengesQuery.mockReturnValue({
+        data: { items: [withSetting], total: 1, pages: 1 },
+      });
+      const { stageRow } = renderAs(role);
+      fireEvent.click(within(stageRow).getByRole('button', { name: 'Edit' }));
+      await screen.findByTestId('stage-form');
+    }
+
+    it('starts from the stage row and sends nothing while it is unchanged', async () => {
+      mockUpdateStage.mockResolvedValue({ ok: true });
+      await openStage();
+      const section = screen.getByTestId('stage-environment');
+      const toggle = within(section).getByLabelText(
+        "Use the competition's environment and compute",
+      );
+      expect(toggle).toBeChecked();
+      expect(within(section).queryByLabelText(/Requirements/)).not.toBeInTheDocument();
+      expect(within(section).getByText('Built')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+      await waitFor(() => expect(mockUpdateStage).toHaveBeenCalledTimes(1));
+      expect(mockUpdateStage.mock.calls[0][0]).not.toHaveProperty('environment');
+    });
+
+    it("gives the stage its own environment, prefilled from the competition's", async () => {
+      mockUpdateStage.mockResolvedValue({ ok: true });
+      await openStage();
+      const section = screen.getByTestId('stage-environment');
+      fireEvent.click(
+        within(section).getByLabelText("Use the competition's environment and compute"),
+      );
+      const requirements = within(section).getByLabelText(/Requirements/);
+      expect(requirements).toHaveValue('pandas==2.3.3');
+      fireEvent.change(requirements, { target: { value: 'pandas==2.3.3\npyarrow==21.0.0' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+      await waitFor(() => expect(mockUpdateStage).toHaveBeenCalledTimes(1));
+      expect(mockUpdateStage.mock.calls[0][0].environment).toEqual({
+        use_default: false,
+        python_version: '3.12',
+        requirements: 'pandas==2.3.3\npyarrow==21.0.0',
+        profile_id: 'cpu-compact',
+        gpu_type: null,
+      });
+    });
+
+    it('asks before discarding a changed environment', async () => {
+      await openStage();
+      fireEvent.click(screen.getByLabelText("Use the competition's environment and compute"));
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      expect(await screen.findByText('Discard unsaved changes?')).toBeInTheDocument();
+    });
+
+    it('shows refused requirements under their field', async () => {
+      mockUpdateStage.mockRejectedValue({
+        code: 'ERR_ENVIRONMENT_REQUIREMENTS_INVALID',
+        error: 'The Python requirements cannot be installed.',
+        field: 'environment.requirements',
+        reason: 'not_found',
+        detail: 'Because pandaz was not found in the package registry ...',
+        package: 'pandaz',
+      });
+      await openStage();
+      const section = screen.getByTestId('stage-environment');
+      fireEvent.click(
+        within(section).getByLabelText("Use the competition's environment and compute"),
+      );
+      fireEvent.change(within(section).getByLabelText(/Requirements/), {
+        target: { value: 'pandaz==1.0' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+      expect(
+        await within(section).findByText(
+          'The Python requirements cannot be installed: pandaz is not on PyPI.',
+        ),
+      ).toBeInTheDocument();
+      expect(within(section).getByLabelText(/Requirements/)).toHaveAttribute(
+        'aria-invalid',
+        'true',
+      );
+      expect(screen.getByTestId('stage-form')).toBeInTheDocument();
+    });
+
+    it('locks the section when the API marks the stage locked', async () => {
+      await openStage('admin', [{ ...row, locked: true }]);
+      const section = screen.getByTestId('stage-environment');
+      expect(
+        within(section).getByText(
+          'This stage has started or its workspaces are published, so its environment and compute are locked.',
+        ),
+      ).toBeInTheDocument();
+      expect(
+        within(section).getByLabelText("Use the competition's environment and compute"),
+      ).toBeDisabled();
+    });
+
+    it('is hidden from the jury, who may not change it', async () => {
+      mockUpdateStage.mockResolvedValue({ ok: true });
+      await openStage('jury');
+      expect(screen.queryByTestId('stage-environment')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+      await waitFor(() => expect(mockUpdateStage).toHaveBeenCalledTimes(1));
+      expect(mockUpdateStage.mock.calls[0][0]).not.toHaveProperty('environment');
     });
   });
 

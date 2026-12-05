@@ -14,7 +14,7 @@ from schemas.common import _parse_datetime_strict
 from schemas.exceptions import SchemaError
 from services.nanocolab_limits import cpu_profiles, current_limits, workspace_gib_range
 
-IMAGE_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9.-]{0,62}$")
+PYTHON_VERSION_PATTERN = re.compile(r"^3\.[0-9]{1,2}$")
 PROFILE_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 GIB = 1024**3
 WORKSPACE_DEFAULT_GIB = 10
@@ -30,36 +30,53 @@ def workspace_size_error() -> SchemaError:
     )
 
 
-class WorkspaceSettingSchema(BaseModel):
-    """The competition's student workspaces; every stage derives its environment from it."""
+def _check_profile_id(v: str) -> str:
+    if v and not PROFILE_ID_PATTERN.fullmatch(v):
+        names = ", ".join(str(profile["name"]) for profile in cpu_profiles())
+        raise SchemaError(
+            "ERR_INVALID_WORKSPACE_PROFILE",
+            f"Machine must be one of: {names}.",
+            allowed=names,
+        )
+    return v
+
+
+def _check_python_version(v: str) -> str:
+    if v and not PYTHON_VERSION_PATTERN.fullmatch(v):
+        raise SchemaError(
+            "ERR_INVALID_PYTHON_VERSION", "Choose one of the offered Python versions."
+        )
+    return v
+
+
+class EnvironmentChoiceSchema(BaseModel):
+    """A Python version, exact pins and the compute; empty values take the default."""
 
     model_config = ConfigDict(extra="forbid")
 
-    enabled: bool = False
-    image_id: str = ""
+    python_version: str = ""
+    requirements: str = ""
     profile_id: str = ""
-    workspace_gib: int = WORKSPACE_DEFAULT_GIB
-    auto_publish: bool = False
-    archive_until: datetime | None = None
+    gpu_type: str | None = Field(default=None, max_length=100)
 
-    @field_validator("image_id", mode="after")
+    @field_validator("python_version", mode="after")
     @classmethod
-    def _check_image(cls, v: str) -> str:
-        if v and not IMAGE_ID_PATTERN.fullmatch(v):
-            raise SchemaError("ERR_INVALID_WORKSPACE_IMAGE")
-        return v
+    def _check_python(cls, v: str) -> str:
+        return _check_python_version(v)
 
     @field_validator("profile_id", mode="after")
     @classmethod
     def _check_profile(cls, v: str) -> str:
-        if v and not PROFILE_ID_PATTERN.fullmatch(v):
-            names = ", ".join(str(profile["name"]) for profile in cpu_profiles())
-            raise SchemaError(
-                "ERR_INVALID_WORKSPACE_PROFILE",
-                f"Machine must be one of: {names}.",
-                allowed=names,
-            )
-        return v
+        return _check_profile_id(v)
+
+
+class WorkspaceSettingSchema(EnvironmentChoiceSchema):
+    """The competition's environment, compute and student workspaces; stages start from it."""
+
+    enabled: bool = False
+    workspace_gib: int = WORKSPACE_DEFAULT_GIB
+    auto_publish: bool = False
+    archive_until: datetime | None = None
 
     @field_validator("workspace_gib", mode="before")
     @classmethod
@@ -75,6 +92,12 @@ class WorkspaceSettingSchema(BaseModel):
     @classmethod
     def _parse_archive_until(cls, v: Any) -> datetime | None:
         return _parse_datetime_strict(v)
+
+
+class StageEnvironmentSchema(EnvironmentChoiceSchema):
+    """A stage's own environment and compute, or the competition's when use_default is set."""
+
+    use_default: bool = True
 
 
 class ExtendEnvironmentSchema(BaseModel):

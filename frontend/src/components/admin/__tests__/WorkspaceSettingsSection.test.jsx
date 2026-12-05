@@ -9,10 +9,12 @@ import { workspacesOffered } from '../../../hooks/useEnvironmentQuery';
 import { workspaceDraft } from '../../../utils/workspaceSetting';
 
 const CATALOG = {
-  images: [
-    { image_id: 'python-ml', name: 'Python ML (CPU)', packages: [], default: true },
-    { image_id: 'python-base', name: 'Python', packages: [], default: false },
+  available: true,
+  python_versions: [
+    { version: '3.12', python: '3.12.16', name: 'Python 3.12', default: true },
+    { version: '3.11', python: '3.11.13', name: 'Python 3.11', default: false },
   ],
+  gpu_types: [],
   profiles: [
     { id: 'cpu-compact', name: 'CPU Compact', cpu_cores: 2, memory_gib: 8 },
     { id: 'cpu-standard', name: 'CPU Standard', cpu_cores: 2, memory_gib: 12 },
@@ -45,7 +47,11 @@ function GuideProbe() {
 
 describe('WorkspaceSettingsSection', () => {
   it('is hidden when the platform has no workspaces', () => {
-    const off = { isError: false, error: null, data: { available: false, images: [] } };
+    const off = {
+      isError: false,
+      error: null,
+      data: { available: false, python_versions: [], profiles: [], gpu_types: [] },
+    };
     expect(workspacesOffered(off)).toBe(false);
     expect(workspacesOffered({ isError: true, error: { status: 503 } })).toBe(true);
     expect(workspacesOffered({ isError: false, error: null, data: { available: true } })).toBe(
@@ -55,23 +61,87 @@ describe('WorkspaceSettingsSection', () => {
     expect(screen.queryByTestId('workspace-settings')).not.toBeInTheDocument();
   });
 
-  it('shows only the switch while off, then fills the catalog defaults', () => {
+  it('shows the environment while workspaces are off, with the catalog defaults', () => {
     const onDraft = vi.fn();
     renderWithProviders(<Harness initial={workspaceDraft(null)} onDraft={onDraft} />);
+    expect(screen.getByText('Python environment and compute')).toBeInTheDocument();
     expect(screen.getByText('Student workspaces')).toBeInTheDocument();
-    expect(screen.queryByText('CPU profile')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByLabelText('Give students a workspace'));
-    expect(onDraft).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        enabled: true,
-        image_id: 'python-ml',
-        profile_id: 'cpu-compact',
-        workspace_gib: 10,
-      }),
+    // Notebook runs need the environment even without workspaces; empty means the default
+    expect(screen.getByRole('combobox', { name: /Python version/ })).toHaveTextContent(
+      'Python 3.12.16',
     );
     expect(screen.getByRole('combobox', { name: /Machine/ })).toHaveTextContent(
       'CPU Compact (2 vCPU, 8 GiB memory)',
     );
+    expect(screen.getByLabelText(/Requirements/)).toHaveValue('');
+    expect(screen.queryByLabelText(/Storage per student/)).not.toBeInTheDocument();
+    expect(onDraft).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByLabelText('Give students a workspace'));
+    expect(onDraft).toHaveBeenLastCalledWith(
+      expect.objectContaining({ enabled: true, python_version: '', workspace_gib: 10 }),
+    );
+  });
+
+  it('edits the Python version and the requirements', () => {
+    const onDraft = vi.fn();
+    renderWithProviders(<Harness initial={workspaceDraft(null)} onDraft={onDraft} />);
+    fireEvent.click(screen.getByRole('combobox', { name: /Python version/ }));
+    fireEvent.click(screen.getByRole('option', { name: 'Python 3.11.13' }));
+    expect(onDraft).toHaveBeenLastCalledWith(expect.objectContaining({ python_version: '3.11' }));
+    fireEvent.change(screen.getByLabelText(/Requirements/), {
+      target: { value: 'pandas==2.3.3\npyarrow==21.0.0' },
+    });
+    expect(onDraft).toHaveBeenLastCalledWith(
+      expect.objectContaining({ requirements: 'pandas==2.3.3\npyarrow==21.0.0' }),
+    );
+  });
+
+  it('warns about each contest stage the test stage does not match', () => {
+    renderWithProviders(
+      <Harness
+        initial={workspaceDraft(null)}
+        hasStages
+        differences={[
+          { stage_title: 'Round 1', differs: ['python_version', 'packages'] },
+          { stage_title: 'Final', differs: ['compute'] },
+        ]}
+      />,
+    );
+    const items = within(screen.getByTestId('test-stage-differences')).getAllByRole('listitem');
+    expect(items.map((item) => item.textContent)).toEqual([
+      'Round 1: Python version, packages',
+      'Final: compute',
+    ]);
+  });
+
+  it('lists the build of every environment, named by its stage', () => {
+    const build = (state) => ({ state, error_code: null, error: null, digest: null });
+    renderWithProviders(
+      <Harness
+        initial={workspaceDraft(null)}
+        hasStages
+        environments={[
+          { id: null, stage_id: 's0', stage_title: 'Unsaved', build: build('NONE') },
+          {
+            id: 'e1',
+            challenge_id: 'c1',
+            stage_id: 's1',
+            stage_title: 'Round 1',
+            follows_default: true,
+            python_version: '3.12',
+            profile_id: 'cpu-compact',
+            cpu_cores: 2,
+            memory_gib: 8,
+            build: build('BUILDING'),
+          },
+        ]}
+      />,
+    );
+    const builds = screen.getAllByTestId('environment-build');
+    expect(builds).toHaveLength(1);
+    expect(builds[0]).toHaveTextContent('Round 1');
+    expect(builds[0]).toHaveTextContent('Python 3.12 · CPU Compact (2 vCPU, 8 GiB memory)');
+    expect(within(builds[0]).getByText('Building')).toBeInTheDocument();
   });
 
   it('keeps the help to one line per field, with the disk of the stages that follow it', () => {
@@ -147,6 +217,7 @@ describe('WorkspaceSettingsSection', () => {
         initial={{ ...workspaceDraft(null), enabled: true }}
         hasStages
         settingLocked
+        environmentLocked
         environments={[
           { ...published, stage_id: 's1', stage_title: 'Round 1' },
           { ...published, stage_id: 's2', stage_title: 'Round 2' },
@@ -168,6 +239,7 @@ describe('WorkspaceSettingsSection', () => {
         initial={{ ...workspaceDraft(null), enabled: true }}
         hasStages
         settingLocked={false}
+        environmentLocked={false}
         environments={[{ ...published, stage_id: 's1', stage_title: 'Round 1' }]}
       />,
     );
@@ -176,9 +248,32 @@ describe('WorkspaceSettingsSection', () => {
     expect(screen.queryByText(/Infinity/)).not.toBeInTheDocument();
   });
 
+  it('locks only the environment and compute once every stage has started', () => {
+    renderWithProviders(
+      <Harness
+        initial={{ ...workspaceDraft(null), enabled: true }}
+        hasStages
+        settingLocked={false}
+        environmentLocked
+      />,
+    );
+    expect(
+      screen.getByText(
+        'Every stage has started or is published, so the environment and compute are locked.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText(/Requirements/)).toBeDisabled();
+    expect(screen.getByLabelText('Give students a workspace')).toBeEnabled();
+    expect(screen.getByLabelText(/Storage per student/)).toBeEnabled();
+  });
+
   it('keeps the fields disabled without a lock notice while the lock is loading', () => {
     renderWithProviders(
-      <Harness initial={{ ...workspaceDraft(null), enabled: true }} settingLocked={null} />,
+      <Harness
+        initial={{ ...workspaceDraft(null), enabled: true }}
+        settingLocked={null}
+        environmentLocked={null}
+      />,
     );
     expect(screen.getByLabelText('Give students a workspace')).toBeDisabled();
     expect(screen.getByLabelText(/Storage per student/)).toBeDisabled();
@@ -190,6 +285,7 @@ describe('WorkspaceSettingsSection', () => {
       <Harness
         initial={{ ...workspaceDraft(null), enabled: true, auto_publish: true }}
         settingLocked
+        environmentLocked
       />,
     );
     expect(screen.getByText('Applies to the whole competition.')).toBeInTheDocument();
@@ -243,10 +339,10 @@ describe('WorkspaceSettingsSection', () => {
 
   it('scrolls to and focuses its heading when the form opens from a workspace link', () => {
     renderWithProviders(<Harness initial={workspaceDraft(null)} reveal />);
-    expect(screen.getByRole('heading', { name: 'Student workspaces' })).toHaveFocus();
+    expect(screen.getByRole('heading', { name: 'Python environment and compute' })).toHaveFocus();
   });
 
-  it('offers a retry when the image list cannot load', () => {
+  it('offers a retry when the catalog cannot load', () => {
     const refetch = vi.fn();
     renderWithProviders(
       <Harness
@@ -254,7 +350,9 @@ describe('WorkspaceSettingsSection', () => {
         catalog={{ data: undefined, isError: true, error: { status: 503 }, refetch }}
       />,
     );
-    expect(screen.getByText('Could not load the image list from nanoColab.')).toBeInTheDocument();
+    expect(
+      screen.getByText('Could not load the Python versions and machines from nanoColab.'),
+    ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(refetch).toHaveBeenCalled();
   });
@@ -267,7 +365,8 @@ describe('WorkspaceSettingsSection', () => {
         errors={{
           workspace_gib: 'Storage per student must be between 10 and 98 GiB.',
           profile_id: 'Machine must be one of: CPU Compact, CPU Standard.',
-          image_id: 'Choose an image from the list.',
+          python_version: 'Choose one of the offered Python versions.',
+          requirements: 'The Python requirements cannot be installed: The list is too long.',
           archive_until: 'Keep archives until a date after the competition ends.',
         }}
         onFieldEdit={onFieldEdit}
@@ -281,13 +380,16 @@ describe('WorkspaceSettingsSection', () => {
     expect(
       screen.getByText('Machine must be one of: CPU Compact, CPU Standard.'),
     ).toBeInTheDocument();
-    expect(screen.getByText('Choose an image from the list.')).toBeInTheDocument();
+    expect(screen.getByText('Choose one of the offered Python versions.')).toBeInTheDocument();
+    expect(screen.getByLabelText(/Requirements/)).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByLabelText('Keep archives until')).toHaveAttribute('aria-invalid', 'true');
     expect(
       screen.getByText('Keep archives until a date after the competition ends.'),
     ).toBeInTheDocument();
     fireEvent.change(size, { target: { value: '20' } });
     expect(onFieldEdit).toHaveBeenCalledWith('workspace_gib');
+    fireEvent.change(screen.getByLabelText(/Requirements/), { target: { value: 'x==1' } });
+    expect(onFieldEdit).toHaveBeenCalledWith('requirements');
   });
 
   it('keeps a stored profile nanoColab no longer lists', () => {

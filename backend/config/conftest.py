@@ -32,6 +32,7 @@ from werkzeug.security import generate_password_hash  # noqa: E402
 
 from app import create_app  # noqa: E402
 from models import Challenge, JuryChallenge, Stage, Submission, Task, User, db  # noqa: E402
+from tests.helpers.environment import TEST_ENVIRONMENT_IMAGE, fake_lock  # noqa: E402
 from utils.auth_utils import generate_token  # noqa: E402
 
 
@@ -46,6 +47,27 @@ def download_nltk_data():
 
 
 # ── App & Context ──
+
+
+@pytest.fixture(autouse=True)
+def ready_execution_environment(request, monkeypatch):
+    """Notebook runs need nanoColab and a built image; tests of that gate opt out with a marker."""
+    if request.node.get_closest_marker("real_execution_environment"):
+        return
+    from services.notebook_mode import ExecutionEnvironment
+
+    ready = ExecutionEnvironment(
+        image=TEST_ENVIRONMENT_IMAGE, cpu_cores=2, memory_gib=8, gpu_type=None
+    )
+    monkeypatch.setattr("services.submission_service.execution_environment", lambda task: ready)
+    # NanoColab counts as on; whether workers run notebooks stays NOTEBOOK_RUNNER's answer
+    monkeypatch.setattr("services.notebook_mode.nanocolab_enabled", lambda: True)
+
+
+@pytest.fixture(autouse=True)
+def offline_resolver(monkeypatch):
+    """Saving an environment resolves its pins with uv over the network; tests never do."""
+    monkeypatch.setattr("services.environment_build.resolve_lock", fake_lock)
 
 
 @pytest.fixture(scope="session")
@@ -317,9 +339,7 @@ def sample_task(db_session, sample_challenge):
     task = Task(
         title="Sample Task",
         challenge_id=sample_challenge.id,
-        base_docker_image="python:3.10-slim",
         time_limit_sec=300,
-        ram_limit_mb=512,
         max_submissions_per_period=10,
     )
     db_session.add(task)

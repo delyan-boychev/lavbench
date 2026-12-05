@@ -38,9 +38,7 @@ class ChallengeResponse(BaseModel):
     title: str
     description: str | None = None
     max_eval_requests: int | None = None
-    ram_limit_mb: int | None = None
     time_limit_sec: int | None = None
-    gpu_required: bool | None = None
     is_active: bool | None = None
     is_archived: bool | None = None
     scores_finalized: bool | None = None
@@ -59,7 +57,10 @@ class ChallengeResponse(BaseModel):
     deadline_grace_period_seconds: int = 180
     workspace: WorkspaceSettingResponse | None = None
     workspaces_enabled: bool = False
-    notebook_runs_available: bool = True
+    notebook_runs_available: bool = Field(
+        default=True,
+        description="Notebook tasks can run; without evaluation workers or nanoColab, file only",
+    )
     window: WindowState | None = None
 
     model_config = RESPONSE_CONFIG

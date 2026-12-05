@@ -368,10 +368,10 @@ jobs:
           echo "Joining compose network: $NETWORK"
           # The worker creates submission sandboxes by talking to the host Docker
           # daemon through /var/run/docker.sock. Sandboxes are seeded via
-          # put_archive/get_archive (no host-path binds), so the task images, HF
+          # put_archive/get_archive (no host-path binds), so the task cache, HF
           # cache and workspace live in job-local Docker named volumes — persistent
           # within the job, no host paths required.
-          docker volume create lavbench_task_images >/dev/null
+          docker volume create lavbench_task_cache >/dev/null
           docker volume create lavbench_hf_cache >/dev/null
           docker volume create lavbench_workspace >/dev/null
           # The root is read-only, while hosted extfs cannot enforce overlay2 size quotas
@@ -388,12 +388,12 @@ jobs:
             -e MAIN_SERVER_URL="http://backend:5001" \
             -e WORKER_ROLE="eval" \
             -e HF_CACHE_DIR="/var/lib/lavbench/hf_cache" \
-            -e TASK_IMAGES_DIR="/var/lib/lavbench/task_images" \
+            -e TASK_CACHE_DIR="/var/lib/lavbench/task_cache" \
             -e LAVBENCH_WORKSPACE_DIR="/var/lib/lavbench/workspace" \
             -e CPU_WORKER_CONCURRENCY="1" \
             -e WORKER_SANDBOX_STORAGE_OPT="" \
             -v /var/run/docker.sock:/var/run/docker.sock \
-            -v lavbench_task_images:/var/lib/lavbench/task_images \
+            -v lavbench_task_cache:/var/lib/lavbench/task_cache \
             -v lavbench_hf_cache:/var/lib/lavbench/hf_cache \
             -v lavbench_workspace:/var/lib/lavbench/workspace \
             lavbench-worker

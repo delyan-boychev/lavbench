@@ -34,6 +34,7 @@ import { Plus, AlertTriangle } from 'lucide-react';
 import CompetitionFields from './CompetitionFields';
 import FinalizeDialog from './FinalizeDialog';
 import { useFinalizeStatusQuery } from '../../hooks/useFinalizeStatusQuery';
+import StageEnvironmentSection from './StageEnvironmentSection';
 import WorkspaceSettingsSection from './WorkspaceSettingsSection';
 import WorkspacesPanel from './WorkspacesPanel';
 import {
@@ -42,7 +43,12 @@ import {
   workspacesOffered,
 } from '../../hooks/useEnvironmentQuery';
 import { useFieldErrors } from '../../hooks/useFieldErrors';
-import { workspaceDraft, workspacePayload } from '../../utils/workspaceSetting';
+import {
+  stageEnvironmentDraft,
+  stageEnvironmentPayload,
+  workspaceDraft,
+  workspacePayload,
+} from '../../utils/workspaceSetting';
 import { formatDateTime, toDateTimeLocal } from '../../utils/formatDate';
 import { saveBlob } from '../../utils/download';
 import { useApiError, useTaskProblemText } from '../../hooks/useApiError';
@@ -108,6 +114,12 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
     start_time: '',
     end_time: '',
   });
+  // The edited stage's environment and compute, null until its environment row arrives
+  const [stageEnv, setStageEnv] = useState(
+    /** @type {import('../../utils/workspaceSetting').StageEnvironmentDraft | null} */ (null),
+  );
+  const [stageEnvSnapshot, setStageEnvSnapshot] = useState('');
+  const stageEnvErrors = useFieldErrors('environment.');
 
   // Views read the list's copies, which refetch after an extension moves the end
   const latest = (challenge) =>
@@ -121,15 +133,19 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
     editingStage &&
     (stageChallenge?.stages?.find((st) => st.id === editingStage.id) || editingStage);
 
-  const workspaceCatalog = useWorkspaceCatalogQuery(isAdmin && Boolean(editingChallenge));
-  const workspaceList = useEnvironmentListQuery(editingChallenge?.id, {
-    enabled: isAdmin && workspacesOffered(workspaceCatalog),
-  });
-  const workspaceLocked = workspaceList.data
-    ? workspaceList.data.setting_locked
-    : workspaceList.isError
-      ? false
-      : null;
+  const workspaceCatalog = useWorkspaceCatalogQuery(
+    isAdmin && Boolean(editingChallenge || editingStage),
+  );
+  // The competition form lists every environment; the stage form reads its stage's row
+  const workspaceList = useEnvironmentListQuery(
+    editingChallenge?.id ?? (editingStage ? stageChallengeId : null),
+    { enabled: isAdmin && workspacesOffered(workspaceCatalog) },
+  );
+  // Null while the list loads keeps the fields disabled; a failed list leaves them to the save
+  const listedLock = (/** @type {string} */ key) =>
+    workspaceList.data ? workspaceList.data[key] : workspaceList.isError ? false : null;
+  const workspaceLocked = listedLock('setting_locked');
+  const environmentLocked = listedLock('environment_locked');
 
   /** @param {any} challenge @param {{ workspace?: boolean }} [options] */
   const openEditChallenge = (challenge, { workspace = false } = {}) => {
@@ -278,6 +294,7 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
     setStageChallengeId(challenge.id);
     setStageChallengeAtOpen(challenge);
     setEditingStage(null);
+    setStageEnv(null);
     const form = {
       title: '',
       stage_number: '',
@@ -294,6 +311,8 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
     setStageChallengeId(challenge.id);
     setStageChallengeAtOpen(challenge);
     setEditingStage(stage);
+    setStageEnv(null);
+    stageEnvErrors.reset();
     const form = {
       title: stage.title || '',
       stage_number:
@@ -306,7 +325,18 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
     setStageForm(form);
     setStageSnapshot(JSON.stringify(form));
   };
-  const stageDirty = JSON.stringify(stageForm) !== stageSnapshot;
+  const stageEnvRow =
+    editingStage && !editingChallenge
+      ? workspaceList.data?.environments.find((env) => env.stage_id === editingStage.id)
+      : undefined;
+  // The draft starts from the row once the list arrives, during render so it never flickers
+  if (isAdmin && stageEnvRow && stageEnv === null) {
+    const draft = stageEnvironmentDraft(stageEnvRow);
+    setStageEnv(draft);
+    setStageEnvSnapshot(JSON.stringify(draft));
+  }
+  const stageEnvChanged = stageEnv !== null && JSON.stringify(stageEnv) !== stageEnvSnapshot;
+  const stageDirty = JSON.stringify(stageForm) !== stageSnapshot || stageEnvChanged;
 
   const closeStageForm = () => {
     setIsCreatingStage(false);
@@ -350,6 +380,9 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
     for (const key of ['start_time', 'end_time']) {
       if (stageForm[key] !== toDateTimeLocal(editedStage[key])) payload[key] = stageForm[key];
     }
+    // Only an admin's change is sent: the jury may not set it, and a published stage refuses it
+    if (isAdmin && stageEnvChanged) payload.environment = stageEnvironmentPayload(stageEnv);
+    stageEnvErrors.reset();
     try {
       const res = await updateStageAct({
         challengeId: stageChallengeId,
@@ -363,6 +396,7 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
         showApiError(res.data, 'admin.notifications.stage_update_failed');
       }
     } catch (error) {
+      stageEnvErrors.capture(error);
       showApiError(error, 'admin.notifications.network_error_update_stage');
     }
   };
@@ -589,7 +623,9 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
             timezone={editingChallenge.timezone || 'UTC'}
             environments={workspaceList.data?.environments}
             settingLocked={workspaceLocked}
+            environmentLocked={environmentLocked}
             hasStages={(editingChallenge.stages?.length ?? 0) > 0}
+            differences={editedChallenge?.workspace?.test_stage_differences}
             reveal={revealWorkspace}
             errors={workspaceErrors.errors}
             onFieldEdit={workspaceErrors.clear}
@@ -606,6 +642,7 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
           onSubmit={isCreatingStage ? handleSaveCreateStage : handleSaveUpdateStage}
           onCancel={closeStageForm}
           dirty={stageDirty}
+          errors={stageEnvErrors.errors}
           submitLabel={
             isCreatingStage
               ? t('admin.stages.create_stage_btn')
@@ -656,6 +693,19 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
                 </button>
               )}
             </Notice>
+          )}
+          {isAdmin && editingStage && (
+            <StageEnvironmentSection
+              draft={stageEnv}
+              onChange={setStageEnv}
+              row={stageEnvRow}
+              catalog={workspaceCatalog}
+              hasSetting={Boolean(stageChallenge?.workspace)}
+              onOpenSettings={openWorkspaceSettings}
+              settingsReturnId={`competition-edit-${stageChallenge?.id}`}
+              errors={stageEnvErrors.errors}
+              onFieldEdit={stageEnvErrors.clear}
+            />
           )}
         </FormView>
       ) : (

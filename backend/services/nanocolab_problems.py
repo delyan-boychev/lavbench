@@ -59,7 +59,12 @@ def _profile(_exc: NanoColabError) -> ErrorResult:
 
 
 def _image(_exc: NanoColabError) -> ErrorResult:
-    return err("ERR_INVALID_WORKSPACE_IMAGE", 422)
+    # The environment's own image is missing at nanoColab; the sync builds it again
+    return err("ERR_ENVIRONMENT_NOT_READY", 409)
+
+
+def _python_base(_exc: NanoColabError) -> ErrorResult:
+    return err("ERR_INVALID_PYTHON_VERSION", 422)
 
 
 def _full(_exc: NanoColabError) -> ErrorResult:
@@ -147,7 +152,7 @@ PROBLEM_TO_ERR: dict[str, Builder] = {
     "IMAGE_NOT_FOUND": _image,
     "IMAGE_NOT_READY": _preparing,
     "IMAGE_OWNED_BY_OTHER_CLIENT": _image,
-    "PYTHON_BASE_UNKNOWN": _image,
+    "PYTHON_BASE_UNKNOWN": _python_base,
     "IMAGE_BUILDS_BUSY": unavailable,
     "WORKSPACE_NOT_FOUND": unavailable,
     "WORKSPACE_CLOSED": _not_open,

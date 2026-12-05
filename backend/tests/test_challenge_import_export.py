@@ -44,16 +44,12 @@ def challenge_with_stages_and_tasks(db_session, sample_challenge):
         challenge_id=ch.id,
         stage_id=stage1.id,
         title="Task A",
-        base_docker_image="python:3.10-slim",
         time_limit_sec=300,
-        ram_limit_mb=512,
     )
     task2 = Task(
         challenge_id=ch.id,
         title="Task B (no stage)",
-        base_docker_image="python:3.11-slim",
         time_limit_sec=600,
-        ram_limit_mb=1024,
     )
     db_session.add_all([task1, task2])
     db_session.flush()
@@ -360,7 +356,25 @@ class TestImportChallenge:
         assert data["title"] == "Imported Challenge"
         assert data["description"] == "Created via import"
         assert data["max_eval_requests"] == 20
-        assert data["ram_limit_mb"] == 4096
+        # An older export's memory default is ignored: each stage's compute sets it now
+        assert "ram_limit_mb" not in data
+
+    def test_import_of_notebook_tasks_needs_notebook_mode(self, client, tokens, monkeypatch):
+        monkeypatch.setattr("routes.challenges.notebook_mode_available", lambda: False)
+        headers = {
+            "Authorization": f"Bearer {tokens.admin}",
+            "X-CSRF-Token": "test-csrf-token",
+            "Cookie": "csrf_token=test-csrf-token",
+        }
+        # An export without a mode holds notebook tasks
+        res = self._import_zip(client, headers)
+        assert (res.status_code, res.get_json()["code"]) == (422, "ERR_NOTEBOOK_MODE_UNAVAILABLE")
+        assert Challenge.query.filter_by(title="Imported Challenge").count() == 0
+        file_only = {
+            **self.EXPORT_PAYLOAD,
+            "tasks": [{**self.EXPORT_PAYLOAD["tasks"][0], "evaluation_mode": "file"}],
+        }
+        assert self._import_zip(client, headers, payload=file_only).status_code == 201
 
     def test_import_challenge_over_the_size_limit_is_413_with_the_limit(
         self, client, tokens, monkeypatch

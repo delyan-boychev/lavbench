@@ -20,7 +20,13 @@ from models import Challenge, Stage, Submission, Task, db
 from models.base import uuid7
 from models.submission import ORIGINS
 from services.contest_rules import CLOSED, FROZEN, NOT_STARTED, is_selectable, window_state
-from services.execution import notebook_runner, notebook_runs_available
+from services.execution import notebook_runner
+from services.notebook_mode import (
+    ExecutionEnvironment,
+    execution_environment,
+    notebook_mode_available,
+    notebook_mode_unavailable,
+)
 from services.scoring import new_attempt_id, send_score_job
 from services.submission_status import (
     ACTIVE_STATUSES,
@@ -91,8 +97,8 @@ def validate_submission_allowed(
             if window.state == CLOSED:
                 return err("ERR_COMPETITION_ENDED", 400)
 
-    if task and not task.is_file_mode and not notebook_runs_available():
-        return err("ERR_NOTEBOOK_RUNS_UNAVAILABLE", 409)
+    if task and not task.is_file_mode and not notebook_mode_available():
+        return notebook_mode_unavailable()
 
     codes = readiness_problems(task) if task else []
     if codes:
@@ -137,16 +143,6 @@ def file_precheck(
     if is_duplicate(user_id, task, sha256):
         return err("ERR_SUBMISSION_DUPLICATE", 409)
     return _check_quotas(user_id, task, challenge) or _check_active_runs(user_id, user_role)
-
-
-def resolve_gpu_required(task: Task, challenge: Challenge) -> bool:
-    """The task's GPU flag wins; the challenge's applies only when the task sets none."""
-    # File tasks run no student code, so they never need a GPU
-    if task.is_file_mode:
-        return False
-    if task.gpu_required is not None:
-        return bool(task.gpu_required)
-    return bool(challenge.gpu_required)
 
 
 def quota_counted(query: Any) -> Any:
@@ -426,10 +422,16 @@ def create_submission(
 
     runner = None if task.is_file_mode else notebook_runner()
     if not task.is_file_mode and runner is None:
-        return err("ERR_NOTEBOOK_RUNS_UNAVAILABLE", 409)
-    gpu_required = resolve_gpu_required(task, challenge)
+        return notebook_mode_unavailable()
+    execution: ExecutionEnvironment | None = None
     # A file goes straight to the score service; a notebook first to its runner
-    queue_name = SCORE_QUEUE if runner is None else runner.queue_for(gpu_required)
+    queue_name = SCORE_QUEUE
+    if runner is not None:
+        resolved = execution_environment(task)
+        if isinstance(resolved, tuple):
+            return resolved
+        execution = resolved
+        queue_name = runner.queue_for(execution.gpu_type is not None)
     priority = STAFF_PRIORITY
     if is_baseline:
         submission = _add_queued_submission(
@@ -490,7 +492,7 @@ def create_submission(
                 challenge,
                 submission,
                 task_files_list=safe_json_loads(task.files, []),
-                gpu_required=gpu_required,
+                execution=execution,
             )
             # The dispatch-time limit and HF ZIP are read back by the watchdog and the routes
             db.session.commit()

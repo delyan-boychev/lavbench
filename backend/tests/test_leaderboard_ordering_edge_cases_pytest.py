@@ -60,14 +60,12 @@ class TestLeaderboardOrderingAndFinalizationConstraints:
             challenge_id=self.challenge.id,
             title="Task Alpha",
             description="First task",
-            ram_limit_mb=4096,
             time_limit_sec=60,
         )
         self.task2 = Task(
             challenge_id=self.challenge.id,
             title="Task Beta",
             description="Second task",
-            ram_limit_mb=4096,
             time_limit_sec=60,
         )
         db_session.add_all([self.task1, self.task2])
