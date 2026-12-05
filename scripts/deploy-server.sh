@@ -88,7 +88,7 @@ echo "  → Starting database and cache..."
 docker compose --env-file "$DOCKER_ENV_FILE" up -d db redis
 echo "    Waiting for PostgreSQL..."
 RETRIES=15
-until docker compose exec -T db pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB" &>/dev/null || [ $RETRIES -eq 0 ]; do
+until docker compose exec -T db pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" &>/dev/null || [ $RETRIES -eq 0 ]; do
   echo "      ... ($RETRIES retries left)"
   sleep 1
   RETRIES=$((RETRIES - 1))
