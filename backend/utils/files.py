@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 from typing import IO, Any
 
 from werkzeug.utils import secure_filename
@@ -19,6 +20,15 @@ def upload_root() -> str:
     if has_app_context():
         return str(current_app.config["UPLOAD_FOLDER"])
     return Config.UPLOAD_FOLDER
+
+
+def path_under(root: str, *parts: str) -> str:
+    """Join *parts* under *root*, refusing a result outside it."""
+    base = os.path.normpath(root)
+    path = os.path.normpath(os.path.join(base, *parts))
+    if not path.startswith(base + os.sep):
+        raise ValueError(f"{path} is outside {base}")
+    return path
 
 
 def copy_with_digest(

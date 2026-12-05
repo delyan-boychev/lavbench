@@ -28,9 +28,9 @@ ORIGINS = frozenset({ORIGIN_CELLS, ORIGIN_WORKSPACE, ORIGIN_EMERGENCY_UPLOAD, OR
 
 def submission_files_dir(submission_id: Any) -> str:
     """Folder holding a submission's own Parquet and notebook."""
-    from utils.files import upload_root
+    from utils.files import path_under, upload_root
 
-    return os.path.join(upload_root(), SUBMISSION_FILES_DIR, str(submission_id))
+    return path_under(upload_root(), SUBMISSION_FILES_DIR, str(submission_id))
 
 
 def remove_submission_files(submission_id: Any) -> None:
