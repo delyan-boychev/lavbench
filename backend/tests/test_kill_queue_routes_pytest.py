@@ -36,9 +36,7 @@ class TestKillSubmission:
         self.task = Task(
             title="T1",
             challenge_id=self.challenge.id,
-            base_docker_image="python:3.10-slim",
             time_limit_sec=300,
-            ram_limit_mb=512,
             max_submissions_per_period=10,
         )
         db.session.add(self.task)
@@ -275,9 +273,7 @@ class TestSubmissionQueue:
         self.task = Task(
             title="Queue Task",
             challenge_id=self.challenge.id,
-            base_docker_image="python:3.10-slim",
             time_limit_sec=300,
-            ram_limit_mb=512,
             max_submissions_per_period=10,
         )
         db.session.add(self.task)
@@ -496,9 +492,7 @@ class TestClearQueue:
         self.task = Task(
             title="Clear Task",
             challenge_id=self.challenge.id,
-            base_docker_image="python:3.10-slim",
             time_limit_sec=300,
-            ram_limit_mb=512,
             max_submissions_per_period=10,
         )
         db.session.add(self.task)

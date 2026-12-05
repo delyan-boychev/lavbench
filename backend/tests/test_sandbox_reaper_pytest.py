@@ -74,7 +74,7 @@ def test_sandboxes_carry_their_attempt_and_time_limit(tmp_path, redis_flush):
     before = time.time()
     run_sandbox(
         client,
-        "lavbench_task_1_abc",
+        "registry.test/nanocolab/environments@sha256:" + "0" * 64,
         ["python", "-u", "x.py"],
         seed_dir=str(tmp_path),
         collect_files=[],

@@ -97,18 +97,6 @@ def _postgres_engine_options(
     }
 
 
-def _bounded_build_wait(wait: int, soft_limit: int) -> int:
-    """The image build wait must leave the run at least a minute of the Celery soft limit."""
-    ceiling = max(0, soft_limit - 60)
-    if wait > ceiling:
-        sys.stderr.write(
-            f"WARNING: IMAGE_BUILD_WAIT_SECONDS={wait} leaves no time for the run within "
-            f"CELERY_TASK_SOFT_TIME_LIMIT={soft_limit}; using {ceiling}.\n"
-        )
-        return ceiling
-    return wait
-
-
 def _require_env(key: str, message: str | None = None) -> str:
     val = os.environ.get(key)
     if not val:
@@ -168,10 +156,6 @@ class Config:
     CELERY_TASK_SOFT_TIME_LIMIT = int(os.environ.get("CELERY_TASK_SOFT_TIME_LIMIT", 1200))
     CELERY_TASK_TIME_LIMIT = int(os.environ.get("CELERY_TASK_TIME_LIMIT", 1500))
     MAX_TASK_TIME_LIMIT_SEC = CELERY_TASK_SOFT_TIME_LIMIT - 60
-    # Longest a run waits for its task image; a run also never waits past its soft limit
-    IMAGE_BUILD_WAIT_SECONDS = _bounded_build_wait(
-        int(os.environ.get("IMAGE_BUILD_WAIT_SECONDS", 900)), CELERY_TASK_SOFT_TIME_LIMIT
-    )
 
     # Redis client connection timeouts
     REDIS_SOCKET_CONNECT_TIMEOUT = int(os.environ.get("REDIS_SOCKET_CONNECT_TIMEOUT", 5))
@@ -295,7 +279,6 @@ class Config:
     # Upper bound for a worker-reported execution_time_ms. Generous ceiling for
     # long-running evaluations; anything above is a corrupt/adversarial report
     MAX_EXECUTION_TIME_MS = int(os.environ.get("MAX_EXECUTION_TIME_MS", 30 * 24 * 3600 * 1000))
-    DEFAULT_RAM_LIMIT_MB = int(os.environ.get("DEFAULT_RAM_LIMIT_MB", 8192))
     DEFAULT_PUBLIC_EVAL_PERCENTAGE = int(os.environ.get("DEFAULT_PUBLIC_EVAL_PERCENTAGE", 30))
 
     # Worker utils
@@ -391,6 +374,22 @@ class Config:
     NANOCOLAB_EXPORT_MAX_BYTES = int(os.environ.get("NANOCOLAB_EXPORT_MAX_BYTES", 20 * 1024 * 1024))
     NANOCOLAB_EXPORT_TIMEOUT_SECONDS = float(os.environ.get("NANOCOLAB_EXPORT_TIMEOUT_SECONDS", 30))
 
+    # Environment images: nanoColab builds them into this registry, workers pull them by digest
+    ENVIRONMENT_REGISTRY = os.environ.get("ENVIRONMENT_REGISTRY", "").strip().rstrip("/")
+    # Optional read-only pull credentials; the password is read from a file
+    ENVIRONMENT_REGISTRY_USERNAME = os.environ.get("ENVIRONMENT_REGISTRY_USERNAME", "")
+    ENVIRONMENT_REGISTRY_PASSWORD_FILE = os.environ.get("ENVIRONMENT_REGISTRY_PASSWORD_FILE", "")
+    # The weekly prune removes environment images a worker has not used for this long
+    ENVIRONMENT_IMAGE_KEEP_DAYS = int(os.environ.get("ENVIRONMENT_IMAGE_KEEP_DAYS", 14))
+    # Resolving the pinned requirements into a hashed lock, on the server, with uv
+    ENVIRONMENT_RESOLVE_TIMEOUT_SECONDS = int(
+        os.environ.get("ENVIRONMENT_RESOLVE_TIMEOUT_SECONDS", 120)
+    )
+    ENVIRONMENT_RESOLVER_CACHE_DIR = os.environ.get(
+        "ENVIRONMENT_RESOLVER_CACHE_DIR",
+        os.path.join(os.path.abspath(os.path.dirname(__file__)), "uv_cache"),
+    )
+
     # Encryption key for PII fields. Servers use ENCRYPTION_KEY; remote workers
     # use their own independent WORKER_ENCRYPTION_KEY (shipped via worker.env)
     # so the server JWT key never leaves the server host
@@ -413,9 +412,10 @@ class Config:
 
     # Directories
     BACKUPS_DIR = os.environ.get("BACKUPS_DIR", "/backups")
-    TASK_IMAGES_DIR = os.environ.get(
-        "TASK_IMAGES_DIR",
-        os.path.join(os.path.abspath(os.path.dirname(__file__)), "task_images"),
+    # Workers keep each task's public files and labels here
+    TASK_CACHE_DIR = os.environ.get(
+        "TASK_CACHE_DIR",
+        os.path.join(os.path.abspath(os.path.dirname(__file__)), "task_cache"),
     )
     _default_workspace = os.path.join(os.path.abspath(os.path.dirname(__file__)), "workspace")
     LAVBENCH_WORKSPACE_DIR = os.environ.get("LAVBENCH_WORKSPACE_DIR", "") or (

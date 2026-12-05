@@ -61,18 +61,6 @@
             "default": null,
             "title": "End Time"
           },
-          "gpu_required": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Gpu Required"
-          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -135,18 +123,6 @@
             "default": 0,
             "title": "Num Tasks",
             "type": "integer"
-          },
-          "ram_limit_mb": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Ram Limit Mb"
           },
           "reveal_results": {
             "anyOf": [
@@ -341,6 +317,32 @@
         "title": "FileInfo",
         "type": "object"
       },
+      "ArchiveResponse.7ed3705.StageDifferenceResponse": {
+        "properties": {
+          "differs": {
+            "items": {
+              "enum": [
+                "python_version",
+                "packages",
+                "compute"
+              ],
+              "type": "string"
+            },
+            "title": "Differs",
+            "type": "array"
+          },
+          "stage_title": {
+            "title": "Stage Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage_title",
+          "differs"
+        ],
+        "title": "StageDifferenceResponse",
+        "type": "object"
+      },
       "ArchiveResponse.7ed3705.StageResponse": {
         "properties": {
           "challenge_id": {
@@ -445,18 +447,6 @@
       "ArchiveResponse.7ed3705.TaskAdminResponse": {
         "description": "All fields \u2014 visible to admin/jury only.",
         "properties": {
-          "apt_packages": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Apt Packages"
-          },
           "ban_magic_commands": {
             "anyOf": [
               {
@@ -480,18 +470,6 @@
             ],
             "default": null,
             "title": "Banned Imports"
-          },
-          "base_docker_image": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Base Docker Image"
           },
           "baseline_notebook_path": {
             "anyOf": [
@@ -592,18 +570,6 @@
             ],
             "default": null,
             "title": "Folder Name"
-          },
-          "gpu_required": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Gpu Required"
           },
           "hf_applies": {
             "default": true,
@@ -718,18 +684,6 @@
             "title": "Mode Locked",
             "type": "boolean"
           },
-          "pip_requirements": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Pip Requirements"
-          },
           "problem_codes": {
             "anyOf": [
               {
@@ -773,18 +727,6 @@
             ],
             "default": null,
             "title": "Public Eval Percentage"
-          },
-          "ram_limit_mb": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Ram Limit Mb"
           },
           "scoring_locked": {
             "default": false,
@@ -1016,9 +958,17 @@
             "title": "Enabled",
             "type": "boolean"
           },
-          "image_id": {
-            "title": "Image Id",
-            "type": "string"
+          "gpu_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Gpu Type"
           },
           "memory_gib": {
             "title": "Memory Gib",
@@ -1028,6 +978,22 @@
             "title": "Profile Id",
             "type": "string"
           },
+          "python_version": {
+            "title": "Python Version",
+            "type": "string"
+          },
+          "requirements": {
+            "title": "Requirements",
+            "type": "string"
+          },
+          "test_stage_differences": {
+            "description": "Contest stages whose environment or compute differs from the test stage's",
+            "items": {
+              "$ref": "#/components/schemas/ArchiveResponse.7ed3705.StageDifferenceResponse"
+            },
+            "title": "Test Stage Differences",
+            "type": "array"
+          },
           "workspace_gib": {
             "title": "Workspace Gib",
             "type": "integer"
@@ -1036,7 +1002,8 @@
         "required": [
           "enabled",
           "auto_publish",
-          "image_id",
+          "python_version",
+          "requirements",
           "profile_id",
           "cpu_cores",
           "memory_gib",
@@ -1477,6 +1444,19 @@
             ],
             "default": null,
             "title": "Detailed Status"
+          },
+          "environment_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The environment image a notebook run executed in, pinned by digest; admin and jury only.",
+            "title": "Environment Digest"
           },
           "evaluation_time_ms": {
             "anyOf": [
@@ -2281,18 +2261,6 @@
             "default": null,
             "title": "End Time"
           },
-          "gpu_required": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Gpu Required"
-          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -2355,18 +2323,6 @@
             "default": 0,
             "title": "Num Tasks",
             "type": "integer"
-          },
-          "ram_limit_mb": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Ram Limit Mb"
           },
           "reveal_results": {
             "anyOf": [
@@ -2561,6 +2517,32 @@
         "title": "FileInfo",
         "type": "object"
       },
+      "ChallengeResponse.7ed3705.StageDifferenceResponse": {
+        "properties": {
+          "differs": {
+            "items": {
+              "enum": [
+                "python_version",
+                "packages",
+                "compute"
+              ],
+              "type": "string"
+            },
+            "title": "Differs",
+            "type": "array"
+          },
+          "stage_title": {
+            "title": "Stage Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage_title",
+          "differs"
+        ],
+        "title": "StageDifferenceResponse",
+        "type": "object"
+      },
       "ChallengeResponse.7ed3705.StageResponse": {
         "properties": {
           "challenge_id": {
@@ -2665,18 +2647,6 @@
       "ChallengeResponse.7ed3705.TaskAdminResponse": {
         "description": "All fields \u2014 visible to admin/jury only.",
         "properties": {
-          "apt_packages": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Apt Packages"
-          },
           "ban_magic_commands": {
             "anyOf": [
               {
@@ -2700,18 +2670,6 @@
             ],
             "default": null,
             "title": "Banned Imports"
-          },
-          "base_docker_image": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Base Docker Image"
           },
           "baseline_notebook_path": {
             "anyOf": [
@@ -2812,18 +2770,6 @@
             ],
             "default": null,
             "title": "Folder Name"
-          },
-          "gpu_required": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Gpu Required"
           },
           "hf_applies": {
             "default": true,
@@ -2938,18 +2884,6 @@
             "title": "Mode Locked",
             "type": "boolean"
           },
-          "pip_requirements": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Pip Requirements"
-          },
           "problem_codes": {
             "anyOf": [
               {
@@ -2993,18 +2927,6 @@
             ],
             "default": null,
             "title": "Public Eval Percentage"
-          },
-          "ram_limit_mb": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Ram Limit Mb"
           },
           "scoring_locked": {
             "default": false,
@@ -3236,9 +3158,17 @@
             "title": "Enabled",
             "type": "boolean"
           },
-          "image_id": {
-            "title": "Image Id",
-            "type": "string"
+          "gpu_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Gpu Type"
           },
           "memory_gib": {
             "title": "Memory Gib",
@@ -3248,6 +3178,22 @@
             "title": "Profile Id",
             "type": "string"
           },
+          "python_version": {
+            "title": "Python Version",
+            "type": "string"
+          },
+          "requirements": {
+            "title": "Requirements",
+            "type": "string"
+          },
+          "test_stage_differences": {
+            "description": "Contest stages whose environment or compute differs from the test stage's",
+            "items": {
+              "$ref": "#/components/schemas/ChallengeResponse.7ed3705.StageDifferenceResponse"
+            },
+            "title": "Test Stage Differences",
+            "type": "array"
+          },
           "workspace_gib": {
             "title": "Workspace Gib",
             "type": "integer"
@@ -3256,7 +3202,8 @@
         "required": [
           "enabled",
           "auto_publish",
-          "image_id",
+          "python_version",
+          "requirements",
           "profile_id",
           "cpu_cores",
           "memory_gib",
@@ -3289,11 +3236,6 @@
             "title": "End Time",
             "type": "string"
           },
-          "gpu_required": {
-            "default": false,
-            "title": "Gpu Required",
-            "type": "boolean"
-          },
           "is_frozen": {
             "default": false,
             "title": "Is Frozen",
@@ -3311,20 +3253,6 @@
             ],
             "default": null,
             "title": "Max Eval Requests"
-          },
-          "ram_limit_mb": {
-            "anyOf": [
-              {
-                "maximum": 8192,
-                "minimum": 128,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Ram Limit Mb"
           },
           "start_time": {
             "format": "date-time",
@@ -3404,7 +3332,7 @@
       },
       "CreateChallengeSchema.8145bef.WorkspaceSettingSchema": {
         "additionalProperties": false,
-        "description": "The competition's student workspaces; every stage derives its environment from it.",
+        "description": "The competition's environment, compute and student workspaces; stages start from it.",
         "properties": {
           "archive_until": {
             "anyOf": [
@@ -3429,14 +3357,32 @@
             "title": "Enabled",
             "type": "boolean"
           },
-          "image_id": {
-            "default": "",
-            "title": "Image Id",
-            "type": "string"
+          "gpu_type": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Gpu Type"
           },
           "profile_id": {
             "default": "",
             "title": "Profile Id",
+            "type": "string"
+          },
+          "python_version": {
+            "default": "",
+            "title": "Python Version",
+            "type": "string"
+          },
+          "requirements": {
+            "default": "",
+            "title": "Requirements",
             "type": "string"
           },
           "workspace_gib": {
@@ -3490,18 +3436,6 @@
       },
       "CreateTaskMetaSchema.605fb63": {
         "properties": {
-          "apt_packages": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Apt Packages"
-          },
           "ban_magic_commands": {
             "default": false,
             "title": "Ban Magic Commands",
@@ -3518,18 +3452,6 @@
             ],
             "default": null,
             "title": "Banned Imports"
-          },
-          "base_docker_image": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Base Docker Image"
           },
           "description": {
             "anyOf": [
@@ -3564,11 +3486,6 @@
             "default": null,
             "title": "Folder Name"
           },
-          "gpu_required": {
-            "default": false,
-            "title": "Gpu Required",
-            "type": "boolean"
-          },
           "max_submissions_per_period": {
             "anyOf": [
               {
@@ -3595,18 +3512,6 @@
             "default": null,
             "title": "Metrics Config"
           },
-          "pip_requirements": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Pip Requirements"
-          },
           "public_eval_percentage": {
             "anyOf": [
               {
@@ -3620,20 +3525,6 @@
             ],
             "default": null,
             "title": "Public Eval Percentage"
-          },
-          "ram_limit_mb": {
-            "anyOf": [
-              {
-                "maximum": 8192,
-                "minimum": 128,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Ram Limit Mb"
           },
           "stage_id": {
             "anyOf": [
@@ -4283,6 +4174,65 @@
         "title": "EnvironmentListResponse",
         "type": "object"
       },
+      "EnvironmentListResponse.0a78ff8.EnvironmentBuildResponse": {
+        "properties": {
+          "digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The built image, pinned by digest",
+            "title": "Digest"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error Code"
+          },
+          "state": {
+            "enum": [
+              "NONE",
+              "WAITING",
+              "QUEUED",
+              "BUILDING",
+              "TESTING",
+              "READY",
+              "FAILED"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "EnvironmentBuildResponse",
+        "type": "object"
+      },
       "EnvironmentListResponse.0a78ff8.EnvironmentResponse": {
         "properties": {
           "archive_until": {
@@ -4316,6 +4266,9 @@
             ],
             "default": null,
             "title": "Auto Publish At"
+          },
+          "build": {
+            "$ref": "#/components/schemas/EnvironmentListResponse.0a78ff8.EnvironmentBuildResponse"
           },
           "challenge_id": {
             "format": "uuid",
@@ -4359,6 +4312,11 @@
             },
             "title": "Folders",
             "type": "array"
+          },
+          "follows_default": {
+            "description": "The stage uses the competition's environment and compute",
+            "title": "Follows Default",
+            "type": "boolean"
           },
           "gpu_type": {
             "anyOf": [
@@ -4414,18 +4372,6 @@
             "title": "Image Id",
             "type": "string"
           },
-          "image_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Image Name"
-          },
           "max_attendance": {
             "title": "Max Attendance",
             "type": "integer"
@@ -4446,6 +4392,10 @@
             "title": "Phase",
             "type": "string"
           },
+          "profile_id": {
+            "title": "Profile Id",
+            "type": "string"
+          },
           "published_at": {
             "anyOf": [
               {
@@ -4457,6 +4407,14 @@
             ],
             "default": null,
             "title": "Published At"
+          },
+          "python_version": {
+            "title": "Python Version",
+            "type": "string"
+          },
+          "requirements": {
+            "title": "Requirements",
+            "type": "string"
           },
           "stage_id": {
             "anyOf": [
@@ -4499,6 +4457,10 @@
           "challenge_id",
           "enabled",
           "auto_publish",
+          "follows_default",
+          "python_version",
+          "requirements",
+          "profile_id",
           "compute_kind",
           "cpu_cores",
           "memory_gib",
@@ -4506,6 +4468,7 @@
           "data_gib",
           "disk_gib",
           "image_id",
+          "build",
           "archive_until",
           "max_attendance",
           "starts_at",
@@ -4682,6 +4645,9 @@
             "default": null,
             "title": "Auto Publish At"
           },
+          "build": {
+            "$ref": "#/components/schemas/EnvironmentResponse.0a78ff8.EnvironmentBuildResponse"
+          },
           "challenge_id": {
             "format": "uuid",
             "title": "Challenge Id",
@@ -4724,6 +4690,11 @@
             },
             "title": "Folders",
             "type": "array"
+          },
+          "follows_default": {
+            "description": "The stage uses the competition's environment and compute",
+            "title": "Follows Default",
+            "type": "boolean"
           },
           "gpu_type": {
             "anyOf": [
@@ -4779,18 +4750,6 @@
             "title": "Image Id",
             "type": "string"
           },
-          "image_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Image Name"
-          },
           "max_attendance": {
             "title": "Max Attendance",
             "type": "integer"
@@ -4811,6 +4770,10 @@
             "title": "Phase",
             "type": "string"
           },
+          "profile_id": {
+            "title": "Profile Id",
+            "type": "string"
+          },
           "published_at": {
             "anyOf": [
               {
@@ -4822,6 +4785,14 @@
             ],
             "default": null,
             "title": "Published At"
+          },
+          "python_version": {
+            "title": "Python Version",
+            "type": "string"
+          },
+          "requirements": {
+            "title": "Requirements",
+            "type": "string"
           },
           "stage_id": {
             "anyOf": [
@@ -4864,6 +4835,10 @@
           "challenge_id",
           "enabled",
           "auto_publish",
+          "follows_default",
+          "python_version",
+          "requirements",
+          "profile_id",
           "compute_kind",
           "cpu_cores",
           "memory_gib",
@@ -4871,6 +4846,7 @@
           "data_gib",
           "disk_gib",
           "image_id",
+          "build",
           "archive_until",
           "max_attendance",
           "starts_at",
@@ -4880,6 +4856,65 @@
           "phase"
         ],
         "title": "EnvironmentResponse",
+        "type": "object"
+      },
+      "EnvironmentResponse.0a78ff8.EnvironmentBuildResponse": {
+        "properties": {
+          "digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The built image, pinned by digest",
+            "title": "Digest"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error Code"
+          },
+          "state": {
+            "enum": [
+              "NONE",
+              "WAITING",
+              "QUEUED",
+              "BUILDING",
+              "TESTING",
+              "READY",
+              "FAILED"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "EnvironmentBuildResponse",
         "type": "object"
       },
       "EnvironmentResponse.0a78ff8.EnvironmentStatusResponse": {
@@ -5127,18 +5162,6 @@
             "default": null,
             "title": "End Time"
           },
-          "gpu_required": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Gpu Required"
-          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -5201,18 +5224,6 @@
             "default": 0,
             "title": "Num Tasks",
             "type": "integer"
-          },
-          "ram_limit_mb": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Ram Limit Mb"
           },
           "reveal_results": {
             "anyOf": [
@@ -5407,6 +5418,32 @@
         "title": "FileInfo",
         "type": "object"
       },
+      "FinalizeChallengeResponse.7ed3705.StageDifferenceResponse": {
+        "properties": {
+          "differs": {
+            "items": {
+              "enum": [
+                "python_version",
+                "packages",
+                "compute"
+              ],
+              "type": "string"
+            },
+            "title": "Differs",
+            "type": "array"
+          },
+          "stage_title": {
+            "title": "Stage Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage_title",
+          "differs"
+        ],
+        "title": "StageDifferenceResponse",
+        "type": "object"
+      },
       "FinalizeChallengeResponse.7ed3705.StageResponse": {
         "properties": {
           "challenge_id": {
@@ -5511,18 +5548,6 @@
       "FinalizeChallengeResponse.7ed3705.TaskAdminResponse": {
         "description": "All fields \u2014 visible to admin/jury only.",
         "properties": {
-          "apt_packages": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Apt Packages"
-          },
           "ban_magic_commands": {
             "anyOf": [
               {
@@ -5546,18 +5571,6 @@
             ],
             "default": null,
             "title": "Banned Imports"
-          },
-          "base_docker_image": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Base Docker Image"
           },
           "baseline_notebook_path": {
             "anyOf": [
@@ -5658,18 +5671,6 @@
             ],
             "default": null,
             "title": "Folder Name"
-          },
-          "gpu_required": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Gpu Required"
           },
           "hf_applies": {
             "default": true,
@@ -5784,18 +5785,6 @@
             "title": "Mode Locked",
             "type": "boolean"
           },
-          "pip_requirements": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Pip Requirements"
-          },
           "problem_codes": {
             "anyOf": [
               {
@@ -5839,18 +5828,6 @@
             ],
             "default": null,
             "title": "Public Eval Percentage"
-          },
-          "ram_limit_mb": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Ram Limit Mb"
           },
           "scoring_locked": {
             "default": false,
@@ -6082,9 +6059,17 @@
             "title": "Enabled",
             "type": "boolean"
           },
-          "image_id": {
-            "title": "Image Id",
-            "type": "string"
+          "gpu_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Gpu Type"
           },
           "memory_gib": {
             "title": "Memory Gib",
@@ -6094,6 +6079,22 @@
             "title": "Profile Id",
             "type": "string"
           },
+          "python_version": {
+            "title": "Python Version",
+            "type": "string"
+          },
+          "requirements": {
+            "title": "Requirements",
+            "type": "string"
+          },
+          "test_stage_differences": {
+            "description": "Contest stages whose environment or compute differs from the test stage's",
+            "items": {
+              "$ref": "#/components/schemas/FinalizeChallengeResponse.7ed3705.StageDifferenceResponse"
+            },
+            "title": "Test Stage Differences",
+            "type": "array"
+          },
           "workspace_gib": {
             "title": "Workspace Gib",
             "type": "integer"
@@ -6102,7 +6103,8 @@
         "required": [
           "enabled",
           "auto_publish",
-          "image_id",
+          "python_version",
+          "requirements",
           "profile_id",
           "cpu_cores",
           "memory_gib",
@@ -7621,18 +7623,6 @@
       "LeaderboardResponse.cc8acb7.TaskResponse": {
         "description": "Fields visible to competitors.",
         "properties": {
-          "apt_packages": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Apt Packages"
-          },
           "ban_magic_commands": {
             "anyOf": [
               {
@@ -7656,18 +7646,6 @@
             ],
             "default": null,
             "title": "Banned Imports"
-          },
-          "base_docker_image": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Base Docker Image"
           },
           "baseline_notebook_path": {
             "anyOf": [
@@ -7769,18 +7747,6 @@
             "default": null,
             "title": "Folder Name"
           },
-          "gpu_required": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Gpu Required"
-          },
           "hf_applies": {
             "default": true,
             "title": "Hf Applies",
@@ -7853,18 +7819,6 @@
             "title": "Mode Locked",
             "type": "boolean"
           },
-          "pip_requirements": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Pip Requirements"
-          },
           "public_eval_percentage": {
             "anyOf": [
               {
@@ -7876,18 +7830,6 @@
             ],
             "default": null,
             "title": "Public Eval Percentage"
-          },
-          "ram_limit_mb": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Ram Limit Mb"
           },
           "scoring_locked": {
             "default": false,
@@ -8691,18 +8633,6 @@
             "default": null,
             "title": "End Time"
           },
-          "gpu_required": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Gpu Required"
-          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -8765,18 +8695,6 @@
             "default": 0,
             "title": "Num Tasks",
             "type": "integer"
-          },
-          "ram_limit_mb": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Ram Limit Mb"
           },
           "reveal_results": {
             "anyOf": [
@@ -8971,6 +8889,32 @@
         "title": "FileInfo",
         "type": "object"
       },
+      "PaginatedResponse[ChallengeResponse].3f28e93.StageDifferenceResponse": {
+        "properties": {
+          "differs": {
+            "items": {
+              "enum": [
+                "python_version",
+                "packages",
+                "compute"
+              ],
+              "type": "string"
+            },
+            "title": "Differs",
+            "type": "array"
+          },
+          "stage_title": {
+            "title": "Stage Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage_title",
+          "differs"
+        ],
+        "title": "StageDifferenceResponse",
+        "type": "object"
+      },
       "PaginatedResponse[ChallengeResponse].3f28e93.StageResponse": {
         "properties": {
           "challenge_id": {
@@ -9075,18 +9019,6 @@
       "PaginatedResponse[ChallengeResponse].3f28e93.TaskAdminResponse": {
         "description": "All fields \u2014 visible to admin/jury only.",
         "properties": {
-          "apt_packages": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Apt Packages"
-          },
           "ban_magic_commands": {
             "anyOf": [
               {
@@ -9110,18 +9042,6 @@
             ],
             "default": null,
             "title": "Banned Imports"
-          },
-          "base_docker_image": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Base Docker Image"
           },
           "baseline_notebook_path": {
             "anyOf": [
@@ -9222,18 +9142,6 @@
             ],
             "default": null,
             "title": "Folder Name"
-          },
-          "gpu_required": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Gpu Required"
           },
           "hf_applies": {
             "default": true,
@@ -9348,18 +9256,6 @@
             "title": "Mode Locked",
             "type": "boolean"
           },
-          "pip_requirements": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Pip Requirements"
-          },
           "problem_codes": {
             "anyOf": [
               {
@@ -9403,18 +9299,6 @@
             ],
             "default": null,
             "title": "Public Eval Percentage"
-          },
-          "ram_limit_mb": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Ram Limit Mb"
           },
           "scoring_locked": {
             "default": false,
@@ -9646,9 +9530,17 @@
             "title": "Enabled",
             "type": "boolean"
           },
-          "image_id": {
-            "title": "Image Id",
-            "type": "string"
+          "gpu_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Gpu Type"
           },
           "memory_gib": {
             "title": "Memory Gib",
@@ -9658,6 +9550,22 @@
             "title": "Profile Id",
             "type": "string"
           },
+          "python_version": {
+            "title": "Python Version",
+            "type": "string"
+          },
+          "requirements": {
+            "title": "Requirements",
+            "type": "string"
+          },
+          "test_stage_differences": {
+            "description": "Contest stages whose environment or compute differs from the test stage's",
+            "items": {
+              "$ref": "#/components/schemas/PaginatedResponse[ChallengeResponse].3f28e93.StageDifferenceResponse"
+            },
+            "title": "Test Stage Differences",
+            "type": "array"
+          },
           "workspace_gib": {
             "title": "Workspace Gib",
             "type": "integer"
@@ -9666,7 +9574,8 @@
         "required": [
           "enabled",
           "auto_publish",
-          "image_id",
+          "python_version",
+          "requirements",
           "profile_id",
           "cpu_cores",
           "memory_gib",
@@ -10597,18 +10506,6 @@
             "default": null,
             "title": "End Time"
           },
-          "gpu_required": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Gpu Required"
-          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -10671,18 +10568,6 @@
             "default": 0,
             "title": "Num Tasks",
             "type": "integer"
-          },
-          "ram_limit_mb": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Ram Limit Mb"
           },
           "reveal_results": {
             "anyOf": [
@@ -10877,6 +10762,32 @@
         "title": "FileInfo",
         "type": "object"
       },
+      "RevealResultsResponse.7ed3705.StageDifferenceResponse": {
+        "properties": {
+          "differs": {
+            "items": {
+              "enum": [
+                "python_version",
+                "packages",
+                "compute"
+              ],
+              "type": "string"
+            },
+            "title": "Differs",
+            "type": "array"
+          },
+          "stage_title": {
+            "title": "Stage Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage_title",
+          "differs"
+        ],
+        "title": "StageDifferenceResponse",
+        "type": "object"
+      },
       "RevealResultsResponse.7ed3705.StageResponse": {
         "properties": {
           "challenge_id": {
@@ -10981,18 +10892,6 @@
       "RevealResultsResponse.7ed3705.TaskAdminResponse": {
         "description": "All fields \u2014 visible to admin/jury only.",
         "properties": {
-          "apt_packages": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Apt Packages"
-          },
           "ban_magic_commands": {
             "anyOf": [
               {
@@ -11016,18 +10915,6 @@
             ],
             "default": null,
             "title": "Banned Imports"
-          },
-          "base_docker_image": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Base Docker Image"
           },
           "baseline_notebook_path": {
             "anyOf": [
@@ -11128,18 +11015,6 @@
             ],
             "default": null,
             "title": "Folder Name"
-          },
-          "gpu_required": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Gpu Required"
           },
           "hf_applies": {
             "default": true,
@@ -11254,18 +11129,6 @@
             "title": "Mode Locked",
             "type": "boolean"
           },
-          "pip_requirements": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Pip Requirements"
-          },
           "problem_codes": {
             "anyOf": [
               {
@@ -11309,18 +11172,6 @@
             ],
             "default": null,
             "title": "Public Eval Percentage"
-          },
-          "ram_limit_mb": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Ram Limit Mb"
           },
           "scoring_locked": {
             "default": false,
@@ -11552,9 +11403,17 @@
             "title": "Enabled",
             "type": "boolean"
           },
-          "image_id": {
-            "title": "Image Id",
-            "type": "string"
+          "gpu_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Gpu Type"
           },
           "memory_gib": {
             "title": "Memory Gib",
@@ -11564,6 +11423,22 @@
             "title": "Profile Id",
             "type": "string"
           },
+          "python_version": {
+            "title": "Python Version",
+            "type": "string"
+          },
+          "requirements": {
+            "title": "Requirements",
+            "type": "string"
+          },
+          "test_stage_differences": {
+            "description": "Contest stages whose environment or compute differs from the test stage's",
+            "items": {
+              "$ref": "#/components/schemas/RevealResultsResponse.7ed3705.StageDifferenceResponse"
+            },
+            "title": "Test Stage Differences",
+            "type": "array"
+          },
           "workspace_gib": {
             "title": "Workspace Gib",
             "type": "integer"
@@ -11572,7 +11447,8 @@
         "required": [
           "enabled",
           "auto_publish",
-          "image_id",
+          "python_version",
+          "requirements",
           "profile_id",
           "cpu_cores",
           "memory_gib",
@@ -11694,6 +11570,19 @@
             ],
             "default": null,
             "title": "Detailed Status"
+          },
+          "environment_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The environment image a notebook run executed in, pinned by digest; admin and jury only.",
+            "title": "Environment Digest"
           },
           "evaluation_time_ms": {
             "anyOf": [
@@ -13150,6 +13039,19 @@
             "default": null,
             "title": "Detailed Status"
           },
+          "environment_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The environment image a notebook run executed in, pinned by digest; admin and jury only.",
+            "title": "Environment Digest"
+          },
           "evaluation_time_ms": {
             "anyOf": [
               {
@@ -13877,6 +13779,19 @@
             ],
             "default": null,
             "title": "Detailed Status"
+          },
+          "environment_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The environment image a notebook run executed in, pinned by digest; admin and jury only.",
+            "title": "Environment Digest"
           },
           "evaluation_time_ms": {
             "anyOf": [
@@ -15200,18 +15115,6 @@
       "TaskAdminResponse.c8dc413": {
         "description": "All fields \u2014 visible to admin/jury only.",
         "properties": {
-          "apt_packages": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Apt Packages"
-          },
           "ban_magic_commands": {
             "anyOf": [
               {
@@ -15235,18 +15138,6 @@
             ],
             "default": null,
             "title": "Banned Imports"
-          },
-          "base_docker_image": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Base Docker Image"
           },
           "baseline_notebook_path": {
             "anyOf": [
@@ -15347,18 +15238,6 @@
             ],
             "default": null,
             "title": "Folder Name"
-          },
-          "gpu_required": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Gpu Required"
           },
           "hf_applies": {
             "default": true,
@@ -15473,18 +15352,6 @@
             "title": "Mode Locked",
             "type": "boolean"
           },
-          "pip_requirements": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Pip Requirements"
-          },
           "problem_codes": {
             "anyOf": [
               {
@@ -15528,18 +15395,6 @@
             ],
             "default": null,
             "title": "Public Eval Percentage"
-          },
-          "ram_limit_mb": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Ram Limit Mb"
           },
           "scoring_locked": {
             "default": false,
@@ -16167,6 +16022,19 @@
             ],
             "default": null,
             "title": "Detailed Status"
+          },
+          "environment_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The environment image a notebook run executed in, pinned by digest; admin and jury only.",
+            "title": "Environment Digest"
           },
           "evaluation_time_ms": {
             "anyOf": [
@@ -16807,18 +16675,6 @@
             "default": null,
             "title": "End Time"
           },
-          "gpu_required": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Gpu Required"
-          },
           "is_frozen": {
             "anyOf": [
               {
@@ -16843,20 +16699,6 @@
             ],
             "default": null,
             "title": "Max Eval Requests"
-          },
-          "ram_limit_mb": {
-            "anyOf": [
-              {
-                "maximum": 8192,
-                "minimum": 128,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Ram Limit Mb"
           },
           "start_time": {
             "anyOf": [
@@ -16954,7 +16796,7 @@
       },
       "UpdateChallengeSchema.8145bef.WorkspaceSettingSchema": {
         "additionalProperties": false,
-        "description": "The competition's student workspaces; every stage derives its environment from it.",
+        "description": "The competition's environment, compute and student workspaces; stages start from it.",
         "properties": {
           "archive_until": {
             "anyOf": [
@@ -16979,14 +16821,32 @@
             "title": "Enabled",
             "type": "boolean"
           },
-          "image_id": {
-            "default": "",
-            "title": "Image Id",
-            "type": "string"
+          "gpu_type": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Gpu Type"
           },
           "profile_id": {
             "default": "",
             "title": "Profile Id",
+            "type": "string"
+          },
+          "python_version": {
+            "default": "",
+            "title": "Python Version",
+            "type": "string"
+          },
+          "requirements": {
+            "default": "",
+            "title": "Requirements",
             "type": "string"
           },
           "workspace_gib": {
@@ -17013,6 +16873,17 @@
             ],
             "default": null,
             "title": "End Time"
+          },
+          "environment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UpdateStageSchema.6aa1402.StageEnvironmentSchema"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "stage_number": {
             "anyOf": [
@@ -17058,11 +16929,14 @@
         "title": "UpdateStageSchema",
         "type": "object"
       },
-      "UpdateTaskMetaSchema.605fb63": {
+      "UpdateStageSchema.6aa1402.StageEnvironmentSchema": {
+        "additionalProperties": false,
+        "description": "A stage's own environment and compute, or the competition's when use_default is set.",
         "properties": {
-          "apt_packages": {
+          "gpu_type": {
             "anyOf": [
               {
+                "maxLength": 100,
                 "type": "string"
               },
               {
@@ -17070,8 +16944,34 @@
               }
             ],
             "default": null,
-            "title": "Apt Packages"
+            "title": "Gpu Type"
           },
+          "profile_id": {
+            "default": "",
+            "title": "Profile Id",
+            "type": "string"
+          },
+          "python_version": {
+            "default": "",
+            "title": "Python Version",
+            "type": "string"
+          },
+          "requirements": {
+            "default": "",
+            "title": "Requirements",
+            "type": "string"
+          },
+          "use_default": {
+            "default": true,
+            "title": "Use Default",
+            "type": "boolean"
+          }
+        },
+        "title": "StageEnvironmentSchema",
+        "type": "object"
+      },
+      "UpdateTaskMetaSchema.605fb63": {
+        "properties": {
           "ban_magic_commands": {
             "anyOf": [
               {
@@ -17095,18 +16995,6 @@
             ],
             "default": null,
             "title": "Banned Imports"
-          },
-          "base_docker_image": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Base Docker Image"
           },
           "delete_baseline": {
             "anyOf": [
@@ -17172,18 +17060,6 @@
             "default": null,
             "title": "Folder Name"
           },
-          "gpu_required": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Gpu Required"
-          },
           "max_submissions_per_period": {
             "anyOf": [
               {
@@ -17210,18 +17086,6 @@
             "default": null,
             "title": "Metrics Config"
           },
-          "pip_requirements": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Pip Requirements"
-          },
           "public_eval_percentage": {
             "anyOf": [
               {
@@ -17235,20 +17099,6 @@
             ],
             "default": null,
             "title": "Public Eval Percentage"
-          },
-          "ram_limit_mb": {
-            "anyOf": [
-              {
-                "maximum": 8192,
-                "minimum": 128,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Ram Limit Mb"
           },
           "reason": {
             "anyOf": [
@@ -17867,11 +17717,11 @@
             "title": "Available",
             "type": "boolean"
           },
-          "images": {
+          "gpu_types": {
             "items": {
-              "$ref": "#/components/schemas/WorkspaceImagesResponse.0a78ff8.WorkspaceImageResponse"
+              "type": "string"
             },
-            "title": "Images",
+            "title": "Gpu Types",
             "type": "array"
           },
           "limits": {
@@ -17887,14 +17737,22 @@
             "title": "Profiles",
             "type": "array"
           },
+          "python_versions": {
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceImagesResponse.0a78ff8.PythonVersionResponse"
+            },
+            "title": "Python Versions",
+            "type": "array"
+          },
           "workspace_gib": {
             "$ref": "#/components/schemas/WorkspaceImagesResponse.0a78ff8.WorkspaceSizeResponse"
           }
         },
         "required": [
           "available",
-          "images",
+          "python_versions",
           "profiles",
+          "gpu_types",
           "workspace_gib",
           "auto_publish_lead_hours",
           "limits"
@@ -17902,70 +17760,34 @@
         "title": "WorkspaceImagesResponse",
         "type": "object"
       },
-      "WorkspaceImagesResponse.0a78ff8.WorkspaceImageResponse": {
+      "WorkspaceImagesResponse.0a78ff8.PythonVersionResponse": {
         "properties": {
           "default": {
             "default": false,
             "title": "Default",
             "type": "boolean"
           },
-          "description": {
-            "default": "",
-            "title": "Description",
-            "type": "string"
-          },
-          "digest": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Digest"
-          },
-          "image_id": {
-            "title": "Image Id",
-            "type": "string"
-          },
           "name": {
             "title": "Name",
             "type": "string"
           },
-          "packages": {
-            "default": [],
-            "items": {
-              "$ref": "#/components/schemas/WorkspaceImagesResponse.0a78ff8.WorkspacePackageResponse"
-            },
-            "title": "Packages",
-            "type": "array"
-          }
-        },
-        "required": [
-          "image_id",
-          "name"
-        ],
-        "title": "WorkspaceImageResponse",
-        "type": "object"
-      },
-      "WorkspaceImagesResponse.0a78ff8.WorkspacePackageResponse": {
-        "properties": {
-          "name": {
-            "title": "Name",
+          "python": {
+            "description": "The exact Python of nanoColab's base",
+            "title": "Python",
             "type": "string"
           },
           "version": {
+            "description": "The minor version an environment stores, e.g. 3.12",
             "title": "Version",
             "type": "string"
           }
         },
         "required": [
-          "name",
-          "version"
+          "version",
+          "python",
+          "name"
         ],
-        "title": "WorkspacePackageResponse",
+        "title": "PythonVersionResponse",
         "type": "object"
       },
       "WorkspaceImagesResponse.0a78ff8.WorkspaceProfileResponse": {
@@ -20793,6 +20615,85 @@
         ]
       }
     },
+    "/api/challenges/{challenge_id}/environments/{environment_id}/build": {
+      "post": {
+        "description": "",
+        "operationId": "post__api_challenges_{challenge_id}_environments_{environment_id}_build",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "challenge_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "environment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvironmentResponse.0a78ff8"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Ask nanoColab again to build an environment image whose build failed.",
+        "tags": [
+          "Environment"
+        ]
+      }
+    },
     "/api/challenges/{challenge_id}/environments/{environment_id}/extension": {
       "post": {
         "description": "",
@@ -22581,6 +22482,16 @@
             },
             "description": "Bad Request"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
           "409": {
             "content": {
               "application/json": {
@@ -22600,6 +22511,16 @@
               }
             },
             "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Service Unavailable"
           }
         },
         "security": [
@@ -23234,7 +23155,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "List nanoColab's workspace images and compute profiles, its published limits, the work space range and the publish lead.",
+        "summary": "List the Python versions nanoColab builds, its compute profiles and GPU types, its published limits, the work space range and the publish lead.",
         "tags": [
           "Environment"
         ]
@@ -26006,10 +25927,10 @@
         ]
       }
     },
-    "/api/worker/tasks/{task_id}/report-build-error": {
+    "/api/worker/tasks/{task_id}/report-problem": {
       "post": {
         "description": "",
-        "operationId": "post__api_worker_tasks_{task_id}_report-build-error",
+        "operationId": "post__api_worker_tasks_{task_id}_report-problem",
         "parameters": [
           {
             "description": "",
@@ -26074,7 +25995,7 @@
             "description": "Unprocessable Content"
           }
         },
-        "summary": "report_build_error <POST>",
+        "summary": "A worker could not sync the task's files or labels; the next good run clears it.",
         "tags": [
           "Tasks"
         ]

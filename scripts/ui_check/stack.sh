@@ -29,7 +29,7 @@ export NOTEBOOK_RUNNER="${NOTEBOOK_RUNNER:-workers}"
 down() {
   docker rm -f lavbench_eval_worker >/dev/null 2>&1 || true
   docker compose down -v --remove-orphans
-  docker volume rm lavbench_task_images lavbench_hf_cache lavbench_workspace >/dev/null 2>&1 || true
+  docker volume rm lavbench_task_cache lavbench_hf_cache lavbench_workspace >/dev/null 2>&1 || true
 }
 
 up() {
@@ -54,7 +54,7 @@ up() {
   fi
   local network
   network=$(docker inspect -f '{{.HostConfig.NetworkMode}}' lavbench_backend)
-  docker volume create lavbench_task_images >/dev/null
+  docker volume create lavbench_task_cache >/dev/null
   docker volume create lavbench_hf_cache >/dev/null
   docker volume create lavbench_workspace >/dev/null
   # Two slots, so the long "live log" run never blocks the other evaluations
@@ -66,11 +66,11 @@ up() {
     -e WORKER_PRIVATE_KEY="NaKOt/qVZHOA4rAe6MmGoj/bNkHSG1FjTxrzcYL7zBU=" \
     -e WORKER_ID="ci-eval-worker" -e MAIN_SERVER_URL -e WORKER_ROLE="eval" \
     -e HF_CACHE_DIR="/var/lib/lavbench/hf_cache" \
-    -e TASK_IMAGES_DIR="/var/lib/lavbench/task_images" \
+    -e TASK_CACHE_DIR="/var/lib/lavbench/task_cache" \
     -e LAVBENCH_WORKSPACE_DIR="/var/lib/lavbench/workspace" \
     -e CPU_WORKER_CONCURRENCY="2" -e WORKER_SANDBOX_STORAGE_OPT="" \
     -v /var/run/docker.sock:/var/run/docker.sock \
-    -v lavbench_task_images:/var/lib/lavbench/task_images \
+    -v lavbench_task_cache:/var/lib/lavbench/task_cache \
     -v lavbench_hf_cache:/var/lib/lavbench/hf_cache \
     -v lavbench_workspace:/var/lib/lavbench/workspace \
     lavbench-worker >/dev/null

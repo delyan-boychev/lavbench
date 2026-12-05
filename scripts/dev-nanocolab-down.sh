@@ -26,7 +26,7 @@ if [[ "${1:-}" != "--purge" ]]; then
   exit 0
 fi
 docker rm -fv lavbench_nanocolab_pg lavbench_nanocolab_redis >/dev/null 2>&1 || true
-docker volume rm lavbench_nanocolab_task_images lavbench_nanocolab_hf_cache \
+docker volume rm lavbench_nanocolab_task_cache lavbench_nanocolab_hf_cache \
   lavbench_nanocolab_workspace >/dev/null 2>&1 || true
 rm -rf "$state"
 if [[ -x "$nanocolab_root/deploy/local/down.sh" ]]; then

@@ -14,9 +14,7 @@ class Challenge(db.Model):  # type: ignore[misc, name-defined]
     description = db.Column(db.Text, nullable=True)
 
     max_eval_requests = db.Column(db.Integer, default=10)
-    ram_limit_mb = db.Column(db.Integer, default=8192)
     time_limit_sec = db.Column(db.Integer, default=300)
-    gpu_required = db.Column(db.Boolean, default=False)
     is_active = db.Column(db.Boolean, default=True, index=True)
     is_archived = db.Column(db.Boolean, default=False, index=True)
     scores_finalized = db.Column(db.Boolean, default=False)
@@ -83,7 +81,7 @@ class Challenge(db.Model):  # type: ignore[misc, name-defined]
         from config import Config
         from services.contest_rules import attach_windows
         from services.environment_service import workspaces_on
-        from services.execution import notebook_runs_available
+        from services.notebook_mode import notebook_mode_available
 
         grace_period = Config.DEADLINE_GRACE_PERIOD_SECONDS
 
@@ -92,9 +90,7 @@ class Challenge(db.Model):  # type: ignore[misc, name-defined]
             "title": self.title,
             "description": self.description,
             "max_eval_requests": self.max_eval_requests,
-            "ram_limit_mb": self.ram_limit_mb,
             "time_limit_sec": self.time_limit_sec,
-            "gpu_required": self.gpu_required,
             "is_active": self.is_active,
             "is_archived": self.is_archived,
             "scores_finalized": self.scores_finalized,
@@ -114,13 +110,15 @@ class Challenge(db.Model):  # type: ignore[misc, name-defined]
             "workspace": self.workspace_dict() if view_role in ("admin", "jury") else None,
             # Every role reads this, so students skip environment requests that would fail
             "workspaces_enabled": workspaces_on(self),
-            # False on a platform without evaluation workers: notebook tasks cannot run
-            "notebook_runs_available": notebook_runs_available(),
+            # False without evaluation workers or nanoColab: notebook tasks cannot run
+            "notebook_runs_available": notebook_mode_available(),
         }
         return attach_windows(payload, self, view_role)
 
     def workspace_dict(self) -> dict[str, Any] | None:
-        """The competition's student workspace setting, or None until one is saved."""
+        """The competition's environment, compute and workspaces, or None until one is saved."""
+        from services.environment_service import differences_from_test_stage
+
         setting = self.workspace_setting
         if setting is None:
             return None
@@ -128,10 +126,13 @@ class Challenge(db.Model):  # type: ignore[misc, name-defined]
         return {
             "enabled": setting.enabled,
             "auto_publish": setting.auto_publish,
-            "image_id": setting.image_id,
+            "python_version": setting.python_version,
+            "requirements": setting.requirements,
             "profile_id": setting.profile_id,
             "cpu_cores": setting.cpu_cores,
             "memory_gib": setting.memory_gib,
+            "gpu_type": setting.gpu_type,
+            "test_stage_differences": differences_from_test_stage(self),
             "workspace_gib": setting.workspace_gib,
             "archive_until": to_tz_iso(archive_until, self.timezone or "UTC")
             if archive_until

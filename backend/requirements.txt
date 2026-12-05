@@ -115,6 +115,7 @@ numpy==2.5.4
     #   tifffile
 packaging==26.2
     # via
+    #   -r requirements.in
     #   gunicorn
     #   lazy-loader
     #   scikit-image
@@ -216,6 +217,8 @@ urllib3==2.8.0
     #   -r requirements.in
     #   docker
     #   requests
+uv==0.13.13
+    # via -r requirements.in
 vine==5.1.0
     # via
     #   amqp

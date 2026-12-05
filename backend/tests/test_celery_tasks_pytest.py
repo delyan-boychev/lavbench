@@ -207,28 +207,3 @@ class TestScoreSubmission:
         result = tasks.score_submission.apply(args=[str(scoring.id)], task_id=self.ATTEMPT)
         assert result.result == "completed"
         step.assert_called_once_with(str(scoring.id), self.ATTEMPT)
-
-
-class TestBuildWaitBudget:
-    def test_the_wait_leaves_room_for_the_run_and_its_hand_off(self):
-        from tasks.task_modules.submission_runner import build_wait_budget
-        from utils.metadata import HANDOFF_SECONDS
-
-        assert build_wait_budget(1200, 0, 300) == min(900, 1200 - 300 - HANDOFF_SECONDS)
-        # A long task gets only what is left of the soft limit
-        assert build_wait_budget(1200, 100, 1000) == 0
-        assert build_wait_budget(5000, 0, 60) == 900
-
-    def test_the_runner_passes_the_budget_from_the_dispatched_soft_limit(self):
-        from tasks.task_modules.submission_runner import _soft_time_limit
-
-        request = type("R", (), {"timelimit": (1700, 1400)})()
-        assert _soft_time_limit(type("T", (), {"request": request})()) == 1400
-        assert _soft_time_limit(None) > 0
-
-    def test_a_build_wait_longer_than_the_soft_limit_is_bounded(self, capsys):
-        from config import _bounded_build_wait
-
-        assert _bounded_build_wait(900, 1200) == 900
-        assert _bounded_build_wait(3000, 1200) == 1140
-        assert "IMAGE_BUILD_WAIT_SECONDS" in capsys.readouterr().err

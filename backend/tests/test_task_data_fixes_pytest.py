@@ -97,7 +97,7 @@ def _task(db_session, challenge, title="BERT", folder="bert", mode="notebook", s
 
 
 def _environments_on(db_session, challenge):
-    db_session.add(WorkspaceSetting(challenge_id=challenge.id, enabled=True, image_id="py"))
+    db_session.add(WorkspaceSetting(challenge_id=challenge.id, enabled=True))
     db_session.commit()
 
 
@@ -553,20 +553,6 @@ def test_missing_files_show_as_problem_codes_for_staff_only(
     assert "ERR_HF_ZIP_MISSING" in _view(client, admin, notebook)["problem_codes"]
     competitor = _view(client, csrf_headers(tokens.competitor), notebook)
     assert competitor.get("problem_codes") is None
-
-
-def test_a_successful_build_clears_an_hf_sync_failure(client, db_session, sample_challenge):
-    task = _task(db_session, sample_challenge)
-    task.problem_codes = ["ERR_HF_DATA_SYNC_FAILED"]
-    db_session.commit()
-    with patch("routes.tasks._task_capability", return_value={"attempt_id": "a"}):
-        response = client.post(
-            f"/api/worker/tasks/{task.id}/report-build-error",
-            json={"error": ""},
-            headers={"X-Worker-Token": "valid-token"},
-        )
-    assert response.status_code == 200
-    assert db.session.get(Task, task.id).problem_codes is None
 
 
 def test_a_run_that_prepared_the_hf_data_clears_a_recorded_hf_failure(

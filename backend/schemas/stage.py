@@ -8,6 +8,7 @@ from typing import Any, Self
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from schemas.common import _parse_datetime_strict
+from schemas.environment import StageEnvironmentSchema
 from schemas.exceptions import SchemaError
 
 
@@ -37,6 +38,8 @@ class UpdateStageSchema(BaseModel):
     stage_number: int | None = Field(default=None, ge=1)
     start_time: datetime | None = Field(default=None)
     end_time: datetime | None = Field(default=None)
+    # Admins only: the stage's own environment and compute, until its workspaces are published
+    environment: StageEnvironmentSchema | None = None
 
     @field_validator("start_time", "end_time", mode="before")
     @classmethod

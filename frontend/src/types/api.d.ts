@@ -558,6 +558,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/challenges/{challenge_id}/environments/{environment_id}/build": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask nanoColab again to build an environment image whose build failed. */
+        post: operations["post__api_challenges_{challenge_id}_environments_{environment_id}_build"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/challenges/{challenge_id}/environments/{environment_id}/extension": {
         parameters: {
             query?: never;
@@ -1082,7 +1099,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List nanoColab's workspace images and compute profiles, its published limits, the work space range and the publish lead. */
+        /** List the Python versions nanoColab builds, its compute profiles and GPU types, its published limits, the work space range and the publish lead. */
         get: operations["get__api_environment_images"];
         put?: never;
         post?: never;
@@ -1584,7 +1601,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/worker/tasks/{task_id}/report-build-error": {
+    "/api/worker/tasks/{task_id}/report-problem": {
         parameters: {
             query?: never;
             header?: never;
@@ -1593,8 +1610,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** report_build_error <POST> */
-        post: operations["post__api_worker_tasks_{task_id}_report-build-error"];
+        /** A worker could not sync the task's files or labels; the next good run clears it. */
+        post: operations["post__api_worker_tasks_{task_id}_report-problem"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1651,11 +1668,6 @@ export interface components {
              */
             end_time: string | null;
             /**
-             * Gpu Required
-             * @default null
-             */
-            gpu_required: boolean | null;
-            /**
              * Id
              * Format: uuid
              */
@@ -1690,11 +1702,6 @@ export interface components {
              * @default 0
              */
             num_tasks: number;
-            /**
-             * Ram Limit Mb
-             * @default null
-             */
-            ram_limit_mb: number | null;
             /**
              * Reveal Results
              * @default null
@@ -1777,6 +1784,13 @@ export interface components {
              */
             visibility: string | null;
         };
+        /** StageDifferenceResponse */
+        "ArchiveResponse.7ed3705.StageDifferenceResponse": {
+            /** Differs */
+            differs: ("python_version" | "packages" | "compute")[];
+            /** Stage Title */
+            stage_title: string;
+        };
         /** StageResponse */
         "ArchiveResponse.7ed3705.StageResponse": {
             /**
@@ -1827,11 +1841,6 @@ export interface components {
          */
         "ArchiveResponse.7ed3705.TaskAdminResponse": {
             /**
-             * Apt Packages
-             * @default null
-             */
-            apt_packages: string | null;
-            /**
              * Ban Magic Commands
              * @default null
              */
@@ -1841,11 +1850,6 @@ export interface components {
              * @default null
              */
             banned_imports: string | null;
-            /**
-             * Base Docker Image
-             * @default null
-             */
-            base_docker_image: string | null;
             /**
              * Baseline Notebook Path
              * @default null
@@ -1901,11 +1905,6 @@ export interface components {
              * @default null
              */
             folder_name: string | null;
-            /**
-             * Gpu Required
-             * @default null
-             */
-            gpu_required: boolean | null;
             /**
              * Hf Applies
              * @default true
@@ -1969,11 +1968,6 @@ export interface components {
              */
             mode_locked: boolean;
             /**
-             * Pip Requirements
-             * @default null
-             */
-            pip_requirements: string | null;
-            /**
              * Problem Codes
              * @default null
              */
@@ -1993,11 +1987,6 @@ export interface components {
              * @default null
              */
             public_eval_percentage: number | null;
-            /**
-             * Ram Limit Mb
-             * @default null
-             */
-            ram_limit_mb: number | null;
             /**
              * Scoring Locked
              * @description Metrics, evaluator, public split and labels can no longer change
@@ -2100,12 +2089,24 @@ export interface components {
             cpu_cores: number;
             /** Enabled */
             enabled: boolean;
-            /** Image Id */
-            image_id: string;
+            /**
+             * Gpu Type
+             * @default null
+             */
+            gpu_type: string | null;
             /** Memory Gib */
             memory_gib: number;
             /** Profile Id */
             profile_id: string;
+            /** Python Version */
+            python_version: string;
+            /** Requirements */
+            requirements: string;
+            /**
+             * Test Stage Differences
+             * @description Contest stages whose environment or compute differs from the test stage's
+             */
+            test_stage_differences?: components["schemas"]["ArchiveResponse.7ed3705.StageDifferenceResponse"][];
             /** Workspace Gib */
             workspace_gib: number;
         };
@@ -2293,6 +2294,12 @@ export interface components {
              * @default null
              */
             detailed_status: string | null;
+            /**
+             * Environment Digest
+             * @description The environment image a notebook run executed in, pinned by digest; admin and jury only.
+             * @default null
+             */
+            environment_digest: string | null;
             /**
              * Evaluation Time Ms
              * @description Time the scoring step took; admin and jury only.
@@ -2646,11 +2653,6 @@ export interface components {
              */
             end_time: string | null;
             /**
-             * Gpu Required
-             * @default null
-             */
-            gpu_required: boolean | null;
-            /**
              * Id
              * Format: uuid
              */
@@ -2685,11 +2687,6 @@ export interface components {
              * @default 0
              */
             num_tasks: number;
-            /**
-             * Ram Limit Mb
-             * @default null
-             */
-            ram_limit_mb: number | null;
             /**
              * Reveal Results
              * @default null
@@ -2772,6 +2769,13 @@ export interface components {
              */
             visibility: string | null;
         };
+        /** StageDifferenceResponse */
+        "ChallengeResponse.7ed3705.StageDifferenceResponse": {
+            /** Differs */
+            differs: ("python_version" | "packages" | "compute")[];
+            /** Stage Title */
+            stage_title: string;
+        };
         /** StageResponse */
         "ChallengeResponse.7ed3705.StageResponse": {
             /**
@@ -2822,11 +2826,6 @@ export interface components {
          */
         "ChallengeResponse.7ed3705.TaskAdminResponse": {
             /**
-             * Apt Packages
-             * @default null
-             */
-            apt_packages: string | null;
-            /**
              * Ban Magic Commands
              * @default null
              */
@@ -2836,11 +2835,6 @@ export interface components {
              * @default null
              */
             banned_imports: string | null;
-            /**
-             * Base Docker Image
-             * @default null
-             */
-            base_docker_image: string | null;
             /**
              * Baseline Notebook Path
              * @default null
@@ -2896,11 +2890,6 @@ export interface components {
              * @default null
              */
             folder_name: string | null;
-            /**
-             * Gpu Required
-             * @default null
-             */
-            gpu_required: boolean | null;
             /**
              * Hf Applies
              * @default true
@@ -2964,11 +2953,6 @@ export interface components {
              */
             mode_locked: boolean;
             /**
-             * Pip Requirements
-             * @default null
-             */
-            pip_requirements: string | null;
-            /**
              * Problem Codes
              * @default null
              */
@@ -2988,11 +2972,6 @@ export interface components {
              * @default null
              */
             public_eval_percentage: number | null;
-            /**
-             * Ram Limit Mb
-             * @default null
-             */
-            ram_limit_mb: number | null;
             /**
              * Scoring Locked
              * @description Metrics, evaluator, public split and labels can no longer change
@@ -3095,12 +3074,24 @@ export interface components {
             cpu_cores: number;
             /** Enabled */
             enabled: boolean;
-            /** Image Id */
-            image_id: string;
+            /**
+             * Gpu Type
+             * @default null
+             */
+            gpu_type: string | null;
             /** Memory Gib */
             memory_gib: number;
             /** Profile Id */
             profile_id: string;
+            /** Python Version */
+            python_version: string;
+            /** Requirements */
+            requirements: string;
+            /**
+             * Test Stage Differences
+             * @description Contest stages whose environment or compute differs from the test stage's
+             */
+            test_stage_differences?: components["schemas"]["ChallengeResponse.7ed3705.StageDifferenceResponse"][];
             /** Workspace Gib */
             workspace_gib: number;
         };
@@ -3122,11 +3113,6 @@ export interface components {
              */
             end_time: string;
             /**
-             * Gpu Required
-             * @default false
-             */
-            gpu_required: boolean;
-            /**
              * Is Frozen
              * @default false
              */
@@ -3136,11 +3122,6 @@ export interface components {
              * @default null
              */
             max_eval_requests: number | null;
-            /**
-             * Ram Limit Mb
-             * @default null
-             */
-            ram_limit_mb: number | null;
             /**
              * Start Time
              * Format: date-time
@@ -3173,7 +3154,7 @@ export interface components {
         };
         /**
          * WorkspaceSettingSchema
-         * @description The competition's student workspaces; every stage derives its environment from it.
+         * @description The competition's environment, compute and student workspaces; stages start from it.
          */
         "CreateChallengeSchema.8145bef.WorkspaceSettingSchema": {
             /**
@@ -3192,15 +3173,25 @@ export interface components {
              */
             enabled: boolean;
             /**
-             * Image Id
-             * @default
+             * Gpu Type
+             * @default null
              */
-            image_id: string;
+            gpu_type: string | null;
             /**
              * Profile Id
              * @default
              */
             profile_id: string;
+            /**
+             * Python Version
+             * @default
+             */
+            python_version: string;
+            /**
+             * Requirements
+             * @default
+             */
+            requirements: string;
             /**
              * Workspace Gib
              * @default 10
@@ -3230,11 +3221,6 @@ export interface components {
         /** CreateTaskMetaSchema */
         "CreateTaskMetaSchema.605fb63": {
             /**
-             * Apt Packages
-             * @default null
-             */
-            apt_packages: string | null;
-            /**
              * Ban Magic Commands
              * @default false
              */
@@ -3244,11 +3230,6 @@ export interface components {
              * @default null
              */
             banned_imports: string | null;
-            /**
-             * Base Docker Image
-             * @default null
-             */
-            base_docker_image: string | null;
             /**
              * Description
              * @default null
@@ -3266,11 +3247,6 @@ export interface components {
              */
             folder_name: string | null;
             /**
-             * Gpu Required
-             * @default false
-             */
-            gpu_required: boolean;
-            /**
              * Max Submissions Per Period
              * @default null
              */
@@ -3283,20 +3259,10 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             /**
-             * Pip Requirements
-             * @default null
-             */
-            pip_requirements: string | null;
-            /**
              * Public Eval Percentage
              * @default null
              */
             public_eval_percentage: number | null;
-            /**
-             * Ram Limit Mb
-             * @default null
-             */
-            ram_limit_mb: number | null;
             /**
              * Stage Id
              * @default null
@@ -3563,6 +3529,30 @@ export interface components {
             /** Setting Locked */
             setting_locked: boolean;
         };
+        /** EnvironmentBuildResponse */
+        "EnvironmentListResponse.0a78ff8.EnvironmentBuildResponse": {
+            /**
+             * Digest
+             * @description The built image, pinned by digest
+             * @default null
+             */
+            digest: string | null;
+            /**
+             * Error
+             * @default null
+             */
+            error: string | null;
+            /**
+             * Error Code
+             * @default null
+             */
+            error_code: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "NONE" | "WAITING" | "QUEUED" | "BUILDING" | "TESTING" | "READY" | "FAILED";
+        };
         /** EnvironmentResponse */
         "EnvironmentListResponse.0a78ff8.EnvironmentResponse": {
             /** Archive Until */
@@ -3579,6 +3569,7 @@ export interface components {
              * @default null
              */
             auto_publish_at: string | null;
+            build: components["schemas"]["EnvironmentListResponse.0a78ff8.EnvironmentBuildResponse"];
             /**
              * Challenge Id
              * Format: uuid
@@ -3598,6 +3589,11 @@ export interface components {
             ends_at: string;
             /** Folders */
             folders: (string | null)[];
+            /**
+             * Follows Default
+             * @description The stage uses the competition's environment and compute
+             */
+            follows_default: boolean;
             /**
              * Gpu Type
              * @default null
@@ -3621,11 +3617,6 @@ export interface components {
             image_digest: string | null;
             /** Image Id */
             image_id: string;
-            /**
-             * Image Name
-             * @default null
-             */
-            image_name: string | null;
             /** Max Attendance */
             max_attendance: number;
             /** Memory Gib */
@@ -3635,11 +3626,17 @@ export interface components {
              * @enum {string}
              */
             phase: "off" | "unpublished" | "overdue" | "published" | "open" | "ended";
+            /** Profile Id */
+            profile_id: string;
             /**
              * Published At
              * @default null
              */
             published_at: string | null;
+            /** Python Version */
+            python_version: string;
+            /** Requirements */
+            requirements: string;
             /**
              * Stage Id
              * @default null
@@ -3729,6 +3726,7 @@ export interface components {
              * @default null
              */
             auto_publish_at: string | null;
+            build: components["schemas"]["EnvironmentResponse.0a78ff8.EnvironmentBuildResponse"];
             /**
              * Challenge Id
              * Format: uuid
@@ -3748,6 +3746,11 @@ export interface components {
             ends_at: string;
             /** Folders */
             folders: (string | null)[];
+            /**
+             * Follows Default
+             * @description The stage uses the competition's environment and compute
+             */
+            follows_default: boolean;
             /**
              * Gpu Type
              * @default null
@@ -3771,11 +3774,6 @@ export interface components {
             image_digest: string | null;
             /** Image Id */
             image_id: string;
-            /**
-             * Image Name
-             * @default null
-             */
-            image_name: string | null;
             /** Max Attendance */
             max_attendance: number;
             /** Memory Gib */
@@ -3785,11 +3783,17 @@ export interface components {
              * @enum {string}
              */
             phase: "off" | "unpublished" | "overdue" | "published" | "open" | "ended";
+            /** Profile Id */
+            profile_id: string;
             /**
              * Published At
              * @default null
              */
             published_at: string | null;
+            /** Python Version */
+            python_version: string;
+            /** Requirements */
+            requirements: string;
             /**
              * Stage Id
              * @default null
@@ -3805,6 +3809,30 @@ export interface components {
             status: components["schemas"]["EnvironmentResponse.0a78ff8.EnvironmentStatusResponse"];
             /** Workspace Gib */
             workspace_gib: number;
+        };
+        /** EnvironmentBuildResponse */
+        "EnvironmentResponse.0a78ff8.EnvironmentBuildResponse": {
+            /**
+             * Digest
+             * @description The built image, pinned by digest
+             * @default null
+             */
+            digest: string | null;
+            /**
+             * Error
+             * @default null
+             */
+            error: string | null;
+            /**
+             * Error Code
+             * @default null
+             */
+            error_code: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "NONE" | "WAITING" | "QUEUED" | "BUILDING" | "TESTING" | "READY" | "FAILED";
         };
         /** EnvironmentStatusResponse */
         "EnvironmentResponse.0a78ff8.EnvironmentStatusResponse": {
@@ -3926,11 +3954,6 @@ export interface components {
              */
             end_time: string | null;
             /**
-             * Gpu Required
-             * @default null
-             */
-            gpu_required: boolean | null;
-            /**
              * Id
              * Format: uuid
              */
@@ -3965,11 +3988,6 @@ export interface components {
              * @default 0
              */
             num_tasks: number;
-            /**
-             * Ram Limit Mb
-             * @default null
-             */
-            ram_limit_mb: number | null;
             /**
              * Reveal Results
              * @default null
@@ -4052,6 +4070,13 @@ export interface components {
              */
             visibility: string | null;
         };
+        /** StageDifferenceResponse */
+        "FinalizeChallengeResponse.7ed3705.StageDifferenceResponse": {
+            /** Differs */
+            differs: ("python_version" | "packages" | "compute")[];
+            /** Stage Title */
+            stage_title: string;
+        };
         /** StageResponse */
         "FinalizeChallengeResponse.7ed3705.StageResponse": {
             /**
@@ -4102,11 +4127,6 @@ export interface components {
          */
         "FinalizeChallengeResponse.7ed3705.TaskAdminResponse": {
             /**
-             * Apt Packages
-             * @default null
-             */
-            apt_packages: string | null;
-            /**
              * Ban Magic Commands
              * @default null
              */
@@ -4116,11 +4136,6 @@ export interface components {
              * @default null
              */
             banned_imports: string | null;
-            /**
-             * Base Docker Image
-             * @default null
-             */
-            base_docker_image: string | null;
             /**
              * Baseline Notebook Path
              * @default null
@@ -4176,11 +4191,6 @@ export interface components {
              * @default null
              */
             folder_name: string | null;
-            /**
-             * Gpu Required
-             * @default null
-             */
-            gpu_required: boolean | null;
             /**
              * Hf Applies
              * @default true
@@ -4244,11 +4254,6 @@ export interface components {
              */
             mode_locked: boolean;
             /**
-             * Pip Requirements
-             * @default null
-             */
-            pip_requirements: string | null;
-            /**
              * Problem Codes
              * @default null
              */
@@ -4268,11 +4273,6 @@ export interface components {
              * @default null
              */
             public_eval_percentage: number | null;
-            /**
-             * Ram Limit Mb
-             * @default null
-             */
-            ram_limit_mb: number | null;
             /**
              * Scoring Locked
              * @description Metrics, evaluator, public split and labels can no longer change
@@ -4375,12 +4375,24 @@ export interface components {
             cpu_cores: number;
             /** Enabled */
             enabled: boolean;
-            /** Image Id */
-            image_id: string;
+            /**
+             * Gpu Type
+             * @default null
+             */
+            gpu_type: string | null;
             /** Memory Gib */
             memory_gib: number;
             /** Profile Id */
             profile_id: string;
+            /** Python Version */
+            python_version: string;
+            /** Requirements */
+            requirements: string;
+            /**
+             * Test Stage Differences
+             * @description Contest stages whose environment or compute differs from the test stage's
+             */
+            test_stage_differences?: components["schemas"]["FinalizeChallengeResponse.7ed3705.StageDifferenceResponse"][];
             /** Workspace Gib */
             workspace_gib: number;
         };
@@ -5111,11 +5123,6 @@ export interface components {
          */
         "LeaderboardResponse.cc8acb7.TaskResponse": {
             /**
-             * Apt Packages
-             * @default null
-             */
-            apt_packages: string | null;
-            /**
              * Ban Magic Commands
              * @default null
              */
@@ -5125,11 +5132,6 @@ export interface components {
              * @default null
              */
             banned_imports: string | null;
-            /**
-             * Base Docker Image
-             * @default null
-             */
-            base_docker_image: string | null;
             /**
              * Baseline Notebook Path
              * @default null
@@ -5186,11 +5188,6 @@ export interface components {
              */
             folder_name: string | null;
             /**
-             * Gpu Required
-             * @default null
-             */
-            gpu_required: boolean | null;
-            /**
              * Hf Applies
              * @default true
              */
@@ -5233,20 +5230,10 @@ export interface components {
              */
             mode_locked: boolean;
             /**
-             * Pip Requirements
-             * @default null
-             */
-            pip_requirements: string | null;
-            /**
              * Public Eval Percentage
              * @default null
              */
             public_eval_percentage: number | null;
-            /**
-             * Ram Limit Mb
-             * @default null
-             */
-            ram_limit_mb: number | null;
             /**
              * Scoring Locked
              * @description Metrics, evaluator, public split and labels can no longer change
@@ -5591,11 +5578,6 @@ export interface components {
              */
             end_time: string | null;
             /**
-             * Gpu Required
-             * @default null
-             */
-            gpu_required: boolean | null;
-            /**
              * Id
              * Format: uuid
              */
@@ -5630,11 +5612,6 @@ export interface components {
              * @default 0
              */
             num_tasks: number;
-            /**
-             * Ram Limit Mb
-             * @default null
-             */
-            ram_limit_mb: number | null;
             /**
              * Reveal Results
              * @default null
@@ -5717,6 +5694,13 @@ export interface components {
              */
             visibility: string | null;
         };
+        /** StageDifferenceResponse */
+        "PaginatedResponse[ChallengeResponse].3f28e93.StageDifferenceResponse": {
+            /** Differs */
+            differs: ("python_version" | "packages" | "compute")[];
+            /** Stage Title */
+            stage_title: string;
+        };
         /** StageResponse */
         "PaginatedResponse[ChallengeResponse].3f28e93.StageResponse": {
             /**
@@ -5767,11 +5751,6 @@ export interface components {
          */
         "PaginatedResponse[ChallengeResponse].3f28e93.TaskAdminResponse": {
             /**
-             * Apt Packages
-             * @default null
-             */
-            apt_packages: string | null;
-            /**
              * Ban Magic Commands
              * @default null
              */
@@ -5781,11 +5760,6 @@ export interface components {
              * @default null
              */
             banned_imports: string | null;
-            /**
-             * Base Docker Image
-             * @default null
-             */
-            base_docker_image: string | null;
             /**
              * Baseline Notebook Path
              * @default null
@@ -5841,11 +5815,6 @@ export interface components {
              * @default null
              */
             folder_name: string | null;
-            /**
-             * Gpu Required
-             * @default null
-             */
-            gpu_required: boolean | null;
             /**
              * Hf Applies
              * @default true
@@ -5909,11 +5878,6 @@ export interface components {
              */
             mode_locked: boolean;
             /**
-             * Pip Requirements
-             * @default null
-             */
-            pip_requirements: string | null;
-            /**
              * Problem Codes
              * @default null
              */
@@ -5933,11 +5897,6 @@ export interface components {
              * @default null
              */
             public_eval_percentage: number | null;
-            /**
-             * Ram Limit Mb
-             * @default null
-             */
-            ram_limit_mb: number | null;
             /**
              * Scoring Locked
              * @description Metrics, evaluator, public split and labels can no longer change
@@ -6040,12 +5999,24 @@ export interface components {
             cpu_cores: number;
             /** Enabled */
             enabled: boolean;
-            /** Image Id */
-            image_id: string;
+            /**
+             * Gpu Type
+             * @default null
+             */
+            gpu_type: string | null;
             /** Memory Gib */
             memory_gib: number;
             /** Profile Id */
             profile_id: string;
+            /** Python Version */
+            python_version: string;
+            /** Requirements */
+            requirements: string;
+            /**
+             * Test Stage Differences
+             * @description Contest stages whose environment or compute differs from the test stage's
+             */
+            test_stage_differences?: components["schemas"]["PaginatedResponse[ChallengeResponse].3f28e93.StageDifferenceResponse"][];
             /** Workspace Gib */
             workspace_gib: number;
         };
@@ -6430,11 +6401,6 @@ export interface components {
              */
             end_time: string | null;
             /**
-             * Gpu Required
-             * @default null
-             */
-            gpu_required: boolean | null;
-            /**
              * Id
              * Format: uuid
              */
@@ -6469,11 +6435,6 @@ export interface components {
              * @default 0
              */
             num_tasks: number;
-            /**
-             * Ram Limit Mb
-             * @default null
-             */
-            ram_limit_mb: number | null;
             /**
              * Reveal Results
              * @default null
@@ -6556,6 +6517,13 @@ export interface components {
              */
             visibility: string | null;
         };
+        /** StageDifferenceResponse */
+        "RevealResultsResponse.7ed3705.StageDifferenceResponse": {
+            /** Differs */
+            differs: ("python_version" | "packages" | "compute")[];
+            /** Stage Title */
+            stage_title: string;
+        };
         /** StageResponse */
         "RevealResultsResponse.7ed3705.StageResponse": {
             /**
@@ -6606,11 +6574,6 @@ export interface components {
          */
         "RevealResultsResponse.7ed3705.TaskAdminResponse": {
             /**
-             * Apt Packages
-             * @default null
-             */
-            apt_packages: string | null;
-            /**
              * Ban Magic Commands
              * @default null
              */
@@ -6620,11 +6583,6 @@ export interface components {
              * @default null
              */
             banned_imports: string | null;
-            /**
-             * Base Docker Image
-             * @default null
-             */
-            base_docker_image: string | null;
             /**
              * Baseline Notebook Path
              * @default null
@@ -6680,11 +6638,6 @@ export interface components {
              * @default null
              */
             folder_name: string | null;
-            /**
-             * Gpu Required
-             * @default null
-             */
-            gpu_required: boolean | null;
             /**
              * Hf Applies
              * @default true
@@ -6748,11 +6701,6 @@ export interface components {
              */
             mode_locked: boolean;
             /**
-             * Pip Requirements
-             * @default null
-             */
-            pip_requirements: string | null;
-            /**
              * Problem Codes
              * @default null
              */
@@ -6772,11 +6720,6 @@ export interface components {
              * @default null
              */
             public_eval_percentage: number | null;
-            /**
-             * Ram Limit Mb
-             * @default null
-             */
-            ram_limit_mb: number | null;
             /**
              * Scoring Locked
              * @description Metrics, evaluator, public split and labels can no longer change
@@ -6879,12 +6822,24 @@ export interface components {
             cpu_cores: number;
             /** Enabled */
             enabled: boolean;
-            /** Image Id */
-            image_id: string;
+            /**
+             * Gpu Type
+             * @default null
+             */
+            gpu_type: string | null;
             /** Memory Gib */
             memory_gib: number;
             /** Profile Id */
             profile_id: string;
+            /** Python Version */
+            python_version: string;
+            /** Requirements */
+            requirements: string;
+            /**
+             * Test Stage Differences
+             * @description Contest stages whose environment or compute differs from the test stage's
+             */
+            test_stage_differences?: components["schemas"]["RevealResultsResponse.7ed3705.StageDifferenceResponse"][];
             /** Workspace Gib */
             workspace_gib: number;
         };
@@ -6939,6 +6894,12 @@ export interface components {
              * @default null
              */
             detailed_status: string | null;
+            /**
+             * Environment Digest
+             * @description The environment image a notebook run executed in, pinned by digest; admin and jury only.
+             * @default null
+             */
+            environment_digest: string | null;
             /**
              * Evaluation Time Ms
              * @description Time the scoring step took; admin and jury only.
@@ -7582,6 +7543,12 @@ export interface components {
              */
             detailed_status: string | null;
             /**
+             * Environment Digest
+             * @description The environment image a notebook run executed in, pinned by digest; admin and jury only.
+             * @default null
+             */
+            environment_digest: string | null;
+            /**
              * Evaluation Time Ms
              * @description Time the scoring step took; admin and jury only.
              * @default null
@@ -7901,6 +7868,12 @@ export interface components {
              * @default null
              */
             detailed_status: string | null;
+            /**
+             * Environment Digest
+             * @description The environment image a notebook run executed in, pinned by digest; admin and jury only.
+             * @default null
+             */
+            environment_digest: string | null;
             /**
              * Evaluation Time Ms
              * @description Time the scoring step took; admin and jury only.
@@ -8480,11 +8453,6 @@ export interface components {
          */
         "TaskAdminResponse.c8dc413": {
             /**
-             * Apt Packages
-             * @default null
-             */
-            apt_packages: string | null;
-            /**
              * Ban Magic Commands
              * @default null
              */
@@ -8494,11 +8462,6 @@ export interface components {
              * @default null
              */
             banned_imports: string | null;
-            /**
-             * Base Docker Image
-             * @default null
-             */
-            base_docker_image: string | null;
             /**
              * Baseline Notebook Path
              * @default null
@@ -8554,11 +8517,6 @@ export interface components {
              * @default null
              */
             folder_name: string | null;
-            /**
-             * Gpu Required
-             * @default null
-             */
-            gpu_required: boolean | null;
             /**
              * Hf Applies
              * @default true
@@ -8622,11 +8580,6 @@ export interface components {
              */
             mode_locked: boolean;
             /**
-             * Pip Requirements
-             * @default null
-             */
-            pip_requirements: string | null;
-            /**
              * Problem Codes
              * @default null
              */
@@ -8646,11 +8599,6 @@ export interface components {
              * @default null
              */
             public_eval_percentage: number | null;
-            /**
-             * Ram Limit Mb
-             * @default null
-             */
-            ram_limit_mb: number | null;
             /**
              * Scoring Locked
              * @description Metrics, evaluator, public split and labels can no longer change
@@ -8930,6 +8878,12 @@ export interface components {
              * @default null
              */
             detailed_status: string | null;
+            /**
+             * Environment Digest
+             * @description The environment image a notebook run executed in, pinned by digest; admin and jury only.
+             * @default null
+             */
+            environment_digest: string | null;
             /**
              * Evaluation Time Ms
              * @description Time the scoring step took; admin and jury only.
@@ -9211,11 +9165,6 @@ export interface components {
              */
             end_time: string | null;
             /**
-             * Gpu Required
-             * @default null
-             */
-            gpu_required: boolean | null;
-            /**
              * Is Frozen
              * @default null
              */
@@ -9225,11 +9174,6 @@ export interface components {
              * @default null
              */
             max_eval_requests: number | null;
-            /**
-             * Ram Limit Mb
-             * @default null
-             */
-            ram_limit_mb: number | null;
             /**
              * Start Time
              * @default null
@@ -9265,7 +9209,7 @@ export interface components {
         };
         /**
          * WorkspaceSettingSchema
-         * @description The competition's student workspaces; every stage derives its environment from it.
+         * @description The competition's environment, compute and student workspaces; stages start from it.
          */
         "UpdateChallengeSchema.8145bef.WorkspaceSettingSchema": {
             /**
@@ -9284,15 +9228,25 @@ export interface components {
              */
             enabled: boolean;
             /**
-             * Image Id
-             * @default
+             * Gpu Type
+             * @default null
              */
-            image_id: string;
+            gpu_type: string | null;
             /**
              * Profile Id
              * @default
              */
             profile_id: string;
+            /**
+             * Python Version
+             * @default
+             */
+            python_version: string;
+            /**
+             * Requirements
+             * @default
+             */
+            requirements: string;
             /**
              * Workspace Gib
              * @default 10
@@ -9306,6 +9260,8 @@ export interface components {
              * @default null
              */
             end_time: string | null;
+            /** @default null */
+            environment: components["schemas"]["UpdateStageSchema.6aa1402.StageEnvironmentSchema"] | null;
             /**
              * Stage Number
              * @default null
@@ -9322,13 +9278,39 @@ export interface components {
              */
             title: string | null;
         };
-        /** UpdateTaskMetaSchema */
-        "UpdateTaskMetaSchema.605fb63": {
+        /**
+         * StageEnvironmentSchema
+         * @description A stage's own environment and compute, or the competition's when use_default is set.
+         */
+        "UpdateStageSchema.6aa1402.StageEnvironmentSchema": {
             /**
-             * Apt Packages
+             * Gpu Type
              * @default null
              */
-            apt_packages: string | null;
+            gpu_type: string | null;
+            /**
+             * Profile Id
+             * @default
+             */
+            profile_id: string;
+            /**
+             * Python Version
+             * @default
+             */
+            python_version: string;
+            /**
+             * Requirements
+             * @default
+             */
+            requirements: string;
+            /**
+             * Use Default
+             * @default true
+             */
+            use_default: boolean;
+        };
+        /** UpdateTaskMetaSchema */
+        "UpdateTaskMetaSchema.605fb63": {
             /**
              * Ban Magic Commands
              * @default null
@@ -9339,11 +9321,6 @@ export interface components {
              * @default null
              */
             banned_imports: string | null;
-            /**
-             * Base Docker Image
-             * @default null
-             */
-            base_docker_image: string | null;
             /**
              * Delete Baseline
              * @default null
@@ -9370,11 +9347,6 @@ export interface components {
              */
             folder_name: string | null;
             /**
-             * Gpu Required
-             * @default null
-             */
-            gpu_required: boolean | null;
-            /**
              * Max Submissions Per Period
              * @default null
              */
@@ -9387,20 +9359,10 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             /**
-             * Pip Requirements
-             * @default null
-             */
-            pip_requirements: string | null;
-            /**
              * Public Eval Percentage
              * @default null
              */
             public_eval_percentage: number | null;
-            /**
-             * Ram Limit Mb
-             * @default null
-             */
-            ram_limit_mb: number | null;
             /**
              * Reason
              * @default null
@@ -9654,8 +9616,8 @@ export interface components {
             auto_publish_lead_hours: number;
             /** Available */
             available: boolean;
-            /** Images */
-            images: components["schemas"]["WorkspaceImagesResponse.0a78ff8.WorkspaceImageResponse"][];
+            /** Gpu Types */
+            gpu_types: string[];
             /**
              * Limits
              * @description nanoColab's GET /v1/limits as last cached, or its built-in defaults
@@ -9665,40 +9627,28 @@ export interface components {
             };
             /** Profiles */
             profiles: components["schemas"]["WorkspaceImagesResponse.0a78ff8.WorkspaceProfileResponse"][];
+            /** Python Versions */
+            python_versions: components["schemas"]["WorkspaceImagesResponse.0a78ff8.PythonVersionResponse"][];
             workspace_gib: components["schemas"]["WorkspaceImagesResponse.0a78ff8.WorkspaceSizeResponse"];
         };
-        /** WorkspaceImageResponse */
-        "WorkspaceImagesResponse.0a78ff8.WorkspaceImageResponse": {
+        /** PythonVersionResponse */
+        "WorkspaceImagesResponse.0a78ff8.PythonVersionResponse": {
             /**
              * Default
              * @default false
              */
             default: boolean;
-            /**
-             * Description
-             * @default
-             */
-            description: string;
-            /**
-             * Digest
-             * @default null
-             */
-            digest: string | null;
-            /** Image Id */
-            image_id: string;
             /** Name */
             name: string;
             /**
-             * Packages
-             * @default []
+             * Python
+             * @description The exact Python of nanoColab's base
              */
-            packages: components["schemas"]["WorkspaceImagesResponse.0a78ff8.WorkspacePackageResponse"][];
-        };
-        /** WorkspacePackageResponse */
-        "WorkspaceImagesResponse.0a78ff8.WorkspacePackageResponse": {
-            /** Name */
-            name: string;
-            /** Version */
+            python: string;
+            /**
+             * Version
+             * @description The minor version an environment stores, e.g. 3.12
+             */
             version: string;
         };
         /** WorkspaceProfileResponse */
@@ -11467,6 +11417,56 @@ export interface operations {
             };
         };
     };
+    "post__api_challenges_{challenge_id}_environments_{environment_id}_build": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                challenge_id: string;
+                environment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvironmentResponse.0a78ff8"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+        };
+    };
     "post__api_challenges_{challenge_id}_environments_{environment_id}_extension": {
         parameters: {
             query?: never;
@@ -12574,6 +12574,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
                 };
             };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
             /** @description Conflict */
             409: {
                 headers: {
@@ -12585,6 +12594,15 @@ export interface operations {
             };
             /** @description Unprocessable Content */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -15129,7 +15147,7 @@ export interface operations {
             };
         };
     };
-    "post__api_worker_tasks_{task_id}_report-build-error": {
+    "post__api_worker_tasks_{task_id}_report-problem": {
         parameters: {
             query?: never;
             header?: never;
