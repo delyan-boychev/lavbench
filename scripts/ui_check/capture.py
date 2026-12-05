@@ -108,6 +108,46 @@ def note_once(text: str) -> None:
         print(text, flush=True)  # noqa: T201
 
 
+def _set_all(rows, **values) -> None:
+    for row in rows:
+        row.update(values)
+
+
+def _tasks(body: dict):
+    return (task for challenge in body["items"] for task in challenge.get("tasks") or [])
+
+
+TEN_METRICS = {
+    name: {"weight": 0.1, "higher_is_better": True}
+    for name in (
+        "accuracy",
+        "f1",
+        "precision",
+        "recall",
+        "cohen_kappa",
+        "matthews_corrcoef",
+        "logloss",
+        "brier_score",
+        "mae",
+        "rmse",
+    )
+}
+# What the api_edit step changes in an answer, for states the seed does not produce
+EDITS = {
+    "task_problems": lambda body: _set_all(
+        _tasks(body), problem_codes=["ERR_TASK_LABELS_MISSING", "ERR_BASELINE_FAILED"]
+    ),
+    "ten_metrics": lambda body: _set_all(_tasks(body), metrics_config=TEN_METRICS),
+    "anonymous": lambda body: _set_all(
+        (u for u in body["items"] if u.get("role") == "competitor"), is_anonymous=True
+    ),
+    "archived": lambda body: _set_all(body["items"], is_archived=True),
+    "final_selection": lambda body: body.update(is_final_selection=True),
+    "baseline": lambda body: body.update(is_baseline=True),
+}
+BUSY = {"error": "The server is busy.", "code": "ERR_SERVICE_BUSY"}
+
+
 def file_task_scenarios() -> list[tuple]:
     """Evaluation modes: the task form, the file-task submit card and file submissions."""
     s = SEED
@@ -507,6 +547,184 @@ def final_choice_scenarios() -> list[tuple]:
             {"variants": ONE},
         )
     ]
+
+
+def message_scenarios() -> list[tuple]:
+    """Inline notices and status badges, from API answers the check edits or gives itself."""
+    s = SEED
+    alias, sub = s["aliases"][0], s["submissions"][0]
+    paged = r"/api/challenges\?page="
+    detail = r"/api/submissions/[0-9a-f-]{36}$"
+    edit_task = [MGMT, ("button_in", s["task_title"], "admin.edit_config")]
+    docs_down = ("api_answer", r"/api/docs/", 503, BUSY)
+    out = []
+    for role in ("admin", "jury"):
+        out += [
+            (
+                role,
+                "task-problems-list",
+                "/admin",
+                [
+                    ("api_edit", paged, "task_problems"),
+                    MGMT,
+                    ("button", "admin.task_problems_title"),
+                ],
+                {},
+            ),
+            (
+                role,
+                "task-problems-form",
+                "/admin",
+                [("api_edit", paged, "task_problems"), *edit_task],
+                {},
+            ),
+            (
+                role,
+                "task-metric-limit",
+                "/admin",
+                [
+                    ("api_edit", paged, "ten_metrics"),
+                    *edit_task,
+                    ("button", "admin.tasks.tabs.evaluation"),
+                ],
+                {},
+            ),
+            (
+                role,
+                "competitor-list-anonymous",
+                "/admin",
+                [("api_edit", r"/api/admin/users\?", "anonymous"), REG],
+                {},
+            ),
+            (role, "competition-archived", C, [("api_edit", r"/api/challenges$", "archived")], {}),
+            (
+                role,
+                "submission-baseline-badge",
+                f"{C}/submissions",
+                [("api_edit", detail, "baseline"), ("text", alias), ("sub", sub)],
+                {},
+            ),
+            (
+                role,
+                "submission-final-badge",
+                f"{C}/submissions",
+                [("api_edit", detail, "final_selection"), ("text", alias), ("sub", sub)],
+                {},
+            ),
+            (
+                role,
+                "docs-load-error",
+                C,
+                [docs_down, ("button", "nav.docs"), ("wait", 2500)],
+                DIALOG,
+            ),
+        ]
+    reset_one = (
+        "api_answer",
+        r"/api/admin/users/[^/]+/reset-password$",
+        200,
+        {"username": "comp_ivo", "password": "Sample-Pass-42"},
+    )
+    reset_all = (
+        "api_answer",
+        r"/api/admin/challenges/[^/]+/reset-all-passwords$",
+        200,
+        {"reset_accounts": [{"username": "comp_ivo", "password": "Sample-Pass-42"}]},
+    )
+    imported = (
+        "api_answer",
+        r"/api/admin/import-competitors-csv$",
+        200,
+        {"competitors": [{"generated_username": "comp_ivo", "generated_password": "Sample-42"}]},
+    )
+    out += [
+        (
+            "competitor",
+            "submission-final-badge",
+            f"{C}/submissions",
+            [("api_edit", detail, "final_selection"), ("sub", sub)],
+            {},
+        ),
+        (
+            "competitor",
+            "docs-load-error",
+            C,
+            [docs_down, ("button", "nav.docs"), ("wait", 2500)],
+            DIALOG,
+        ),
+        (
+            "jury",
+            "task-edit-files",
+            "/admin",
+            [MGMT, ("button", "admin.edit_config"), ("button", "admin.tasks.tabs.files")],
+            {},
+        ),
+        (
+            "admin",
+            "user-list-anonymous",
+            "/admin",
+            [("api_edit", r"/api/admin/users\?", "anonymous"), ("button", "admin.user_management")],
+            {},
+        ),
+        # Two column lists missing and a metric the script does not return
+        (
+            "admin",
+            "task-evaluator-invalid",
+            "/admin",
+            [
+                MGMT,
+                ("button", "admin.add_task"),
+                ("button", "admin.tasks.tabs.evaluation"),
+                ("upload_css", "input[accept='.py']", "evaluator"),
+            ],
+            {},
+        ),
+        # The resets and the import are answered by the check, so no password or account changes
+        (
+            "admin",
+            "competitor-password-reset",
+            "/admin",
+            [
+                reset_one,
+                REG,
+                ("button", "admin.competitor_reg.reset_pw_btn"),
+                ("button", "common.confirm"),
+            ],
+            {},
+        ),
+        (
+            "admin",
+            "competitor-bulk-reset-done",
+            "/admin",
+            [
+                reset_all,
+                REG,
+                ("button", "admin.competitor_reg.reset_all_passwords"),
+                ("select_label", "admin.confirm.bulk_reset_competition", s["challenge_title"]),
+                ("button", "common.continue"),
+                ("button", "common.confirm"),
+            ],
+            {},
+        ),
+        (
+            "admin",
+            "csv-import-success",
+            "/admin",
+            [
+                imported,
+                REG,
+                (
+                    "select_label",
+                    "admin.competitor_reg.target_competition_challenge",
+                    s["challenge_title"],
+                ),
+                ("upload_css", "input[accept='.csv']", "competitors.csv"),
+                ("form_submit", 1),
+            ],
+            {},
+        ),
+    ]
+    return out
 
 
 def scenarios(phase: str) -> list[tuple]:
@@ -1084,6 +1302,7 @@ def scenarios(phase: str) -> list[tuple]:
         + workspace_scenarios()
         + hf_scenarios()
         + limit_scenarios()
+        + message_scenarios()
     )
 
 
@@ -1156,8 +1375,10 @@ class Network:
 
 
 def fixture(name: str) -> str:
-    if name == "notebook":
-        return str(TOOL / "notebook.ipynb")
+    # The tool's own files; seed.py writes the others to /out
+    own = {"notebook": "notebook.ipynb", "evaluator": "evaluator.py"}
+    if name in own:
+        return str(TOOL / own[name])
     return str(OUT / {"oversized": "oversized.ipynb"}.get(name, name))
 
 
@@ -1272,6 +1493,23 @@ def run_steps(page, context, net: Network, steps: list, lang: str, variant: str)
 
             page.route("**/api/auth/me", patch_me)
             page.reload()
+        elif kind == "api_edit":
+
+            def edit(route, *_request, change=EDITS[step[2]]) -> None:
+                response = route.fetch()
+                body = response.json()
+                change(body)
+                route.fulfill(response=response, json=body)
+
+            page.route(re.compile(step[1]), edit)
+            page.reload()
+        elif kind == "api_answer":
+            page.route(
+                re.compile(step[1]),
+                lambda route, *_request, status=step[2], body=step[3]: route.fulfill(
+                    status=status, json=body
+                ),
+            )
         elif kind == "login_as":
             c = SEED[step[1]]
             page.locator("input").nth(0).fill(c["user"])
