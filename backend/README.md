@@ -70,7 +70,7 @@ celery -A tasks.celery beat --loglevel=info
 
 ### Local stack with nanoColab
 
-`make dev-nanocolab` runs `scripts/dev-nanocolab.sh`. It starts nanoColab's local kind stack (`deploy/local/up.sh`, then `api.sh`) from a checkout at `../nano-colab` (or `NANOCOLAB_ROOT`), then LavBench: Postgres on 127.0.0.1:5433 (`LB_PG_PORT`), Redis on 127.0.0.1:6381 (`LB_REDIS_PORT`), Flask on 127.0.0.1:5001, Vite on http://localhost:5173, a Celery internal worker, beat, and one CPU evaluation worker in Docker. Everything it writes lives in `.local-nanocolab/`, including the nanoColab API key file and the admin login it prints.
+`make dev-nanocolab` runs `scripts/dev-nanocolab.sh`. It starts nanoColab's local kind stack (`deploy/local/up.sh`, then `api.sh`) from a checkout at `../nano-colab` (or `NANOCOLAB_ROOT`), then LavBench: Postgres on 127.0.0.1:5433 (`LB_PG_PORT`), Redis on 127.0.0.1:6381 (`LB_REDIS_PORT`), Flask on 127.0.0.1:5001, Vite on http://localhost:5173, a Celery internal worker, a score worker, beat, and one CPU evaluation worker in Docker. Everything it writes lives in `.local-nanocolab/`, including the nanoColab API key file and the admin login it prints.
 
 | Requirement | Version |
 | :--- | :--- |
@@ -140,7 +140,7 @@ This returns `{"error": "<message>", "code": "<ERR_*>"}` without a legacy `key` 
 
 ### C. Worker Sandbox Execution & Custom Evaluators
 - Competitor code is executed inside hardened Docker containers (`--network none`, `--cap-drop ALL`, `--user 65534`, `--read-only`, `--tmpfs /tmp:noexec,nosuid,size=128m`).
-- Custom evaluators (`evaluator.py`) are parsed via AST on upload (`services/evaluator_script.py`) and run on the worker as a limited subprocess (`services/evaluation/custom_evaluator.py`): the worker's own Python, a temporary folder with only the predictions, labels and options, no secrets in its environment, `CUSTOM_EVALUATOR_MEMORY_MB` and `CUSTOM_EVALUATOR_TIME_LIMIT_SECONDS` limits, and the whole process group killed at the time limit.
+- Custom evaluators (`evaluator.py`) are parsed and self-tested on upload and run on the server in a sandboxed subprocess (`services/evaluation/custom_evaluator.py`); workers never score. See section 6 of the [architecture document](../docs/source/architecture.md).
 
 ---
 

@@ -186,7 +186,7 @@ The platform evaluates untrusted competitor code in hardened Docker containers. 
 - No new Linux capabilities are granted
 - Writable paths are limited to `/app/` (volume) and `/tmp/` (tmpfs)
 - Resource limits (RAM, CPU, PIDs, time) remain enforced
-- Labels/ground truth never enter the sandbox — they are evaluated post-execution on the host
+- Labels/ground truth never enter the sandbox or reach a worker — every score is computed on the server (`services/scoring.py`, the `celery_score` worker)
 
 ## License
 

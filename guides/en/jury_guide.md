@@ -39,6 +39,7 @@ Jury members possess specialized operational privileges to manage competitors, r
 | Finalize a stage or the whole competition (locks the ranking) | **Yes** | **No** |
 | Download Scores CSV and Submissions ZIP archives | **Yes** | **Yes** |
 | Create, edit, or delete challenges, stages, tasks, or Docker images | **No** | **Yes** |
+| Upload, replace or remove a task's custom evaluator | **No** | **Yes** |
 | Manage admin or jury user accounts | **No** | **Yes** |
 | Trigger database backups or configure worker nodes | **No** | **Yes** |
 | View student workspaces (nanoColab): status, details and the workspace list | **Yes** | **Yes** |
@@ -122,6 +123,9 @@ The platform enforces double-blind privacy controls during active competition:
    A failure caused by the platform rather than the competitor's code (the submission could not be
    enqueued, no worker took it, its worker was lost, or the environment could not be prepared) also
    shows a **Platform error** badge (`failed_infra`); it never counts toward the competitor's limits.
+   So does a run that the task's custom evaluator failed to score (`evaluator_error`): the competitor
+   sees "The task's scoring script failed on this submission." Tell an administrator, who reads the
+   cause in the server log.
 3. Click any submission entry to show it in the submission viewer, which scrolls into view when it is below the list (on narrow screens):
    - The code cells executed in the container (**Submitted Code**).
    - The **Execution Log**: stdout and stderr streaming live from the worker sandbox while it runs, the stored log once it has finished.
@@ -133,7 +137,7 @@ The platform enforces double-blind privacy controls during active competition:
 **System status** in the sidebar shows how scoring and the workspaces of your competitions are doing, with the number of alerts next to it. It refreshes every 15 seconds while the tab is visible and says how old the data is. The jury sees a reduced view:
 
 - the overall status and the components **Website and API**, **Scoring** and **Workspaces (nanoColab)**, each **Operational**, **Degraded performance**, **Partial outage** or **Major outage**, with the reasons;
-- the scoring alerts ("No evaluation worker is online.", "Scoring is stuck", "Scoring is delayed", runs that failed for platform reasons) and the workspace and task alerts of your own competitions, with **Open the submission queue** or **Open the competition** where there is something to look at;
+- the scoring alerts ("The scoring worker is down", "No evaluation worker is online.", "Scoring is stuck", "Scoring is delayed", runs that failed for platform reasons) and the workspace and task alerts of your own competitions, with **Open the submission queue** or **Open the competition** where there is something to look at;
 - the **Submissions** counts: queued, running, the oldest wait, and completions, failures and platform failures in the last 15 minutes;
 - the **Workspaces** of your own competitions.
 
@@ -195,11 +199,12 @@ For tasks employing custom evaluation scripts (`evaluator.py`), jury members mus
 
 ### Custom Evaluator Scoring Logic
 
-Custom evaluators run dynamic Python functions (`evaluate(predictions_df, labels_df, options)`) inside the worker environment:
+Custom evaluators run dynamic Python functions (`evaluate(predictions_df, labels_df, options)`) on the server, in an isolated process (administrator guide, section 5). Only an administrator can upload, replace or remove an evaluator.
 
 - **Primary Metric Output**: The score value associated with `METRIC_NAME` forms the competitor's primary task score.
 - **Directionality Convention**: All evaluation metrics on LavBench are normalized such that **higher values represent better performance**.
 - **Secondary Metrics**: Custom scripts may compute auxiliary indicators (e.g., `raw_accuracy`, `latency_penalty`, `f1_score`, `precision`).
+- **Problems and failures**: a problem of the submission that the evaluator reports reaches the competitor and counts; a failure of the evaluator itself shows as **Platform error** and does not count (see section 4).
 
 ---
 
@@ -300,6 +305,7 @@ Jury members create and edit tasks like administrators. The task editor starts w
 - Saving sends the settings and notebooks first; the **Uploads** list at the top of the editor then removes the files marked for deletion and uploads the data files and the Hugging Face ZIP, one at a time, with progress, **Cancel** and **Retry** per row (administrator guide, "The Upload List").
 - The **Environment** tab holds the task's **Hugging Face data**, one ZIP of `models/<org>/<name>` and `datasets/<org>/<name>` folders (administrator guide, section 3). The jury can upload and remove it like an administrator until the workspaces are published; **Remove** takes effect on **Save Changes**.
 - The mode is locked once a competitor has submitted. So is the scoring: the metrics, the custom evaluator file, the public split percentage and `labels.parquet` are refused with "Scoring cannot change after competitors have submitted." and the editor disables them. Limits (RAM, time, GPU) and the import rules stay editable. Rescoring comes in a later release, so check the scoring with the baseline and in the test stage first.
-- After the workspaces are published, the folder and the public files are fixed, and only an administrator can replace hidden files or the evaluator. The jury sees **Reason for changing hidden files** disabled; ask an administrator for such a fix.
+- After the workspaces are published, the folder and the public files are fixed, and only an administrator can replace hidden files. The jury sees **Reason for changing hidden files** disabled; ask an administrator for such a fix.
+- Only an administrator can upload, replace or remove the custom evaluator, at any time, because it runs on the server.
 - Assigned jury members can download every task file, hidden ones included, at any time.
 

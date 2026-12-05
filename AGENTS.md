@@ -89,7 +89,7 @@ The backend is packaged: **no top-level `*_utils.py`, `config.py`, or `task_modu
 | Config (env vars) | `backend/config/__init__.py` | `from config import Config` |
 | Logging setup | `backend/config/log_config.py` | `from config.log_config import setup_logging` |
 | Pytest fixtures | `backend/config/conftest.py` | — (auto-loaded; root `backend/conftest.py` shim bootstraps env vars first) |
-| Celery app + beat | `backend/tasks/__init__.py` | `from tasks import celery` (task names `tasks.evaluate_submission`, ...) |
+| Celery app + beat | `backend/tasks/__init__.py` | `from tasks import celery` (task names `tasks.execute_submission`, `tasks.score_submission`, ...) |
 | Runner / image builder / system | `backend/tasks/task_modules/` | `from tasks.task_modules.X import ...` |
 | API errors | `backend/utils/error_utils.py` | `from utils.error_utils import err` |
 | Auth (JWT, cookies, roles) | `backend/utils/auth_utils.py` | `from utils.auth_utils import login_required, role_required` |
@@ -99,6 +99,8 @@ The backend is packaged: **no top-level `*_utils.py`, `config.py`, or `task_modu
 | WSGI entrypoint | `backend/utils/wsgi.py` | gunicorn target `utils.wsgi:app` |
 | OpenAPI spec (spectree) | `backend/utils/spec.py` | `from utils.spec import api` |
 | Evaluation engine | `backend/services/evaluation/` | `from services.evaluation import evaluate_predictions` |
+| Score step (server-side) | `backend/services/scoring.py` | `from services.scoring import run_score_step, send_score_job` |
+| Notebook runner (`NOTEBOOK_RUNNER`) | `backend/services/execution.py` | `from services.execution import notebook_runner` |
 | Admin bootstrap | `backend/scripts/setup-admin.py` | `python scripts/setup-admin.py` (or `/app/scripts/setup-admin.py` in Docker) |
 
 `backend/utils/` also holds small helpers: `access.py`, `audit.py`, `cache.py`, `cache_helpers.py`, `client_ip.py`, `competitor.py`, `dates.py`, `files.py`, `ipynb.py`, `json_utils.py`, `metadata.py`, `pagination.py`, `request_helpers.py`, `sse.py`, `streaming.py`, `text.py` (transliteration, task folder names), `version.py`.
@@ -140,6 +142,7 @@ cd backend && rg -n "from (error_utils|worker_utils|sse_utils|cache_utils|log_co
 ```bash
 flask run (via app.py)                 # API server
 celery -A tasks.celery worker          # worker
+WORKER_ROLE=score celery -A tasks.celery worker -Q score   # score worker (compose: celery_score)
 celery -A tasks.celery beat            # beat scheduler
 gunicorn "utils.wsgi:app" ...          # production (see backend/Dockerfile)
 ```
@@ -361,6 +364,7 @@ micromamba run -n lavbench_backend pytest tests/test_exceptions_pytest.py::TestC
 - One test file per route module (`test_X_routes_pytest.py`)
 - Assert status code + error code: `assert resp.status_code == 422` / `assert resp.get_json()["code"] == "ERR_VALIDATION"`
 - `selected_cells` must be `list[dict]`: `[{"source": "print(1)"}]`, not `["print(1)"]`
+- An uploaded evaluator runs its self-test (`CUSTOM_EVALUATOR_PYTHON` is the test interpreter), so fixtures need a working `def evaluate(submission, labels, options): return {...}`; file submissions dispatch through `tasks.score_submission.apply_async`, notebooks through `tasks.execute_submission.apply_async`
 - The database is `sqlite:///:memory:`, but the suite needs a **Redis** at `CELERY_BROKER_URL` (each xdist worker uses its own database index). Without one, cache- and lock-dependent tests pass vacuously or fail. Redis has 16 databases and workers `gw0`-`gw14` get databases 1-15, so keep `-n` at 15 or below; more workers share database 15 and flake.
 
 ### Frontend
@@ -565,7 +569,8 @@ def test_something(client, db_session, tokens, auth_headers, sample_challenge):
 | Rate limiting | Per-user per-endpoint Lua atomic counters (fails closed: a request Redis cannot count gets 503 `ERR_SERVICE_BUSY` with `Retry-After`) |
 | PII | Fernet-encrypted at rest |
 | Sandbox | `--network none --cap-drop ALL --read-only --security-opt no-new-privileges --pids-limit 64`, no swap, tmpfs /tmp |
-| Ground truth | labels.parquet evaluated server-side, never in sandbox |
+| Ground truth | Labels, the evaluator and the split secret stay on the server; workers never receive them |
+| Custom evaluators | Admin-only upload with a self-test; run on the server in a sandboxed subprocess (`utils/limited_launcher.py`: rlimits, no-new-privs, Landlock, seccomp, clean env) |
 | HF keys | Fetched on-demand via API, never stored in Redis |
 
 ---
@@ -613,14 +618,16 @@ cd backend && micromamba run -n lavbench_backend mypy . --no-incremental
 - **RUF001 in utils/text.py** is intentional (Bulgarian→Latin transliteration) — ignore via per-file-ignores
 - **Tests need a Redis, not Docker** — the database is `sqlite:///:memory:`; see Testing
 - **One submission path** — every submission (cells, baselines, later file and workspace uploads) is created by `services.submission_service.create_submission`, which applies registration, the window and readiness gates, the AST rules and the quotas. Never insert a `Submission` from a route
-- **Quota rules** — a rejected notebook creates no row; baselines and `detailed_status="failed_infra"` (platform failures: enqueue, never picked up, lost worker, sync, GPU, Docker, image build, Celery soft limit) never count; the daily limit resets at midnight in the challenge timezone (`utils.dates.local_day_start_utc`)
+- **Every score on the server** — workers only execute notebooks and upload the Parquet to `POST /api/worker/submission-output/<id>`; `services.scoring.run_score_step` (queue `score`, `celery_score`) scores both modes. Never accept a score from a worker
+- **`NOTEBOOK_RUNNER`** (`workers` or `none`) — notebook dispatch goes only through `services.execution.notebook_runner()`; with `none`, notebook tasks and submits are refused with `ERR_NOTEBOOK_RUNS_UNAVAILABLE`
+- **Quota rules** — a rejected notebook creates no row; baselines and `detailed_status="failed_infra"` (platform failures: enqueue, never picked up, lost worker, sync, GPU, Docker, image build, Celery soft limit, a failing evaluator with `failure_code="evaluator_error"`) never count; the daily limit resets at midnight in the challenge timezone (`utils.dates.local_day_start_utc`)
 - **One home for result rules** — deadlines with the grace, the run that counts, the final-selection window and when finalising is possible live only in `services/contest_rules.py`; routes, queries and the frontend use it (or the values the API sends) and never re-implement them
 - **One status writer** — submission statuses and the final selection change only through `services.submission_status` (`transition`, `select_final`): a conditional UPDATE against the transition table that returns whether it applied; never assign `Submission.status` in a writer
 - **One score-visibility rule** — whether a viewer may see private scores comes only from `utils.score_visibility.can_view_private_scores` (admins always, jury once final, competitors once final and revealed); responses null what may not be seen, and the frontend follows the data
 - **One window rule** — whether a competition, stage or task is not started, open, in grace, frozen or closed, and its `changes_at`, come only from `services.contest_rules.window_state`; clients render the `window` the API sends and never derive it from their own clock
 - **One ranking key** — every leaderboard, the official ranking and the scores CSV order rows with `contest_rules.ranking_key` and rank them with `assign_overall_ranks`: equal values share a rank and list alphabetically by the shown name; runtime never breaks ties
 - **Leaderboard bytes are per audience** — the cached bytes hold no per-student data; build them only through `leaderboard_service.leaderboard_audience` and `leaderboard_bytes`, and add any new visibility input to the audience
-- **Maintenance goes to the broadcast queue** — per-host jobs route to `host_maintenance` (a Celery `Broadcast`), never to `cpu_queue` or `gpu_queue`, which carry only evaluations
+- **Maintenance goes to the broadcast queue** — per-host jobs route to `host_maintenance` (a Celery `Broadcast`), never to `cpu_queue`, `gpu_queue` or `score`, which carry only notebook runs and score jobs
 - **No Celery `inspect` in web code** — worker and queue status come from worker heartbeats (`worker_spec:*`, refreshed every `WORKER_HEARTBEAT_SECONDS`) and markers through `GET /api/status`, `GET /api/admin/system-status` and `GET /api/jury/system-status`
 - **SSE events are signal-only** — streams send `{"event": "update"}` and the client refetches the REST endpoint; release the DB session before streaming and never query the DB inside a generator (log lines are the only data stream)
 - **End the transaction before reading a large request body** — the web engine sets `idle_in_transaction_session_timeout`, so commit or remove the session after the auth checks in upload routes

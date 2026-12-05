@@ -59,11 +59,11 @@ def _coerce_list(value):
     return list(value)
 
 
-def _validate_columns(df, required, label="DataFrame"):
-    """Check required columns exist and return missing list."""
+def _validate_columns(df, required, label="DataFrame", error=ValueError):
+    """Raise *error* when a required column is missing."""
     missing = [c["name"] for c in required if c["name"] not in df.columns]
     if missing:
-        raise ValueError(
+        raise error(
             f"{label} missing required columns: {missing}. "
             f"Available: {list(df.columns)}"
         )
@@ -99,7 +99,9 @@ def evaluate(df_sub, df_labels, options=None):
     max_items = _get_option(opts, "max_items", 1000)
 
     # --- 2. Column validation ---
-    _validate_columns(df_sub, SUBMISSION_COLUMNS, "Submission")
+    # ParticipantVisibleError (provided by the platform) shows the student its message and
+    # counts the run as an invalid submission; any other error is an evaluator error
+    _validate_columns(df_sub, SUBMISSION_COLUMNS, "Submission", ParticipantVisibleError)
     _validate_columns(df_labels, LABELS_COLUMNS, "Labels")
 
     # --- 3. Align IDs (intersection) ---

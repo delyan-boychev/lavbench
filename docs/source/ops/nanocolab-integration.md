@@ -86,7 +86,7 @@ datasets/<org>/<name>/
 
 | Task mode | What LavBench exports, and when | Then |
 |---|---|---|
-| File submission | `<folder>/submission.parquet` and `<folder>/solution.ipynb`, both required, when the student clicks Submit | LavBench checks the Parquet and scores it on its own CPU evaluation workers; no student code runs |
+| File submission | `<folder>/submission.parquet` and `<folder>/solution.ipynb`, both required, when the student clicks Submit | LavBench checks the Parquet and scores it on its own server (the score worker); no student code runs |
 | Notebook evaluation | `<folder>/solution.ipynb`, when the student clicks "Load from workspace" | the student picks cells in LavBench, which runs them in its own sandbox and scores the output; uploading a notebook still works |
 
 - **Export:** one `POST /v1/workspaces/{workspace_id}/export/describe` call first gives every file's size and sha256 without moving their content, which is enough for LavBench's quota and duplicate checks; only then are the files streamed with `POST .../export/raw` (`Content-Length` and `Repr-Digest`), both at once. LavBench stops at 20 MiB (`NANOCOLAB_EXPORT_MAX_BYTES`) while it streams, refuses a body that does not match the digest, the length or the description (`FILE_CHANGED` included), and scores its own stored copy. `EXPORTS_BUSY` (503, `Retry-After: 2`) is passed on as `ERR_NANOCOLAB_UNAVAILABLE`. A Parquet that fails LavBench's check, or that the student already sent, never becomes a submission.
