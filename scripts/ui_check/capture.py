@@ -126,12 +126,23 @@ def session_ends_in(body: dict, seconds: int) -> dict:
     return {**body, "session_expires_at": ends}
 
 
-def build_states(body: dict) -> dict:
+def build_states(body: dict, show_message: bool = True) -> dict:
+    """Unpublished builds building, failed and waiting, with the status each one gives."""
     unpublished = [
         row for row in body.get("environments", []) if row.get("id") and not row["published_at"]
     ]
     for row, build in zip(unpublished, BUILDS, strict=False):
-        row["build"] = build
+        failed = build["state"] == "FAILED"
+        # Like the API, only admins read nanoColab's text
+        error = build["error"] if show_message else None
+        row["build"] = {**build, "error": error}
+        if row["status"]["state"] != "off":
+            row["status"] = {
+                **row["status"],
+                "state": "problem" if failed else "preparing",
+                "code": "ERR_ENVIRONMENT_BUILD_FAILED" if failed else None,
+                "message": error,
+            }
     return body
 
 
@@ -574,7 +585,7 @@ def workspace_scenarios() -> list[tuple]:
             "ws_jury",
             "workspaces-view-build-states-readonly",
             "/admin",
-            [("patch_api", "build_states"), trial],
+            [("patch_api", "build_states", False), trial],
             WORKSPACES_VIEW,
         ),
         (
