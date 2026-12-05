@@ -126,38 +126,67 @@ def test_cpu_torch_comes_only_from_the_pytorch_cpu_index(uv):
     assert "numpy" not in uv.pyproject.split("[tool.uv.sources]")[1]
 
 
+# What uv 0.13.13 prints for each refusal, with the project named lavbench-environment
+NO_SOLUTION = "error: No solution found when resolving dependencies\n  cause: "
+NO_BUILD_HINT = (
+    "\nhint: Wheels are required for `{0}` because building from source is disabled for "
+    "all packages (i.e., with `--no-build`)\n"
+)
+
+
 @pytest.mark.parametrize(
     ("stderr", "reason", "package", "unavailable"),
     [
         (
-            "  x No solution found when resolving dependencies:\n"
-            "  Because nosuchpkg was not found in the package registry and you require "
-            "nosuchpkg, we can conclude that your requirements are unsatisfiable.",
+            NO_SOLUTION + "Because this-package-does-not-exist-lavbench was not found in the "
+            "package registry and lavbench-environment depends on "
+            "this-package-does-not-exist-lavbench==1.0.0, we can conclude that your "
+            "requirements are unsatisfiable.\n",
             "not_found",
-            "nosuchpkg",
+            "this-package-does-not-exist-lavbench",
             False,
         ),
         (
-            "  x No solution found when resolving dependencies:\n"
-            "  Because there is no version of pandas==9.9.9 and you require pandas==9.9.9, "
-            "we can conclude that your requirements are unsatisfiable.",
+            NO_SOLUTION + "Because scikitlearn was not found in the package registry and "
+            "lavbench-environment depends on scikitlearn==1.7.2, we can conclude that your "
+            "requirements are unsatisfiable.\n",
+            "not_found",
+            "scikitlearn",
+            False,
+        ),
+        (
+            NO_SOLUTION + "Because there is no version of pandas==0.0.999 and "
+            "lavbench-environment depends on pandas==0.0.999, we can conclude that your "
+            "requirements are unsatisfiable.\n",
             "version_not_found",
             "pandas",
             False,
         ),
         (
-            "  x No solution found when resolving dependencies:\n"
-            "  Because oldpkg==0.1 has no wheels with a matching platform tag and you require "
-            "oldpkg==0.1, we can conclude that your requirements are unsatisfiable.",
-            "no_wheel",
-            "oldpkg",
+            NO_SOLUTION + "Because pandas==2.3.3 depends on numpy>=1.26.0 and "
+            "lavbench-environment depends on pandas==2.3.3, we can conclude that "
+            "lavbench-environment depends on numpy>=1.26.0.\n         And because "
+            "lavbench-environment depends on numpy==1.20.0, we can conclude that your "
+            "requirements are unsatisfiable.\n",
+            "conflict",
+            None,
             False,
         ),
         (
-            "  x No solution found when resolving dependencies:\n"
-            "  Because pandas==2.3.3 depends on numpy>=1.26 and you require numpy==1.0, ...",
-            "conflict",
-            None,
+            NO_SOLUTION + "Because pycrypto==2.6.1 has no usable wheels and "
+            "lavbench-environment depends on pycrypto==2.6.1, we can conclude that your "
+            "requirements are unsatisfiable.\n" + NO_BUILD_HINT.format("pycrypto"),
+            "no_wheel",
+            "pycrypto",
+            False,
+        ),
+        # No numpy 1.21.0 wheel exists for Python 3.12
+        (
+            NO_SOLUTION + "Because numpy==1.21.0 has no usable wheels and "
+            "lavbench-environment depends on numpy==1.21.0, we can conclude that your "
+            "requirements are unsatisfiable.\n" + NO_BUILD_HINT.format("numpy"),
+            "no_wheel",
+            "numpy",
             False,
         ),
         (
