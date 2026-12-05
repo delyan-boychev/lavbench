@@ -472,7 +472,6 @@ def seed_crowd(api: smoke.Api, container: str, task_files: dict) -> dict:
             "start_time": iso(-dt.timedelta(hours=1)),
             "end_time": iso(dt.timedelta(days=2)),
             "timezone": "Europe/Sofia",
-            "gpu_required": False,
         },
     )
     if code != 201:
