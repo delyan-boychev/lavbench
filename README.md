@@ -78,7 +78,7 @@ flowchart TD
 
 - A Linux server with Docker Engine and Docker Compose 2.24 or later.
 - [micromamba](https://mamba.readthedocs.io/en/latest/installation/micromamba-installation.html), Python 3.12 and Node.js 26 for the setup scripts (`.python-version`, `.nvmrc`).
-- A Linux kernel with Landlock (5.13 or newer) on the server, for custom evaluators.
+- A Linux kernel with Landlock (5.13 or newer) on the server, for custom evaluators and the check of submitted Parquet files.
 - For notebook tasks, one or more evaluation workers: Linux machines with Docker; GPU workers also need the NVIDIA driver and the NVIDIA Container Toolkit. A platform with file tasks only needs none (`make setup` asks).
 
 ## Deploy

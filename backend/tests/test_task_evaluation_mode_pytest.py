@@ -442,9 +442,9 @@ def test_a_bad_baseline_on_update_leaves_the_task_as_it_was(
     seen = []
     original = file_submission._run_child
 
-    def watched(*args):
+    def watched(*args, **kwargs):
         seen.append(db_session().in_transaction())
-        return original(*args)
+        return original(*args, **kwargs)
 
     monkeypatch.setattr(file_submission, "_run_child", watched)
     bad = parquet(pd.DataFrame({"id": [7, 8], "prediction": [0, 1]}))

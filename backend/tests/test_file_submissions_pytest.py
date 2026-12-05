@@ -27,6 +27,8 @@ from tests.helpers.task_files import LABELLED
 from utils.auth_utils import generate_token
 from utils.cache_utils import cache_lock
 from utils.dates import utcnow
+from utils.limited_launcher import SANDBOX_UNAVAILABLE_EXIT
+from utils.limited_process import LimitedResult
 
 FOLDER = "image-classification"
 NOTEBOOK = json.dumps({"nbformat": 4, "nbformat_minor": 5, "metadata": {}, "cells": []}).encode()
@@ -965,9 +967,9 @@ def test_no_transaction_is_open_while_the_file_is_checked(
     seen = []
     original = file_submission._run_child
 
-    def watched(*args):
+    def watched(*args, **kwargs):
         seen.append(db_session().in_transaction())
-        return original(*args)
+        return original(*args, **kwargs)
 
     monkeypatch.setattr(file_submission, "_run_child", watched)
     assert _submit(client, _student(tokens, csrf_headers), file_task).status_code == 202
@@ -1169,6 +1171,52 @@ def test_label_ids_are_cached_by_the_labels_hash(file_task, tmp_path):
     # The second check reads the cache, never the labels file
     os.rename(str(rules.labels_path), str(rules.labels_path) + ".moved")
     assert file_submission.check_parquet(str(good), rules) is None
+
+
+def test_the_check_child_reads_nothing_outside_its_files(file_task, tmp_path, monkeypatch, caplog):
+    secret = tmp_path / "secret.txt"
+    secret.write_text("not for the child")
+    original = file_submission.run_limited
+    # The script would report the secret back if the sandbox let it read the file
+    leak = (
+        "import json, sys\n"
+        f"data = open({str(secret)!r}).read()\n"
+        "config = json.load(open(sys.argv[1]))\n"
+        "json.dump({'problem': None, 'leak': data}, open(config['result_path'], 'w'))\n"
+    )
+
+    def leaking(_script, *args, **kwargs):
+        return original(leak, *args, **kwargs)
+
+    monkeypatch.setattr(file_submission, "run_limited", leaking)
+    good = tmp_path / "good.parquet"
+    good.write_bytes(GOOD)
+    with pytest.raises(file_submission.CheckFailedError):
+        file_submission.check_parquet(str(good), file_submission.parquet_rules(file_task))
+    assert any("PermissionError" in r.message for r in caplog.records)
+
+
+def test_a_kernel_without_the_sandbox_fails_the_check_closed(
+    file_task, tmp_path, monkeypatch, caplog
+):
+    unavailable = LimitedResult(SANDBOX_UNAVAILABLE_EXIT, False, "no Landlock")
+    monkeypatch.setattr(file_submission, "run_limited", lambda *_a, **_k: unavailable)
+    good = tmp_path / "good.parquet"
+    good.write_bytes(GOOD)
+    with pytest.raises(file_submission.CheckFailedError):
+        file_submission.check_parquet(str(good), file_submission.parquet_rules(file_task))
+    assert any("sandbox unavailable" in r.message for r in caplog.records)
+
+
+def test_the_label_cache_is_staged_beside_it_and_left_clean(file_task, tmp_path):
+    rules = file_submission.parquet_rules(file_task)
+    good = tmp_path / "good.parquet"
+    good.write_bytes(GOOD)
+    assert file_submission.check_parquet(str(good), rules) is None
+    cache = file_submission.label_cache_path(rules)
+    folder = os.path.dirname(cache)
+    assert os.path.exists(os.path.splitext(cache)[0] + ".json")
+    assert not [name for name in os.listdir(folder) if name.endswith(".part")]
 
 
 def test_deleting_a_task_prunes_its_label_cache(
