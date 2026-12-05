@@ -514,7 +514,7 @@ class TestRunCommandStreaming:
         assert "volumes" not in create_kwargs
         # Before the run, a root helper with only CAP_CHOWN gives the volume to the sandbox user
         helper = mock_client.containers.run.call_args.kwargs
-        assert helper["entrypoint"] == ["chown", "65534:65534", "/app"]
+        assert helper["entrypoint"] == ["/bin/chown", "65534:65534", "/app"]
         assert (helper["user"], helper["cap_drop"], helper["cap_add"]) == (
             "0:0",
             ["ALL"],
@@ -813,7 +813,7 @@ class TestSeededRunCommandStreaming:
         assert is_timeout is False
         # The only other container is the helper that hands the volume to the sandbox user
         mock_client.containers.run.assert_called_once()
-        assert mock_client.containers.run.call_args.kwargs["entrypoint"][0] == "chown"
+        assert mock_client.containers.run.call_args.kwargs["entrypoint"][0] == "/bin/chown"
         mock_client.containers.create.assert_called_once()
         create_kwargs = mock_client.containers.create.call_args[1]
         assert create_kwargs["mounts"][0]["Source"] == "lavbench_seed_vol"

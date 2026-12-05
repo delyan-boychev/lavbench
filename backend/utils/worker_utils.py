@@ -435,10 +435,12 @@ def _own_seed_volume(
 
     Environment images do not own the working directory, and put_archive ignores the
     archive's root entry, so a short root container with only CAP_CHOWN hands it over.
+    The absolute path keeps a package's console script named chown in /usr/local/bin from
+    running as root.
     """
     docker_client.containers.run(
         image=image_tag,
-        entrypoint=["chown", f"{SANDBOX_UID}:{SANDBOX_GID}", working_dir],
+        entrypoint=["/bin/chown", f"{SANDBOX_UID}:{SANDBOX_GID}", working_dir],
         user="0:0",
         network_mode="none",
         cap_drop=["ALL"],
