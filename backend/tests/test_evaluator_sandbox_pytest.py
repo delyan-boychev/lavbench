@@ -351,7 +351,11 @@ class TestProcesses:
                 """
             )
         except EvaluationError as exc:
-            assert exc.code in {"EVALUATOR_EXECUTION_FAILED", "EVALUATOR_TIMEOUT"}
+            assert exc.code in {
+                "EVALUATOR_EXECUTION_FAILED",
+                "EVALUATOR_PROCESS_CRASHED",
+                "EVALUATOR_TIMEOUT",
+            }
         else:
             assert result["threads"] < 100000
         assert time.monotonic() - started < 60
@@ -465,6 +469,22 @@ class TestFailClosed:
         )
         assert error.code == "EVALUATOR_PARTICIPANT_ERROR"
         assert str(error) == "The id column has gaps."
+
+    @pytest.mark.parametrize(
+        ("returncode", "output", "detail"),
+        [
+            (-6, "terminate called without an active exception", "terminate called"),
+            (-9, "", "it was stopped by SIGKILL."),
+        ],
+    )
+    def test_a_child_killed_by_a_signal_is_a_crash(self, mocker, returncode, output, detail):
+        mocker.patch(
+            "services.evaluation.custom_evaluator.run_limited",
+            return_value=LimitedResult(returncode, False, output),
+        )
+        error = _fails("return {'score': 1.0}")
+        assert error.code == "EVALUATOR_PROCESS_CRASHED"
+        assert error.detail.startswith(detail)
 
 
 class TestFilter:

@@ -12,7 +12,7 @@ import pytest
 from config import Config
 from models import Submission, Task, db
 from models.submission import submission_files_dir
-from services import file_submission, scoring
+from services import file_submission, scoring, status_service
 from services.evaluation import (
     derive_task_split_key,
     evaluate_predictions,
@@ -30,6 +30,7 @@ from services.submission_status import (
     failure_code,
 )
 from utils.cache_utils import SCORE_QUEUE
+from utils.dates import utcnow
 
 IDS = list(range(1, 21))
 LABELS = pd.DataFrame({"id": IDS, "label": [i % 2 for i in IDS]})
@@ -217,6 +218,22 @@ def test_a_crashing_evaluator_is_not_the_students_fault(make_task, make_row, eva
     # Only ParticipantVisibleError messages may reach the student; others can quote labels
     assert "boom" not in sub.logs
     assert not _counted(sub)
+
+
+def test_a_crashed_evaluator_process_is_an_evaluator_error(make_task, make_row, evaluator_env):
+    code = "import os\ndef evaluate(submission, labels, options):\n    os.abort()\n"
+    task = make_task(metrics={"score": {"weight": 1.0}}, evaluator=code)
+    outcome, sub = _score(make_row(task))
+    assert outcome == FAILED
+    assert (sub.status, sub.detailed_status) == (FAILED, INFRA_FAILURE)
+    assert failure_code(sub.status, sub.detailed_status, sub.failure_code) == "evaluator_error"
+    assert "The task's evaluator failed (EVALUATOR_PROCESS_CRASHED)." in sub.logs
+    assert not _counted(sub)
+    # The task's alert counts it; the platform's failure count does not
+    now = utcnow()
+    failing = status_service._evaluator_failures(now)
+    assert [(f.task_id, f.count) for f in failing] == [(str(task.id), 1)]
+    assert status_service._submission_counts(now, 6)["failed_infra_last_15m"] == 0
 
 
 def test_a_participant_visible_error_is_an_invalid_submission(make_task, make_row, evaluator_env):

@@ -7,6 +7,7 @@ import logging
 import math
 import os
 import shutil
+import signal
 import tempfile
 from typing import Any
 
@@ -230,6 +231,15 @@ def run_custom_evaluator_splits(
                 "EVALUATOR_TIMEOUT",
                 f"Custom evaluator exceeded the {time_limit} second time limit.",
             )
+        if run.returncode < 0:
+            # Python code ends with a status; a signal means a native crash or the host killed it
+            cause = _last_line(run.output_tail, run.returncode)
+            logger.error("Custom evaluator process crashed (rc=%s): %s", run.returncode, cause)
+            raise EvaluationError(
+                "EVALUATOR_PROCESS_CRASHED",
+                f"The custom evaluator process crashed: {cause}",
+                cause,
+            )
         if run.returncode == _EXIT_PARTICIPANT_ERROR:
             message = _participant_error(result_path)
             raise EvaluationError("EVALUATOR_PARTICIPANT_ERROR", message, message)
@@ -267,4 +277,9 @@ def _last_line(output: str, returncode: int) -> str:
     lines = [line.strip() for line in output.splitlines() if line.strip()]
     if lines:
         return lines[-1][:500]
-    return "it was stopped by a limit." if returncode < 0 else f"exit status {returncode}."
+    if returncode < 0:
+        try:
+            return f"it was stopped by {signal.Signals(-returncode).name}."
+        except ValueError:
+            return f"it was stopped by signal {-returncode}."
+    return f"exit status {returncode}."
