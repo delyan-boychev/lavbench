@@ -85,7 +85,7 @@ kombu==5.7.0
     # via celery
 lazy-loader==0.5
     # via scikit-image
-mako==1.4.1
+mako==1.4.2
     # via alembic
 markupsafe==3.0.3
     # via
