@@ -82,10 +82,10 @@ Browser (React SPA) ──> Nginx (Port 80 / 443, HTTP(S) / SSE Reverse Proxy)
 1. User uploads .ipynb → POST /api/challenges/<id>/parse-notebook
 2. User selects code cells → POST /api/tasks/<id>/submit
 3. Server: every route creates submissions through one function, `services.submission_service.create_submission`: registration, window and readiness gates, then pre-execution AST validation (IPython magic stripping, banned_imports check). Rejected code returns diagnostics without creating a Submission or consuming quota; accepted code passes the quota checks (the daily limit per task, which resets at midnight in the challenge timezone, then the task's rolling quota; baselines and `failed_infra` platform failures never count) and the limit of active runs per competitor → creates the Submission → sends the execute job (`tasks.execute_submission`, `cpu_queue` or `gpu_queue`) at its fair-share priority (see "Evaluation queue" below; an enqueue failure marks it `failed_infra`)
-4. Worker Node: picks up job → pulls the stage's environment image by the digest recorded at dispatch, if it is not on the host yet (section 5) → seeds the run directory (submission script + the task's public files) into the sandbox via put_archive
-5. Hardened Sandbox Container: launches execution with zero-trust security parameters
-6. Competitor Code: executes inside container → writes submission.parquet output (pulled back via get_archive)
-7. Worker Node: reports its logs and run time → uploads submission.parquet to POST /api/worker/submission-output/<id> → the server stores it with the submission and sends the score job (`tasks.score_submission`, queue `score`)
+4. Worker Node: picks up job → pulls the stage's environment image by the digest recorded at dispatch, if it is not on the host yet (section 5) → seeds `/workspace/<folder>/` (solution.ipynb with the cells to run + copies of the task's public files) into the sandbox via put_archive, and mounts the public files read-only at `/competition/<folder>/`
+5. Hardened Sandbox Container: launches the notebook driver with zero-trust security parameters
+6. Competitor Code: the cells run in order in one IPython kernel, in `/workspace/<folder>/` → writes submission.parquet output (pulled back via get_archive, with the executed notebook)
+7. Worker Node: reports its logs and run time → uploads the executed notebook to POST /api/worker/executed-notebook/<id> → uploads submission.parquet to POST /api/worker/submission-output/<id> → the server stores it with the submission and sends the score job (`tasks.score_submission`, queue `score`)
 8. Score Worker (celery_score): checks the Parquet → scores it against labels.parquet (built-in metrics and evaluator.py) → updates Submission status & scores → publishes SSE event → invalidates leaderboard cache
 ```
 
@@ -162,7 +162,7 @@ Browser (React SPA) ──> Nginx (Port 80 / 443, HTTP(S) / SSE Reverse Proxy)
 - **Оставащи изпълнения и позиция в опашката.** `GET /api/challenges/<id>/my-status` (само за състезатели; администраторите и журито получават `ERR_ACCESS_DENIED`) връща `server_time`, `active_runs` и `max_active_runs`, `final_selection_window_seconds`, `grace_seconds`, за всяка видима задача — използваните и оставащите за днес изпълнения с `resets_at`, текущото състояние на плаващата квота, `can_submit` с `blocked` (`code`, `limit` и `resets_at` на първата квота, която ново изпълнение би надвишило, взети от същия `quota_block`, който използва и проверката при изпращане, така че клиентът никога не изчислява повторно правилото за квотата), `scored_runs` и `submit_paths`, както и чакащите в опашката изпълнения на състезателя с тяхната `queue_position`. При поставяне в опашката се записват `queue_name` и `queue_priority` на всяко изпълнение; `queue_positions()` номерира всички чакащи изпълнения с една заявка (`row_number()` за всяка опашка, по приоритет, после по време на създаване, после по идентификатор) и кешира резултата в кеша Redis за 5 сек., като изчислението се извършва само от един процес в даден момент. Заявка, която завари изчислението заето, не получава позиция. Позицията е приблизителна: изпълнения на администратори и жури, както и предварително изтеглящи работни възли, могат да минат напред. Собствените чакащи изпълнения на състезателя в списъците с решения също съдържат `queue_position` и `selectable`.
 - **Натоварен Redis.** Когато Redis не може да отговори на заявката за заключване при изпращане, подаването получава `ERR_SERVICE_BUSY` (503, с `Retry-After`) вместо `ERR_SUBMIT_LOCKED`; не се създава нищо.
 
-Базовото решение на задача с файл е нейният скрит файл `baseline_submission.parquet`, който при качване се проверява по същия начин като ученически файл (`ERR_BASELINE_SUBMISSION_INVALID`, 422) и се оценява по същия път. Журито и администраторите изтеглят Parquet файла и бележника на решението от `GET /api/submissions/<id>/files/parquet` и `.../files/notebook`; докато състезанието е двойно сляпо, имената на файловете за журито съдържат псевдонима, а никога истинското име. Разпределените членове на журито и администраторите могат да изтеглят всеки файл на задачата, включително скритите, по всяко време – дори преди началото; състезателите никога не получават достъп до скрити файлове. При решения на един и същ ученик с равни резултати се зачита по-ранното.
+Базовото решение на задача с файл е нейният скрит файл `baseline_submission.parquet`, който при качване се проверява по същия начин като ученически файл (`ERR_BASELINE_SUBMISSION_INVALID`, 422) и се оценява по същия път. Журито и администраторите изтеглят Parquet файла и бележника на решението от `GET /api/submissions/<id>/files/parquet` и `.../files/notebook`, а изпълнения бележник от изпълнението на бележник — от `.../files/executed`; докато състезанието е двойно сляпо, имената на файловете за журито съдържат псевдонима, а никога истинското име. Разпределените членове на журито и администраторите могат да изтеглят всеки файл на задачата, включително скритите, по всяко време – дори преди началото; състезателите никога не получават достъп до скрити файлове. При решения на един и същ ученик с равни резултати се зачита по-ранното.
 
 ### Параметри за изолация на контейнера с изолирана среда
 
@@ -176,17 +176,18 @@ Browser (React SPA) ──> Nginx (Port 80 / 443, HTTP(S) / SSE Reverse Proxy)
 | `--no-new-privileges` | Предотвратява ескалация на привилегиите на процеса чрез SUID изпълними файлове. |
 | `--tmpfs /tmp:noexec,nosuid,size=128m` | Временна директория в паметта с ограничен размер, в която не могат да се изпълняват бинарни файлове и която не заема дисково пространство на хоста. |
 | `--memory-swap` = лимит на паметта | Деактивира swap паметта — гарантира незабавно прекратяване от OOM механизма на ядрото при превишаване на лимита на паметта. Лимитът е `memory_gib` на етапа; работен възел с по-малка изолирана среда отхвърля изпълнението (раздел 10). |
-| `--pids-limit 64` | Ограничава общия брой процеси за защита от fork бомби. |
-| `--ulimit nofile=256:256` | Ограничава броя на отворените файлови дескриптори. |
+| `--pids-limit 256` | Ограничава процесите и нишките (контролерът `pids` отчита и двете) за защита от fork бомби. Неактивно IPython ядро вече използва около 12, а драйверът — около 6, като библиотеките за числени пресмятания стартират пул от нишки за всяко CPU, затова 64 оставяше твърде малко резерв. |
+| `--ulimit nofile=1024:1024` | Ограничава броя на отворените файлови дескриптори. ZeroMQ сокетите на ядрото и импортираните от бележника библиотеки изискват повече от 256. |
 | `--cpus` | `cpu_cores` на етапа; работен възел с по-малко `CPU_CORES_PER_TASK` / `GPU_CORES_PER_TASK` отхвърля изпълнението (раздел 10). |
 | `--gpus device=<id>` | Само при GPU изпълнения: единственото устройство от `WORKER_GPU_ID`, за което изпълнението е придобило заключване в Redis (`gpu:lock:<host>:<id>`), подобно на начина, по който приставка за устройства в Kubernetes или Slurm GRES предоставя конкретни устройства на дадено задание. Заключването съхранява идентификатора на решението за това изпълнение и изтича 10 мин (гратисният период за осиротели изолирани среди) след твърдото ограничение на Celery за изпълнението, така че работен възел, прекъснат по време на изпълнение, освобождава устройството след разчистването на изолираната му среда; изпълнението изтрива заключването само докато то все още съдържа собствения му идентификатор (освобождаване с проверка на собственика по шаблона за заключване чрез `SET` в Redis). Никога не се използва `--gpus all`: изпълнение, което не може да придобие заключване за устройство, приключва като `failed_infra` с код `gpu_unavailable` и не изразходва от квотата. |
 | `--user 65534:65534` | Кодът се изпълнява като `nobody`, никога като root. |
 | `--storage-opt size` | Задължителна квота за записваемия коренов слой на контейнера (`WORKER_SANDBOX_STORAGE_OPT`, по подразбиране `8g`). Оценяването спира с грешка, ако драйверът за съхранение на Docker не може да я приложи. |
 
 > **Известно ограничение:** `WORKER_SANDBOX_STORAGE_OPT` покрива само записваемия коренов слой на
-> контейнера. Отделният анонимен том за всяко изпълнение, монтиран в `/app` (rw), е извън тази
-> квота и **няма дискова квота**; кодът на състезателя може да го запълни до достигане на дисковия лимит
-> на хоста. Паметта, CPU, броят процеси и реалното изминало време остават ограничени, но тези механизми не ограничават `/app`.
+> контейнера. Отделният том за всяко изпълнение, монтиран в `/workspace` (rw), към който сочи и `TMPDIR`, е
+> извън тази квота и **няма дискова квота**; кодът на състезателя може да го запълни до достигане на дисковия
+> лимит на хоста. Паметта, CPU, броят процеси и реалното изминало време остават ограничени, но тези механизми
+> не ограничават `/workspace`.
 
 ### Структура на постоянното съхранение
 
@@ -203,23 +204,81 @@ Browser (React SPA) ──> Nginx (Port 80 / 443, HTTP(S) / SSE Reverse Proxy)
 - **Локален режим с micromamba**: работният възел се изпълнява като процес на хоста и използва обикновени директории на хоста
   (`TASK_CACHE_DIR`, `HF_CACHE_DIR`, `LAVBENCH_WORKSPACE_DIR`) — без участието на Docker томове.
 
-### Изолирана среда `/app`: анонимен том за всяко изпълнение
+### Изолирана среда `/workspace`: анонимен том за всяко изпълнение
 
-Всяко решение получава еднократен анонимен Docker том, монтиран в `/app` (rw) без първоначално копиране
-(`no_copy`), така че в него не попада нищо от образа. Образите на средата не притежават `/app`, а
+Всяко решение получава еднократен анонимен Docker том, монтиран в `/workspace` (rw) без първоначално копиране
+(`no_copy`), така че в него не попада нищо от образа. Новият том принадлежи на root, а
 `put_archive` пренебрегва кореновия запис на архива, затова преди изпълнението кратък помощен контейнер от
 същия образ (root само с `CAP_CHOWN`, без мрежа, коренова файлова система само за четене, `no-new-privileges`,
-лимит до 8 процеса) прехвърля празния том на uid/gid 65534. След това работният възел прехвърля директорията за изпълнение
+лимит до 8 процеса) прехвърля празния том на uid/gid 65534. След това работният възел прехвърля директорията `workspace/` на изпълнението
 в него чрез `put_archive` преди стартирането на контейнера и изтегля обратно резултата с
 `get_archive` след това; томът се премахва заедно с контейнера. Метаданните на tar архива се
 нормализират за потребителя на изолираната среда (uid/gid 65534, директории 0777, файлове 0644 + битове за изпълнение), така че процесът без root
-права да може да чете и пише в `/app`. Това премахва изцяло нуждата от директно монтиране на пътища от хоста —
-демонът на хоста никога не трябва да разрешава път от страната на работния възел, поради което един и същ
-код за изпълнение работи при среди с Docker, Docker Compose, CI и micromamba. Скритите файлове (`labels.parquet`,
+права да може да чете и пише в `/workspace`. Папката `/competition` (само за четене) и драйверът се монтират
+от директорията за изпълнение на работния възел по същия начин като данните от Hugging Face (чрез подпът на том
+за работен възел в контейнер или чрез директно монтиране за работен възел на хоста; вижте „Данни от Hugging Face“ по-долу),
+така че директория за изпълнение, чийто път не може да бъде съпоставен, води до платформена грешка. Скритите файлове (`labels.parquet`,
 `baseline_submission.parquet`) никога не достигат до работен възел и следователно никога не попадат в изолираната среда; оценяването
-ги чете на сървъра. Директорията за изпълнение съдържа кода,
-публичните файлове на задачата в `data/`, както и твърди връзки към същите файлове редом до кода, така че бележникът
-чете `train.csv` по точно същия начин, както от папката на задачата в работното си пространство.
+ги чете на сървъра.
+
+Изпълнението възпроизвежда работното пространство на състезателя, така че бележник, който работи след *Restart Kernel and Run All Cells* в JupyterLab, работи и при изпълнението:
+
+| Път | Съдържание |
+| :--- | :--- |
+| `/workspace/<folder>/` (rw, работната директория) | `solution.ipynb` с клетките за изпълнение и копия на публичните файлове на задачата |
+| `/workspace/.tmp/` (rw) | `TMPDIR` и `JOBLIB_TEMP_FOLDER`, тъй като `/tmp` е малка `noexec` файлова система tmpfs |
+| `/competition/<folder>/` (ro) | Публичните файлове на задачата, както в папката на състезанието само за четене в работното пространство |
+| `/competition/models`, `/competition/datasets`, `/workspace/models`, `/workspace/datasets` (ro) | Данните от Hugging Face за задачата, когато има такива |
+| `/opt/lavbench/notebook_driver.py` (ro) | Драйверът, монтиран от работния възел |
+
+`<folder>` е името на папката на задачата (`Task.folder_name`), което се използва и в работното пространство. Няма
+папка `data/`, нито `/app`; бележник, който отвори липсващ път, получава насока с имената на файловете, видими при изпълнението.
+`HOME` е `/workspace`, а `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS`,
+`BLIS_NUM_THREADS`, `NUMEXPR_NUM_THREADS` и `PYTHON_CPU_COUNT` се задават спрямо броя CPU за етапа, така че
+пуловете от нишки съответстват на квотата за CPU вместо на ядрата на хоста (`PYTHON_CPU_COUNT` действа от
+Python 3.13 нататък).
+
+### Изпълнение на бележник (`utils/notebook_driver.py`)
+
+Работният възел монтира драйвера само за четене и го стартира със собствения Python на образа на средата:
+`python -I /opt/lavbench/notebook_driver.py /workspace/<folder>/solution.ipynb
+/workspace/.lavbench/executed.ipynb <max bytes>`. Той използва само стандартната библиотека и nbclient,
+наличен във всеки образ на средата чрез JupyterLab, и изпълнява бележника по същия начин като JupyterLab:
+едно `python3` IPython ядро, клетките по ред, включително magic команди и команди с `!`.
+Ядрото комуникира с драйвера през Unix сокети (`transport = "ipc"`) в `JUPYTER_RUNTIME_DIR`
+(`/tmp/jupyter-runtime`), а никога през TCP, за какъвто изолираната среда така или иначе няма мрежа. `input()`
+хвърля `StdinNotImplementedError`, както при всяко неинтерактивно изпълнение.
+
+- **Клетките.** Всяко решение съхранява отметнатите клетки (`code_cells`) и целия бележник.
+  Изпълнението преминава точно през отметнатите клетки по ред; единствено при решение без запазени клетки се изпълняват
+  кодовите клетки от съхранения му бележник. Работният възел ги извлича заедно с папката на задачата от
+  `GET /api/worker/submission-run-content/<id>` (`cells` и `folder`).
+- **Журналът.** Всяка клетка започва с `--- Cell N of M ---`, а изходът ѝ (текстов поток, текстови
+  резултати, `[image/png output]` за графични обекти и traceback без цветови кодове) се записва при
+  постъпването си, до 2,000 реда на клетка. Клетка, завършила с грешка, прекратява изпълнението с `Error in cell N of M
+  (line L): <error>`; при `FileNotFoundError` или `IsADirectoryError` се добавя и насоката за наличните файлове.
+- **Ограничения.** Има едно общо ограничение за цялото изпълнение — времевият лимит на задачата; отделните клетки нямат
+  собствен лимит. Ядрото трябва да стартира в рамките на 60 сек.
+- **Кодове за изход.** 0 (всички клетки са изпълнени; липсата на `submission.parquet` води до `missing_output`), 1 (клетка
+  е завършила с грешка или ядрото е спряло неочаквано: `runtime_error`), 3 (недостиг на памет: `memory`) и 2 или 4 (невалидни
+  аргументи или ядро, което не е успяло да стартира: `failed_infra` — платформена грешка, която никога не черпи от квотата).
+- **Недостиг на памет.** Лимитът за памет се отнася за IPython ядрото (дъщерен процес на драйвера), така че именно него
+  спира OOM механизмът на операционната система, а кодът за изход на контейнера не показва нищо. Драйверът
+  прочита `oom_kill` от `/sys/fs/cgroup/memory.events` преди и след изпълнението — това е броячът в cgroup v2
+  за процесите в групата, прекратени поради недостиг на памет. На cgroup v2 Docker предоставя на всеки контейнер
+  собствено cgroup пространство от имена, така че този файл се отнася само за самия контейнер. Увеличението на брояча означава, че изпълнението
+  е надхвърлило паметта за етапа — ограничение за състезателя, а никога платформена грешка. В журнала се записва коя
+  клетка се е изпълнявала в този момент.
+- **Изпълненият бележник.** Драйверът запазва бележника заедно с изходите му и времената за изпълнение
+  (`record_timing`) в блок `finally` — включително след грешка — с ограничение до
+  `EXECUTED_NOTEBOOK_MAX_BYTES` (5 MiB), като при нужда първо заменя най-големите изходи с бележка. Работният
+  възел го качва на `POST /api/worker/executed-notebook/<id>` (право `executed_notebook`,
+  `X-Content-SHA256` и `Content-Length`; връща 409 при остарял опит за изпълнение или изпълнение, което вече не е активно, 413
+  `ERR_FILE_TOO_LARGE` над лимита и 400 при тяло на заявката, което не е бележник) преди Parquet файла,
+  за да се запази и при неуспешни изпълнения. Сървърът го съхранява като
+  `UPLOAD_FOLDER/submission_files/<id>/executed.ipynb` (`executed_notebook_path`). Достъп до него имат само администраторите и
+  журито (`has_executed_notebook`, `GET /api/submissions/<id>/files/executed`); тъй като съдържа изход от код на
+  състезател, той само се изтегля и никога не се визуализира директно.
 
 Всеки контейнер на изолираната среда и неговият том носят етикетите `lavbench.sandbox`, `lavbench.attempt`,
 `lavbench.time_limit` и `lavbench.deadline`. Процес на работен възел, който прекъсне по средата на изпълнението (прекратяване поради недостиг на памет,
@@ -300,9 +359,10 @@ ZIP архивът се съхранява по веднъж за всеки х�
 Всяко изпълнение обновява времевия отпечатък на `<sha256>/.last-used`; почистването при стартиране на работен възел и ежедневното почистване премахват
 кешове, които не са използвани в продължение на `HF_CACHE_UNUSED_DAYS` (14) дни, както и недовършени папки на повече от един ден.
 
-В изолираната среда папките `models/` и `datasets/` за този хеш се монтират само за четене в `/models` и `/datasets`,
-така че от работната директория `/app` пътищата `../models/<org>/<name>` и
-`../datasets/<org>/<name>` сочат на същото място, както от `/workspace/<folder>/` в работното пространство. Никой друг
+В изолираната среда папките `models/` и `datasets/` за този хеш се монтират само за четене в `/competition/models`,
+`/competition/datasets`, `/workspace/models` и `/workspace/datasets`, така че от работната
+директория `/workspace/<folder>` пътищата `../models/<org>/<name>` и `../datasets/<org>/<name>`
+сочат на същото място, както в работното пространство, а `HF_HUB_CACHE` сочи към `/competition/models`. Никой друг
 хеш не е видим. Работен възел, който се изпълнява в контейнер (обичайният случай, при който той стартира съседни контейнери
 през сокета на Docker), прочита идентификатора на контейнера си от източника на монтирания `/etc/hostname`,
 намира тома зад `HF_CACHE_DIR`, като инспектира собствения си контейнер, и го монтира чрез

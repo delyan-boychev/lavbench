@@ -300,14 +300,14 @@ Competitor code runs within a hardened, zero-trust Docker container enforcing th
 | `--no-new-privileges` | Prevents process privilege escalation via SUID binaries. |
 | `--tmpfs /tmp:noexec,nosuid,size=128m` | Provides a memory-backed, size-capped temporary directory that cannot execute binaries or fill host storage. |
 | `--memory-swap` = memory limit | Disables disk swap — prevents memory footprint evasion. |
-| `--pids-limit 64` | Restricts total process count to mitigate fork bombs. |
-| `--ulimit nofile=256:256` | Caps open file descriptor counts. |
-| `--storage-opt size` | Mandatory size cap for the container root writable layer (default `8g`, `WORKER_SANDBOX_STORAGE_OPT`). Evaluation fails closed unless the Docker storage driver supports per-container quotas (for example XFS with `pquota`). The separate disposable volume at `/app` is not covered by this quota. |
+| `--pids-limit 256` | Restricts the processes and threads (the limit counts both) to mitigate fork bombs. A Python kernel and its driver already use about 18, and numerical libraries start a thread per CPU. |
+| `--ulimit nofile=1024:1024` | Caps open file descriptor counts, with room for the kernel's sockets. |
+| `--storage-opt size` | Mandatory size cap for the container root writable layer (default `8g`, `WORKER_SANDBOX_STORAGE_OPT`). Evaluation fails closed unless the Docker storage driver supports per-container quotas (for example XFS with `pquota`). The separate disposable volume at `/workspace` is not covered by this quota. |
 | Output collection caps | `MAX_COLLECT_BUFFER_BYTES` / `MAX_EXTRACT_MEMBER_BYTES` (default 512 MB) cap how much output is pulled back from the sandbox. Oversized archives and individual members are skipped and logged rather than buffered unbounded on the host — protects the worker from decompression bombs. |
 
 ### Task Files on the Workers
 
-Each worker keeps a cache of every task's public files under `TASK_CACHE_DIR/task_{id}/data` and copies it into the run directory `/app/data` when a run starts. **Re-uploading a task file (or `labels.parquet`) under the same filename always replaces the previous copy**: the platform stores uploads under unique `saved_name`s, so the worker cache detects the change and syncs the new bytes; students always see the current file, never a stale copy. A file sync that fails sets `ERR_TASK_FILE_SYNC_FAILED` under **Task Problems**, and the next run that gets past that step clears it. Labels never reach a worker: the server scores every run.
+Each worker keeps a cache of every task's public files under `TASK_CACHE_DIR/task_{id}/data`. When a run starts, it lays the run out like the student's workspace: the notebook runs in `/workspace/<folder>/` next to copies of the public files, and the originals are read-only in `/competition/<folder>/`. There is no `data/` folder, so write the baseline notebook with plain file names (`pd.read_csv("train.csv")`) and save `submission.parquet` in the same folder; a notebook that works after **Restart Kernel and Run All Cells** in the workspace works in the run. **Re-uploading a task file (or `labels.parquet`) under the same filename always replaces the previous copy**: the platform stores uploads under unique `saved_name`s, so the worker cache detects the change and syncs the new bytes; students always see the current file, never a stale copy. A file sync that fails sets `ERR_TASK_FILE_SYNC_FAILED` under **Task Problems**, and the next run that gets past that step clears it. Labels never reach a worker: the server scores every run.
 
 ---
 
@@ -365,7 +365,7 @@ Workers download a task's ZIP from the server the first time a submission needs 
 
 Before any submission is queued for execution, the server executes static application security testing (AST):
 
-1. **IPython Magic Stripping**: Regex strips all IPython shell commands (`%matplotlib inline`, `!pip install`, `%timeit`) before AST parsing.
+1. **IPython Magics**: shell commands and magics (`%matplotlib inline`, `!ls`, `%timeit`) are stripped before AST parsing, and run as in JupyterLab unless the task bans them (**Ban Magic Commands**), which refuses the code.
 2. **Module Access Verification**:
    - `banned_imports`: Explicit list of forbidden Python modules (e.g., `os, sys, subprocess, socket, requests, urllib, shutil`).
    - `whitelisted_imports`: Restrictive allowed module list (when strict mode is activated).
@@ -1040,6 +1040,7 @@ In a submission's details, administrators and the jury see:
 
 - a badge with how it arrived: **Cells** (notebook task), **Workspace** or **Emergency upload**;
 - for a file submission, **Submitted files**: the time, the size of `submission.parquet` and the SHA-256 of both files, with **Download Parquet** and **Download notebook**. The files are named after the alias while the competition is double-blind;
+- for a notebook run, **Download executed notebook** next to the submitted code: the notebook as it ran, with each cell's output, also when the run failed. It holds the student's output, so it is only downloaded, never shown in the page. Outputs that would make it larger than 5 MiB (`EXECUTED_NOTEBOOK_MAX_BYTES`) are replaced by a note, largest first;
 - **Timing**: **Execution** (the sandbox run, for notebook tasks only) and **Evaluation** (the scoring). Competitors see only the execution time; neither time affects the ranking.
 
 ### Errors Students May Report
