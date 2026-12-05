@@ -40,7 +40,13 @@ JURY_ALERT_CODES = frozenset(
     }
 )
 COMPETITION_ALERT_CODES = frozenset(
-    {"ENVIRONMENT_PROBLEM", "ENVIRONMENT_OVERDUE", "ENVIRONMENT_SLOW", "TASK_PROBLEM"}
+    {
+        "ENVIRONMENT_PROBLEM",
+        "ENVIRONMENT_OVERDUE",
+        "ENVIRONMENT_SLOW",
+        "TASK_PROBLEM",
+        "EVALUATOR_FAILING",
+    }
 )
 
 Params = dict[str, str | int | float | None]
@@ -109,6 +115,15 @@ class TaskProblemReading:
 
 
 @dataclass(frozen=True)
+class EvaluatorFailureReading:
+    task_id: str
+    task_title: str
+    challenge_id: str
+    challenge_title: str
+    count: int
+
+
+@dataclass(frozen=True)
 class Readings:
     now: datetime
     now_epoch: float
@@ -124,6 +139,7 @@ class Readings:
     nanocolab: NanoColabReading | None
     environments: list[EnvironmentReading]
     task_problems: list[TaskProblemReading]
+    evaluator_failures: list[EvaluatorFailureReading]
     dead_letters: tuple[int, datetime | None] | None
     server_version: str
     # Whether evaluation workers run notebooks here (NOTEBOOK_RUNNER=workers)
@@ -657,6 +673,25 @@ def _task_problems(r: Readings, ev: Evaluation) -> None:
             )
 
 
+def _evaluator_failures(r: Readings, ev: Evaluation) -> None:
+    for task in r.evaluator_failures:
+        ev.alerts.append(
+            _alert(
+                "EVALUATOR_FAILING",
+                "error",
+                "competition-mgmt",
+                key=f"EVALUATOR_FAILING:{task.task_id}",
+                params={
+                    "task": task.task_title,
+                    "challenge": task.challenge_title,
+                    "count": task.count,
+                },
+                challenge_id=task.challenge_id,
+                task_id=task.task_id,
+            )
+        )
+
+
 def _dead_letters(r: Readings, ev: Evaluation) -> None:
     if r.dead_letters is None:
         return
@@ -687,6 +722,7 @@ def evaluate(r: Readings) -> Evaluation:
     _server_disk(r, ev)
     _workers(r, ev)
     _task_problems(r, ev)
+    _evaluator_failures(r, ev)
     _dead_letters(r, ev)
     ev.reasons = {k: list(dict.fromkeys(v)) for k, v in ev.reasons.items() if v}
     return ev

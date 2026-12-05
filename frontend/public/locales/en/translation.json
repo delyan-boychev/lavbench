@@ -1409,6 +1409,9 @@
       "WORKER_DISK_LOW": "Worker {{worker}} has {{free_gib}} GiB of disk free.",
       "WORKER_PROBLEM": "Worker {{worker}} recently failed a run: {{problem}}.",
       "TASK_PROBLEM": "Task {{task}} in {{challenge}}: {{problem}}",
+      "EVALUATOR_FAILING": "The evaluator of task {{task}} in {{challenge}} failed on {{count}} runs in the last 15 min. They have no score and do not count toward the daily limit; correct the evaluator in the task settings.",
+      "EVALUATOR_FAILING_one": "The evaluator of task {{task}} in {{challenge}} failed on {{count}} run in the last 15 min. It has no score and does not count toward the daily limit; correct the evaluator in the task settings.",
+      "EVALUATOR_FAILING_other": "The evaluator of task {{task}} in {{challenge}} failed on {{count}} runs in the last 15 min. They have no score and do not count toward the daily limit; correct the evaluator in the task settings.",
       "DEAD_LETTERS": "{{count}} messages could not be delivered and wait in the dead-letter list.",
       "DEAD_LETTERS_one": "{{count}} message could not be delivered and waits in the dead-letter list.",
       "DEAD_LETTERS_other": "{{count}} messages could not be delivered and wait in the dead-letter list."

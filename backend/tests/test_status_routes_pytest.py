@@ -763,6 +763,66 @@ class TestJuryProjection:
         assert "LONG_WORKER_DOWN" not in _codes(body)
 
 
+class TestEvaluatorFailures:
+    @staticmethod
+    def _evaluator_errors(db_session, challenge, task, user, count):
+        for _ in range(count):
+            db_session.add(
+                Submission(
+                    user_id=user.id,
+                    challenge_id=challenge.id,
+                    task_id=task.id,
+                    status="failed",
+                    detailed_status="failed_infra",
+                    failure_code="evaluator_error",
+                    created_at=utcnow() - timedelta(minutes=2),
+                )
+            )
+        db_session.commit()
+
+    def test_a_failing_evaluator_alerts_staff_but_is_no_platform_failure(
+        self,
+        client,
+        status_env,
+        tokens,
+        auth_headers,
+        create_user,
+        db_session,
+        sample_challenge,
+        sample_task,
+        sample_competitor,
+    ):
+        status_env["broker"] = _healthy()
+        # Enough runs that PLATFORM_FAILURES would fire if they counted
+        self._evaluator_errors(db_session, sample_challenge, sample_task, sample_competitor, 5)
+
+        body = client.get("/api/admin/system-status", headers=auth_headers(tokens.admin)).get_json()
+        assert body["submissions"]["failed_last_15m"] == 5
+        assert body["submissions"]["failed_infra_last_15m"] == 0
+        failing = [a for a in body["alerts"] if a["code"] == "EVALUATOR_FAILING"]
+        assert [(a["severity"], a["params"], a["link"]) for a in failing] == [
+            (
+                "error",
+                {"task": sample_task.title, "challenge": sample_challenge.title, "count": 5},
+                {
+                    "section": "competition-mgmt",
+                    "challenge_id": str(sample_challenge.id),
+                    "task_id": str(sample_task.id),
+                },
+            )
+        ]
+        assert "PLATFORM_FAILURES" not in _codes(body)
+        assert client.get("/api/status").get_json()["components"]["scoring"] == "operational"
+
+        assigned = auth_headers(_jury_token(create_user, [sample_challenge]))
+        body = client.get("/api/jury/system-status", headers=assigned).get_json()
+        assert "EVALUATOR_FAILING" in _codes(body)
+        other = create_user(username="other_jury", role="jury")
+        unassigned = auth_headers(generate_token(other.id, "jury"))
+        body = client.get("/api/jury/system-status", headers=unassigned).get_json()
+        assert "EVALUATOR_FAILING" not in _codes(body)
+
+
 class TestAlertTracking:
     def test_since_is_kept_across_snapshots(self, status_env):
         status_env["broker"] = _healthy(**{"cpu@w1": _spec(["cpu_queue"], disk_free_bytes=0)})

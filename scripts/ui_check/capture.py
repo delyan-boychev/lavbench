@@ -556,6 +556,13 @@ def scoring_scenarios() -> list[tuple]:
                 {},
             )
         )
+        # The staff alert lists the last 15 min only: capture it soon after the seed
+        alerts = {"element": "section[aria-labelledby=status-alerts-heading]"}
+        status = [("button", "admin.system_status")]
+        out += [
+            ("admin", "status-evaluator-failing", "/admin", status, alerts),
+            ("jury", "status-evaluator-failing", "/admin", status, alerts),
+        ]
     else:
         note_once("seed.json predates scoring on the server: re-seed to capture its scenarios")
     # The stack must run NOTEBOOK_RUNNER=none for these (README.md)

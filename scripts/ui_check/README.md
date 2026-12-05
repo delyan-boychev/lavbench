@@ -45,6 +45,13 @@ scripts/ui_check/run.sh --only competitor--submission-platform-error,admin--pane
 
 Run the full check when a change touches shared layout, navigation or many pages.
 
+The failing-evaluator alert counts the last 15 minutes, so capture it within 15 minutes of
+the seed:
+
+```bash
+scripts/ui_check/run.sh --only admin--status-evaluator-failing,jury--status-evaluator-failing
+```
+
 The screens of a platform without evaluation workers need the seed first, so restart the
 seeded stack with `NOTEBOOK_RUNNER=none` (it keeps the data) and capture them with the same
 setting:

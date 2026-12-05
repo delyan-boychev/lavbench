@@ -27,6 +27,7 @@ from services.status_checks import (
     BackupReading,
     DiskReading,
     EnvironmentReading,
+    EvaluatorFailureReading,
     NanoColabReading,
     Readings,
     RedisReading,
@@ -37,6 +38,7 @@ from services.status_checks import (
 )
 from services.submission_status import (
     ACTIVE_STATUSES,
+    EVALUATOR_ERROR,
     FAILED,
     INFRA_FAILURE,
     QUEUED,
@@ -268,17 +270,26 @@ def _submission_counts(now: datetime, slots: int) -> dict[str, Any]:
     # A row stored without a finish time counts from its creation
     finished_since = func.coalesce(Submission.finished_at, Submission.created_at)
     recent = (
-        db.session.query(Submission.status, Submission.detailed_status, func.count())
+        db.session.query(
+            Submission.status, Submission.detailed_status, Submission.failure_code, func.count()
+        )
         .filter(
             Submission.status.in_(TERMINAL_STATUSES),
             finished_since >= now - _RECENT_WINDOW,
         )
-        .group_by(Submission.status, Submission.detailed_status)
+        .group_by(Submission.status, Submission.detailed_status, Submission.failure_code)
         .all()
     )
 
-    def recent_count(status: str, detail: str | None = None) -> int:
-        return sum(int(n) for s, d, n in recent if s == status and detail in (None, d))
+    def recent_count(status: str) -> int:
+        return sum(int(n) for s, _, _, n in recent if s == status)
+
+    # A failing evaluator is its task's problem (EVALUATOR_FAILING), not the platform's
+    platform_failures = sum(
+        int(n)
+        for s, d, code, n in recent
+        if s == FAILED and d == INFRA_FAILURE and code != EVALUATOR_ERROR
+    )
 
     return {
         "queued": int(active.get(QUEUED, 0)),
@@ -288,7 +299,7 @@ def _submission_counts(now: datetime, slots: int) -> dict[str, Any]:
         ),
         "completed_last_15m": recent_count("completed"),
         "failed_last_15m": recent_count(FAILED),
-        "failed_infra_last_15m": recent_count(FAILED, INFRA_FAILURE),
+        "failed_infra_last_15m": platform_failures,
         "slots": slots,
     }
 
@@ -475,6 +486,34 @@ def _task_problems(now: datetime) -> list[TaskProblemReading]:
     return problems
 
 
+def _evaluator_failures(now: datetime) -> list[EvaluatorFailureReading]:
+    """Tasks whose evaluator failed a run in the recent window, with the count."""
+    finished_since = func.coalesce(Submission.finished_at, Submission.created_at)
+    rows = (
+        db.session.query(Task.id, Task.title, Challenge.id, Challenge.title, func.count())
+        .select_from(Submission)
+        .join(Task, Submission.task_id == Task.id)
+        .join(Challenge, Task.challenge_id == Challenge.id)
+        .filter(
+            Submission.status == FAILED,
+            Submission.failure_code == EVALUATOR_ERROR,
+            finished_since >= now - _RECENT_WINDOW,
+        )
+        .group_by(Task.id, Task.title, Challenge.id, Challenge.title)
+        .all()
+    )
+    return [
+        EvaluatorFailureReading(
+            task_id=str(task_id),
+            task_title=str(task_title),
+            challenge_id=str(challenge_id),
+            challenge_title=str(challenge_title),
+            count=int(count),
+        )
+        for task_id, task_title, challenge_id, challenge_title, count in rows
+    ]
+
+
 def _track_alerts(
     client: Any | None, alerts: list[dict[str, Any]], now: datetime
 ) -> list[dict[str, Any]]:
@@ -573,6 +612,7 @@ def compute_system_status() -> dict[str, Any]:
         nanocolab=_nanocolab_reading(markers, environments),
         environments=environments,
         task_problems=_task_problems(now) if database_ok else [],
+        evaluator_failures=_evaluator_failures(now) if database_ok else [],
         dead_letters=_dead_letters(letters, now) if letters is not None else None,
         server_version=BUILD_VERSION,
         uses_workers=notebook_runs_available(),

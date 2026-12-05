@@ -460,7 +460,7 @@ If the test fails, nothing is saved and the **Evaluation** tab shows the reason 
 5. **Test with the baseline** before the contest opens (see [Baseline Solution Testing](#baseline-solution-testing-is_baseline) below), and in a test stage.
 
 #### When the Evaluator Fails on a Submission:
-If the evaluator crashes, runs out of time, returns an invalid result or misses a configured metric while scoring a student's submission, the run ends as failed with the verdict `evaluator_error` and the **Platform error** badge. The student sees "The task's scoring script failed on this submission. This is not a problem with your submission, and it does not count toward your submission limits." The student's log names only the error code; the evaluator's output goes to the server log, because it could quote the labels.
+If the evaluator crashes, runs out of time, returns an invalid result or misses a configured metric while scoring a student's submission, the run ends as failed with the verdict `evaluator_error` and the **Platform error** badge. The student sees "The task's scoring script failed on this submission. This is not a problem with your submission, and it does not count toward your submission limits." The student's log names only the error code; the evaluator's output goes to the server log, because it could quote the labels. **System status** names the task in the error alert "The evaluator of task ... in ... failed on ... runs in the last 15 min.", which the jury of that competition sees too.
 
 1. Read the cause in the score worker's log: `docker compose logs celery_score | grep "Custom evaluator"`.
 2. Fix the evaluator and upload it again. This works until the first competitor has submitted to the task; after that the scoring is locked ([Scoring Lock](#scoring-lock)), so test every evaluator in a test stage before the contest.
@@ -668,7 +668,7 @@ A link under an alert opens the section to act in: **Open the submission queue**
 | "gpu_queue has waiting submissions, but no worker consumes it." | Error | Start a GPU worker. On a stack without GPUs, see the purge note below. |
 | "Scoring is stuck" | Error | Submissions wait, the oldest for over 15 minutes, and none finished in 15 minutes. Check the score worker's log (`docker compose logs celery_score`) and the evaluation workers' logs; **Kill** a stuck run in the queue. |
 | "Scoring is delayed" | Warning | The oldest run has waited over 10 minutes (`STATUS_QUEUE_DEGRADED_SECONDS`); the alert estimates when the queue clears. Add workers or wait. |
-| "... runs failed for platform reasons in the last 15 min." | Warning | At least 3 runs and 20 % of the finished ones (`STATUS_PLATFORM_FAILURE_MIN`, `STATUS_PLATFORM_FAILURE_RATIO`). Read their logs and the workers' last problems. Runs that a failing custom evaluator ended count here too. They do not count against the students. |
+| "... runs failed for platform reasons in the last 15 min." | Warning | At least 3 runs and 20 % of the finished ones (`STATUS_PLATFORM_FAILURE_MIN`, `STATUS_PLATFORM_FAILURE_RATIO`). Read their logs and the workers' last problems. They do not count against the students. A failing custom evaluator has its own alert below. |
 | "No periodic job has run for ... min." | Warning, error after five times as long | No tick for 2 minutes (`STATUS_SCHEDULER_STALE_SECONDS`). Check `celery_beat` and the internal worker. |
 | "The internal worker is down" | Error | Restart `celery_worker`. Leaderboards and periodic checks stop. |
 | "The long-task worker is down" | Warning | Restart `celery_worker_long`. Backups and nanoColab syncs wait. |
@@ -686,6 +686,7 @@ A link under an alert opens the section to act in: **Open the submission queue**
 | "Worker ... has ... GiB of disk free." | Warning below 2 GiB (`STATUS_WORKER_DISK_WARN_GIB`), error below 1 GiB | Free space on that worker (Hugging Face cache, task images). |
 | "Worker ... recently failed a run" | Warning | Its last run failed on the platform: the Hugging Face cache, a file sync, or another platform failure. It clears after the worker's next normal run or after an hour. |
 | "Task ... in ...: ..." | Error while the competition runs, warning before | The task has a problem under **Task Problems** (section 2). Fix the task. |
+| "The evaluator of task ... in ... failed on ... runs in the last 15 min." | Error | The task's custom evaluator stopped with an error, ran out of time or memory, or returned no valid metric; each run's log says which. Correct the evaluator on the task's **Evaluation** tab, where the self-test checks it before saving. These runs have no score and do not count against the students. The jury of that competition sees this alert too. |
 | "... messages could not be delivered and wait in the dead-letter list." | Warning | Celery tasks that failed for good in the last 24 hours. Read them with `GET /api/admin/dead-letters`. |
 
 #### Version and Build

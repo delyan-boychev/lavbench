@@ -14,6 +14,7 @@ from services.status_checks import (
     GIB,
     BackupReading,
     EnvironmentReading,
+    EvaluatorFailureReading,
     NanoColabReading,
     Readings,
     RedisReading,
@@ -106,6 +107,7 @@ def _readings(**extra: Any) -> Readings:
         "nanocolab": None,
         "environments": [],
         "task_problems": [],
+        "evaluator_failures": [],
         "dead_letters": (0, None),
         "server_version": VERSION,
         **extra,
@@ -574,6 +576,17 @@ def test_task_problem_carries_the_fields_its_text_uses():
     assert alerts["ERR_X"] == {"task": "Task", "challenge": "Round", "problem": "ERR_X"}
 
 
+def test_a_failing_evaluator_is_a_task_error_that_leaves_scoring_operational():
+    failing = EvaluatorFailureReading("t-1", "Task", "c-1", "Round", count=4)
+    ev = evaluate(_readings(evaluator_failures=[failing]))
+    assert _codes(ev) == {"EVALUATOR_FAILING": "error"}
+    alert = ev.alerts[0]
+    assert alert["key"] == "EVALUATOR_FAILING:t-1"
+    assert alert["params"] == {"task": "Task", "challenge": "Round", "count": 4}
+    assert alert["link"] == {"section": "competition-mgmt", "challenge_id": "c-1", "task_id": "t-1"}
+    assert ev.components["scoring"] == "operational"
+
+
 def test_dead_letters_are_a_warning():
     ev = evaluate(_readings(dead_letters=(2, NOW - timedelta(hours=1))))
     alert = ev.alerts[0]
@@ -597,6 +610,8 @@ def test_jury_projection_keeps_scoring_and_its_own_competitions():
         rules._alert("WORKER_LOST", "warning", "system-status", params={"worker": "cpu@w1"}),
         rules._alert("BACKUP_FAILED", "error", "backups"),
         rules._alert("TASK_PROBLEM", "error", "competition-mgmt", challenge_id="mine"),
+        rules._alert("EVALUATOR_FAILING", "error", "competition-mgmt", challenge_id="mine"),
+        rules._alert("EVALUATOR_FAILING", "error", "competition-mgmt", challenge_id="theirs"),
         rules._alert("ENVIRONMENT_SLOW", "warning", "competition-mgmt", challenge_id="theirs"),
     ]
     snapshot = {
@@ -618,6 +633,7 @@ def test_jury_projection_keeps_scoring_and_its_own_competitions():
         ("SCORING_NO_SCORER", None),
         ("SCORING_STUCK", None),
         ("TASK_PROBLEM", "mine"),
+        ("EVALUATOR_FAILING", "mine"),
     ]
     assert view["workspaces"] == [{"challenge_id": "mine"}]
     assert not {"checks", "workers", "queues", "server_version"} & set(view)

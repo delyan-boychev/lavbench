@@ -124,8 +124,8 @@ The platform enforces double-blind privacy controls during active competition:
    enqueued, no worker took it, its worker was lost, or the environment could not be prepared) also
    shows a **Platform error** badge (`failed_infra`); it never counts toward the competitor's limits.
    So does a run that the task's custom evaluator failed to score (`evaluator_error`): the competitor
-   sees "The task's scoring script failed on this submission." Tell an administrator, who reads the
-   cause in the server log.
+   sees "The task's scoring script failed on this submission." **System status** names the task in an
+   alert. Tell an administrator, who reads the cause in the server log.
 3. Click any submission entry to show it in the submission viewer, which scrolls into view when it is below the list (on narrow screens):
    - The code cells executed in the container (**Submitted Code**).
    - The **Execution Log**: stdout and stderr streaming live from the worker sandbox while it runs, the stored log once it has finished.
@@ -137,7 +137,7 @@ The platform enforces double-blind privacy controls during active competition:
 **System status** in the sidebar shows how scoring and the workspaces of your competitions are doing, with the number of alerts next to it. It refreshes every 15 seconds while the tab is visible and says how old the data is. The jury sees a reduced view:
 
 - the overall status and the components **Website and API**, **Scoring** and **Workspaces (nanoColab)**, each **Operational**, **Degraded performance**, **Partial outage** or **Major outage**, with the reasons;
-- the scoring alerts ("The scoring worker is down", "No evaluation worker is online.", "Scoring is stuck", "Scoring is delayed", runs that failed for platform reasons) and the workspace and task alerts of your own competitions, with **Open the submission queue** or **Open the competition** where there is something to look at;
+- the scoring alerts ("The scoring worker is down", "No evaluation worker is online.", "Scoring is stuck", "Scoring is delayed", runs that failed for platform reasons) and the workspace, task and failing-evaluator alerts of your own competitions, with **Open the submission queue** or **Open the competition** where there is something to look at;
 - the **Submissions** counts: queued, running, the oldest wait, and completions, failures and platform failures in the last 15 minutes;
 - the **Workspaces** of your own competitions.
 
