@@ -725,8 +725,9 @@ def main() -> int:
     # ── 8. Leaderboard + jury manual points ────────────────────────────
     section("8. Leaderboard")
     code, data = api.send("GET", f"/api/challenges/{cid}/leaderboard")
-    check("GET leaderboard 200", code == 200 and isinstance(data, dict)
-          and isinstance(data.get("items"), list) and {"total", "page", "pages"} <= set(data))
+    check("GET leaderboard 200, 100 rows a page by default", code == 200 and isinstance(data, dict)
+          and isinstance(data.get("items"), list) and {"total", "page", "pages"} <= set(data)
+          and data.get("per_page") == 100)
     code, data = api.send("GET", f"/api/challenges/{cid}/leaderboard?per_page=1")
     board = data if code == 200 and isinstance(data, dict) else {}
     check("GET leaderboard page of 1 row",

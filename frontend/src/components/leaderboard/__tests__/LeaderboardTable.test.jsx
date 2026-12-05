@@ -62,7 +62,7 @@ function Board({
     total: data.length,
     page,
     pages,
-    per_page: 50,
+    per_page: 100,
     own_row: ownRow,
   };
   return (

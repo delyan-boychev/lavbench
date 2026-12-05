@@ -131,7 +131,7 @@ def test_page_and_size_out_of_range_fall_back_to_the_bounds(client, board):
     assert _page(client, board, "admin", page=0)["page"] == 1
     assert _page(client, board, "admin", per_page=0)["per_page"] == LEADERBOARD_PER_PAGE
     assert _page(client, board, "admin", per_page=10_000)["per_page"] == LEADERBOARD_MAX_PER_PAGE
-    assert _page(client, board, "admin")["per_page"] == LEADERBOARD_PER_PAGE
+    assert _page(client, board, "admin")["per_page"] == LEADERBOARD_PER_PAGE == 100
 
 
 def test_ranks_are_global_and_ties_share_a_rank_across_a_page_edge(client, board):
@@ -159,11 +159,42 @@ def test_every_view_pages_by_its_own_ranks(client, board):
     stage_view = _all_pages(client, board, "admin", per_page=2, view=stage)
     first_view = _all_pages(client, board, "admin", per_page=2, view=first)
 
-    # Ranked rows first, the unranked after them in the general order
+    # Ranked rows first, the unranked after them by name
     assert [r["user"]["alias_id"] for r in second_view] == ["F", "G", "A", "B", "C", "D", "E"]
     assert [r["task_ranks"][second] for r in second_view] == [1, 1, None, None, None, None, None]
     assert [r["stage_ranks"][stage] for r in stage_view] == [1, 2, 3, 3, 3, 6, 6]
     assert [r["task_ranks"][first] for r in first_view] == [1, 2, 3, 3, 3, 6, 6]
+
+
+def test_ties_on_stage_and_task_views_list_by_name(client, board, db_session):
+    """E leads C and D overall through a task of another stage, but ties them on the first
+    stage and its task, where the tie lists by the shown name like the general ranking."""
+    other = Stage(
+        title="Other stage",
+        challenge_id=board["challenge"].id,
+        stage_number=2,
+        start_time=board["stage"].start_time,
+        end_time=board["stage"].end_time,
+    )
+    db_session.add(other)
+    db_session.flush()
+    third = Task(title="Third", challenge_id=board["challenge"].id, stage_id=other.id, files="[]")
+    db_session.add(third)
+    db_session.flush()
+    db_session.add(_run(board["challenge"], third, board["users"]["E"], 0.01, private=0.01))
+    db_session.commit()
+    first = str(board["tasks"][0].id)
+    stage = str(board["stage"].id)
+
+    overall = _all_pages(client, board, "admin", per_page=2)
+    stage_view = _all_pages(client, board, "admin", per_page=2, view=stage)
+    task_view = _all_pages(client, board, "admin", per_page=2, view=first)
+
+    assert [r["user"]["alias_id"] for r in overall][:5] == ["A", "B", "E", "C", "D"]
+    for rows in (stage_view, task_view):
+        assert [r["user"]["alias_id"] for r in rows] == ["A", "B", "C", "D", "E", "F", "G"]
+    assert [r["stage_ranks"][stage] for r in stage_view] == [1, 2, 3, 3, 3, 6, 6]
+    assert [r["task_ranks"][first] for r in task_view] == [1, 2, 3, 3, 3, 6, 6]
 
 
 def test_an_unknown_view_is_not_found(client, board):

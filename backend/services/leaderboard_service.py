@@ -37,7 +37,6 @@ from services.contest_rules import (
     attach_windows,
     counted_run,
     counted_run_order,
-    holds_rank,
     ranked_by_points,
     ranking_key,
     submission_deadline,
@@ -371,7 +370,7 @@ def _shown_name(entry: dict[str, Any]) -> str:
 BOARD_SECONDS = 300
 _BOARD_WAIT_SECONDS = 2.0
 _BOARD_POLL_SECONDS = 0.1
-LEADERBOARD_PER_PAGE = 50
+LEADERBOARD_PER_PAGE = 100
 LEADERBOARD_MAX_PER_PAGE = 200
 # The view of the general tab; a stage or task view is named by its id
 OVERALL_VIEW = ""
@@ -588,69 +587,81 @@ def _task_points(entry: dict[str, Any], tid: str) -> float:
     return float(manual_points.get(tid) or 0)
 
 
+def _view_ranking(
+    entries: list[dict[str, Any]], tids: list[str], by_points: bool
+) -> list[dict[str, Any]]:
+    """The competitor rows of a stage or task view in ranking order, with their ranks: the one
+    ranking key on the view's summed public scores, else its points."""
+    rows: list[dict[str, Any]] = []
+    for index, entry in enumerate(entries):
+        if entry.get("is_baseline_entry"):
+            continue
+        scores = [s for s in (_task_score(entry, tid) for tid in tids) if s is not None]
+        rows.append(
+            {
+                "index": index,
+                "user": entry.get("user"),
+                "public_score": sum(scores) if scores else None,
+                "total_points": round(sum(_task_points(entry, tid) for tid in tids), 2),
+                "has_submitted": bool(scores),
+            }
+        )
+    rows.sort(key=lambda row: ranking_key(row, by_points, _shown_name(entries[row["index"]])))
+    assign_overall_ranks(rows, by_points)
+    return rows
+
+
 def _compute_task_ranks(
     entries: list[dict[str, Any]], task_ids: list[str], by_points: bool
-) -> dict[str, list[tuple[int, int]]]:
-    """Rank each task tab; return per task where its Baseline rows go, as (row index, rows
-    before it). Stored scores are higher-is-better."""
+) -> dict[str, list[int]]:
+    """Rank each task tab and return its row order, with the Baseline row where its score
+    falls. Stored scores are higher-is-better."""
     baselines = [(i, e) for i, e in enumerate(entries) if e.get("is_baseline_entry")]
-    placements: dict[str, list[tuple[int, int]]] = {}
+    orders: dict[str, list[int]] = {}
     for tid in task_ids:
-        ranked: list[tuple[dict[str, Any], float]] = []
-        for e in entries:
-            score = _task_score(e, tid)
-            points = _task_points(e, tid) if by_points else 0.0
-            value = points if by_points else score
-            if value is not None and holds_rank(e, score is not None, points):
-                ranked.append((e, value))
-        ranked.sort(key=lambda item: item[1], reverse=True)
-        rank = 0
-        for idx, (e, value) in enumerate(ranked):
-            if idx == 0 or value != ranked[idx - 1][1]:
-                rank = idx + 1
-            e.setdefault("task_ranks", {})[tid] = rank
-        for e in entries:
-            e.setdefault("task_ranks", {}).setdefault(tid, None)
-        # Points and scores do not compare, so a tab ranked by points has no Baseline row
-        if by_points:
-            continue
+        ranking = _view_ranking(entries, [tid], by_points)
+        for row in ranking:
+            entries[row["index"]].setdefault("task_ranks", {})[tid] = row["rank"]
+        order = [row["index"] for row in ranking]
         for index, baseline in baselines:
+            baseline["task_ranks"] = {**baseline.get("task_ranks", {}), tid: None}
             baseline_score = _task_score(baseline, tid)
-            if baseline_score is not None:
-                # A competitor tied with the baseline is listed before it
-                rows_before = sum(1 for _, row_score in ranked if row_score >= baseline_score)
-                placements.setdefault(tid, []).append((index, rows_before))
-    return placements
+            # Points and scores do not compare, so a tab ranked by points has no Baseline row
+            if by_points or baseline_score is None:
+                continue
+            # A competitor tied with the baseline is listed before it
+            rows_before = sum(
+                1
+                for row in ranking
+                if row["public_score"] is not None and row["public_score"] >= baseline_score
+            )
+            order.insert(rows_before, index)
+        orders[tid] = order
+    return orders
 
 
 def _compute_stage_ranks(
-    entries: list[dict[str, Any]], tasks: list[Task], points_stage_ids: tuple[str, ...]
-) -> None:
-    """Rank each stage tab by the ranking key on its own points, else its summed public scores."""
+    entries: list[dict[str, Any]],
+    tasks: list[Task],
+    stage_ids: tuple[str, ...],
+    points_stage_ids: tuple[str, ...],
+) -> dict[str, list[int]]:
+    """Rank each stage tab on its own points, else its summed public scores, and return its
+    row order."""
     stage_tasks: dict[str, list[str]] = {}
     for t in tasks:
         if t.stage_id:
             stage_tasks.setdefault(str(t.stage_id), []).append(str(t.id))
-    for sid, tids in stage_tasks.items():
-        by_points = sid in points_stage_ids
-        totals: list[dict[str, Any]] = []
-        for e in entries:
-            scores = [s for s in (_task_score(e, tid) for tid in tids) if s is not None]
-            totals.append(
-                {
-                    "entry": e,
-                    "user": e.get("user"),
-                    "label": e.get("label"),
-                    "is_baseline_entry": e.get("is_baseline_entry"),
-                    "public_score": sum(scores) if scores else None,
-                    "total_points": round(sum(_task_points(e, tid) for tid in tids), 2),
-                    "has_submitted": bool(scores),
-                }
-            )
-        totals.sort(key=lambda row: ranking_key(row, by_points, _shown_name(row["entry"])))
-        assign_overall_ranks(totals, by_points)
-        for row in totals:
-            row["entry"].setdefault("stage_ranks", {})[sid] = row["rank"]
+    orders: dict[str, list[int]] = {}
+    for sid in stage_ids:
+        ranking = _view_ranking(entries, stage_tasks.get(sid, []), sid in points_stage_ids)
+        for row in ranking:
+            entries[row["index"]].setdefault("stage_ranks", {})[sid] = row["rank"]
+        for entry in entries:
+            if entry.get("is_baseline_entry"):
+                entry.setdefault("stage_ranks", {})[sid] = None
+        orders[sid] = [row["index"] for row in ranking]
+    return orders
 
 
 _COMPETITOR_USER_FIELDS = ("id", "alias_id", "is_anonymous")
@@ -749,32 +760,6 @@ def _ranked_rows(
     return rows
 
 
-def _view_orders(
-    rows: list[dict[str, Any]],
-    audience: Audience,
-    baselines: dict[str, list[tuple[int, int]]],
-) -> dict[str, list[int]]:
-    """Each view's row indices in display order: competitors by the view's rank, the unranked
-    last in overall order; a task view also lists its Baseline row where its score falls."""
-    competitors = [i for i, row in enumerate(rows) if not row.get("is_baseline_entry")]
-
-    def by_rank(view: str) -> list[int]:
-        def key(i: int) -> tuple[bool, int]:
-            rank = _view_rank(rows[i], view)
-            return rank is None, rank or 0
-
-        return sorted(competitors, key=key)
-
-    orders = {OVERALL_VIEW: competitors}
-    orders.update({sid: by_rank(sid) for sid in audience.stage_ids})
-    for tid in audience.task_ids:
-        order = by_rank(tid)
-        for index, rows_before in baselines.get(tid, []):
-            order.insert(rows_before, index)
-        orders[tid] = order
-    return orders
-
-
 def _view_columns(rows: list[dict[str, Any]], view: str, audience: Audience) -> dict[str, bool]:
     """Whether a view has private scores or points to show, across all its pages."""
     if view in audience.task_ids:
@@ -799,13 +784,15 @@ def build_board(challenge: Challenge, version: int, audience: Audience) -> dict[
     by_id = {str(t.id): t for t in all_tasks}
     tasks = [by_id[tid] for tid in audience.task_ids if tid in by_id]
     rows = _ranked_rows(raw, audience, challenge)
+    competitors = [i for i, row in enumerate(rows) if not row.get("is_baseline_entry")]
     # Task tabs rank by points only once the points are shown to everyone
-    baselines = _compute_task_ranks(
+    task_orders = _compute_task_ranks(
         rows,
         list(audience.task_ids),
         bool(challenge.scores_finalized and challenge.reveal_results),
     )
-    _compute_stage_ranks(rows, tasks, audience.points_stage_ids)
+    stage_orders = _compute_stage_ranks(rows, tasks, audience.stage_ids, audience.points_stage_ids)
+    orders = {OVERALL_VIEW: competitors, **stage_orders, **task_orders}
     locks = task_locks(tasks, audience.role)
     entry_model = (
         CompetitorLeaderboardEntry if audience.role == "competitor" else StaffLeaderboardEntry
@@ -837,7 +824,7 @@ def build_board(challenge: Challenge, version: int, audience: Audience) -> dict[
     for i, row in enumerate(rows):
         entry = entry_model.model_validate(row)
         board[f"r:{i}"] = entry.model_dump_json(exclude_unset=True).encode()
-    for view, order in _view_orders(rows, audience, baselines).items():
+    for view, order in orders.items():
         meta = {"order": order, **_view_columns(rows, view, audience)}
         board[f"v:{view}"] = json.dumps(meta, separators=(",", ":")).encode()
     if audience.role == "competitor":

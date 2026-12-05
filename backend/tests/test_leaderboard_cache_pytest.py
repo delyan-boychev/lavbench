@@ -137,7 +137,7 @@ def test_concurrent_misses_build_the_board_once(app, board):
     def fetch():
         with app.app_context():
             start.wait()
-            request = PageRequest(view="", page=1, per_page=50, viewer_id=None)
+            request = PageRequest(view="", page=1, per_page=100, viewer_id=None)
             bodies.append(leaderboard_page(challenge, version, audience, request))
 
     with patch.object(leaderboard_service, "build_board", side_effect=slow_build):
