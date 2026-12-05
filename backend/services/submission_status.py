@@ -29,8 +29,8 @@ BUILDING_ENV = "building_env"
 RUNNING_INFERENCE = "running_inference"
 EVALUATING = "evaluating"
 # Why a run failed: stopped by a person, or by the platform (enqueue failure, never picked
-# up, lost worker, file sync, GPU, Docker, image build or a failing evaluator). A platform
-# failure never counts toward a quota (R16, R60, Q22)
+# up, lost worker, file sync, GPU, Docker, environment image or a failing evaluator). A
+# platform failure never counts toward a quota (R16, R60, Q22)
 KILLED = "killed"
 INFRA_FAILURE = "failed_infra"
 FAILURE_DETAILS: tuple[str, ...] = (KILLED, INFRA_FAILURE)

@@ -525,9 +525,9 @@ def run_notebook_submission(
 
     # 3. Start evaluation execution
     try:
-        # Pre-execution phase (image build / GPU acquisition). The server only
+        # Pre-execution phase (image pull / GPU acquisition). The server only
         # stamps executed_at once the container actually starts, so the watchdog
-        # clock excludes build/GPU wait time
+        # clock excludes pull/GPU wait time
         update_status(RUNNING, BUILDING_ENV)
 
         if getattr(task, "evaluation_mode", None) == "file":

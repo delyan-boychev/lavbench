@@ -110,7 +110,7 @@ backend/
 ├── scripts/                    # Migration, maintenance & CI scripts (migrate.py, setup-admin.py, checks)
 ├── services/                   # Core business logic (challenge_service, submission_service, evaluation/, etc.)
 │   └── evaluation/             # Parquet evaluation engine (metrics, validation, engine — 44 metrics, custom evaluators)
-├── tasks/                      # Celery app (__init__.py) + task_modules/ (runner, image builder, system, templates)
+├── tasks/                      # Celery app (__init__.py) + task_modules/ (runner, environment image, system)
 ├── tests/                      # pytest test suite (1368 tests)
 └── utils/                      # Helpers — migrations, error_utils, worker_utils, auth_utils, wsgi, spec, ...
 ```
@@ -135,7 +135,7 @@ def create_challenge(json: CreateChallengeSchema):
 ```
 
 - Request JSON is parsed directly into `json` as a Pydantic model.
-- Validation failures trigger `_format_validation_error_for_response`, returning `HTTP 422` with machine-readable `code` (e.g. `ERR_INVALID_DOCKER_IMAGE`).
+- Validation failures trigger `_format_validation_error_for_response`, returning `HTTP 422` with machine-readable `code` (e.g. `ERR_INVALID_TIMEZONE`).
 - Custom schema validators raise `SchemaError("ERR_CODE", "Message")`.
 
 ### B. Standardized Error Handling

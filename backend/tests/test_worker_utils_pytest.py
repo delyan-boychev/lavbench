@@ -23,7 +23,6 @@ from utils.worker_utils import (
     MockModel,
     SandboxStartError,
     StreamingLogList,
-    copy_file_verified,
     download_file,
     fetch_submission_run_content,
     joined_log,
@@ -192,21 +191,6 @@ class TestDownloadLocking:
         assert download_file(self.URL, {}, str(dest), sha256=_sha(b"fresh"), lock=True, reuse=False)
         mock_matches.assert_not_called()
         assert dest.read_bytes() == b"fresh"
-
-    def test_copy_file_verified_rejects_a_corrupted_source(self, tmp_path, dest):
-        src = tmp_path / "upload.csv"
-        src.write_bytes(b"changed")
-        dest.write_bytes(b"previous")
-        with pytest.raises(DownloadError, match="sha256 mismatch"):
-            copy_file_verified(str(src), str(dest), sha256=_sha(b"original"))
-        assert dest.read_bytes() == b"previous"
-        assert os.listdir(dest.parent) == ["data.csv"]
-
-    def test_copy_file_verified_reuses_a_matching_file(self, tmp_path, dest):
-        src = tmp_path / "upload.csv"
-        src.write_bytes(b"same")
-        assert copy_file_verified(str(src), str(dest), sha256=_sha(b"same")) is True
-        assert copy_file_verified(str(src), str(dest), sha256=_sha(b"same")) is False
 
 
 def test_file_sha256_matches_hashlib(tmp_path):
