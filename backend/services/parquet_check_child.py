@@ -175,7 +175,9 @@ def _cheap_checks(parquet: Any, path: str, columns: list[str], stats: dict[str, 
                 rows=rows,
                 ids=stats["ids"],
             )
-        bound = stats["id_bytes"] + stats["id_bytes"] // 8 + ID_BYTES_SLACK
+        # A dictionary-encoded column also stores one bit-packed index per row
+        index_bytes = rows * max(1, int(stats["ids"]).bit_length()) // 8
+        bound = stats["id_bytes"] + stats["id_bytes"] // 8 + index_bytes + ID_BYTES_SLACK
         if _column_bytes(parquet, key) > bound:
             raise RefusedError("The id column is far larger than the task's ids.", "ids_too_large")
     if stats["longest"] is not None:

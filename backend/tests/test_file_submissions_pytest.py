@@ -1080,6 +1080,13 @@ def test_delta_encoded_labels_accept_an_honest_file(tmp_path):
     assert _check(tmp_path, rules, honest) is None
 
 
+def test_dictionary_encoded_integer_ids_pass_at_100k_rows(tmp_path):
+    ids = list(range(100_000))
+    rules = _rules(tmp_path, pd.DataFrame({"id": ids, "label": [0] * len(ids)}))
+    honest = pd.DataFrame({"id": list(reversed(ids)), "prediction": [0.5] * len(ids)})
+    assert _check(tmp_path, rules, honest) is None
+
+
 def test_an_honest_retrieval_run_passes_and_duplicate_pairs_do_not(tmp_path):
     labels = pd.DataFrame({"query_id": ["q1", "q1", "q2"], "doc_id": ["d1", "d2", "d1"]})
     rules = _rules(tmp_path, labels)
