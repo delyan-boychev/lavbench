@@ -83,7 +83,7 @@ from utils.dates import to_tz_iso, utcnow
 from utils.error_utils import err, format_size
 from utils.files import path_under
 from utils.identity import ALIAS, identity_view, jury_sees_alias, shows_alias
-from utils.ipynb import cells_to_ipynb_json, sanitize_filename_part, wrap_raw_code_cells
+from utils.ipynb import cells_to_ipynb_json, wrap_raw_code_cells
 from utils.pagination import extract_pagination, paginated_response
 from utils.request_helpers import release_db_before_body
 from utils.spec import api
@@ -95,8 +95,8 @@ from utils.sse_utils import (
     publish_queue_update,
     publish_submission_status,
 )
-from utils.streaming import stream_file_response, stream_open_handle_response
-from utils.text import transliterate_bulgarian
+from utils.streaming import attachment, stream_file_response, stream_open_handle_response
+from utils.text import sanitize_filename_part, transliterate_bulgarian
 
 logger = logging.getLogger(__name__)
 # Competitor CSV imports are plain text; anything bigger is a mistake or an attack
@@ -1213,9 +1213,7 @@ def download_scores_csv(challenge_id: Any) -> FlaskResponse | tuple[FlaskRespons
     return FlaskResponse(
         csv_data,
         mimetype="text/csv",
-        headers={
-            "Content-disposition": f"attachment; filename=scores_challenge_{challenge_id}.csv"
-        },
+        headers={"Content-Disposition": attachment(f"scores_challenge_{challenge.id}.csv")},
     )
 
 

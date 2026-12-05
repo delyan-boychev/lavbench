@@ -13,6 +13,8 @@ from collections.abc import Generator
 from contextlib import closing
 from typing import BinaryIO
 
+from utils.text import download_filename
+
 _CHUNK_SIZE = 1024 * 1024
 
 
@@ -22,6 +24,11 @@ def _file_chunks(handle: BinaryIO, chunk_size: int = _CHUNK_SIZE) -> Generator[b
         if not chunk:
             break
         yield chunk
+
+
+def attachment(name: str) -> str:
+    """The ``Content-Disposition`` of a download, its name made safe by ``download_filename``."""
+    return f'attachment; filename="{download_filename(name)}"'
 
 
 def stream_file_response(
@@ -39,7 +46,7 @@ def stream_file_response(
 
     headers = {
         "Content-Type": mimetype,
-        "Content-Disposition": f'attachment; filename="{download_name}"',
+        "Content-Disposition": attachment(download_name),
         "Content-Length": str(os.path.getsize(file_path)),
     }
     if sha256:
@@ -65,6 +72,6 @@ def stream_open_handle_response(
         200,
         {
             "Content-Type": mimetype,
-            "Content-Disposition": f'attachment; filename="{download_name}"',
+            "Content-Disposition": attachment(download_name),
         },
     )

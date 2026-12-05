@@ -561,6 +561,9 @@ class TestRouteLevelLogic:
         )
         assert res.status_code == 200
         assert res.mimetype == "text/csv"
+        assert res.headers["Content-Disposition"] == (
+            f'attachment; filename="scores_challenge_{self.challenge.id}.csv"'
+        )
 
         res = self.client.get(
             f"/api/admin/challenges/{self.challenge.id}/download-submissions-zip",

@@ -51,12 +51,7 @@ from utils.cache_utils import (
 from utils.dates import utcnow
 from utils.error_utils import err, format_size
 from utils.identity import ALIAS, identity_view, resolve_competitor, shows_alias
-from utils.ipynb import (
-    cells_to_ipynb_json,
-    notebook_cells,
-    sanitize_filename_part,
-    wrap_raw_code_cells,
-)
+from utils.ipynb import cells_to_ipynb_json, notebook_cells, wrap_raw_code_cells
 from utils.pagination import extract_pagination
 from utils.request_helpers import end_db_transaction
 from utils.spec import api
@@ -77,7 +72,7 @@ from utils.sse_utils import (
     sse_heartbeat,
     submission_logs_channel,
 )
-from utils.streaming import stream_file_response
+from utils.streaming import attachment, stream_file_response
 from utils.task_visibility import filter_challenge_for_competitor
 
 logger = logging.getLogger(__name__)
@@ -526,11 +521,11 @@ def stream_submission_logs(
 def _owner_label(user: User, challenge: Challenge, view_role: str) -> str:
     """The name in a download's file name, as ``utils.identity`` lets this viewer see it."""
     if identity_view(view_role, None, user, challenge) == ALIAS:
-        return sanitize_filename_part(str(user.alias_id))
+        return str(user.alias_id)
     parts = [decrypt_field(user.name) or "", decrypt_field(user.surname) or ""]
     if shows_alias(view_role, challenge):
         parts.append(str(user.alias_id))
-    return sanitize_filename_part("_".join(parts))
+    return "_".join(parts)
 
 
 SUBMISSION_FILE_KINDS = {
@@ -563,7 +558,7 @@ def download_submission_file(
         if submission.is_baseline or submission.user is None
         else _owner_label(submission.user, submission.challenge, request.user["role"])
     )
-    task_part = sanitize_filename_part(submission.task.folder_name or submission.task.title)
+    task_part = submission.task.folder_name or submission.task.title
     filename = f"{owner}_{task_part}_sub_{submission.id}.{extension}"
     return stream_file_response(path, mimetype, filename, sha256=getattr(submission, sha_attr))
 
@@ -607,9 +602,7 @@ def download_competitor_submission(
         return err("ERR_NO_COMPLETED_SUBMISSIONS", 404)
 
     comp_name = _owner_label(user, challenge, request.user["role"])
-    task_title = sanitize_filename_part(task.title)
-
-    filename = f"{comp_name}_{task_title}_sub_{best_sub.id}.ipynb"
+    filename = f"{comp_name}_{task.title}_sub_{best_sub.id}.ipynb"
     if best_sub.notebook_path:
         if not os.path.isfile(best_sub.notebook_path):
             return err("ERR_FILE_NOT_FOUND", 404)
@@ -638,6 +631,6 @@ def download_competitor_submission(
         200,
         {
             "Content-Type": "application/x-ipynb+json",
-            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Content-Disposition": attachment(filename),
         },
     )

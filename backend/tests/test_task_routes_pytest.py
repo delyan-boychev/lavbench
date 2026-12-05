@@ -667,6 +667,7 @@ class TestDownloadTaskFile:
             headers=self._auth(self.admin_token),
         )
         assert resp.status_code == 200
+        assert resp.headers["Content-Disposition"] == 'attachment; filename="test_notebook.ipynb"'
 
     def test_unauthenticated_returns_401(self):
         resp = self.client.get(f"/api/tasks/{self.task.id}/download/test.txt")
@@ -848,6 +849,7 @@ class TestWorkerDownloadTaskFile:
             headers={"X-Worker-Token": "valid-token"},
         )
         assert resp.status_code == 200
+        assert resp.headers["Content-Disposition"] == 'attachment; filename="test.txt"'
 
     @patch("routes.tasks._task_capability")
     def test_returns_401_without_valid_token(self, mock_verify):

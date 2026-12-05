@@ -370,6 +370,9 @@ def test_export_records_the_zip_and_import_flags_the_task(
         f"/api/challenges/{sample_challenge.id}/export", headers=auth_headers(tokens.admin)
     )
     assert exported.status_code == 200
+    assert exported.headers["Content-Disposition"] == (
+        'attachment; filename="challenge_Sample_Challenge.zip"'
+    )
     with zipfile.ZipFile(io.BytesIO(exported.data)) as archive:
         names = archive.namelist()
         challenge = json.loads(archive.read("challenge.json"))
@@ -502,6 +505,26 @@ def test_removal_never_deletes_a_stored_name_outside_the_task_folder(
     removed = client.delete(f"/api/tasks/{task.id}/files/train.csv", headers=admin)
     assert removed.status_code == 200
     assert os.path.exists(outside)
+
+
+@pytest.mark.parametrize(
+    ("name", "visibility", "download_name"),
+    [
+        ("train.csv", "public", "train.csv"),
+        ("data.tar.gz", "public", "data.tar.gz"),
+        ("Данни за обучение.csv", "public", "Danni_za_obuchenie.csv"),
+        (".env", "hidden", "env"),
+    ],
+)
+def test_a_downloaded_file_keeps_its_extension(
+    client, admin, db_session, sample_challenge, name, visibility, download_name
+):
+    task = _task(db_session, sample_challenge)
+    assert _put_file(client, admin, task, name, b"id\n1\n", visibility).status_code == 200
+    downloaded = client.get(f"/api/tasks/{task.id}/download/{name}", headers=admin)
+    assert downloaded.status_code == 200
+    assert downloaded.data == b"id\n1\n"
+    assert downloaded.headers["Content-Disposition"] == f'attachment; filename="{download_name}"'
 
 
 def test_the_form_refuses_large_notebooks(client, admin, sample_challenge, monkeypatch):
