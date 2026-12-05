@@ -1204,7 +1204,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Download the Parquet or the notebook of a file-task submission. */
+        /** Download a submission's Parquet, its notebook, or a notebook run's executed notebook. */
         get: operations["get__api_submissions_{submission_id}_files_{kind}"];
         put?: never;
         post?: never;
@@ -1524,6 +1524,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/worker/executed-notebook/{submission_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keep the executed notebook of a notebook run for staff, before the run ends.
+         * @description The body is the notebook itself, with its sha256 in ``X-Content-SHA256``.
+         */
+        post: operations["post__api_worker_executed-notebook_{submission_id}"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/worker/hf-zip/{sha256}": {
         parameters: {
             query?: never;
@@ -1589,8 +1609,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Return the code a worker must execute for a submission.
-         * @description The code is fetched on demand with a signed worker token bound to this exact submission_id; it is never embedded in the Celery message. ``user_code`` is reconstructed from the stored ``code_cells`` exactly as the runner consumes it.
+         * Return what a worker runs for a submission: its code cells in order and task folder.
+         * @description The code is fetched on demand with a signed worker token bound to this exact submission_id; it is never embedded in the Celery message.
          */
         get: operations["get__api_worker_submission-run-content_{submission_id}"];
         put?: never;
@@ -2384,6 +2404,12 @@ export interface components {
              * @default null
              */
             gpu_node: string | null;
+            /**
+             * Has Executed Notebook
+             * @description Whether the run's executed notebook is kept; admin and jury only.
+             * @default false
+             */
+            has_executed_notebook: boolean;
             /**
              * Has Notebook
              * @default false
@@ -7165,6 +7191,12 @@ export interface components {
              */
             gpu_node: string | null;
             /**
+             * Has Executed Notebook
+             * @description Whether the run's executed notebook is kept; admin and jury only.
+             * @default false
+             */
+            has_executed_notebook: boolean;
+            /**
              * Has Notebook
              * @default false
              */
@@ -7825,6 +7857,12 @@ export interface components {
              */
             gpu_node: string | null;
             /**
+             * Has Executed Notebook
+             * @description Whether the run's executed notebook is kept; admin and jury only.
+             * @default false
+             */
+            has_executed_notebook: boolean;
+            /**
              * Has Notebook
              * @default false
              */
@@ -8150,6 +8188,12 @@ export interface components {
              * @default null
              */
             gpu_node: string | null;
+            /**
+             * Has Executed Notebook
+             * @description Whether the run's executed notebook is kept; admin and jury only.
+             * @default false
+             */
+            has_executed_notebook: boolean;
             /**
              * Has Notebook
              * @default false
@@ -9177,6 +9221,12 @@ export interface components {
              */
             gpu_node: string | null;
             /**
+             * Has Executed Notebook
+             * @description Whether the run's executed notebook is kept; admin and jury only.
+             * @default false
+             */
+            has_executed_notebook: boolean;
+            /**
              * Has Notebook
              * @default false
              */
@@ -9823,10 +9873,15 @@ export interface components {
         /** WorkerRunContentResponse */
         "WorkerRunContentResponse.6bc6f68": {
             /**
-             * User Code
-             * @default null
+             * Cells
+             * @description The code cells the run executes, in order.
              */
-            user_code: string | null;
+            cells?: string[];
+            /**
+             * Folder
+             * @description The task folder the run executes in, /workspace/<folder>.
+             */
+            folder: string;
         };
         /** WorkspaceBulkResponse */
         "WorkspaceBulkResponse.0a78ff8": {
@@ -15173,6 +15228,91 @@ export interface operations {
             };
             /** @description Service Unavailable */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+        };
+    };
+    "post__api_worker_executed-notebook_{submission_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageResponse.c6e31f5"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Length Required */
+            411: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

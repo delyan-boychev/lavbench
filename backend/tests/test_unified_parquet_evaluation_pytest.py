@@ -119,7 +119,10 @@ class TestUnifiedParquetEvaluation:
         seen = []
 
         def sandbox(*_args, **kwargs):
-            seen.extend(os.listdir(os.path.join(kwargs["seed_dir"], "data")))
+            folder = os.path.basename(kwargs["working_dir"])
+            run_dir = os.path.dirname(kwargs["seed_dir"])
+            seen.append(sorted(os.listdir(os.path.join(kwargs["seed_dir"], folder))))
+            seen.append(sorted(os.listdir(os.path.join(run_dir, "competition", folder))))
             return (0, "", "", False)
 
         with (
@@ -137,14 +140,16 @@ class TestUnifiedParquetEvaluation:
             patch("tasks.app", self.app),
         ):
             execute_submission(sub.id)
-        assert seen == ["train.csv"]
+        # The writable task folder and the read-only /competition copy hold public files only
+        assert seen == [["solution.ipynb", "train.csv"], ["train.csv"]]
 
     def _execute(self, sub, frame):
         """Run a submission's notebook locally; its sandbox writes *frame* as its Parquet."""
         from tasks import execute_submission
 
         def sandbox(*_args, **kwargs):
-            frame.to_parquet(os.path.join(kwargs["seed_dir"], "submission.parquet"))
+            run_dir = os.path.dirname(kwargs["seed_dir"])
+            frame.to_parquet(os.path.join(run_dir, "submission.parquet"))
             return (0, "", "", False)
 
         with (

@@ -12,6 +12,7 @@ import utils.worker_utils as wu
 from services.submission_status import WORKER_FAILURE_CODES
 from tasks.task_modules import submission_runner as sr
 from tests.helpers.environment import TEST_ENVIRONMENT_IMAGE
+from tests.helpers.run_content import fake_run_content
 
 
 def _base_metadata(**overrides):
@@ -37,7 +38,7 @@ def _mock_run_content_fetch(mocker):
     mocker.patch.object(sr, "fetch_submission_capabilities", return_value=None)
     mocker.patch(
         "utils.worker_utils.fetch_submission_run_content",
-        side_effect=lambda metadata: metadata.get("user_code"),
+        side_effect=fake_run_content,
     )
 
 
@@ -189,7 +190,7 @@ class TestRunEvalSubmissionMetadataMode:
     def test_hf_data_is_mounted_read_only_with_offline_settings(self, mocker, tmp_path):
         self._setup_happy(mocker, tmp_path)
         ensure = mocker.patch.object(sr, "ensure_hf_cache", return_value="/cache/abc")
-        mounts = [{"Target": "/models", "ReadOnly": True}]
+        mounts = [{"Target": "/competition/models", "ReadOnly": True}]
         mocker.patch.object(sr, "hf_sandbox_mounts", return_value=mounts)
         sha256 = "d" * 64
         metadata = _base_metadata(hf_zip_sha256=sha256, hf_zip_size=10, hf_unpacked_bytes=20)
@@ -198,9 +199,15 @@ class TestRunEvalSubmissionMetadataMode:
         assert ensure.call_args.args[:3] == (sha256, 10, 20)
         assert ensure.call_args.kwargs["metadata"] is metadata
         sandbox = sr.run_sandbox.call_args.kwargs
-        assert sandbox["mounts"] == mounts
-        assert sandbox["working_dir"] == "/app"
+        # The HF mounts come after the task data and the driver
+        assert [m["Target"] for m in sandbox["mounts"]] == [
+            "/competition",
+            "/opt/lavbench",
+            "/competition/models",
+        ]
+        assert sandbox["working_dir"] == "/workspace/my-task"
         environment = sandbox["environment"]
+        assert environment["HF_HUB_CACHE"] == "/competition/models"
         for name in ("HF_HUB_OFFLINE", "HF_DATASETS_OFFLINE", "TRANSFORMERS_OFFLINE"):
             assert environment[name] == "1"
 
@@ -218,18 +225,21 @@ class TestRunEvalSubmissionMetadataMode:
         ensure = mocker.patch.object(sr, "ensure_hf_cache")
         self._run(_base_metadata())
         ensure.assert_not_called()
-        assert sr.run_sandbox.call_args.kwargs["mounts"] is None
+        targets = [m["Target"] for m in sr.run_sandbox.call_args.kwargs["mounts"]]
+        assert targets == ["/competition", "/opt/lavbench"]
 
     def test_metadata_mode_fetches_run_content_unconditionally(self, mocker, tmp_path):
         self._setup_happy(mocker, tmp_path)
         mock_fetch = mocker.patch(
-            "utils.worker_utils.fetch_submission_run_content", return_value="print('fresh')"
+            "utils.worker_utils.fetch_submission_run_content",
+            return_value={"cells": ["print('fresh')"], "folder": "fresh-task"},
         )
         metadata = _base_metadata(user_code="print('stale')")
         result = self._run(metadata)
         assert result == "Submission sub_meta_1 evaluated with status evaluating"
         mock_fetch.assert_called_once()
-        assert metadata["user_code"] == "print('fresh')"
+        assert (metadata["cells"], metadata["folder"]) == (["print('fresh')"], "fresh-task")
+        assert sr.run_sandbox.call_args.kwargs["working_dir"] == "/workspace/fresh-task"
         # Evaluators run only on the server, so a worker never fetches one
         assert "custom_eval_code" not in metadata
 
@@ -310,9 +320,57 @@ class TestRunEvalSubmissionMetadataMode:
         result = self._run(_base_metadata())
         assert "evaluated with status failed" in result
         failed = self._reports_with_status(mock_report, "failed")
-        assert "did not generate 'submission.parquet'" in failed[0]["logs"]
+        assert "ended without writing submission.parquet in my-task/" in failed[0]["logs"]
         assert failed[0]["failure_code"] in WORKER_FAILURE_CODES
         self.upload.assert_not_called()
+
+    @pytest.mark.parametrize("write_parquet", [True, False])
+    def test_the_executed_notebook_goes_to_the_server_before_the_run_ends(
+        self, mocker, tmp_path, write_parquet
+    ):
+        mock_report = self._setup_happy(mocker, tmp_path, write_submission_parquet=write_parquet)
+        original_mkdtemp = tempfile.mkdtemp
+
+        def with_notebook(*args, **kwargs):
+            run_dir = original_mkdtemp(*args, **kwargs)
+            with open(os.path.join(run_dir, "executed.ipynb"), "w") as handle:
+                handle.write('{"cells": []}')
+            if write_parquet:
+                pd.DataFrame({"id": [1], "prediction": [0]}).to_parquet(
+                    os.path.join(run_dir, "submission.parquet")
+                )
+            return run_dir
+
+        mocker.patch("tempfile.mkdtemp", side_effect=with_notebook)
+        order = []
+        mock_report.side_effect = lambda *a, **k: order.append(self._status(call(*a, **k))) or True
+        self.upload.side_effect = lambda metadata, path: order.append("output") or True
+        kept = mocker.patch.object(
+            sr,
+            "upload_executed_notebook",
+            side_effect=lambda metadata, path: order.append(os.path.basename(path)) or True,
+        )
+        self._run(_base_metadata())
+        kept.assert_called_once()
+        # While the attempt still owns the run: before the Parquet or the failure report
+        end = order.index("output") if write_parquet else order.index(("failed", "failed"))
+        assert order.index("executed.ipynb") < end
+
+    def test_an_oversized_executed_notebook_is_not_sent(self, mocker, tmp_path):
+        self._setup_happy(mocker, tmp_path)
+        mocker.patch.object(sr.Config, "EXECUTED_NOTEBOOK_MAX_BYTES", 4)
+        original_mkdtemp = tempfile.mkdtemp
+
+        def with_notebook(*args, **kwargs):
+            run_dir = original_mkdtemp(*args, **kwargs)
+            with open(os.path.join(run_dir, "executed.ipynb"), "w") as handle:
+                handle.write('{"cells": []}')
+            return run_dir
+
+        mocker.patch("tempfile.mkdtemp", side_effect=with_notebook)
+        kept = mocker.patch.object(sr, "upload_executed_notebook")
+        self._run(_base_metadata())
+        kept.assert_not_called()
 
     def test_unavailable_environment_image_is_an_infrastructure_failure(self, mocker, tmp_path):
         mock_report = self._setup_happy(mocker, tmp_path)
@@ -357,6 +415,6 @@ class TestFileModeRunner:
         # A file row has no notebook code, so its run content holds none
         metadata = _base_metadata(evaluation_mode="file", user_code=None)
         result = sr.run_notebook_submission(None, "sub_file_2", metadata, *[None] * 3)
-        assert result == "Submission has no user code to execute."
+        assert result == "Submission has no code cells to execute."
         self._assert_nothing_ran()
         report.assert_not_called()

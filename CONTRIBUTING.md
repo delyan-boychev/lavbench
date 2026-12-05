@@ -209,7 +209,7 @@ The platform evaluates untrusted competitor code in hardened Docker containers. 
 
 - No new network access is introduced
 - No new Linux capabilities are granted
-- Writable paths are limited to `/app/` (volume) and `/tmp/` (tmpfs)
+- Writable paths are limited to `/workspace/` (the per-run volume) and `/tmp/` (tmpfs); `/competition/` and the driver stay read-only
 - Resource limits (RAM, CPU, PIDs, time) remain enforced
 - Labels/ground truth never enter the sandbox or reach a worker — every score is computed on the server (`services/scoring.py`, the `celery_score` worker)
 

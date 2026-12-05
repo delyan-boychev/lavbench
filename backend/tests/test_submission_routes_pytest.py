@@ -1428,3 +1428,23 @@ class TestGetUserBestSubmissions:
 
         assert response.status_code == 404
         assert response.get_json()["code"] == "ERR_USER_NOT_FOUND"
+
+
+def test_only_staff_see_and_download_the_executed_notebook(
+    client, tokens, csrf_headers, sample_submission, db_session, tmp_path
+):
+    path = tmp_path / "executed.ipynb"
+    path.write_bytes(b'{"cells": []}')
+    sample_submission.executed_notebook_path = str(path)
+    db_session.commit()
+    url = f"/api/submissions/{sample_submission.id}"
+    admin = csrf_headers(tokens.admin)
+    owner = csrf_headers(tokens.competitor)
+    assert client.get(url, headers=admin).get_json()["has_executed_notebook"] is True
+    assert client.get(url, headers=owner).get_json()["has_executed_notebook"] is False
+    download = client.get(f"{url}/files/executed", headers=admin)
+    assert download.status_code == 200
+    assert download.data == b'{"cells": []}'
+    assert ".executed.ipynb" in download.headers["Content-Disposition"]
+    assert download.mimetype == "application/x-ipynb+json"
+    assert client.get(f"{url}/files/executed", headers=owner).status_code == 403

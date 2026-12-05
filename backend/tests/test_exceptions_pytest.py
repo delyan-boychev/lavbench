@@ -303,7 +303,7 @@ class TestBackendExceptionAndErrorCases:
 
     @patch(
         "utils.worker_utils.fetch_submission_run_content",
-        return_value="def predict(x): return 1",
+        return_value={"cells": ["def predict(x): return 1"], "folder": "my-task"},
     )
     @patch("time.sleep")
     @patch("requests.post")

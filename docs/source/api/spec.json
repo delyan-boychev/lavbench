@@ -1627,6 +1627,12 @@
             "default": null,
             "title": "Gpu Node"
           },
+          "has_executed_notebook": {
+            "default": false,
+            "description": "Whether the run's executed notebook is kept; admin and jury only.",
+            "title": "Has Executed Notebook",
+            "type": "boolean"
+          },
           "has_notebook": {
             "default": false,
             "title": "Has Notebook",
@@ -12195,6 +12201,12 @@
             "default": null,
             "title": "Gpu Node"
           },
+          "has_executed_notebook": {
+            "default": false,
+            "description": "Whether the run's executed notebook is kept; admin and jury only.",
+            "title": "Has Executed Notebook",
+            "type": "boolean"
+          },
           "has_notebook": {
             "default": false,
             "title": "Has Notebook",
@@ -13689,6 +13701,12 @@
             "default": null,
             "title": "Gpu Node"
           },
+          "has_executed_notebook": {
+            "default": false,
+            "description": "Whether the run's executed notebook is kept; admin and jury only.",
+            "title": "Has Executed Notebook",
+            "type": "boolean"
+          },
           "has_notebook": {
             "default": false,
             "title": "Has Notebook",
@@ -14429,6 +14447,12 @@
             ],
             "default": null,
             "title": "Gpu Node"
+          },
+          "has_executed_notebook": {
+            "default": false,
+            "description": "Whether the run's executed notebook is kept; admin and jury only.",
+            "title": "Has Executed Notebook",
+            "type": "boolean"
           },
           "has_notebook": {
             "default": false,
@@ -16693,6 +16717,12 @@
             "default": null,
             "title": "Gpu Node"
           },
+          "has_executed_notebook": {
+            "default": false,
+            "description": "Whether the run's executed notebook is kept; admin and jury only.",
+            "title": "Has Executed Notebook",
+            "type": "boolean"
+          },
           "has_notebook": {
             "default": false,
             "title": "Has Notebook",
@@ -18200,19 +18230,23 @@
       },
       "WorkerRunContentResponse.6bc6f68": {
         "properties": {
-          "user_code": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "User Code"
+          "cells": {
+            "description": "The code cells the run executes, in order.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Cells",
+            "type": "array"
+          },
+          "folder": {
+            "description": "The task folder the run executes in, /workspace/<folder>.",
+            "title": "Folder",
+            "type": "string"
           }
         },
+        "required": [
+          "folder"
+        ],
         "title": "WorkerRunContentResponse",
         "type": "object"
       },
@@ -24093,7 +24127,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Download the Parquet or the notebook of a file-task submission.",
+        "summary": "Download a submission's Parquet, its notebook, or a notebook run's executed notebook.",
         "tags": [
           "Submissions"
         ]
@@ -26247,6 +26281,110 @@
         ]
       }
     },
+    "/api/worker/executed-notebook/{submission_id}": {
+      "post": {
+        "description": "The body is the notebook itself, with its sha256 in ``X-Content-SHA256``.",
+        "operationId": "post__api_worker_executed-notebook_{submission_id}",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "411": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Length Required"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Keep the executed notebook of a notebook run for staff, before the run ends.",
+        "tags": [
+          "Tasks"
+        ]
+      }
+    },
     "/api/worker/hf-zip/{sha256}": {
       "get": {
         "description": "",
@@ -26483,7 +26621,7 @@
     },
     "/api/worker/submission-run-content/{submission_id}": {
       "get": {
-        "description": "The code is fetched on demand with a signed worker token bound to this exact submission_id; it is never embedded in the Celery message. ``user_code`` is reconstructed from the stored ``code_cells`` exactly as the runner consumes it.",
+        "description": "The code is fetched on demand with a signed worker token bound to this exact submission_id; it is never embedded in the Celery message.",
         "operationId": "get__api_worker_submission-run-content_{submission_id}",
         "parameters": [
           {
@@ -26549,7 +26687,7 @@
             "description": "Internal Server Error"
           }
         },
-        "summary": "Return the code a worker must execute for a submission.",
+        "summary": "Return what a worker runs for a submission: its code cells in order and task folder.",
         "tags": [
           "Tasks"
         ]

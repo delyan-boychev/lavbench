@@ -478,6 +478,7 @@
     "evaluator_env_sha256": "Evaluator environment SHA-256:",
     "download_parquet": "Download Parquet",
     "download_notebook": "Download notebook",
+    "download_executed_notebook": "Download executed notebook",
     "queue_ahead": "About {{count}} runs ahead of you",
     "queue_ahead_one": "About {{count}} run ahead of you",
     "queue_ahead_other": "About {{count}} runs ahead of you",
@@ -485,9 +486,9 @@
     "submitted": "Submitted.",
     "verdict": {
       "timeout": "Time limit exceeded: the run took longer than the task allows.",
-      "memory": "Memory limit exceeded: the run used more memory than the task allows.",
-      "runtime_error": "Your code raised an error; the log below shows where.",
-      "missing_output": "Your code did not write the expected output file.",
+      "memory": "Memory limit exceeded: the run used more memory than the stage's compute allows. The log names the cell that was running.",
+      "runtime_error": "Your code raised an error; the log below names the cell. Run Restart Kernel and Run All Cells in your workspace to reproduce it before you submit again.",
+      "missing_output": "Your code did not write submission.parquet in the task folder. Run Restart Kernel and Run All Cells in your workspace to check that it does before you submit.",
       "invalid_output": "The output file does not have the expected format.",
       "metric_missing": "A required metric could not be computed from your output.",
       "killed": "Stopped. A stopped run counts toward your limits.",
@@ -589,7 +590,7 @@
       "reload_workspace": "Load solution.ipynb again",
       "emergency_notice": "Emergency upload allowed by the organisers: you can also upload your notebook here.",
       "clear_selection": "Clear",
-      "cells_hint": "Every code cell is selected. Untick the cells you do not want to send.",
+      "cells_hint": "Every code cell is selected. Untick the cells you do not want to send. The ticked cells run in order in a fresh kernel, so run Restart Kernel and Run All Cells first to check they work on their own.",
       "runs_unavailable": "Notebook submissions are not available: this platform cannot run notebooks. Ask the organisers."
     },
     "howto": {

@@ -571,7 +571,7 @@ def test_something(client, db_session, tokens, auth_headers, sample_challenge):
 | CSRF | JWT csrf token in non-GET requests |
 | Rate limiting | Per-user per-endpoint Lua atomic counters (fails closed: a request Redis cannot count gets 503 `ERR_SERVICE_BUSY` with `Retry-After`) |
 | PII | Fernet-encrypted at rest |
-| Sandbox | `--network none --cap-drop ALL --read-only --security-opt no-new-privileges --pids-limit 64`, no swap, tmpfs /tmp |
+| Sandbox | `--network none --cap-drop ALL --read-only --security-opt no-new-privileges --pids-limit 256 --ulimit nofile=1024`, no swap, tmpfs /tmp; the pids limit counts threads, and an IPython kernel with its driver starts about 18 before any thread pool, so 64 was too tight |
 | Ground truth | Labels, the evaluator and the split secret stay on the server; workers never receive them |
 | Custom evaluators | Admin-only upload with a self-test; run on the server in a sandboxed subprocess (`utils/limited_launcher.py`: rlimits, no-new-privs, Landlock, seccomp, clean env) |
 | HF keys | Fetched on-demand via API, never stored in Redis |

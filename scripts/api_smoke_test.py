@@ -1510,13 +1510,20 @@ def main() -> int:
                                "public_eval_percentage": "50", "max_submissions_per_period": "50"}
                 # The baseline notebook above WRITES submission.parquet so the
                 # auto-baseline completes and never arms ERR_BASELINE_FAILED.
-                read_code = ("import pandas as pd\n"
-                             "with open('/app/data/data.txt') as _f:\n"
+                # The run mirrors the workspace: cwd /workspace/<folder>, the task files
+                # beside the notebook, read-only originals in /competition/<folder>
+                read_code = ("import os\n"
+                             "import pandas as pd\n"
+                             "_folder = os.path.basename(os.getcwd())\n"
+                             "_ok = os.getcwd() == f'/workspace/{_folder}'\n"
+                             "_ok = _ok and os.path.isfile(f'/competition/{_folder}/data.txt')\n"
+                             "_ok = _ok and os.environ.get('OMP_NUM_THREADS', '').isdigit()\n"
+                             "with open('data.txt') as _f:\n"
                              "    _v = int(_f.read().strip())\n"
-                             "pd.DataFrame({'id': [1], 'value': [_v]})"
+                             "pd.DataFrame({'id': [1], 'value': [_v if _ok else 0]})"
                              ".to_parquet('submission.parquet')\n")
 
-                # (a) asset cache: fresh data via the RO /app/data mount, then
+                # (a) asset cache: fresh data beside the notebook, then
                 # changed-file relsync (same filename, new saved_name).
                 code, data = api.create_task(
                     pipe_cid,
@@ -1534,7 +1541,8 @@ def main() -> int:
                 reached, sub = submit_and_poll(pipe, api, pipe_cid, cache_tid, read_code,
                                                poll_timeout=900.0)
                 score = sub.get("public_score") if isinstance(sub, dict) else None
-                check("15b: cache first run — /app/data served fresh file (score 1.0)",
+                check("15b: cache first run — the workspace layout serves the fresh file "
+                      "(score 1.0)",
                       reached and sub.get("status") == "completed"
                       and isinstance(score, (int, float)) and abs(float(score) - 1.0) < 1e-6,
                       f"status={sub.get('status')} score={score}")
@@ -1558,6 +1566,44 @@ def main() -> int:
                       and isinstance(score, (int, float)) and abs(float(score) - 0.0) < 1e-6,
                       f"status={sub.get('status')} score={score}")
 
+                # The ticked cells run in order in one kernel; a failing cell is named,
+                # with the file hint, and staff can download the executed notebook
+                cells = ["print('kernel-first')",
+                         "%time _x = 1\n!echo kernel-shell",
+                         "open('data/data.txt')"]
+                code, data = submit_cells(pipe, cache_tid, {"selected_cells": [
+                    {"id": n, "type": "code", "source": src} for n, src in enumerate(cells)]})
+                kern_sid = data.get("submission_id", "") if code == 202 and isinstance(data, dict) else ""
+                check("15b: multi-cell kernel submission 202 queued", code == 202 and bool(kern_sid))
+                reached, sub = poll_submission(api, kern_sid, poll_timeout=900.0)
+                klogs = str(sub.get("logs", "")) if isinstance(sub, dict) else ""
+                check("15b: a failing cell fails the run as the student's error",
+                      reached and sub.get("status") == "failed"
+                      and sub.get("failure_code") == "runtime_error",
+                      f"status={sub.get('status')} failure={sub.get('failure_code')}")
+                check("15b: the log streams each cell and names the failing one with a hint",
+                      all(part in klogs for part in (
+                          "--- Cell 1 of 3 ---", "kernel-first", "Wall time", "kernel-shell",
+                          "Error in cell 3 of 3", "FileNotFoundError",
+                          "'data/data.txt' is not one of them")),
+                      klogs[-400:])
+                check("15b: staff see the executed notebook",
+                      sub.get("has_executed_notebook") is True,
+                      f"has_executed_notebook={sub.get('has_executed_notebook')}")
+                code, data = api.send("GET", f"/api/submissions/{kern_sid}/files/executed")
+                executed = {}
+                if code == 200 and isinstance(data, str):
+                    try:
+                        executed = json.loads(data)
+                    except json.JSONDecodeError:
+                        executed = {}
+                counts = [c.get("execution_count") for c in executed.get("cells", [])]
+                check("15b: the executed notebook downloads with its outputs",
+                      code == 200 and counts == [1, 2, 3], f"status={code} counts={counts}")
+                code, data = pipe.send("GET", f"/api/submissions/{kern_sid}/files/executed")
+                check("15b: competitors cannot download the executed notebook", code == 403,
+                      f"got {code}")
+
                 # (b) a file re-uploaded mid-execution must not kill or poison the
                 # in-flight run; it completes with the data it read at start.
                 code, data = api.create_task(
@@ -1570,7 +1616,7 @@ def main() -> int:
                 check("15b: create midrun task 201", code == 201 and bool(mid_tid))
                 mid_code = ("import pandas as pd\n"
                             "import time\n"
-                            "with open('/app/data/data.txt') as _f:\n"
+                            "with open('data.txt') as _f:\n"
                             "    _v = int(_f.read().strip())\n"
                             "time.sleep(12)\n"
                             "pd.DataFrame({'id': [1], 'value': [_v]})"
@@ -1640,6 +1686,8 @@ def main() -> int:
                 logs_l = str(sub.get("logs", "")).lower() if isinstance(sub, dict) else ""
                 check("15b: time-limit kill logged",
                       "timeout" in logs_l or "limit" in logs_l, logs_l[:160])
+                check("15b: the killed run's log shows the cell that was running",
+                      "--- cell 1 of 1 ---" in logs_l, logs_l[:160])
                 code, data = api.send("GET", "/api/admin/submissions/queue")
                 items = data.get("items", []) if code == 200 and isinstance(data, dict) else []
                 queue_ids = [str(i.get("id", "")) for i in items if isinstance(i, dict)]
@@ -2040,10 +2088,13 @@ def main() -> int:
             if capabilities:
                 code, data = api.send("GET", f"/api/worker/submission-run-content/{ksid}",
                                       headers=worker_headers("submission_run_content"))
-                uc = data.get("user_code") if code == 200 and isinstance(data, dict) else None
-                check("run-content fetch returns user_code",
-                      code == 200 and isinstance(uc, str) and "time.sleep" in uc,
-                      f"code={str(uc)[:120]}")
+                run_cells = data.get("cells") if code == 200 and isinstance(data, dict) else None
+                run_folder = data.get("folder") if code == 200 and isinstance(data, dict) else None
+                check("run-content fetch returns the cells to run and the task folder",
+                      code == 200 and isinstance(run_cells, list)
+                      and any("time.sleep" in str(c) for c in run_cells)
+                      and isinstance(run_folder, str) and bool(run_folder),
+                      f"cells={str(run_cells)[:120]} folder={run_folder}")
                 code, data = api.send("GET", f"/api/worker/submission-run-content/{ksid}",
                                       headers=worker_headers("report_submission"))
                 check("run-content rejects wrong-scope capability",
@@ -2095,6 +2146,18 @@ def main() -> int:
                                                "X-Content-SHA256": hashlib.sha256(b"other").hexdigest()})
                 check("submission-output body not matching its hash → 400 ERR_UPLOAD_INTERRUPTED",
                       code == 400 and expect_error(data, "ERR_UPLOAD_INTERRUPTED"), f"got {code}")
+                notebook_path = f"/api/worker/executed-notebook/{ksid}"
+                code, data = api.send("POST", notebook_path, b"{}", "application/octet-stream",
+                                      headers={"X-Worker-Token": _sign_worker_token(worker_id, wpriv)})
+                check("executed-notebook without a capability → 409 ERR_STALE_WORKER_ATTEMPT",
+                      code == 409 and expect_error(data, "ERR_STALE_WORKER_ATTEMPT"), f"got {code}")
+                code, data = api.send("POST", notebook_path, b"not a notebook",
+                                      "application/octet-stream",
+                                      headers={**worker_headers("executed_notebook"),
+                                               "X-Content-SHA256":
+                                                   hashlib.sha256(b"not a notebook").hexdigest()})
+                check("executed-notebook that is not a notebook → 400 ERR_INVALID_REQUEST_BODY",
+                      code == 400 and expect_error(data, "ERR_INVALID_REQUEST_BODY"), f"got {code}")
                 code, data = api.send("POST", f"/api/worker/report/{ksid}",
                                       {"status": "running", "execution_time_ms": 123},
                                       headers=worker_headers("report_submission"))

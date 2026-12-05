@@ -17,7 +17,7 @@ from config import Config
 from models import Task
 from services import environment_package, hf_zip
 from services.environment_package import PackageError
-from tasks.task_modules.submission_runner import link_public_files
+from tasks.task_modules.submission_runner import RunLayout
 from tests.helpers.hf import CONFIG, hf_zip_bytes
 
 
@@ -316,10 +316,11 @@ def test_a_worker_on_the_host_binds_its_cache_read_only(cache, monkeypatch):
     monkeypatch.setattr(wu, "_own_container_mounts", lambda client: None)
     directory = _cache_dir(cache, "models")
     mounts = wu.hf_sandbox_mounts(MagicMock(), directory)
-    assert len(mounts) == 1
-    assert mounts[0]["Target"] == "/models"
-    assert mounts[0]["Source"] == os.path.join(directory, "models")
-    assert (mounts[0]["Type"], mounts[0]["ReadOnly"]) == ("bind", True)
+    # As in a workspace: read-only under /competition, and beside the task folders
+    assert [mount["Target"] for mount in mounts] == ["/competition/models", "/workspace/models"]
+    for mount in mounts:
+        assert mount["Source"] == os.path.join(directory, "models")
+        assert (mount["Type"], mount["ReadOnly"]) == ("bind", True)
 
 
 def test_a_worker_in_a_container_mounts_only_its_hash_from_the_volume(cache, monkeypatch):
@@ -327,8 +328,14 @@ def test_a_worker_in_a_container_mounts_only_its_hash_from_the_volume(cache, mon
     monkeypatch.setattr(wu, "_own_container_mounts", lambda client: [backing])
     directory = _cache_dir(cache, "models", "datasets")
     mounts = wu.hf_sandbox_mounts(MagicMock(), directory)
-    assert [mount["Target"] for mount in mounts] == ["/models", "/datasets"]
-    for mount, root in zip(mounts, ("models", "datasets"), strict=True):
+    assert [mount["Target"] for mount in mounts] == [
+        "/competition/models",
+        "/workspace/models",
+        "/competition/datasets",
+        "/workspace/datasets",
+    ]
+    for mount in mounts:
+        root = mount["Target"].rsplit("/", 1)[-1]
         assert mount["Source"] == "lavbench_hf_cache"
         assert mount["VolumeOptions"]["Subpath"] == f"{'b' * 64}/{root}"
         assert mount["ReadOnly"] is True
@@ -392,30 +399,45 @@ def test_one_notebook_runs_unchanged_in_the_sandbox_and_the_workspace(
         archive.extractall(workspace)
     in_workspace = _run_cells(str(workspace / "sentiment/solution.ipynb"), workspace / "sentiment")
 
-    # Sandbox: /app holds data/ and the public files; /models and /datasets come from the cache
-    sandbox = tmp_path / "sandbox"
-    app_dir = sandbox / "app"
-    (app_dir / "data").mkdir(parents=True)
-    _write(app_dir / "data" / "train.csv", b"a\nb\n")
-    link_public_files(str(app_dir / "data"), str(app_dir), reserved={"submission.parquet"})
+    # Sandbox: the run's /workspace seed holds the task folder; HF data is mounted beside it
+    layout = RunLayout(str(tmp_path / "run"), "sentiment")
+    _write(os.path.join(layout.public_dir, "train.csv"), b"a\nb\n")
+    layout.stage(["print(1)"], with_hf=True)
     hf_dir = wu.ensure_hf_cache(
         sha256, len(data), task.hf_unpacked_bytes, [], local_zip=hf_zip.hf_zip_path(sha256)
     )
     monkeypatch.setattr(wu, "_own_container_mounts", lambda client: None)
     for mount in wu.hf_sandbox_mounts(MagicMock(), hf_dir):
-        os.symlink(mount["Source"], sandbox / mount["Target"].lstrip("/"))
-    in_sandbox = _run_cells(task.baseline_notebook_path, app_dir)
+        if mount["Target"].startswith("/workspace/"):
+            os.symlink(mount["Source"], os.path.join(layout.seed_dir, mount["Target"][11:]))
+    in_sandbox = _run_cells(task.baseline_notebook_path, layout.task_dir)
 
     assert in_workspace["rows"] == in_sandbox["rows"] == ["a", "b"]
     assert in_workspace["model"] == in_sandbox["model"] == "bert"
 
 
-def test_public_files_link_beside_the_code_without_shadowing_outputs(tmp_path):
-    data = tmp_path / "run" / "data"
-    data.mkdir(parents=True)
-    _write(data / "train.csv", b"x")
-    _write(data / "submission.parquet", b"stale")
-    link_public_files(str(data), str(tmp_path / "run"), reserved={"submission.parquet"})
-    assert (tmp_path / "run" / "train.csv").read_bytes() == b"x"
-    assert os.stat(tmp_path / "run" / "train.csv").st_ino == os.stat(data / "train.csv").st_ino
-    assert not (tmp_path / "run" / "submission.parquet").exists()
+def test_the_run_layout_mirrors_the_workspace(tmp_path):
+    layout = RunLayout(str(tmp_path / "run"), "my-task")
+    _write(os.path.join(layout.public_dir, "train.csv"), b"x")
+    _write(os.path.join(layout.public_dir, "submission.parquet"), b"stale")
+    layout.stage(["a = 1", "print(a)"], with_hf=False)
+    task_dir = tmp_path / "run" / "workspace" / "my-task"
+    # The task files sit beside the notebook, as hard links of the read-only snapshot
+    assert (task_dir / "train.csv").read_bytes() == b"x"
+    assert (
+        os.stat(task_dir / "train.csv").st_ino
+        == os.stat(os.path.join(layout.public_dir, "train.csv")).st_ino
+    )
+    assert not (task_dir / "submission.parquet").exists()
+    assert sorted(os.listdir(tmp_path / "run" / "workspace")) == [".lavbench", ".tmp", "my-task"]
+    notebook = json.loads((task_dir / "solution.ipynb").read_text())
+    assert [cell["source"] for cell in notebook["cells"]] == ["a = 1", "print(a)"]
+    assert [cell["id"] for cell in notebook["cells"]] == ["cell-1", "cell-2"]
+    assert notebook["metadata"]["kernelspec"]["name"] == "python3"
+    assert (tmp_path / "run" / "driver" / "notebook_driver.py").is_file()
+    assert layout.mounts() == [
+        (str(tmp_path / "run" / "competition"), "/competition"),
+        (str(tmp_path / "run" / "driver"), "/opt/lavbench"),
+    ]
+    assert layout.working_dir == "/workspace/my-task"
+    assert not (tmp_path / "run" / "workspace" / "data").exists()

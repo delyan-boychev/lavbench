@@ -298,6 +298,10 @@ class Config:
     MAX_COLLECT_BUFFER_BYTES = int(os.environ.get("MAX_COLLECT_BUFFER_BYTES", 512 * 1024 * 1024))
     MAX_EXTRACT_MEMBER_BYTES = int(os.environ.get("MAX_EXTRACT_MEMBER_BYTES", 512 * 1024 * 1024))
     MAX_PARQUET_FILE_BYTES = int(os.environ.get("MAX_PARQUET_FILE_BYTES", 512 * 1024 * 1024))
+    # A notebook run's executed notebook kept for staff; the largest outputs go first
+    EXECUTED_NOTEBOOK_MAX_BYTES = int(
+        os.environ.get("EXECUTED_NOTEBOOK_MAX_BYTES", 5 * 1024 * 1024)
+    )
     MAX_PARQUET_UNCOMPRESSED_BYTES = int(
         os.environ.get("MAX_PARQUET_UNCOMPRESSED_BYTES", 1024 * 1024 * 1024)
     )

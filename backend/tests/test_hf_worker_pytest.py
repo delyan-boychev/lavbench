@@ -10,6 +10,7 @@ from config import Config
 from tasks.task_modules import submission_runner as sr
 from tests.helpers.environment import TEST_ENVIRONMENT_IMAGE
 from tests.helpers.hf import hf_zip_bytes
+from tests.helpers.run_content import fake_run_content
 from utils.metadata import hf_prep_seconds
 
 CONTAINER_ID = "c" * 64
@@ -104,7 +105,7 @@ def test_a_host_worker_has_no_container_mounts(tmp_path, monkeypatch):
 def test_an_unidentified_container_fails_closed(tmp_path, monkeypatch):
     _mountinfo(tmp_path, monkeypatch, [_line("/", "/")])
     monkeypatch.setattr(wu.os.path, "exists", lambda path: path == wu.DOCKERENV)
-    with pytest.raises(wu.HfCacheError, match="identified"):
+    with pytest.raises(wu.SandboxStartError, match="identified"):
         wu._own_container_mounts(MagicMock())
 
 
@@ -116,7 +117,7 @@ def test_a_failed_inspect_fails_closed(tmp_path, monkeypatch):
     )
     client = MagicMock()
     client.containers.get.side_effect = RuntimeError("socket gone")
-    with pytest.raises(wu.HfCacheError, match="inspected"):
+    with pytest.raises(wu.SandboxStartError, match="inspected"):
         wu._own_container_mounts(client)
 
 
@@ -157,7 +158,7 @@ def runner(mocker):
     mocker.patch.object(sr, "fetch_submission_capabilities", return_value=None)
     mocker.patch(
         "utils.worker_utils.fetch_submission_run_content",
-        side_effect=lambda metadata: metadata.get("user_code"),
+        side_effect=fake_run_content,
     )
     mocker.patch.object(sr, "check_docker_available", return_value=True)
     mocker.patch.object(sr, "_get_client", return_value=MagicMock())

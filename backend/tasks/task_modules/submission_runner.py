@@ -19,6 +19,7 @@ import redis as redis_lib
 from celery.signals import worker_ready, worker_shutdown
 
 from config import Config
+from services import hf_zip
 from services.submission_status import (
     ACTIVE_STATUSES,
     BUILDING_ENV,
@@ -34,6 +35,7 @@ from services.submission_status import (
     predecessors,
     transition,
 )
+from utils import notebook_driver
 from utils.cache_utils import (
     EVALUATION_PRIORITY_STEPS,
     delete_if_value,
@@ -45,14 +47,18 @@ from utils.cache_utils import (
 )
 from utils.dates import utcnow
 from utils.files import task_file_visibility
+from utils.notebook_driver import EXIT_KERNEL_START, EXIT_OK, EXIT_OUT_OF_MEMORY, EXIT_USAGE
 from utils.version import BUILD_VERSION
 from utils.worker_auth import (
     WorkerCapabilityClaimError,
     fetch_submission_capabilities,
 )
 from utils.worker_utils import (
+    COMPETITION_DIR,
     DOWNLOAD_TEMP_PREFIX,
+    DRIVER_DIR,
     SANDBOX_ORPHAN_GRACE_SECONDS,
+    WORKSPACE_DIR,
     HfCacheError,
     MockModel,
     SandboxStartError,
@@ -65,8 +71,10 @@ from utils.worker_utils import (
     run_sandbox,
     sandbox_fits,
     sync_task_files_to_assets_cache,
+    upload_executed_notebook,
     upload_submission_output,
     use_worker_server_url,
+    worker_path_mounts,
 )
 
 from .docker_utils import _get_client, check_docker_available
@@ -109,6 +117,27 @@ HF_FAILED_LINE = (
 SANDBOX_FAILED_LINE = (
     "Error: The platform could not start the sandbox, so your code did not run. This is a "
     "platform problem, so the run does not count. Submit again."
+)
+KERNEL_FAILED_LINE = (
+    "Error: The Python kernel of the environment could not start, so your code did not run. "
+    "This is a platform problem, so the run does not count. Submit again."
+)
+SOLUTION_NOTEBOOK = "solution.ipynb"
+SUBMISSION_PARQUET = "submission.parquet"
+EXECUTED_NOTEBOOK = "executed.ipynb"
+EXECUTED_IN_SANDBOX = f"{WORKSPACE_DIR}/.lavbench/{EXECUTED_NOTEBOOK}"
+DRIVER_SOURCE = notebook_driver.__file__
+DRIVER_FILE = "notebook_driver.py"
+# Driver exits before any student code ran: a platform failure that never counts
+DRIVER_PLATFORM_EXITS = frozenset({EXIT_USAGE, EXIT_KERNEL_START})
+# The BLAS, OpenMP and NumExpr pools, and Python 3.13's os.cpu_count()
+THREAD_VARIABLES = (
+    "OMP_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "BLIS_NUM_THREADS",
+    "NUMEXPR_NUM_THREADS",
+    "PYTHON_CPU_COUNT",
 )
 
 
@@ -183,22 +212,141 @@ def _write_worker_spec(r: Any, worker_name: str, spec: dict[str, Any]) -> dict[s
     return stamped
 
 
-def link_public_files(data_dir: str, run_dir: str, reserved: set[str]) -> None:
-    """Also place each public file next to the code, as in its workspace task folder;
-    ``data/`` stays for notebooks written against it. Hard links cost no copy."""
-    if not os.path.isdir(data_dir):
+class RunLayout:
+    """A run's directory on the worker, laid out as the student's workspace.
+
+    ``workspace/`` seeds the run's writable ``/workspace``: the task folder with copies of
+    the public files and ``solution.ipynb``, plus ``.tmp`` and ``.lavbench``.
+    ``competition/<folder>`` is the snapshot of the public files, mounted read-only at
+    ``/competition``, and ``driver/`` holds the notebook driver, mounted read-only.
+    """
+
+    def __init__(self, run_dir: str, folder: str) -> None:
+        self.run_dir = run_dir
+        self.folder = folder
+        self.competition_dir = os.path.join(run_dir, "competition")
+        self.public_dir = os.path.join(self.competition_dir, folder)
+        self.seed_dir = os.path.join(run_dir, "workspace")
+        self.task_dir = os.path.join(self.seed_dir, folder)
+        self.driver_dir = os.path.join(run_dir, "driver")
+        self.working_dir = f"{WORKSPACE_DIR}/{folder}"
+        for path in (self.public_dir, self.task_dir, self.driver_dir):
+            os.makedirs(path, exist_ok=True)
+        for name in (".tmp", ".lavbench"):
+            os.makedirs(os.path.join(self.seed_dir, name), exist_ok=True)
+
+    def stage(self, cells: list[str], *, with_hf: bool) -> None:
+        """Place the public files, the notebook and the driver once the files are synced."""
+        for name in sorted(os.listdir(self.public_dir)):
+            source = os.path.join(self.public_dir, name)
+            os.chmod(source, 0o644)
+            if name in (SOLUTION_NOTEBOOK, SUBMISSION_PARQUET) or not os.path.isfile(source):
+                continue
+            try:
+                os.link(source, os.path.join(self.task_dir, name))
+            except OSError:
+                shutil.copy2(source, os.path.join(self.task_dir, name))
+        with open(os.path.join(self.task_dir, SOLUTION_NOTEBOOK), "w", encoding="utf-8") as nb:
+            nb.write(notebook_json(cells))
+        if with_hf:
+            # Mount points for the read-only HF folders inside the read-only /competition
+            for name in hf_zip.HF_ROOTS:
+                os.makedirs(os.path.join(self.competition_dir, name), exist_ok=True)
+        shutil.copy(DRIVER_SOURCE, os.path.join(self.driver_dir, DRIVER_FILE))
+        # The sandbox user reads the mounted folders; the run directory stays private
+        for path in (self.competition_dir, self.public_dir, self.driver_dir):
+            os.chmod(path, 0o755)  # noqa: S103
+        os.chmod(os.path.join(self.driver_dir, DRIVER_FILE), 0o644)
+
+    def mounts(self) -> list[tuple[str, str]]:
+        return [(self.competition_dir, COMPETITION_DIR), (self.driver_dir, DRIVER_DIR)]
+
+    def command(self, max_notebook_bytes: int) -> list[str]:
+        return [
+            "python",
+            "-I",
+            f"{DRIVER_DIR}/{DRIVER_FILE}",
+            f"{self.working_dir}/{SOLUTION_NOTEBOOK}",
+            EXECUTED_IN_SANDBOX,
+            str(max_notebook_bytes),
+        ]
+
+
+def notebook_json(cells: list[str]) -> str:
+    """The run's ``solution.ipynb``: the cells in order, each with the id nbformat 4.5 needs."""
+    notebook = {
+        "nbformat": 4,
+        "nbformat_minor": 5,
+        "metadata": {
+            "kernelspec": {"name": "python3", "display_name": "Python 3", "language": "python"},
+            "language_info": {"name": "python"},
+        },
+        "cells": [
+            {
+                "cell_type": "code",
+                "id": f"cell-{index + 1}",
+                "metadata": {},
+                "execution_count": None,
+                "outputs": [],
+                "source": source,
+            }
+            for index, source in enumerate(cells)
+        ],
+    }
+    return json.dumps(notebook, ensure_ascii=False, indent=1)
+
+
+def sandbox_environment(cpus: int) -> dict[str, str]:
+    """The run's variables: the workspace's paths and offline flags, threads matching its CPUs."""
+    threads = str(cpus)
+    environment = {
+        "HOME": WORKSPACE_DIR,
+        # On the run's volume: the tmpfs /tmp is small and counts toward the memory limit
+        "TMPDIR": f"{WORKSPACE_DIR}/.tmp",
+        "JOBLIB_TEMP_FOLDER": f"{WORKSPACE_DIR}/.tmp",
+        # Images set JUPYTER_PLATFORM_DIRS, which would put the kernel's sockets in /run/user
+        "JUPYTER_RUNTIME_DIR": "/tmp/jupyter-runtime",  # noqa: S108
+        "HF_HUB_CACHE": f"{COMPETITION_DIR}/models",
+        "HF_HUB_OFFLINE": "1",
+        "HF_DATASETS_OFFLINE": "1",
+        "TRANSFORMERS_OFFLINE": "1",
+        "PYTHONUNBUFFERED": "1",
+    }
+    # --cpus is a quota, so the libraries would otherwise start one thread per host core
+    environment.update(dict.fromkeys(THREAD_VARIABLES, threads))
+    return environment
+
+
+def run_failure(retcode: int) -> str:
+    """The verdict of a run that ended without its Parquet, from the driver's exit status."""
+    return {
+        EXIT_OK: "missing_output",
+        EXIT_OUT_OF_MEMORY: "memory",
+        # The driver itself killed by the memory limit
+        137: "memory",
+    }.get(retcode, "runtime_error")
+
+
+def _keep_executed_notebook(
+    submission_id: Any,
+    attempt_id: str | None,
+    path: str,
+    metadata: dict[str, Any] | None,
+    app: Any,
+) -> None:
+    """Hand the executed notebook to the server for staff; a failure loses only the notebook."""
+    if not os.path.isfile(path) or os.path.getsize(path) > Config.EXECUTED_NOTEBOOK_MAX_BYTES:
         return
-    for name in os.listdir(data_dir):
-        source = os.path.join(data_dir, name)
-        target = os.path.join(run_dir, name)
-        if name in reserved or name == "data" or os.path.lexists(target):
-            continue
-        if not os.path.isfile(source):
-            continue
-        try:
-            os.link(source, target)
-        except OSError:
-            shutil.copy2(source, target)
+    try:
+        if metadata:
+            upload_executed_notebook(metadata, path)
+            return
+        from services.executed_notebook import keep_executed_notebook
+
+        with app.app_context():
+            keep_executed_notebook(submission_id, attempt_id, path)
+    except Exception:
+        logger.exception("Could not keep the executed notebook of %s", submission_id)
 
 
 def same_hf_zip(submission: Any) -> bool:
@@ -327,12 +475,13 @@ def run_notebook_submission(
         try:
             from utils.worker_utils import fetch_submission_run_content
 
-            metadata["user_code"] = fetch_submission_run_content(metadata)
+            content = fetch_submission_run_content(metadata)
         except Exception as e:
             logger.exception("Failed to fetch run content for submission %s", submission_id)
             return f"Failed to fetch submission run content: {e}"
-        if metadata.get("user_code") is None:
-            return "Submission has no user code to execute."
+        if content is None:
+            return "Submission has no code cells to execute."
+        metadata["cells"], metadata["folder"] = content["cells"], content["folder"]
         execution: dict[str, Any] = {key: metadata.get(key) for key in EXECUTION_KEYS}
         task = MockModel(
             id=metadata.get("task_id"),
@@ -350,7 +499,8 @@ def run_notebook_submission(
             id=submission_id,
             task_id=task.id,
             challenge_id=challenge.id,
-            code_cells=json.dumps([metadata.get("user_code")]),
+            cells=metadata["cells"],
+            folder=metadata["folder"],
             status=QUEUED,
             detailed_status=QUEUED,
             logs="",
@@ -419,12 +569,15 @@ def run_notebook_submission(
                             limit,
                         )
 
+            from services.submission_service import run_cells, run_folder
+
             submission = MockModel(
                 id=db_submission.id,
                 task_id=db_submission.task_id,
                 challenge_id=db_submission.challenge_id,
                 user_id=db_submission.user_id,
-                code_cells=db_submission.code_cells,
+                cells=run_cells(db_submission),
+                folder=run_folder(db_submission.task),
                 status=db_submission.status,
                 detailed_status=db_submission.detailed_status,
                 logs=db_submission.logs,
@@ -569,27 +722,6 @@ def run_notebook_submission(
                 logs_list=["Error: File submissions are scored on the server, not on a worker."],
             )
             return None
-        # Extract user code
-        try:
-            cells_list = json.loads(submission.code_cells)
-            extracted_cells = []
-            for cell in cells_list:
-                if isinstance(cell, dict):
-                    source = cell.get("source", "")
-                    if isinstance(source, list):
-                        extracted_cells.append("".join(source))
-                    else:
-                        extracted_cells.append(str(source))
-                elif isinstance(cell, str):
-                    extracted_cells.append(cell)
-                else:
-                    extracted_cells.append(str(cell))
-            user_code = "\n\n".join(extracted_cells)
-        except Exception as e:
-            err_msg = f"Failed to parse code cells JSON: {e!s}"
-            update_status(FAILED, FAILED, logs_list=[err_msg])
-            return
-
         # Determine resource limits — always enforce the dispatch-time limit so
         # both the runner and the server watchdog share one clock
         time_limit = 300
@@ -600,11 +732,11 @@ def run_notebook_submission(
         elif challenge and challenge.time_limit_sec is not None:
             time_limit = challenge.time_limit_sec
 
-        # Write user code to temporary file / directory
+        # The run's own directory: the seed of /workspace, the task data for /competition
         workspace_root = Config.LAVBENCH_WORKSPACE_DIR
         temp_dir = tempfile.mkdtemp(dir=workspace_root) if workspace_root else tempfile.mkdtemp()
-        data_dir = os.path.join(temp_dir, "data")
-        os.makedirs(data_dir, exist_ok=True)
+        layout = RunLayout(temp_dir, submission.folder)
+        data_dir = layout.public_dir
 
         # Create logs holder
         logs = StreamingLogList(submission_id)
@@ -706,46 +838,23 @@ def run_notebook_submission(
             logs.append(f"Acquired GPU device: {gpu_id}")
             submission.gpu_node = f"gpu-worker-device-{gpu_id}"
 
-        # Generate secret results key and write competitor actual code
-        import secrets
-
-        results_key = secrets.token_hex(16)
-        # The executed module is named after the submission UUID (run by path,
-        # not import, so the deterministic name is collision-proof per task)
-        exec_filename = f"submission_{submission_id}.py"
-        with open(os.path.join(temp_dir, exec_filename), "w") as f:
-            f.write(user_code)
-            os.fchmod(f.fileno(), 0o644)
-
         # Update status: Running Inference
         # The task's HF data is ready here, which clears a recorded HF data failure
         update_status(RUNNING, RUNNING_INFERENCE, logs_list=logs, hf_ready=bool(hf_dir))
 
-        exec_file = f"submission_{submission_id}.py"
         start_wall_time = time.time()
         stdout, stderr = "", ""
         process_timeout = False
 
-        environment = {
-            # Sandbox runs as nobody with a read-only rootfs — user-level pip
-            # installs (pip --user) land here on the writable tmpfs
-            "HOME": "/tmp",  # noqa: S108
-            "PYTHONUSERBASE": "/tmp/pythonuser",  # noqa: S108
-            # The sandbox has no network; models load from ../models/<org>/<name>
-            "HF_HUB_OFFLINE": "1",
-            "HF_DATASETS_OFFLINE": "1",
-            "TRANSFORMERS_OFFLINE": "1",
-            "PYTHONUNBUFFERED": "1",
-            "RESULTS_KEY": results_key,
-        }
-
+        cpu_cores = int(execution["cpu_cores"])
         docker_client = _get_client()
         logs.append(
-            f"Executing sandbox: image={image_tag}, "
-            f"command=python -u {exec_file}, "
-            f"memory={execution['memory_gib']} GiB, cpus={execution['cpu_cores']}"
+            f"Running {len(submission.cells)} cells of {SOLUTION_NOTEBOOK} in a Python kernel in "
+            f"{layout.working_dir}: image={image_tag}, "
+            f"memory={execution['memory_gib']} GiB, cpus={cpu_cores}"
         )
         sub_parquet_path = os.path.join(temp_dir, "submission.parquet")
+        executed_path = os.path.join(temp_dir, EXECUTED_NOTEBOOK)
         task_id = metadata.get("task_id") if metadata else None
         if task_id:
             # Snapshot the asset cache into the per-run sandbox dir instead of
@@ -759,9 +868,9 @@ def run_notebook_submission(
             except OSError:
                 logger.warning("Could not snapshot asset cache dir %s", assets_dir)
 
-        link_public_files(data_dir, temp_dir, reserved={exec_file, "submission.parquet"})
+        layout.stage(submission.cells, with_hf=bool(hf_dir))
         try:
-            hf_mounts = hf_sandbox_mounts(docker_client, hf_dir) if hf_dir else None
+            hf_mounts = hf_sandbox_mounts(docker_client, hf_dir) if hf_dir else []
         except HfCacheError as exc:
             _hf_failed(exc, task, submission_id, metadata, logs)
             update_status(FAILED, INFRA_FAILURE, logs_list=logs)
@@ -769,20 +878,25 @@ def run_notebook_submission(
                 report_status_to_server(metadata, FAILED, INFRA_FAILURE, logs=logs)
             return
         try:
+            mounts = [*worker_path_mounts(docker_client, layout.mounts()), *hf_mounts]
             retcode, stdout, stderr, process_timeout = run_sandbox(
                 docker_client,
                 image_tag,
-                command=["python", "-u", exec_file],
-                seed_dir=temp_dir,
-                collect_files=[("/app/submission.parquet", sub_parquet_path)],
+                command=layout.command(Config.EXECUTED_NOTEBOOK_MAX_BYTES),
+                seed_dir=layout.seed_dir,
+                seed_target=WORKSPACE_DIR,
+                collect_files=[
+                    (f"{layout.working_dir}/{SUBMISSION_PARQUET}", sub_parquet_path),
+                    (EXECUTED_IN_SANDBOX, executed_path),
+                ],
                 logs_list=logs,
                 time_limit=time_limit,
                 mem_limit=f"{int(execution['memory_gib']) * 1024}m",
-                cpu_count=int(execution["cpu_cores"]),
-                working_dir="/app",
-                environment=environment,
+                cpu_count=cpu_cores,
+                working_dir=layout.working_dir,
+                environment=sandbox_environment(cpu_cores),
                 gpu_id=gpu_id,
-                mounts=hf_mounts,
+                mounts=mounts,
                 attempt_id=attempt_id,
             )
         except SandboxStartError as exc:
@@ -797,17 +911,26 @@ def run_notebook_submission(
         end_wall_time = time.time()
 
         execution_time_ms = int((end_wall_time - start_wall_time) * 1000)
+        _keep_executed_notebook(submission_id, attempt_id, executed_path, metadata, app)
         failure: str | None = None
         if process_timeout:
             failure = "timeout"
             logs.append(f"TIMEOUT EXPIRED: Executed code exceeded the {time_limit}s limit.")
+        elif retcode in DRIVER_PLATFORM_EXITS:
+            # The kernel did not start, so no code of the student ran
+            _note_problem("kernel")
+            logs.append(KERNEL_FAILED_LINE)
+            update_status(FAILED, INFRA_FAILURE, logs_list=logs, time_ms=execution_time_ms)
+            if metadata:
+                report_status_to_server(metadata, FAILED, INFRA_FAILURE, logs=logs)
+            return
         elif not os.path.exists(sub_parquet_path):
-            # Docker reports 137 (SIGKILL) when the memory limit stops the sandbox
-            failure = {0: "missing_output", 137: "memory"}.get(retcode, "runtime_error")
-            logs.append(
-                "Error: The submission did not generate "
-                "'submission.parquet'. Ensure your code saves predictions to this file."
-            )
+            failure = run_failure(retcode)
+            if failure == "missing_output":
+                logs.append(
+                    f"Error: The run ended without writing {SUBMISSION_PARQUET} in "
+                    f"{submission.folder}/. Make sure a cell saves your predictions there."
+                )
         if failure is not None:
             status = FAILED
             update_status(

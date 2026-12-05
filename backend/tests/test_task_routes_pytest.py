@@ -117,9 +117,7 @@ class TestCreateBaselineSubmission:
         db.session.commit()
 
     @patch("tasks.execute_submission.apply_async")
-    @patch("routes.tasks.extract_code_from_cells")
-    def test_creates_baseline_submission(self, mock_extract, mock_apply):
-        mock_extract.return_value = ["print('hello')"]
+    def test_creates_baseline_submission(self, mock_apply):
         create_submission(
             self.task,
             self.challenge,
@@ -172,9 +170,7 @@ class TestCreateBaselineSubmission:
         assert mock_apply.call_args[1]["queue"] == "cpu_queue"
 
     @patch("tasks.execute_submission.apply_async")
-    @patch("routes.tasks.extract_code_from_cells")
-    def test_metadata_contents(self, mock_extract, mock_apply):
-        mock_extract.return_value = ["print('hi')"]
+    def test_metadata_contents(self, mock_apply):
         self.task.files = json.dumps(
             [
                 {"filename": "train.csv", "saved_name": "train.csv"},
@@ -205,9 +201,7 @@ class TestCreateBaselineSubmission:
         assert sub.environment_digest == TEST_ENVIRONMENT_IMAGE
 
     @patch("tasks.execute_submission.apply_async")
-    @patch("routes.tasks.extract_code_from_cells")
-    def test_gen_worker_token_in_metadata(self, mock_extract, mock_apply):
-        mock_extract.return_value = []
+    def test_gen_worker_token_in_metadata(self, mock_apply):
         create_submission(
             self.task,
             self.challenge,
@@ -295,9 +289,7 @@ class TestCreateBaselineSubmission:
         assert mock_apply.call_args[1]["priority"] == 0
 
     @patch("tasks.execute_submission.apply_async")
-    @patch("routes.tasks.extract_code_from_cells")
-    def test_time_limit_fallsback_to_challenge(self, mock_extract, mock_apply):
-        mock_extract.return_value = [""]
+    def test_time_limit_fallsback_to_challenge(self, mock_apply):
         self.task.time_limit_sec = None
         self.challenge.time_limit_sec = 600
         db.session.commit()
@@ -982,7 +974,7 @@ class TestGetSubmissionRunContent:
         assert resp.status_code == 404
 
     @patch("routes.tasks._worker_capability")
-    def test_returns_only_the_user_code(self, mock_verify):
+    def test_returns_the_ticked_cells_in_order_and_the_folder(self, mock_verify):
         mock_verify.return_value = {"attempt_id": "attempt"}
         resp = self.client.get(
             f"/api/worker/submission-run-content/{self.submission.id}",
@@ -990,9 +982,47 @@ class TestGetSubmissionRunContent:
         )
         assert resp.status_code == 200
         data = resp.get_json()
-        assert data["user_code"] == "x=1y=2\n\nprint(y)"
+        assert data == {"cells": ["x=1y=2", "print(y)"], "folder": self.task.folder_name}
         # The task's evaluator runs on the server only
         assert "custom_eval_code" not in data
+
+    @patch("routes.tasks._worker_capability")
+    def test_a_submission_without_ticked_cells_runs_its_stored_notebook(
+        self, mock_verify, tmp_path
+    ):
+        notebook = tmp_path / "solution.ipynb"
+        notebook.write_text(
+            json.dumps(
+                {
+                    "cells": [
+                        {"cell_type": "markdown", "source": "# Notes"},
+                        {"cell_type": "code", "source": ["a = 1\n", "print(a)"]},
+                    ]
+                }
+            )
+        )
+        self.submission.code_cells = "[]"
+        self.submission.notebook_path = str(notebook)
+        db.session.commit()
+        mock_verify.return_value = {"attempt_id": "attempt"}
+        resp = self.client.get(
+            f"/api/worker/submission-run-content/{self.submission.id}",
+            headers={"X-Worker-Token": "valid"},
+        )
+        assert resp.get_json()["cells"] == ["a = 1\nprint(a)"]
+
+    @patch("routes.tasks._worker_capability")
+    def test_ticked_cells_win_over_the_stored_notebook(self, mock_verify, tmp_path):
+        notebook = tmp_path / "solution.ipynb"
+        notebook.write_text(json.dumps({"cells": [{"cell_type": "code", "source": "all()"}]}))
+        self.submission.notebook_path = str(notebook)
+        db.session.commit()
+        mock_verify.return_value = {"attempt_id": "attempt"}
+        resp = self.client.get(
+            f"/api/worker/submission-run-content/{self.submission.id}",
+            headers={"X-Worker-Token": "valid"},
+        )
+        assert resp.get_json()["cells"] == ["x=1y=2", "print(y)"]
 
 
 @pytest.mark.real_execution_environment

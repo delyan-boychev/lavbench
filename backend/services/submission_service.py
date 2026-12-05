@@ -7,6 +7,7 @@ import contextlib
 import json
 import logging
 import math
+import os
 from bisect import bisect_right
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -47,7 +48,9 @@ from utils.error_utils import (
     service_busy,
     with_retry_after,
 )
+from utils.json_utils import safe_json_loads
 from utils.task_visibility import competitor_task_access
+from utils.text import is_valid_folder_name, task_folder_name
 
 logger = logging.getLogger(__name__)
 
@@ -433,7 +436,6 @@ def create_submission(
         clear_attempt_pending,
         mark_attempt_pending,
     )
-    from utils.json_utils import safe_json_loads
     from utils.metadata import build_submission_metadata
     from utils.sse_utils import publish_queue_update
 
@@ -720,6 +722,23 @@ def extract_code_from_notebook(filepath: str) -> list[str]:
         return code_cells
     except Exception:
         return []
+
+
+def run_cells(submission: Any) -> list[str]:
+    """The cells a notebook run executes, in order: the ticked cells, or for a submission
+    that stored none, every code cell of its stored notebook."""
+    cells = extract_code_from_cells(safe_json_loads(submission.code_cells or "[]", []))
+    if not cells and submission.notebook_path and os.path.isfile(submission.notebook_path):
+        cells = extract_code_from_notebook(submission.notebook_path)
+    return cells
+
+
+def run_folder(task: Any) -> str:
+    """The workspace folder a run of *task* executes in, as ``/workspace/<folder>``."""
+    folder = task.folder_name if task is not None else None
+    if folder and is_valid_folder_name(folder):
+        return str(folder)
+    return task_folder_name(task.title if task is not None else "")
 
 
 class RuleViolation(str):
