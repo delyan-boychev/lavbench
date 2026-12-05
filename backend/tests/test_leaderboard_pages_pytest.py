@@ -216,6 +216,36 @@ def test_competitor_gets_their_own_row_from_another_page(client, board):
     assert "G" not in _aliases(body)
 
 
+def test_a_competitor_registered_after_a_build_gets_their_own_row_at_once(client, board):
+    """Registration drops the cached rows, so the new competitor is listed without waiting
+    for the beat rebuild."""
+    _page(client, board, "admin")
+    _page(client, board, "A")
+    res = client.post(
+        "/api/admin/register-competitor",
+        headers={"Authorization": f"Bearer {board['tokens']['admin']}"},
+        json={
+            "name": "Nova",
+            "middle_name": "M",
+            "surname": "Late",
+            "birth_date": "2008-05-14",
+            "grade": "10",
+            "school": "School",
+            "city": "City",
+            "challenge_id": board["challenge"].id,
+        },
+    )
+    assert res.status_code == 201, res.get_json()
+    user_id = res.get_json()["user"]["id"]
+    board["tokens"]["late"] = generate_token(user_id, "competitor")
+
+    body = _page(client, board, "late", per_page=2)
+
+    assert body["total"] == 8
+    assert body["own_row"]["entry"]["user"]["id"] == user_id
+    assert (body["own_row"]["rank"], body["own_row"]["page"]) == (None, 4)
+
+
 def test_own_row_follows_the_view(client, board):
     second = str(board["tasks"][1].id)
 
