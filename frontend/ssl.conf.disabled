@@ -1,4 +1,4 @@
-# TLS server fragment — activated only when certificates are present.
+# TLS server fragment, activated only when certificates are present.
 # The frontend entrypoint copies this file to ssl.conf (enabling the 443
 # listener) iff /etc/nginx/ssl/lavbench.crt exists. Otherwise HTTP-only.
 server {
@@ -6,108 +6,8 @@ server {
     # HTTP/2 multiplexes every SSE stream over one connection, so several tabs
     # no longer exhaust the browser's 6-connection HTTP/1.1 limit
     http2 on;
-    server_name localhost;
-    # Default request body cap. Only the admin upload, notebook parse and worker
-    # report locations inside /api raise it; the backend enforces each route's limit
-    client_max_body_size 10m;
-
-    # Answer oversized bodies in the API's error shape instead of nginx's HTML page
-    error_page 413 = @request_too_large;
-    location @request_too_large {
-        default_type application/json;
-        return 413 '{"error": "Request payload too large", "code": "ERR_PAYLOAD_TOO_LARGE"}';
-    }
-
     ssl_certificate     /etc/nginx/ssl/lavbench.crt;
     ssl_certificate_key /etc/nginx/ssl/lavbench.key;
     ssl_protocols TLSv1.2 TLSv1.3;
-
-    # Access log to stdout only, where Docker's json-file driver rotates it
-    access_log /dev/stdout;
-    # Error log to stderr only, rotated by Docker like the access log
-    error_log /dev/stderr;
-
-    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'" always;
-    add_header X-Frame-Options "DENY" always;
-    add_header X-Content-Type-Options "nosniff" always;
-    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
-    add_header Permissions-Policy "geolocation=(), microphone=(), camera=()" always;
-    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
-
-    location / {
-        root /usr/share/nginx/html;
-        index index.html index.htm;
-        try_files $uri $uri/ /index.html;
-    }
-
-    location /assets/ {
-        root /usr/share/nginx/html;
-        expires 1y;
-        add_header Cache-Control "public, immutable";
-    }
-
-    location /api {
-        proxy_pass http://backend_api/api;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Proto https;
-        proxy_http_version 1.1;
-        proxy_set_header Connection '';
-        chunked_transfer_encoding off;
-        # Same buffering as the port 80 server (nginx.conf)
-        proxy_buffering on;
-        proxy_buffer_size 16k;
-        proxy_buffers 16 16k;
-        proxy_busy_buffers_size 64k;
-        proxy_max_temp_file_size 0;
-        proxy_cache off;
-        proxy_read_timeout 3600s;
-        proxy_send_timeout 3600s;
-
-        # Admin multipart uploads, up to 2 GB: task create and update with
-        # files, challenge ZIP import and competitor CSV import. This nested
-        # location inherits every proxy setting above. proxy_pass is repeated
-        # without a URI part because nginx forbids one in regex locations; the
-        # request URI then passes through unchanged
-        location ~ "^/api/(challenges/[0-9a-fA-F-]{36}/tasks|tasks/[0-9a-fA-F-]{36}|challenges/import|admin/import-competitors-csv)$" {
-            client_max_body_size 2g;
-            proxy_pass http://backend_api;
-        }
-
-        # Competitors upload their notebook to pick cells from it; saved outputs
-        # (plots, images) easily push an .ipynb past the 10 MB default. The backend
-        # allows MAX_NOTEBOOK_BYTES (16 MiB); nginx caps above it, so a notebook just over
-        # the limit still reaches the backend and gets the precise error with the limit
-        location ~ "^/api/challenges/[0-9a-fA-F-]{36}/parse-notebook$" {
-            client_max_body_size 20m;
-            proxy_pass http://backend_api;
-        }
-
-        # A notebook run's Parquet streams unbuffered: the backend checks the worker and
-        # MAX_PARQUET_FILE_BYTES before it reads the body, and ends an oversized run itself
-        location ~ "^/api/worker/submission-output/[0-9a-fA-F-]{36}$" {
-            client_max_body_size 0;
-            proxy_request_buffering off;
-            proxy_send_timeout 3600s;
-            proxy_read_timeout 3600s;
-            client_body_timeout 300s;
-            proxy_pass http://backend_api;
-        }
-
-        # Evaluation workers post results and logs here. The backend truncates
-        # logs on receipt, but a verbose run's report can exceed the default cap
-        location ~ "^/api/(worker/|workers/logs$)" {
-            client_max_body_size 100m;
-            proxy_pass http://backend_api;
-        }
-    }
-
-    location /apidoc {
-        proxy_pass http://backend_api/apidoc;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Proto https;
-    }
+    include /etc/nginx/lavbench-site.conf;
 }

@@ -21,6 +21,7 @@ COPY --from=builder /app/dist /usr/share/nginx/html
 # Copy custom nginx configuration for routing and proxying
 COPY nginx.main.conf /etc/nginx/nginx.conf
 COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY nginx.site.conf /etc/nginx/lavbench-site.conf
 
 # Optional TLS listener (443). Activated by the entrypoint only when the
 # self-signed cert (./certs/web/lavbench.crt) is mounted at /etc/nginx/ssl.

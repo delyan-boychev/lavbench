@@ -227,8 +227,10 @@ class TestServerAndProxySettings:
         assert "-Q celery,internal " in short_worker
 
     def test_nginx_buffers_api_responses_and_keeps_upstream_connections(self):
-        site = _read("frontend", "nginx.conf")
-        assert re.search(r"upstream backend_api \{[^}]*keepalive 32;", site)
+        assert re.search(
+            r"upstream backend_api \{[^}]*keepalive 32;", _read("frontend", "nginx.conf")
+        )
+        site = _read("frontend", "nginx.site.conf")
         api = site.split("location /api {", 1)[1]
         assert "proxy_buffering on;" in api
         assert "proxy_buffering off;" not in site
@@ -237,7 +239,21 @@ class TestServerAndProxySettings:
         # SSE streams opt out of buffering per response
         sse = _read("backend", "utils", "sse.py")
         assert '"X-Accel-Buffering": "no"' in sse
-        assert "proxy_buffering on;" in _read("frontend", "ssl.conf.disabled")
+
+    def test_both_nginx_servers_share_one_body(self):
+        include = "include /etc/nginx/lavbench-site.conf;"
+        for name in ("nginx.conf", "ssl.conf.disabled"):
+            server = _read("frontend", name)
+            assert include in server
+            assert "location" not in server
+        dockerfile = _read("frontend", "Dockerfile")
+        assert "COPY nginx.site.conf /etc/nginx/lavbench-site.conf" in dockerfile
+
+    def test_nginx_streams_a_file_submission_to_the_backend(self):
+        site = _read("frontend", "nginx.site.conf")
+        upload = site.split("/submit-file$", 1)[1].split("proxy_pass", 1)[0]
+        assert "client_max_body_size 0;" in upload
+        assert "proxy_request_buffering off;" in upload
 
     def test_nginx_raises_its_descriptor_and_connection_limits(self):
         main = _read("frontend", "nginx.main.conf")
@@ -290,15 +306,13 @@ class TestServerAndProxySettings:
         assert "environment: *score-env" in score and "-Q score" in score
 
     def test_nginx_streams_a_notebook_output_to_the_backend(self):
-        for name in ("nginx.conf", "ssl.conf.disabled"):
-            site = _read("frontend", name)
-            output = site.split("/api/worker/submission-output/", 1)[1].split("proxy_pass", 1)[0]
-            assert "client_max_body_size 0;" in output
-            assert "proxy_request_buffering off;" in output
+        site = _read("frontend", "nginx.site.conf")
+        output = site.split("/api/worker/submission-output/", 1)[1].split("proxy_pass", 1)[0]
+        assert "client_max_body_size 0;" in output
+        assert "proxy_request_buffering off;" in output
 
     def test_proxy_buffers_and_the_dev_worker_queues(self):
-        assert "proxy_buffers 16 16k;" in _read("frontend", "nginx.conf")
-        assert "proxy_buffers 16 16k;" in _read("frontend", "ssl.conf.disabled")
+        assert "proxy_buffers 16 16k;" in _read("frontend", "nginx.site.conf")
         assert "-Q celery,internal,internal_long" in _read("scripts", "deploy-debug.sh")
 
     def test_the_real_ip_block_is_documented_for_proxies(self):
