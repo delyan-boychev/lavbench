@@ -831,19 +831,59 @@ def test_beat_skips_environments_past_their_end_and_grace(
         )
         for title, number, age in (("In grace", 2, grace / 2), ("Ended", 3, grace * 2))
     )
-    db_session.add_all([in_grace, ended])
+    building = Stage(
+        title="Ended, still building",
+        challenge_id=sample_challenge.id,
+        stage_number=4,
+        start_time=utcnow() - timedelta(hours=1),
+        end_time=utcnow() - grace * 2,
+    )
+    db_session.add_all([in_grace, ended, building])
     db_session.flush()
     envs = {
         "current": Environment(stage_id=stage.id, enabled=True),
         "in_grace": Environment(stage_id=in_grace.id, enabled=True),
         "ended": Environment(stage_id=ended.id, enabled=True),
+        "ended_building": Environment(stage_id=building.id, enabled=True, build_state="WAITING"),
         "future_competition": Environment(challenge_id=sample_future_challenge.id, enabled=True),
         "ended_competition": Environment(challenge_id=archived_challenge.id, enabled=True),
     }
     db_session.add_all(envs.values())
     db_session.commit()
-    expected = {str(envs[key].id) for key in ("current", "in_grace", "future_competition")}
+    expected = {
+        str(envs[key].id) for key in ("current", "in_grace", "future_competition", "ended_building")
+    }
     assert set(environment_service.enabled_environment_ids()) == expected
+
+
+def test_an_ended_stage_still_builds_its_image_but_sends_no_event(
+    client,
+    fake,
+    queued,
+    monkeypatch,
+    db_session,
+    sample_challenge,
+    stage,
+    task,
+    tokens,
+    auth_headers,
+):
+    monkeypatch.setattr("services.baseline_service.schedule_baseline", lambda *a: None)
+    admin = auth_headers(tokens.admin)
+    fake.build_state = "BUILDING"
+    env_id = _save(client, admin, sample_challenge, stage).get_json()["id"]
+    grace = timedelta(seconds=Config.DEADLINE_GRACE_PERIOD_SECONDS)
+    stage.start_time = utcnow() - timedelta(hours=2)
+    stage.end_time = utcnow() - grace * 2
+    db_session.commit()
+    assert environment_service.sync_environment(env_id) == "ok"
+    env = db.session.get(Environment, env_id)
+    fake.set_build(env.image_id, "READY")
+    assert environment_service.sync_environment(env_id) == "ok"
+    assert db.session.get(Environment, env_id).build_state == "READY"
+    assert f"stage-{stage.id}" not in fake.events
+    # Once built, there is nothing left to do for an ended stage
+    assert environment_service.sync_environment(env_id) == "ended"
 
 
 # ── Publish ──

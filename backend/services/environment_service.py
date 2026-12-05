@@ -1275,7 +1275,9 @@ def sync_environment(environment_id: Any) -> str:
             return "skipped"
         owner = owner_of(env)
         now = utcnow()
-        if now >= owner.ends_at:
+        # An ended owner's workspaces are done, but its image still builds for staff runs
+        ended = now >= owner.ends_at
+        if ended and env.build_state not in builds.ACTIVE_STATES:
             return "ended"
         before = _problem_signature(env)
         unreachable: NanoColabUnavailableError | None = None
@@ -1287,7 +1289,7 @@ def sync_environment(environment_id: Any) -> str:
                 built = builds.ensure_image(env, client, owner.name, SYNC_ACTOR)
                 # Releases the row ensure_image locked before the package and event calls
                 db.session.commit()
-            if env.enabled:
+            if env.enabled and not ended:
                 _sync_event(env, owner, client, now)
         except NanoColabError as exc:
             env.sync_error = (exc.message or f"nanoColab returned {exc.status}")[:500]
@@ -1372,7 +1374,7 @@ def _note_contact(unreachable: NanoColabUnavailableError | None) -> None:
 
 
 def enabled_environment_ids() -> list[str]:
-    """Environments with workspaces or an image to build, whose owner has not yet ended."""
+    """Environments with an image to build, or with workspaces whose owner has not yet ended."""
     cutoff = utcnow() - timedelta(seconds=Config.DEADLINE_GRACE_PERIOD_SECONDS)
     query = (
         db.session.query(Environment.id)
@@ -1380,10 +1382,12 @@ def enabled_environment_ids() -> list[str]:
         .outerjoin(Challenge, Environment.challenge_id == Challenge.id)
         .filter(
             db.or_(
-                Environment.enabled.is_(True),
                 Environment.build_state.in_(sorted(builds.ACTIVE_STATES)),
-            ),
-            db.func.coalesce(Stage.end_time, Challenge.end_time) > cutoff,
+                db.and_(
+                    Environment.enabled.is_(True),
+                    db.func.coalesce(Stage.end_time, Challenge.end_time) > cutoff,
+                ),
+            )
         )
     )
     return [str(env_id) for (env_id,) in query.all()]
