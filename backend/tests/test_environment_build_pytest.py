@@ -249,6 +249,18 @@ def test_apply_image_follows_nanocolab_to_ready_or_failed():
     )
 
 
+@pytest.mark.parametrize("digest", [None, "", "registry.test/env:latest", "sha256:" + "4" * 64])
+def test_a_ready_build_without_a_pinned_digest_is_a_failed_build(digest):
+    env = _env()
+    image = {"image_id": "env-1", "build_state": "READY", "digest": digest}
+    assert builds.apply_image(env, image) is False
+    assert (env.build_state, env.build_error_code, env.image_digest) == (
+        "FAILED",
+        "INVALID_DIGEST",
+        None,
+    )
+
+
 class _Client:
     def __init__(self, image=None, error=None):
         self.image, self.error = image, error

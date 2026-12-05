@@ -5,18 +5,16 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
-import re
 import time
 from typing import Any
 
 from config import Config
+from services.environment_build import pins_a_digest
 
 logger = logging.getLogger(__name__)
 
 # Last use of each image by this worker, so the weekly prune keeps the images in use
 USE_MARKERS = "environment_images"
-# <registry>/<repository>@sha256:<64 hex>: a digest names one image, so no tag can move it
-_DIGEST_REFERENCE = re.compile(r"^[a-z0-9][a-z0-9._:/-]*@sha256:[0-9a-f]{64}$")
 
 
 class EnvironmentImageError(Exception):
@@ -28,7 +26,7 @@ def checked_reference(reference: Any) -> str:
     registry = Config.ENVIRONMENT_REGISTRY
     if not registry:
         raise EnvironmentImageError("ENVIRONMENT_REGISTRY is not set on this worker.")
-    if not isinstance(reference, str) or not _DIGEST_REFERENCE.fullmatch(reference):
+    if not pins_a_digest(reference):
         raise EnvironmentImageError("The run names no environment image pinned by digest.")
     if not reference.startswith(f"{registry}/"):
         raise EnvironmentImageError(f"The environment image is not in {registry}.")
