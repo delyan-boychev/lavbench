@@ -7,7 +7,7 @@ import pytest
 
 from models import JuryChallenge, Submission
 from services import leaderboard_service
-from services.leaderboard_service import leaderboard_audience, leaderboard_bytes
+from services.leaderboard_service import PageRequest, leaderboard_audience, leaderboard_page
 from utils.auth_utils import generate_token
 from utils.cache_utils import invalidate_leaderboard_cache, leaderboard_version
 from utils.dates import utcnow
@@ -52,18 +52,20 @@ def _get(client, board, who, etag=None):
     return client.get(f"/api/challenges/{board['challenge'].id}/leaderboard", headers=headers)
 
 
-def test_competitors_share_byte_identical_bodies(client, board):
+def test_competitors_share_the_body_but_their_own_row(client, board):
     first = _get(client, board, "competitor")
     second = _get(client, board, "other")
 
     assert first.status_code == second.status_code == 200
-    assert first.data == second.data
-    assert first.headers["ETag"] == second.headers["ETag"]
+    one, other = first.get_json(), second.get_json()
+    assert one.pop("own_row") != other.pop("own_row")
+    assert one == other
     assert first.headers["Cache-Control"] == "private, no-cache"
 
 
 def test_competitor_body_carries_no_run_ids_times_or_names(client, board):
-    rows = _get(client, board, "competitor").get_json()["leaderboard"]
+    body = _get(client, board, "competitor").get_json()
+    rows = [*body["items"], body["own_row"]["entry"]]
 
     assert rows
     for row in rows:
@@ -81,8 +83,8 @@ def test_staff_audiences_get_their_own_bodies(client, board):
 
     assert len({competitor.headers["ETag"], jury.headers["ETag"], admin.headers["ETag"]}) == 3
     # The jury judges a blind competition by alias, without the ids that would name it
-    assert all(row["user"].get("id") is None for row in jury.get_json()["leaderboard"])
-    assert all(row["user"]["id"] for row in admin.get_json()["leaderboard"])
+    assert all(row["user"].get("id") is None for row in jury.get_json()["items"])
+    assert all(row["user"]["id"] for row in admin.get_json()["items"])
 
 
 def test_unchanged_version_answers_304(client, board):
@@ -111,18 +113,18 @@ def test_rebuild_bumps_the_version_and_serves_new_bytes(client, board):
 def test_cached_bytes_are_served_without_a_rebuild(client, board):
     _get(client, board, "competitor")
 
-    with patch.object(leaderboard_service, "build_variant") as build:
+    with patch.object(leaderboard_service, "build_board") as build:
         again = _get(client, board, "other")
 
     assert again.status_code == 200
     build.assert_not_called()
 
 
-def test_concurrent_misses_build_the_variant_once(app, board):
+def test_concurrent_misses_build_the_board_once(app, board):
     challenge = board["challenge"]
     audience = leaderboard_audience("competitor", challenge)
     version = leaderboard_version(challenge.id)
-    real = leaderboard_service.build_variant
+    real = leaderboard_service.build_board
     calls = []
     start = threading.Barrier(5)
     bodies = []
@@ -135,9 +137,10 @@ def test_concurrent_misses_build_the_variant_once(app, board):
     def fetch():
         with app.app_context():
             start.wait()
-            bodies.append(leaderboard_bytes(challenge, version, audience))
+            request = PageRequest(view="", page=1, per_page=50, viewer_id=None)
+            bodies.append(leaderboard_page(challenge, version, audience, request))
 
-    with patch.object(leaderboard_service, "build_variant", side_effect=slow_build):
+    with patch.object(leaderboard_service, "build_board", side_effect=slow_build):
         threads = [threading.Thread(target=fetch) for _ in range(5)]
         for thread in threads:
             thread.start()

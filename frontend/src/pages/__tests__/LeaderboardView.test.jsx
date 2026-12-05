@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, waitFor, act } from '@testing-library/react';
+import { render, screen, waitFor, act, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('react-router', () => ({
@@ -23,11 +23,11 @@ vi.mock('../../components/leaderboard/LeaderboardTable', () => ({
   default: (props) => (
     <div data-testid="leaderboard-table">
       <span data-testid="loading">{String(props.loading)}</span>
-      <span data-testid="metric-name">{props.metricName}</span>
-      <span data-testid="is-normalized">{String(props.isNormalized)}</span>
-      <span data-testid="rows-count">{props.data.length}</span>
-      <span data-testid="tasks-count">{props.tasks.length}</span>
+      <span data-testid="rows-count">{props.board?.items.length}</span>
       <span data-testid="challenge-id">{props.challenge?.id}</span>
+      <span data-testid="tab">{props.tab}</span>
+      <button onClick={() => props.onTabChange('task-1')}>task tab</button>
+      <button onClick={() => props.onPageChange(4)}>page 4</button>
     </div>
   ),
 }));
@@ -64,7 +64,7 @@ const mockTasks = [
 ];
 
 const defaultQueryData = {
-  leaderboard: mockLeaderboardData,
+  items: mockLeaderboardData,
   tasks: mockTasks,
   metric_name: 'Accuracy',
   is_normalized: false,
@@ -119,30 +119,6 @@ describe('LeaderboardView', () => {
     await act(async () => {});
     await waitFor(() => {
       expect(screen.getByTestId('rows-count').textContent).toBe('2');
-    });
-  });
-
-  it('passes tasks to LeaderboardTable', async () => {
-    render(<LeaderboardView />);
-    await act(async () => {});
-    await waitFor(() => {
-      expect(screen.getByTestId('tasks-count').textContent).toBe('2');
-    });
-  });
-
-  it('passes metric name to LeaderboardTable', async () => {
-    render(<LeaderboardView />);
-    await act(async () => {});
-    await waitFor(() => {
-      expect(screen.getByTestId('metric-name').textContent).toBe('Accuracy');
-    });
-  });
-
-  it('passes isNormalized to LeaderboardTable', async () => {
-    render(<LeaderboardView />);
-    await act(async () => {});
-    await waitFor(() => {
-      expect(screen.getByTestId('is-normalized').textContent).toBe('false');
     });
   });
 
@@ -210,12 +186,40 @@ describe('LeaderboardView', () => {
     useSSEInvalidation.mockReturnValue({ connected: false, refetchInterval: 15000 });
     render(<LeaderboardView />);
     await act(async () => {});
-    expect(useLeaderboardQuery).toHaveBeenLastCalledWith('42', { refetchInterval: 15000 });
+    expect(useLeaderboardQuery).toHaveBeenLastCalledWith('42', {
+      view: '',
+      page: 1,
+      refetchInterval: 15000,
+    });
   });
 
   it('does not poll while the stream is connected', async () => {
     render(<LeaderboardView />);
     await act(async () => {});
-    expect(useLeaderboardQuery).toHaveBeenLastCalledWith('42', { refetchInterval: false });
+    expect(useLeaderboardQuery).toHaveBeenLastCalledWith('42', {
+      view: '',
+      page: 1,
+      refetchInterval: false,
+    });
+  });
+
+  it('asks for the page shown and starts a new tab on its first page', async () => {
+    render(<LeaderboardView />);
+    await act(async () => {});
+
+    fireEvent.click(screen.getByText('page 4'));
+    expect(useLeaderboardQuery).toHaveBeenLastCalledWith('42', {
+      view: '',
+      page: 4,
+      refetchInterval: false,
+    });
+
+    fireEvent.click(screen.getByText('task tab'));
+    expect(screen.getByTestId('tab').textContent).toBe('task-1');
+    expect(useLeaderboardQuery).toHaveBeenLastCalledWith('42', {
+      view: 'task-1',
+      page: 1,
+      refetchInterval: false,
+    });
   });
 });

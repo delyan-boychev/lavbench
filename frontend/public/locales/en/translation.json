@@ -710,7 +710,10 @@
     "username": "Username",
     "points_input_placeholder": "Enter points",
     "private_hidden_until_final": "Private scores stay hidden from the jury until the results are finalised.",
-    "others_see_you_as": "Others see you as {{alias}}"
+    "others_see_you_as": "Others see you as {{alias}}",
+    "pagination_item_name": "rows",
+    "own_row_on_page": "Your row is on page {{page}}",
+    "jump_to_own_row": "Jump to my row"
   },
   "markdown": {
     "note": "Note",

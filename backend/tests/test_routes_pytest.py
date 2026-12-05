@@ -338,7 +338,7 @@ class TestRouteLevelLogic:
             headers=self.get_auth_header(self.competitor_token),
         )
         assert res.status_code == 200
-        leaderboard = res.get_json()["leaderboard"]
+        leaderboard = res.get_json()["items"]
 
         assert leaderboard[0]["user"]["alias_id"] == "User-Three"
         assert leaderboard[1]["user"]["alias_id"] == "User-Two"
@@ -392,7 +392,7 @@ class TestRouteLevelLogic:
             headers=self.get_auth_header(self.competitor_token),
         )
         assert res.status_code == 200
-        leaderboard = res.get_json()["leaderboard"]
+        leaderboard = res.get_json()["items"]
 
         assert leaderboard[0]["user"]["alias_id"] == "User-Three"
         assert leaderboard[1]["user"]["alias_id"] == "User-Two"
@@ -418,7 +418,7 @@ class TestRouteLevelLogic:
             headers=self.get_auth_header(self.competitor_token),
         )
         assert res.status_code == 200
-        leaderboard = res.get_json()["leaderboard"]
+        leaderboard = res.get_json()["items"]
 
         aliases = [item["user"]["alias_id"] for item in leaderboard]
         assert "Lazy-One" in aliases
@@ -618,7 +618,7 @@ class TestRouteLevelLogic:
             headers=self.get_auth_header(self.competitor_token),
         )
         assert res.status_code == 200
-        leaderboard = res.get_json()["leaderboard"]
+        leaderboard = res.get_json()["items"]
 
         comp_item = next(item for item in leaderboard if item["user"]["id"] == self.competitor.id)
         # The shared bytes do not name the own row; the client takes the name from /auth/me
@@ -641,7 +641,7 @@ class TestRouteLevelLogic:
             f"/api/challenges/{self.challenge.id}/leaderboard",
             headers=self.get_auth_header(self.competitor_token),
         )
-        leaderboard = res.get_json()["leaderboard"]
+        leaderboard = res.get_json()["items"]
         other_item = next(item for item in leaderboard if item["user"]["id"] == other_comp.id)
         assert "name" not in other_item["user"]
         assert "email" not in other_item["user"]
@@ -652,7 +652,7 @@ class TestRouteLevelLogic:
             headers=self.get_auth_header(jury_token),
         )
         assert res.status_code == 200
-        leaderboard = res.get_json()["leaderboard"]
+        leaderboard = res.get_json()["items"]
         for item in leaderboard:
             assert "name" not in item["user"]
             assert "email" not in item["user"]
@@ -735,7 +735,7 @@ class TestRouteLevelLogic:
             headers=self.get_auth_header(self.competitor_token),
         )
         assert res.status_code == 200
-        leaderboard = res.get_json()["leaderboard"]
+        leaderboard = res.get_json()["items"]
         comp_item = next(item for item in leaderboard if item["user"]["id"] == self.competitor.id)
         assert comp_item["public_score"] == 0.75
 
@@ -1209,7 +1209,7 @@ class TestRouteLevelLogic:
         )
         assert res.status_code == 200
         data = json.loads(res.data)
-        leaderboard = data["leaderboard"]
+        leaderboard = data["items"]
 
         anon_entry = next(e for e in leaderboard if e["user"]["id"] == anon_comp.id)
         assert "name" not in anon_entry["user"]
@@ -1222,7 +1222,7 @@ class TestRouteLevelLogic:
         )
         assert res.status_code == 200
         data = json.loads(res.data)
-        leaderboard = data["leaderboard"]
+        leaderboard = data["items"]
 
         anon_entry_admin = next(e for e in leaderboard if e["user"]["id"] == anon_comp.id)
         assert anon_entry_admin["user"]["name"] == "John"
@@ -1310,7 +1310,7 @@ class TestRouteLevelLogic:
         )
         assert res.status_code == 200
         data = res.get_json()
-        leaderboard = data["leaderboard"]
+        leaderboard = data["items"]
 
         assert leaderboard[0]["user"]["id"] == comp2.id
         assert leaderboard[0]["total_points"] == 95

@@ -127,7 +127,7 @@ class TestDoubleBlindAndLeaderboardRules:
         )
         assert res.status_code == 200
         data = res.get_json()
-        leaderboard = data["leaderboard"]
+        leaderboard = data["items"]
 
         user_info = leaderboard[0]["user"]
         assert "name" not in user_info
@@ -140,7 +140,7 @@ class TestDoubleBlindAndLeaderboardRules:
             headers=self._auth(self.admin_token),
         )
         assert res_admin.status_code == 200
-        user_info_admin = res_admin.get_json()["leaderboard"][0]["user"]
+        user_info_admin = res_admin.get_json()["items"][0]["user"]
         assert "name" in user_info_admin
         assert user_info_admin["name"] == "Alice"
 
@@ -178,7 +178,7 @@ class TestDoubleBlindAndLeaderboardRules:
             headers=self._auth(self.competitor_token),
         )
         assert res_comp.status_code == 200
-        comp_leaderboard = res_comp.get_json()["leaderboard"]
+        comp_leaderboard = res_comp.get_json()["items"]
         assert comp_leaderboard[0]["public_score"] == 0.9
         assert comp_leaderboard[0]["private_score"] is None
         assert comp_leaderboard[0]["total_points"] == 0  # hidden/zeroed
@@ -190,6 +190,6 @@ class TestDoubleBlindAndLeaderboardRules:
             headers=self._auth(self.jury_token),
         )
         assert res_jury.status_code == 200
-        jury_leaderboard = res_jury.get_json()["leaderboard"]
+        jury_leaderboard = res_jury.get_json()["items"]
         assert jury_leaderboard[0]["total_points"] == 45
         assert jury_leaderboard[0]["user"]["manual_points"] == {str(self.task.id): 45}

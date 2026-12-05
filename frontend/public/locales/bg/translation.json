@@ -710,7 +710,10 @@
     "username": "Потребителско име",
     "points_input_placeholder": "Въведете точки",
     "private_hidden_until_final": "Частните резултати остават скрити за журито до финализирането на резултатите.",
-    "others_see_you_as": "Другите ви виждат като {{alias}}"
+    "others_see_you_as": "Другите ви виждат като {{alias}}",
+    "pagination_item_name": "реда",
+    "own_row_on_page": "Вашият ред е на страница {{page}}",
+    "jump_to_own_row": "Към моя ред"
   },
   "markdown": {
     "note": "Забележка",

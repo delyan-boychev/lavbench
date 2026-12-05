@@ -6767,6 +6767,7 @@
         "type": "object"
       },
       "LeaderboardResponse.cc8acb7": {
+        "description": "One page of one view (overall, a stage or a task), ranked over every row.",
         "properties": {
           "challenge_id": {
             "anyOf": [
@@ -6793,6 +6794,16 @@
             "default": null,
             "title": "Challenge Title"
           },
+          "has_points": {
+            "default": false,
+            "title": "Has Points",
+            "type": "boolean"
+          },
+          "has_private_scores": {
+            "default": false,
+            "title": "Has Private Scores",
+            "type": "boolean"
+          },
           "is_finalized": {
             "default": false,
             "title": "Is Finalized",
@@ -6803,7 +6814,7 @@
             "title": "Is Normalized",
             "type": "boolean"
           },
-          "leaderboard": {
+          "items": {
             "items": {
               "anyOf": [
                 {
@@ -6814,13 +6825,43 @@
                 }
               ]
             },
-            "title": "Leaderboard",
+            "title": "Items",
             "type": "array"
           },
           "metric_name": {
             "default": "Score",
             "title": "Metric Name",
             "type": "string"
+          },
+          "own_row": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LeaderboardResponse.cc8acb7.OwnLeaderboardRow"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Competitors only: their own row, wherever it is ranked"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "pages": {
+            "title": "Pages",
+            "type": "integer"
+          },
+          "participants": {
+            "default": 0,
+            "description": "Competitors on the leaderboard, Baseline rows aside",
+            "title": "Participants",
+            "type": "integer"
+          },
+          "per_page": {
+            "title": "Per Page",
+            "type": "integer"
           },
           "reveal_results": {
             "default": true,
@@ -6833,6 +6874,10 @@
             },
             "title": "Tasks",
             "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
           },
           "version": {
             "default": 0,
@@ -6853,8 +6898,12 @@
           }
         },
         "required": [
+          "items",
+          "total",
+          "page",
+          "pages",
           "tasks",
-          "leaderboard"
+          "per_page"
         ],
         "title": "LeaderboardResponse",
         "type": "object"
@@ -6949,21 +6998,6 @@
             "default": {},
             "title": "Task Ranks",
             "type": "object"
-          },
-          "task_rows_before": {
-            "anyOf": [
-              {
-                "additionalProperties": {
-                  "type": "integer"
-                },
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Task Rows Before"
           },
           "task_scores": {
             "additionalProperties": {
@@ -7166,6 +7200,36 @@
         "title": "LeaderboardUser",
         "type": "object"
       },
+      "LeaderboardResponse.cc8acb7.OwnLeaderboardRow": {
+        "description": "The competitor's own row in this view, and the page that lists it.",
+        "properties": {
+          "entry": {
+            "$ref": "#/components/schemas/LeaderboardResponse.cc8acb7.CompetitorLeaderboardEntry"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Rank"
+          }
+        },
+        "required": [
+          "entry",
+          "page"
+        ],
+        "title": "OwnLeaderboardRow",
+        "type": "object"
+      },
       "LeaderboardResponse.cc8acb7.StaffLeaderboardEntry": {
         "description": "A row as admins and the jury get it: adds the counted runs and their times.",
         "properties": {
@@ -7268,21 +7332,6 @@
             "default": {},
             "title": "Task Ranks",
             "type": "object"
-          },
-          "task_rows_before": {
-            "anyOf": [
-              {
-                "additionalProperties": {
-                  "type": "integer"
-                },
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Task Rows Before"
           },
           "task_scores": {
             "additionalProperties": {
@@ -21956,7 +22005,7 @@
     },
     "/api/challenges/{challenge_id}/leaderboard": {
       "get": {
-        "description": "",
+        "description": "Query: ``view`` (empty for the general ranking, else a stage or task id), ``page`` and ``per_page``. Ranks are over every row. 304 while the ETag still matches.",
         "operationId": "get__api_challenges_{challenge_id}_leaderboard",
         "parameters": [
           {
@@ -21994,6 +22043,16 @@
             },
             "description": "Forbidden"
           },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -22010,7 +22069,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "The leaderboard as this viewer's audience sees it; 304 while the ETag still matches.",
+        "summary": "One page of the leaderboard as this viewer's audience sees it.",
         "tags": [
           "Leaderboard"
         ]

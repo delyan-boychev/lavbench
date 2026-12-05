@@ -154,7 +154,7 @@ class TestPrivateScoresAcrossPaths:
         ):
             res = self._get(client, f"/api/challenges/{self.challenge.id}/leaderboard", role)
         assert res.status_code == 200
-        return res.get_json()["leaderboard"][0]
+        return res.get_json()["items"][0]
 
     def test_leaderboard_hides_private_scores_from_the_jury_until_final(self, client):
         entry = self._leaderboard_entry(client, "jury")

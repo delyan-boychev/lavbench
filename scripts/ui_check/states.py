@@ -126,10 +126,10 @@ def main() -> None:
         jury = login(base, seed["jury"]["user"], seed["jury"]["password"])
         # The jury names a competitor the way its leaderboard does: the id, or the alias
         # while it judges by alias and the server sends no id (frontend utils/competitorKey)
-        code, board = jury.send("GET", f"/api/challenges/{cid}/leaderboard")
+        code, board = jury.send("GET", f"/api/challenges/{cid}/leaderboard?per_page=200")
         check(code, board, "jury leaderboard")
         keys = {}
-        for entry in board.get("leaderboard", []) if isinstance(board, dict) else []:
+        for entry in board.get("items", []) if isinstance(board, dict) else []:
             user = entry.get("user") or {}
             keys[user.get("alias_id")] = user.get("id") or user.get("alias_id")
         # Finalising needs the jury's points for every competitor and task with submissions

@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useParams } from 'react-router';
 import { useApp } from '../context/AppContext';
 import useSSEInvalidation, { LEADERBOARD_REFETCH_SPREAD_MS } from '../hooks/useSSEInvalidation';
@@ -24,7 +24,14 @@ export default function LeaderboardView() {
     ['leaderboard', activeId],
     { spreadMs: LEADERBOARD_REFETCH_SPREAD_MS },
   );
-  const { data, isLoading, isError, refetch } = useLeaderboardQuery(activeId, { refetchInterval });
+  // The tab and page start over for another challenge
+  const [position, setPosition] = useState({ challengeId: activeId, tab: 'general', page: 1 });
+  const { tab, page } = position.challengeId === activeId ? position : { tab: 'general', page: 1 };
+  const { data, isLoading, isError, refetch } = useLeaderboardQuery(activeId, {
+    view: tab === 'general' ? '' : tab,
+    page,
+    refetchInterval,
+  });
 
   useEffect(() => {
     if (challengeId) setSelectedChallengeById(challengeId);
@@ -38,15 +45,14 @@ export default function LeaderboardView() {
         <QueryErrorState onRetry={refetch} />
       ) : selectedChallenge ? (
         <LeaderboardTable
-          // Remount per challenge so tab state from another challenge never leaks in
+          // Remount per challenge so row state from another challenge never leaks in
           key={selectedChallenge.id}
-          data={data?.leaderboard || []}
-          tasks={data?.tasks || []}
-          window={data?.window}
+          board={data}
           challenge={selectedChallenge}
           loading={isLoading}
-          metricName={data?.metric_name || 'Score'}
-          isNormalized={data?.is_normalized || false}
+          tab={tab}
+          onTabChange={(next) => setPosition({ challengeId: activeId, tab: next, page: 1 })}
+          onPageChange={(next) => setPosition({ challengeId: activeId, tab, page: next })}
           onRefresh={() => refetch()}
         />
       ) : (

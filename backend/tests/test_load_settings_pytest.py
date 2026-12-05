@@ -180,7 +180,7 @@ class TestLeaderboardResponse:
         assert response.status_code == 200
         assert walked == []
         body = response.get_json()
-        assert set(body) >= {"challenge_id", "tasks", "leaderboard", "metric_name"}
+        assert set(body) >= {"challenge_id", "tasks", "items", "metric_name", "total", "pages"}
         assert body["tasks"][0]["id"] == str(sample_task.id)
         assert response.headers["Cache-Control"] == "private, no-cache"
 

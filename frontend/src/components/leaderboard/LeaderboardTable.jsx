@@ -1,4 +1,4 @@
-import React, { useId, useState, useLayoutEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useId, useState, useLayoutEffect, useMemo, useRef } from 'react';
 import { useAuth } from '../../AuthContext';
 import { useApp } from '../../context/AppContext';
 import Button from '../ui/Button';
@@ -6,7 +6,7 @@ import Modal from '../ui/Modal';
 import TabScrollContainer from '../ui/TabScrollContainer';
 import EmptyState from '../ui/EmptyState';
 import { useTranslation } from 'react-i18next';
-import { RefreshCw, BarChart3, Layers, CheckSquare } from 'lucide-react';
+import { RefreshCw, BarChart3, Layers, CheckSquare, LocateFixed } from 'lucide-react';
 import WindowBadge from '../ui/WindowBadge';
 import { competitorKey } from '../../utils/competitorKey';
 import { parsePoints } from '../../utils/points';
@@ -14,22 +14,24 @@ import Row from './LeaderboardRow';
 import { useSaveManualPoints } from '../../hooks/useLeaderboardMutations';
 import LoadingIndicator from '../ui/LoadingIndicator';
 import Notice from '../ui/Notice';
+import Pagination from '../ui/Pagination';
+import { revealElement } from '../../utils/reveal';
 
 export default function LeaderboardTable({
-  data,
-  tasks,
+  board,
   challenge,
-  window: boardWindow = null,
   loading,
+  tab: activeTab = 'general',
+  onTabChange,
+  onPageChange,
   onRefresh,
-  metricName,
-  isNormalized,
 }) {
   const { currentUser } = useAuth();
   const { showToast } = useApp();
   const { t } = useTranslation();
   const isFinalized = challenge?.scores_finalized;
-  const metric = metricName || challenge?.metric_name || 'Score';
+  const tasks = board?.tasks || [];
+  const metric = board?.metric_name || challenge?.metric_name || 'Score';
   const isAdmin = currentUser?.role === 'admin';
   const isJury = currentUser?.role === 'jury';
   const isJuryOrAdmin = isAdmin || isJury;
@@ -37,7 +39,6 @@ export default function LeaderboardTable({
   const isCompetitor = currentUser?.role === 'competitor';
 
   const challengeStages = challenge?.stages;
-  const [activeTab, setActiveTab] = useState('general');
   const [expandedUserIds, setExpandedUserIds] = useState(new Set());
   const revealResults = challenge?.reveal_results;
 
@@ -50,7 +51,6 @@ export default function LeaderboardTable({
   }, [challengeStages, isCompetitor]);
 
   const isStageTab = visibleStages.some((st) => st.id === activeTab);
-  const visibleTasks = tasks || [];
 
   const [scoringModalOpen, setScoringModalOpen] = useState(false);
   const [scoringUser, setScoringUser] = useState(null);
@@ -111,39 +111,28 @@ export default function LeaderboardTable({
     }
   };
 
-  // Ranks come from the API; the Baseline row never holds one
+  // The API orders each view and ranks over every row; a row carries the rank of each view
   const displayData = useMemo(() => {
-    const rows = data || [];
-    const competitors = rows.filter((e) => !e.is_baseline_entry);
-    if (activeTab === 'general') return competitors;
+    const rankOf = (entry) => {
+      if (entry.is_baseline_entry) return null;
+      if (activeTab === 'general') return entry.rank ?? null;
+      return (isStageTab ? entry.stage_ranks : entry.task_ranks)?.[activeTab] ?? null;
+    };
+    return (board?.items || []).map((entry) => ({ ...entry, rank: rankOf(entry) }));
+  }, [board, activeTab, isStageTab]);
 
-    const rankKey = activeTab.toString();
-    const rankMap = isStageTab ? 'stage_ranks' : 'task_ranks';
-    const ranked = competitors
-      .map((entry) => ({ ...entry, rank: entry[rankMap]?.[rankKey] ?? null }))
-      .sort((a, b) => {
-        if (a.rank != null && b.rank != null) return a.rank - b.rank;
-        if (a.rank != null) return -1;
-        if (b.rank != null) return 1;
-        return 0;
-      });
-    if (isStageTab) return ranked;
-
-    // The API sends how many rows precede the Baseline row; without it the row is hidden
-    rows
-      .filter((e) => e.is_baseline_entry)
-      .forEach((baseline) => {
-        const rowsBefore = baseline.task_rows_before?.[rankKey];
-        if (typeof rowsBefore === 'number') {
-          ranked.splice(rowsBefore, 0, { ...baseline, rank: null });
-        }
-      });
-    return ranked;
-  }, [data, activeTab, isStageTab]);
+  const ownRow = isCompetitor ? board?.own_row : null;
+  const ownRowElsewhere = !!ownRow && ownRow.page !== board?.page;
+  const ownKey = competitorKey(ownRow?.entry?.user);
+  const jumpingToRef = useRef(/** @type {number | null} */ (null));
+  const jumpToOwnRow = () => {
+    jumpingToRef.current = ownRow.page;
+    onPageChange(ownRow.page);
+  };
 
   const rowKey = (entry) =>
     entry.is_baseline_entry ? 'baseline' : (competitorKey(entry.user) ?? `row-${entry.rank}`);
-  const rowOrderSignature = `${activeTab}|${displayData.map(rowKey).join(',')}`;
+  const rowOrderSignature = `${activeTab}|${board?.page}|${displayData.map(rowKey).join(',')}`;
 
   const rowElementsRef = useRef({});
   const rowPositionsRef = useRef({});
@@ -178,6 +167,13 @@ export default function LeaderboardTable({
     rowPositionsRef.current = newPositions;
   }, [rowOrderSignature, expandedUserIds, loading]);
 
+  // Once the own row's page has loaded, bring the row into view
+  useEffect(() => {
+    if (jumpingToRef.current === null || board?.page !== jumpingToRef.current) return;
+    jumpingToRef.current = null;
+    revealElement(rowElementsRef.current[ownKey]);
+  }, [board?.page, ownKey]);
+
   const handleToggleExpand = (userId) => {
     setExpandedUserIds((prev) => {
       const next = new Set(prev);
@@ -200,9 +196,9 @@ export default function LeaderboardTable({
   // Calculate Sub-column visibility rules
   const showPublicCols = true;
 
-  // Data-driven checks: only show columns that have actual data
-  const hasPrivateData = data.some((e) => e.private_score != null);
-  const hasPointsData = data.some((e) => e.total_points > 0);
+  // The API says whether the whole view, not only this page, has these columns to show
+  const hasPrivateData = !!board?.has_private_scores;
+  const hasPointsData = !!board?.has_points;
 
   // Determine if current stage tab has its own reveal
   const activeStage = isStageTab ? visibleStages.find((st) => st.id === activeTab) : null;
@@ -230,14 +226,42 @@ export default function LeaderboardTable({
     : null;
   const taskStageRevealed = taskStage?.is_finalized && taskStage?.reveal_results;
 
-  const perTaskShowPrivateCols =
-    !!activeTaskForPerTab &&
-    data.some((e) => e.task_scores?.[activeTaskForPerTab.id.toString()]?.private_score != null);
+  const perTaskShowPrivateCols = !!activeTaskForPerTab && hasPrivateData;
 
   const perTaskShowPointsCols =
     isJuryOrAdmin ||
     (isFinalized && revealResults) ||
     (!isJuryOrAdmin && !isFinalized && taskStageRevealed);
+
+  const renderRow = (entry, key) => (
+    <Row
+      key={key}
+      rowRef={(el) => {
+        if (el) {
+          rowElementsRef.current[key] = el;
+        } else {
+          delete rowElementsRef.current[key];
+        }
+      }}
+      entry={entry}
+      rank={entry.rank}
+      tasks={tasks}
+      isCurrentUser={isCompetitor && entry.user?.id != null && entry.user.id === currentUser?.id}
+      isFinalized={isFinalized}
+      doubleBlind={challenge?.double_blind !== false}
+      isExpanded={expandedUserIds.has(key)}
+      onToggleExpand={() => handleToggleExpand(key)}
+      challengeId={challenge?.id}
+      showPublicCols={showPublicCols}
+      showPrivateCols={showPrivateCols}
+      showPointsCols={showPointsCols}
+      perTaskShowPrivateCols={perTaskShowPrivateCols}
+      perTaskShowPointsCols={perTaskShowPointsCols}
+      activeTab={activeTab}
+      challenge={challenge}
+      onEditPoints={handleEditPoints}
+    />
+  );
 
   return (
     <div className="flex flex-col gap-4">
@@ -249,7 +273,7 @@ export default function LeaderboardTable({
             <p className="text-xs text-slate-400 mt-0.5">
               {t('leaderboard.metric')}{' '}
               <span className="text-indigo-400 font-semibold">{metric}</span>
-              {isNormalized && (
+              {board?.is_normalized && (
                 <span
                   className="text-[10px] text-slate-500 ml-1"
                   title={t('leaderboard.normalized_hint')}
@@ -258,11 +282,9 @@ export default function LeaderboardTable({
                 </span>
               )}
               {' · '}
-              {t('leaderboard.participants', {
-                count: data.filter((e) => !e.is_baseline_entry).length,
-              })}
+              {t('leaderboard.participants', { count: board?.participants ?? 0 })}
               <span className="ml-2">
-                <WindowBadge window={boardWindow ?? challenge?.window} />
+                <WindowBadge window={board?.window ?? challenge?.window} />
               </span>
             </p>
           </div>
@@ -292,7 +314,7 @@ export default function LeaderboardTable({
             <TabScrollContainer>
               <div className="flex gap-1.5 flex-nowrap py-0.5">
                 <button
-                  onClick={() => setActiveTab('general')}
+                  onClick={() => onTabChange('general')}
                   className={`px-4 py-2 rounded-lg text-xs font-bold transition-all duration-200 cursor-pointer ${
                     activeTab === 'general'
                       ? 'bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 shadow-inner'
@@ -321,7 +343,7 @@ export default function LeaderboardTable({
                   {visibleStages.map((stage) => (
                     <button
                       key={stage.id}
-                      onClick={() => setActiveTab(stage.id)}
+                      onClick={() => onTabChange(stage.id)}
                       className={`px-4 py-2 rounded-lg text-xs font-bold transition-all duration-200 cursor-pointer flex-shrink-0 ${
                         activeTab === stage.id
                           ? 'bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 shadow-inner'
@@ -344,7 +366,7 @@ export default function LeaderboardTable({
         )}
 
         {/* Tasks Row */}
-        {visibleTasks.length > 0 && (
+        {tasks.length > 0 && (
           <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-4">
             <div className="flex items-center gap-1.5 text-slate-400 min-w-[100px] sm:min-w-[120px] flex-shrink-0">
               <CheckSquare size={14} className="text-amber-400" />
@@ -355,10 +377,10 @@ export default function LeaderboardTable({
             <div className="flex-grow min-w-0">
               <TabScrollContainer>
                 <div className="flex gap-1.5 flex-nowrap py-0.5">
-                  {visibleTasks.map((task) => (
+                  {tasks.map((task) => (
                     <button
                       key={task.id}
-                      onClick={() => setActiveTab(task.id)}
+                      onClick={() => onTabChange(task.id)}
                       className={`px-4 py-2 rounded-lg text-xs font-bold transition-all duration-200 cursor-pointer flex-shrink-0 ${
                         activeTab === task.id
                           ? 'bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 shadow-inner'
@@ -394,6 +416,15 @@ export default function LeaderboardTable({
 
       {/* Table */}
       <div className="surface overflow-hidden">
+        {ownRowElsewhere && (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-slate-800 text-xs text-slate-400">
+            <span>{t('leaderboard.own_row_on_page', { page: ownRow.page })}</span>
+            <Button variant="secondary" className="btn-sm gap-1.5" onClick={jumpToOwnRow}>
+              <LocateFixed size={14} />
+              {t('leaderboard.jump_to_own_row')}
+            </Button>
+          </div>
+        )}
         {displayData.length === 0 ? (
           <EmptyState
             surface={false}
@@ -446,44 +477,25 @@ export default function LeaderboardTable({
                   )}
                 </tr>
               </thead>
-              <tbody>
-                {displayData.map((entry) => {
-                  const key = rowKey(entry);
-                  return (
-                    <Row
-                      key={key}
-                      rowRef={(el) => {
-                        if (el) {
-                          rowElementsRef.current[key] = el;
-                        } else {
-                          delete rowElementsRef.current[key];
-                        }
-                      }}
-                      entry={entry}
-                      rank={entry.rank}
-                      tasks={visibleTasks}
-                      isCurrentUser={
-                        isCompetitor && entry.user?.id != null && entry.user.id === currentUser?.id
-                      }
-                      isFinalized={isFinalized}
-                      doubleBlind={challenge?.double_blind !== false}
-                      isExpanded={expandedUserIds.has(key)}
-                      onToggleExpand={() => handleToggleExpand(key)}
-                      challengeId={challenge?.id}
-                      showPublicCols={showPublicCols}
-                      showPrivateCols={showPrivateCols}
-                      showPointsCols={showPointsCols}
-                      perTaskShowPrivateCols={perTaskShowPrivateCols}
-                      perTaskShowPointsCols={perTaskShowPointsCols}
-                      activeTab={activeTab}
-                      challenge={challenge}
-                      onEditPoints={handleEditPoints}
-                    />
-                  );
-                })}
-              </tbody>
+              {ownRowElsewhere && (
+                <tbody className="border-b-2 border-indigo-500/30">
+                  {renderRow({ ...ownRow.entry, rank: ownRow.rank }, `own-${ownKey}`)}
+                </tbody>
+              )}
+              <tbody>{displayData.map((entry) => renderRow(entry, rowKey(entry)))}</tbody>
             </table>
           </div>
+        )}
+        {board && (
+          <Pagination
+            page={board.page}
+            pages={board.pages}
+            total={board.total}
+            perPage={board.per_page}
+            onPageChange={onPageChange}
+            itemName={t('leaderboard.pagination_item_name')}
+            className="px-4 pb-4"
+          />
         )}
       </div>
 

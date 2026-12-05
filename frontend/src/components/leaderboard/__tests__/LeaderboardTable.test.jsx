@@ -29,6 +29,53 @@ vi.mock('../../../services/ApiService', () => ({
   },
 }));
 
+// Pages rows the way the API sends them and keeps the tab as LeaderboardView does;
+// `data` is the rows of every tab, or an object of rows per tab
+function Board({
+  data: rowsByTab = [],
+  tasks = [],
+  window: boardWindow = null,
+  metricName = undefined,
+  isNormalized = false,
+  ownRow = undefined,
+  page = 1,
+  pages = 1,
+  onPageChange = () => {},
+  initialTab = 'general',
+  ...props
+}) {
+  const [tab, setTab] = React.useState(initialTab);
+  const data = Array.isArray(rowsByTab) ? rowsByTab : rowsByTab[tab] || [];
+  const board = {
+    items: data,
+    tasks,
+    window: boardWindow,
+    metric_name: metricName,
+    is_normalized: isNormalized,
+    participants: data.filter((e) => !e.is_baseline_entry).length,
+    has_private_scores: data.some(
+      (e) =>
+        e.private_score != null ||
+        Object.values(e.task_scores || {}).some((score) => score?.private_score != null),
+    ),
+    has_points: data.some((e) => e.total_points > 0),
+    total: data.length,
+    page,
+    pages,
+    per_page: 50,
+    own_row: ownRow,
+  };
+  return (
+    <LeaderboardTable
+      board={board}
+      tab={tab}
+      onTabChange={setTab}
+      onPageChange={onPageChange}
+      {...props}
+    />
+  );
+}
+
 describe('LeaderboardTable Component', () => {
   const mockShowToast = vi.fn();
   const mockFetchChallenges = vi.fn();
@@ -43,19 +90,14 @@ describe('LeaderboardTable Component', () => {
 
   it('renders loading spinner when loading is true', () => {
     useAuth.mockReturnValue({ currentUser: { id: 1, role: 'competitor' } });
-    renderWithProviders(<LeaderboardTable data={[]} tasks={[]} challenge={null} loading={true} />);
+    renderWithProviders(<Board data={[]} tasks={[]} challenge={null} loading={true} />);
     expect(screen.getByText('Loading leaderboard...')).toBeInTheDocument();
   });
 
   it('renders empty state message when data is empty', () => {
     useAuth.mockReturnValue({ currentUser: { id: 1, role: 'competitor' } });
     renderWithProviders(
-      <LeaderboardTable
-        data={[]}
-        tasks={[]}
-        challenge={{ scores_finalized: false }}
-        loading={false}
-      />,
+      <Board data={[]} tasks={[]} challenge={{ scores_finalized: false }} loading={false} />,
     );
     expect(screen.getByText('No scored submissions yet. Be the first!')).toBeInTheDocument();
   });
@@ -86,9 +128,7 @@ describe('LeaderboardTable Component', () => {
       },
     ];
 
-    renderWithProviders(
-      <LeaderboardTable data={data} tasks={tasks} challenge={challenge} loading={false} />,
-    );
+    renderWithProviders(<Board data={data} tasks={tasks} challenge={challenge} loading={false} />);
 
     expect(screen.getByTitle('Rank 1')).toBeInTheDocument();
     expect(screen.getByTitle('Rank 2')).toBeInTheDocument();
@@ -133,9 +173,7 @@ describe('LeaderboardTable Component', () => {
       },
     ];
 
-    renderWithProviders(
-      <LeaderboardTable data={data} tasks={tasks} challenge={challenge} loading={false} />,
-    );
+    renderWithProviders(<Board data={data} tasks={tasks} challenge={challenge} loading={false} />);
 
     fireEvent.click(screen.getByTitle('Toggle details'));
 
@@ -168,9 +206,7 @@ describe('LeaderboardTable Component', () => {
       },
     ];
 
-    renderWithProviders(
-      <LeaderboardTable data={data} tasks={[]} challenge={challenge} loading={false} />,
-    );
+    renderWithProviders(<Board data={data} tasks={[]} challenge={challenge} loading={false} />);
     fireEvent.click(screen.getByTitle('Toggle details'));
 
     expect(screen.getByText('Math High School')).toBeInTheDocument();
@@ -191,9 +227,7 @@ describe('LeaderboardTable Component', () => {
       },
     ];
 
-    renderWithProviders(
-      <LeaderboardTable data={data} tasks={[]} challenge={challenge} loading={false} />,
-    );
+    renderWithProviders(<Board data={data} tasks={[]} challenge={challenge} loading={false} />);
 
     expect(screen.getByText('Alias-002')).toBeInTheDocument();
   });
@@ -217,22 +251,16 @@ describe('LeaderboardTable Component', () => {
         label: 'Baseline',
         user: null,
         task_ranks: { 10: null },
-        task_rows_before: { 10: 0 },
         task_scores: {
           10: { submission_id: 999, public_score: 0.9999, private_score: null },
         },
       },
     ];
 
+    // Only a task view lists it, with no expand button and no rank badge
     renderWithProviders(
-      <LeaderboardTable data={data} tasks={tasks} challenge={challenge} loading={false} />,
+      <Board data={data} tasks={tasks} challenge={challenge} loading={false} initialTab={10} />,
     );
-
-    // Baseline hidden from general tab
-    expect(screen.queryByText('Baseline')).not.toBeInTheDocument();
-
-    // A task tab shows it, with no expand button and no rank badge
-    fireEvent.click(screen.getByText('Task 1'));
     expect(screen.getByText('Baseline')).toBeInTheDocument();
     expect(screen.queryByTitle('Toggle details')).not.toBeInTheDocument();
     expect(screen.queryByTitle(/^Rank /)).not.toBeInTheDocument();
@@ -258,27 +286,30 @@ describe('LeaderboardTable Component', () => {
       task_scores: { 10: { public_score: score, submission_id: score != null ? id : null } },
     });
     // The baseline outscores both competitors but holds no rank
-    const data = [
-      {
-        rank: null,
-        public_score: 0.95,
-        has_submitted: true,
-        is_baseline_entry: true,
-        label: 'Baseline',
-        user: null,
-        task_ranks: { 10: null },
-        stage_ranks: { s1: null },
-        task_rows_before: { 10: 0 },
-        task_scores: { 10: { public_score: 0.95, submission_id: 900 } },
-      },
-      competitor(2, 'Alias-2', 1, 1, 1, 0.9),
-      competitor(3, 'Alias-3', 2, 2, 2, 0.8),
+    const baseline = {
+      rank: null,
+      public_score: 0.95,
+      has_submitted: true,
+      is_baseline_entry: true,
+      label: 'Baseline',
+      user: null,
+      task_ranks: { 10: null },
+      stage_ranks: { s1: null },
+      task_scores: { 10: { public_score: 0.95, submission_id: 900 } },
+    };
+    const rows = [
+      competitor(2, 'Alias-2', 1, 1, 2, 0.9),
+      competitor(3, 'Alias-3', 2, 2, 1, 0.8),
       competitor(4, 'Alias-4', null, null, null, null),
     ];
+    // The API orders each view; the table keeps that order and shows the view's ranks
+    const data = {
+      general: rows,
+      10: [baseline, ...rows],
+      s1: [rows[1], rows[0], rows[2]],
+    };
 
-    renderWithProviders(
-      <LeaderboardTable data={data} tasks={tasks} challenge={challenge} loading={false} />,
-    );
+    renderWithProviders(<Board data={data} tasks={tasks} challenge={challenge} loading={false} />);
 
     const rankTitles = () => screen.queryAllByTitle(/^Rank /).map((el) => el.getAttribute('title'));
     const rowNames = () =>
@@ -296,79 +327,7 @@ describe('LeaderboardTable Component', () => {
 
     fireEvent.click(screen.getByText('Stage 1: Round'));
     expect(rankTitles()).toEqual(['Rank 1', 'Rank 2']);
-    expect(rowNames()).toEqual(['Alias-2', 'Alias-3', 'Alias-4']);
-  });
-
-  describe('Baseline row on a task tab', () => {
-    const challenge = { id: 12, scores_finalized: false, double_blind: true };
-    const tasks = [{ id: 10, title: 'Task 1' }];
-    const competitor = (id, rank, score) => ({
-      rank,
-      public_score: score,
-      has_submitted: true,
-      user: { id, alias_id: `Alias-${id}`, is_anonymous: false, manual_points: {} },
-      task_ranks: { 10: rank },
-      task_scores: { 10: { public_score: score, submission_id: id } },
-    });
-    // The baseline's score would put it first; only the API's placement decides
-    const baseline = (extra) => ({
-      rank: null,
-      public_score: 0.95,
-      has_submitted: true,
-      is_baseline_entry: true,
-      label: 'Baseline',
-      user: null,
-      task_ranks: { 10: null },
-      task_scores: { 10: { public_score: 0.95, submission_id: 900 } },
-      ...extra,
-    });
-    const rowNames = () =>
-      screen
-        .getAllByRole('row')
-        .slice(1)
-        .map((row) => row.querySelectorAll('td')[2].textContent);
-
-    beforeEach(() => {
-      useAuth.mockReturnValue({ currentUser: { id: 1, role: 'competitor' } });
-    });
-
-    it('is inserted after the number of rows the API places before it', () => {
-      const data = [
-        competitor(2, 1, 0.9),
-        competitor(3, 2, 0.8),
-        baseline({ task_rows_before: { 10: 1 } }),
-      ];
-
-      renderWithProviders(
-        <LeaderboardTable data={data} tasks={tasks} challenge={challenge} loading={false} />,
-      );
-      fireEvent.click(screen.getByText('Task 1'));
-
-      expect(rowNames()).toEqual(['Alias-2', 'Baseline', 'Alias-3']);
-    });
-
-    it('is not shown when the API gives it no place on the tab', () => {
-      const data = [competitor(2, 1, 0.9), baseline({ task_rows_before: {} })];
-
-      renderWithProviders(
-        <LeaderboardTable data={data} tasks={tasks} challenge={challenge} loading={false} />,
-      );
-      fireEvent.click(screen.getByText('Task 1'));
-
-      expect(rowNames()).toEqual(['Alias-2']);
-      expect(screen.queryByText('Baseline')).not.toBeInTheDocument();
-    });
-
-    it('is not shown when the API sends no placement at all', () => {
-      const data = [competitor(2, 1, 0.9), baseline({})];
-
-      renderWithProviders(
-        <LeaderboardTable data={data} tasks={tasks} challenge={challenge} loading={false} />,
-      );
-      fireEvent.click(screen.getByText('Task 1'));
-
-      expect(screen.queryByText('Baseline')).not.toBeInTheDocument();
-    });
+    expect(rowNames()).toEqual(['Alias-3', 'Alias-2', 'Alias-4']);
   });
 
   it('does not renumber ranks the API sends with gaps or ties', () => {
@@ -383,9 +342,7 @@ describe('LeaderboardTable Component', () => {
     });
     const data = [row(2, 1, 0.9), row(3, 1, 0.9), row(4, 4, 0.5)];
 
-    renderWithProviders(
-      <LeaderboardTable data={data} tasks={[]} challenge={challenge} loading={false} />,
-    );
+    renderWithProviders(<Board data={data} tasks={[]} challenge={challenge} loading={false} />);
 
     expect(screen.queryAllByTitle(/^Rank /).map((el) => el.getAttribute('title'))).toEqual([
       'Rank 1',
@@ -418,9 +375,7 @@ describe('LeaderboardTable Component', () => {
       },
     ];
 
-    renderWithProviders(
-      <LeaderboardTable data={data} tasks={[]} challenge={challenge} loading={false} />,
-    );
+    renderWithProviders(<Board data={data} tasks={[]} challenge={challenge} loading={false} />);
     expect(screen.getByText('Jane Smith')).toBeInTheDocument();
     expect(screen.queryByText('Alias-002')).not.toBeInTheDocument();
   });
@@ -437,13 +392,7 @@ describe('LeaderboardTable Component', () => {
     const data = [{ rank: 1, public_score: 0.5, user: { id: 1, username: 'me' }, task_scores: {} }];
 
     renderWithProviders(
-      <LeaderboardTable
-        data={data}
-        tasks={[]}
-        challenge={challenge}
-        loading={false}
-        onRefresh={onRefresh}
-      />,
+      <Board data={data} tasks={[]} challenge={challenge} loading={false} onRefresh={onRefresh} />,
     );
     const refreshBtn = screen.getByTitle('Refresh');
     fireEvent.click(refreshBtn);
@@ -461,13 +410,7 @@ describe('LeaderboardTable Component', () => {
     const data = [{ rank: 1, public_score: 0.5, user: { id: 1, username: 'me' }, task_scores: {} }];
 
     renderWithProviders(
-      <LeaderboardTable
-        data={data}
-        tasks={[]}
-        challenge={challenge}
-        loading={false}
-        isNormalized={true}
-      />,
+      <Board data={data} tasks={[]} challenge={challenge} loading={false} isNormalized={true} />,
     );
     expect(screen.getByText('(normalized)')).toBeInTheDocument();
   });
@@ -478,7 +421,7 @@ describe('LeaderboardTable Component', () => {
     const data = [{ rank: 1, public_score: 0.5, user: { id: 1, username: 'me' }, task_scores: {} }];
 
     renderWithProviders(
-      <LeaderboardTable
+      <Board
         data={data}
         tasks={[]}
         challenge={challenge}
@@ -504,9 +447,7 @@ describe('LeaderboardTable Component', () => {
     };
     const data = [{ rank: 1, public_score: 0.5, user: { id: 1, username: 'me' }, task_scores: {} }];
 
-    renderWithProviders(
-      <LeaderboardTable data={data} tasks={[]} challenge={challenge} loading={false} />,
-    );
+    renderWithProviders(<Board data={data} tasks={[]} challenge={challenge} loading={false} />);
     expect(screen.getByText('Stage 1: Open')).toBeInTheDocument();
     expect(screen.queryByText('Stage 2: Later')).toBeNull();
   });
@@ -534,7 +475,7 @@ describe('LeaderboardTable Component', () => {
     it('lists every competitor even though none has a user id, and marks none as you', () => {
       useAuth.mockReturnValue({ currentUser: { id: 1, role: 'jury' } });
       renderWithProviders(
-        <LeaderboardTable data={data} tasks={tasks} challenge={challenge} loading={false} />,
+        <Board data={data} tasks={tasks} challenge={challenge} loading={false} />,
       );
       expect(screen.getByText('Quiet Owl')).toBeInTheDocument();
       expect(screen.getByText('Brave Fox')).toBeInTheDocument();
@@ -545,7 +486,7 @@ describe('LeaderboardTable Component', () => {
       useAuth.mockReturnValue({ currentUser: { id: 1, role: 'jury' } });
       ChallengeService.saveManualPoints.mockResolvedValue({ ok: true });
       renderWithProviders(
-        <LeaderboardTable
+        <Board
           data={data}
           tasks={tasks}
           challenge={challenge}
@@ -593,9 +534,7 @@ describe('LeaderboardTable Component', () => {
       },
     ];
 
-    renderWithProviders(
-      <LeaderboardTable data={data} tasks={tasks} challenge={challenge} loading={false} />,
-    );
+    renderWithProviders(<Board data={data} tasks={tasks} challenge={challenge} loading={false} />);
     expect(screen.getByText('General Leaderboard')).toBeInTheDocument();
     expect(screen.getByText('Task Alpha')).toBeInTheDocument();
     expect(screen.getByText('Task Beta')).toBeInTheDocument();
@@ -627,7 +566,7 @@ describe('LeaderboardTable Component', () => {
     ];
 
     renderWithProviders(
-      <LeaderboardTable
+      <Board
         data={data}
         tasks={tasks}
         challenge={challenge}
@@ -674,9 +613,7 @@ describe('LeaderboardTable Component', () => {
       },
     ];
 
-    renderWithProviders(
-      <LeaderboardTable data={data} tasks={tasks} challenge={challenge} loading={false} />,
-    );
+    renderWithProviders(<Board data={data} tasks={tasks} challenge={challenge} loading={false} />);
 
     fireEvent.click(screen.getByTitle('Toggle details'));
     fireEvent.click(screen.getByRole('button', { name: /0 pts/i }));
@@ -709,9 +646,7 @@ describe('LeaderboardTable Component', () => {
       },
     ];
 
-    renderWithProviders(
-      <LeaderboardTable data={data} tasks={tasks} challenge={challenge} loading={false} />,
-    );
+    renderWithProviders(<Board data={data} tasks={tasks} challenge={challenge} loading={false} />);
 
     expect(screen.getByText(name)).toBeInTheDocument();
     fireEvent.click(screen.getByTitle('Toggle details'));
@@ -743,7 +678,7 @@ describe('LeaderboardTable Component', () => {
 
     useAuth.mockReturnValue({ currentUser: { id: 1, role: 'jury' } });
     const { unmount } = renderWithProviders(
-      <LeaderboardTable data={data} tasks={tasks} challenge={challenge} loading={false} />,
+      <Board data={data} tasks={tasks} challenge={challenge} loading={false} />,
     );
     expect(screen.getByText(notice)).toBeInTheDocument();
     // A task whose scores are not final shows no private column to the jury
@@ -753,9 +688,7 @@ describe('LeaderboardTable Component', () => {
     unmount();
 
     useAuth.mockReturnValue({ currentUser: { id: 1, role: 'admin' } });
-    renderWithProviders(
-      <LeaderboardTable data={data} tasks={tasks} challenge={challenge} loading={false} />,
-    );
+    renderWithProviders(<Board data={data} tasks={tasks} challenge={challenge} loading={false} />);
     expect(screen.queryByText(notice)).not.toBeInTheDocument();
   });
 
@@ -782,7 +715,7 @@ describe('LeaderboardTable Component', () => {
         ...challengeOverrides,
       };
       renderWithProviders(
-        <LeaderboardTable data={data} tasks={tasks} challenge={challenge} loading={false} />,
+        <Board data={data} tasks={tasks} challenge={challenge} loading={false} />,
       );
       fireEvent.click(screen.getByTitle('Toggle details'));
       fireEvent.click(screen.getByRole('button', { name: /0 pts/i }));
@@ -885,9 +818,7 @@ describe('LeaderboardTable Component', () => {
       },
     ];
 
-    renderWithProviders(
-      <LeaderboardTable data={data} tasks={tasks} challenge={challenge} loading={false} />,
-    );
+    renderWithProviders(<Board data={data} tasks={tasks} challenge={challenge} loading={false} />);
     expect(screen.getByText('Stage 1: Stage Alpha')).toBeInTheDocument();
 
     // Click on Stage 1 tab
@@ -895,5 +826,81 @@ describe('LeaderboardTable Component', () => {
     expect(screen.getByText('Stage 1: Stage Alpha').closest('button')).toHaveClass(
       'bg-indigo-600/20',
     );
+  });
+  describe('pages', () => {
+    const challenge = { id: 12, scores_finalized: false, double_blind: true };
+    const tasks = [{ id: 10, title: 'Task 1' }];
+    const row = (id, rank) => ({
+      rank,
+      public_score: 1 - rank / 100,
+      has_submitted: true,
+      user: { id, alias_id: `Alias-${id}`, is_anonymous: false, manual_points: {} },
+      task_ranks: { 10: rank },
+      task_scores: { 10: { public_score: 1 - rank / 100 } },
+    });
+    const ownRow = { entry: row(1, 120), rank: 120, page: 3 };
+
+    it('pins the own row from another page and jumps to its page', () => {
+      useAuth.mockReturnValue({ currentUser: { id: 1, role: 'competitor', name: 'Me' } });
+      const onPageChange = vi.fn();
+
+      renderWithProviders(
+        <Board
+          data={[row(2, 1), row(3, 2)]}
+          tasks={tasks}
+          challenge={challenge}
+          loading={false}
+          ownRow={ownRow}
+          pages={3}
+          onPageChange={onPageChange}
+        />,
+      );
+
+      expect(screen.getByText('Your row is on page 3')).toBeInTheDocument();
+      expect(screen.getByTitle('Rank 120')).toBeInTheDocument();
+      expect(screen.getByText('You')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: /Jump to my row/ }));
+      expect(onPageChange).toHaveBeenCalledWith(3);
+    });
+
+    it('only highlights the own row when it is on the page shown', () => {
+      useAuth.mockReturnValue({ currentUser: { id: 1, role: 'competitor', name: 'Me' } });
+
+      renderWithProviders(
+        <Board
+          data={[row(2, 119), ownRow.entry]}
+          tasks={tasks}
+          challenge={challenge}
+          loading={false}
+          ownRow={ownRow}
+          page={3}
+          pages={3}
+        />,
+      );
+
+      expect(screen.queryByText('Your row is on page 3')).not.toBeInTheDocument();
+      expect(screen.getAllByTitle('Rank 120')).toHaveLength(1);
+      expect(screen.getByText('You')).toBeInTheDocument();
+    });
+
+    it('pages staff views through the shared pagination', () => {
+      useAuth.mockReturnValue({ currentUser: { id: 9, role: 'jury' } });
+      const onPageChange = vi.fn();
+
+      renderWithProviders(
+        <Board
+          data={[row(2, 1), row(3, 2)]}
+          tasks={tasks}
+          challenge={challenge}
+          loading={false}
+          pages={3}
+          onPageChange={onPageChange}
+        />,
+      );
+
+      expect(screen.queryByRole('button', { name: /Jump to my row/ })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Next Page' }));
+      expect(onPageChange).toHaveBeenCalledWith(2);
+    });
   });
 });

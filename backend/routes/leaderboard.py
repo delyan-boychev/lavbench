@@ -13,8 +13,12 @@ from models import AuditLog, Challenge, Stage, Submission, Task, User, db
 from schemas.leaderboard import ManualPointsSchema
 from schemas.responses import ErrorResponse, LeaderboardResponse, ManualPointsResponse
 from services.leaderboard_service import (
+    LEADERBOARD_MAX_PER_PAGE,
+    LEADERBOARD_PER_PAGE,
+    OVERALL_VIEW,
+    PageRequest,
     leaderboard_audience,
-    leaderboard_bytes,
+    leaderboard_page,
     record_result_snapshot,
 )
 from utils.access import ensure_registered
@@ -23,6 +27,7 @@ from utils.cache_utils import invalidate_leaderboard_cache, leaderboard_version
 from utils.error_utils import err
 from utils.identity import jury_sees_alias, resolve_competitor
 from utils.json_utils import safe_json_loads
+from utils.pagination import extract_pagination
 from utils.spec import api
 from utils.sse import signal_stream, sse_response
 from utils.sse_utils import leaderboard_channel
@@ -35,26 +40,40 @@ leaderboard_bp = Blueprint("leaderboard", __name__)
 @login_required
 @jury_access_required
 @api.validate(
-    resp=Response(HTTP_200=LeaderboardResponse, HTTP_304=None, HTTP_403=ErrorResponse),
+    resp=Response(
+        HTTP_200=LeaderboardResponse, HTTP_304=None, HTTP_403=ErrorResponse, HTTP_404=ErrorResponse
+    ),
     tags=["Leaderboard"],
     security=[{"cookieAuth": []}],
-    # The body is bytes built once per version and audience from a validated model
+    # The body is cut from bytes built once per version and audience from validated models
     skip_validation=True,
 )
 def get_leaderboard(challenge_id: Any) -> FlaskResponse | tuple[FlaskResponse, int]:
-    """The leaderboard as this viewer's audience sees it; 304 while the ETag still matches."""
+    """One page of the leaderboard as this viewer's audience sees it.
+
+    Query: ``view`` (empty for the general ranking, else a stage or task id), ``page`` and
+    ``per_page``. Ranks are over every row. 304 while the ETag still matches.
+    """
     challenge = db.get_or_404(Challenge, challenge_id)
     user_role = request.user["role"]
     if user_role == "competitor" and not ensure_registered(request.user["user_id"], challenge_id):
         return err("ERR_NOT_REGISTERED", 403)
 
     audience = leaderboard_audience(user_role, challenge)
+    view = request.args.get("view", OVERALL_VIEW)
+    if not audience.has_view(view):
+        return err("ERR_NOT_FOUND", 404)
+    page, per_page = extract_pagination(
+        request, default_per_page=LEADERBOARD_PER_PAGE, max_per_page=LEADERBOARD_MAX_PER_PAGE
+    )
+    viewer_id = str(request.user["user_id"]) if audience.role == "competitor" else None
+    page_request = PageRequest(view=view, page=page, per_page=per_page, viewer_id=viewer_id)
     version = leaderboard_version(challenge.id)
-    etag = f"{version}-{audience.key}"
+    etag = page_request.etag(version, audience)
     headers = {"ETag": f'"{etag}"', "Cache-Control": "private, no-cache"}
     if etag in request.if_none_match:
         return FlaskResponse(status=304, headers=headers)
-    body = leaderboard_bytes(challenge, version, audience)
+    body = leaderboard_page(challenge, version, audience, page_request)
     return FlaskResponse(body, status=200, mimetype="application/json", headers=headers)
 
 

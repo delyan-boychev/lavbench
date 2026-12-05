@@ -14,9 +14,11 @@ def extract_pagination(
 ) -> tuple[int, int]:
     default_per_page = default_per_page or Config.DEFAULT_PER_PAGE
     max_per_page = max_per_page or Config.MAX_PER_PAGE
-    page = request.args.get("page", 1, type=int)
-    per_page = min(request.args.get("per_page", default_per_page, type=int), max_per_page)
-    return page, per_page
+    page = max(request.args.get("page", 1, type=int), 1)
+    per_page = request.args.get("per_page", default_per_page, type=int)
+    if per_page < 1:
+        per_page = default_per_page
+    return page, min(per_page, max_per_page)
 
 
 def paginated_response(items: list[Any], total: int, page: int, pages: int) -> dict[str, Any]:

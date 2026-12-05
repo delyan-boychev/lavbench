@@ -127,14 +127,24 @@ class TestLeaderboardBaselineAndPrivacy:
         self.db.commit()
         return sub
 
-    def _leaderboard(self, client, role):
+    def _leaderboard(self, client, role, view=""):
         invalidate_leaderboard_cache(self.challenge.id, delete_only=True)
         res = client.get(
-            f"/api/challenges/{self.challenge.id}/leaderboard",
+            f"/api/challenges/{self.challenge.id}/leaderboard?view={view}",
             headers={"Authorization": f"Bearer {self.tokens[role]}"},
         )
         assert res.status_code == 200
-        return res.get_json()["leaderboard"]
+        return res.get_json()["items"]
+
+    def _task_view(self, client, role):
+        return self._leaderboard(client, role, view=str(self.task.id))
+
+    def _baseline_position(self, client, role):
+        """The Baseline row's place in the task view; None when the view does not list it."""
+        rows = self._task_view(client, role)
+        positions = [i for i, row in enumerate(rows) if row.get("is_baseline_entry")]
+        assert len(positions) <= 1
+        return positions[0] if positions else None
 
     @staticmethod
     def _baseline_rows(leaderboard):
@@ -198,7 +208,7 @@ class TestLeaderboardBaselineAndPrivacy:
         self._submit(self.alice, 0.7)
         self._submit(self.admin, 0.5, baseline=True)
 
-        rows = self._baseline_rows(self._leaderboard(client, role))
+        rows = self._baseline_rows(self._task_view(client, role))
 
         assert len(rows) == 1
         assert rows[0]["user"] is None
@@ -213,7 +223,7 @@ class TestLeaderboardBaselineAndPrivacy:
         self._submit(self.admin, 0.5, baseline=True)
         self._submit(self.admin, 0.99)
 
-        rows = self._baseline_rows(self._leaderboard(client, "admin"))
+        rows = self._baseline_rows(self._task_view(client, "admin"))
 
         assert len(rows) == 1
         assert rows[0]["task_scores"][str(self.task.id)]["public_score"] == 0.5
@@ -228,7 +238,7 @@ class TestLeaderboardBaselineAndPrivacy:
         self._submit(self.bob, 0.9, created_at=late)
         self._submit(self.admin, 0.6, baseline=True, created_at=late)
 
-        leaderboard = self._leaderboard(client, "admin")
+        leaderboard = self._task_view(client, "admin")
 
         rows = self._baseline_rows(leaderboard)
         assert len(rows) == 1
@@ -244,7 +254,7 @@ class TestLeaderboardBaselineAndPrivacy:
         self._submit(self.bob, 0.8)
         self._submit(self.admin, 0.95, baseline=True)
 
-        leaderboard = self._leaderboard(client, role)
+        leaderboard = self._task_view(client, role)
         tid, sid = str(self.task.id), str(self.stage.id)
 
         alice = self._row(leaderboard, self.alice)
@@ -400,10 +410,8 @@ class TestLeaderboardBaselineAndPrivacy:
         self._submit(self.carol, 0.5)
         self._submit(self.admin, 0.7, baseline=True)
 
-        (baseline,) = self._baseline_rows(self._leaderboard(client, role))
-
         # Bob ties the baseline and is listed before it
-        assert baseline["task_rows_before"] == {str(self.task.id): 2}
+        assert self._baseline_position(client, role) == 2
 
     def test_baseline_is_placed_by_the_normalized_score_on_a_lower_is_better_task(self, client):
         self.task.metrics_config = RMSE_CONFIG
@@ -413,18 +421,14 @@ class TestLeaderboardBaselineAndPrivacy:
         self._submit(self.carol, _rmse_score(2.0))
         self._submit(self.admin, _rmse_score(2.0), baseline=True)
 
-        (baseline,) = self._baseline_rows(self._leaderboard(client, "admin"))
-
         # Bob beats the baseline's RMSE and Carol ties it; Alice's higher RMSE follows it
-        assert baseline["task_rows_before"] == {str(self.task.id): 2}
+        assert self._baseline_position(client, "admin") == 2
 
     def test_baseline_beating_every_competitor_is_placed_first(self, client):
         self._submit(self.alice, 0.9)
         self._submit(self.admin, 0.95, baseline=True)
 
-        (baseline,) = self._baseline_rows(self._leaderboard(client, "competitor"))
-
-        assert baseline["task_rows_before"] == {str(self.task.id): 0}
+        assert self._baseline_position(client, "competitor") == 0
 
     @pytest.mark.parametrize("role", ["admin", "jury", "competitor"])
     def test_baseline_has_no_place_once_results_are_final_and_revealed(self, client, role):
@@ -435,9 +439,7 @@ class TestLeaderboardBaselineAndPrivacy:
         self._submit(self.alice, 0.9)
         self._submit(self.admin, 0.5, baseline=True)
 
-        (baseline,) = self._baseline_rows(self._leaderboard(client, role))
-
-        assert baseline["task_rows_before"] == {}
+        assert self._baseline_position(client, role) is None
 
     def test_baseline_has_a_place_while_final_results_stay_hidden(self, client):
         self.challenge.scores_finalized = True
@@ -446,9 +448,7 @@ class TestLeaderboardBaselineAndPrivacy:
         self._submit(self.alice, 0.9)
         self._submit(self.admin, 0.5, baseline=True)
 
-        (baseline,) = self._baseline_rows(self._leaderboard(client, "admin"))
-
-        assert baseline["task_rows_before"] == {str(self.task.id): 1}
+        assert self._baseline_position(client, "admin") == 1
 
     def test_baseline_has_no_place_on_a_task_it_has_no_score_on(self, client):
         other_task = Task(
@@ -466,6 +466,6 @@ class TestLeaderboardBaselineAndPrivacy:
         self._submit(self.alice, 0.8, task=other_task)
         self._submit(self.admin, 0.5, baseline=True)
 
-        (baseline,) = self._baseline_rows(self._leaderboard(client, "admin"))
-
-        assert baseline["task_rows_before"] == {str(self.task.id): 1}
+        assert self._baseline_position(client, "admin") == 1
+        other_view = self._leaderboard(client, "admin", view=str(other_task.id))
+        assert not self._baseline_rows(other_view)

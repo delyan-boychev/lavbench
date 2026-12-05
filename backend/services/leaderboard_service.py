@@ -5,11 +5,13 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import and_, or_
 from sqlalchemy.orm import joinedload
@@ -24,8 +26,12 @@ from models import (
     db,
     is_metric_lower_better,
 )
-from schemas.responses import LeaderboardResponse, TaskResponse
-from schemas.responses.leaderboard import CompetitorLeaderboardEntry, StaffLeaderboardEntry
+from schemas.responses import TaskResponse
+from schemas.responses.leaderboard import (
+    CompetitorLeaderboardEntry,
+    LeaderboardHeader,
+    StaffLeaderboardEntry,
+)
 from services.contest_rules import (
     assign_overall_ranks,
     attach_windows,
@@ -358,20 +364,26 @@ def _shown_name(entry: dict[str, Any]) -> str:
     return str(full_name or user.get("alias_id") or entry.get("label") or "")
 
 
-# ── Per-audience bytes ──
-# Viewers with equal visibility inputs share one variant, so no variant holds one student's data
+# ── Per-audience boards ──
+# Viewers with equal visibility inputs share one board, so no board holds one student's data:
+# one Redis hash with the header, every row once and each view's order of rows
 
-VARIANT_SECONDS = 300
-_VARIANT_WAIT_SECONDS = 2.0
-_VARIANT_POLL_SECONDS = 0.1
+BOARD_SECONDS = 300
+_BOARD_WAIT_SECONDS = 2.0
+_BOARD_POLL_SECONDS = 0.1
+LEADERBOARD_PER_PAGE = 50
+LEADERBOARD_MAX_PER_PAGE = 200
+# The view of the general tab; a stage or task view is named by its id
+OVERALL_VIEW = ""
 
 
 @dataclass(frozen=True)
 class Audience:
-    """Everything a leaderboard variant depends on besides the leaderboard data itself."""
+    """Everything a leaderboard board depends on besides the leaderboard data itself."""
 
     role: str
     task_ids: tuple[str, ...]
+    stage_ids: tuple[str, ...]
     private_task_ids: tuple[str, ...]
     points_task_ids: tuple[str, ...]
     by_points: bool
@@ -386,6 +398,24 @@ class Audience:
     def key(self) -> str:
         digest = hashlib.sha256(repr(self).encode()).hexdigest()[:16]
         return f"{self.role}-{digest}"
+
+    def has_view(self, view: str) -> bool:
+        """Whether this audience has the view: overall, one of its stages or its tasks."""
+        return view == OVERALL_VIEW or view in self.stage_ids or view in self.task_ids
+
+
+@dataclass(frozen=True)
+class PageRequest:
+    """One page of one view; ``viewer_id`` names the competitor whose own row it carries."""
+
+    view: str
+    page: int
+    per_page: int
+    viewer_id: str | None
+
+    def etag(self, version: int, audience: Audience) -> str:
+        parts = (version, audience.key, self.view, self.page, self.per_page, self.viewer_id or "")
+        return "-".join(str(part) for part in parts)
 
 
 def _role_class(role: str) -> str:
@@ -418,6 +448,7 @@ def leaderboard_audience(
     return Audience(
         role=role,
         task_ids=tuple(str(t.id) for t in tasks),
+        stage_ids=tuple(str(s.id) for s in stage_list),
         private_task_ids=tuple(
             str(t.id) for t in tasks if can_view_private_scores(role, challenge, stage_of(t))
         ),
@@ -433,52 +464,116 @@ def leaderboard_audience(
     )
 
 
-def _variant_key(challenge_id: Any, version: int, audience: Audience) -> str:
+def _board_key(challenge_id: Any, version: int, audience: Audience) -> str:
     return f"leaderboard:{challenge_id}:{version}:{audience.key}"
 
 
-def _get_bytes(key: str) -> bytes | None:
-    r = get_redis_client()
-    if r is None:
-        return None
-    try:
-        data = r.get(key)
-    except Exception:
-        logger.exception("Cache get error for %s", key)
-        return None
-    return data if isinstance(data, bytes) else None
+Fetch = Callable[[list[str]], list[bytes | None]]
 
 
-def _set_bytes(key: str, body: bytes) -> None:
+def _redis_fetch(key: str) -> Fetch:
+    """Read fields of a stored board; every field reads as missing while Redis is down."""
+
+    def fetch(fields: list[str]) -> list[bytes | None]:
+        r = get_redis_client()
+        if r is None or not fields:
+            return [None] * len(fields)
+        try:
+            return list(r.hmget(key, fields))
+        except Exception:
+            logger.exception("Cache get error for %s", key)
+            return [None] * len(fields)
+
+    return fetch
+
+
+def _store_board(key: str, board: dict[str, bytes]) -> None:
+    """Store a board in one transaction, so a reader finds all of it or none of it."""
     r = get_redis_client()
     if r is None:
         return
     try:
-        r.set(key, body, ex=VARIANT_SECONDS)
+        with r.pipeline(transaction=True) as pipe:
+            pipe.hset(key, mapping=board)  # type: ignore[arg-type]
+            pipe.expire(key, BOARD_SECONDS)
+            pipe.execute()
     except Exception:
         logger.exception("Cache set error for %s", key)
 
 
-def leaderboard_bytes(challenge: Challenge, version: int, audience: Audience) -> bytes:
-    """The variant's JSON, built once per version and audience (single flight)."""
-    key = _variant_key(challenge.id, version, audience)
-    cached = _get_bytes(key)
-    if cached is not None:
-        return cached
+def _view_rank(entry: dict[str, Any], view: str) -> int | None:
+    """A row's rank in a view; stage and task ids never collide."""
+    if view == OVERALL_VIEW:
+        return entry.get("rank")
+    stage_rank = (entry.get("stage_ranks") or {}).get(view)
+    return (entry.get("task_ranks") or {}).get(view, stage_rank)
+
+
+def _cut_page(fetch: Fetch, request: PageRequest) -> bytes | None:
+    """One page of a board as JSON, joined from stored bytes; None when it is not stored."""
+    names = ["head", f"v:{request.view}"]
+    if request.viewer_id:
+        names.append(f"u:{request.viewer_id}")
+    head, view, *own = fetch(names)
+    if head is None or view is None:
+        return None
+    meta = json.loads(view)
+    order: list[int] = meta.pop("order")
+    start = (request.page - 1) * request.per_page
+    indices = order[start : start + request.per_page]
+    own_index = [int(own[0])] if own and own[0] is not None else []
+    stored = fetch([f"r:{i}" for i in indices + own_index])
+    if None in stored:
+        return None
+    rows = cast(list[bytes], stored)
+    tail = {
+        **meta,
+        "total": len(order),
+        "page": request.page,
+        "pages": math.ceil(len(order) / request.per_page),
+        "per_page": request.per_page,
+    }
+    body = [head[:-1], b",", json.dumps(tail)[1:-1].encode()]
+    body += [b',"items":[', b",".join(rows[: len(indices)]), b"]"]
+    if own_index:
+        # The only per-student part, joined here and never stored in the shared board
+        own_page = order.index(own_index[0]) // request.per_page + 1
+        rank = _view_rank(json.loads(rows[-1]), request.view)
+        body += [b',"own_row":{"entry":', rows[-1]]
+        body.append(f',"rank":{json.dumps(rank)},"page":{own_page}}}'.encode())
+    body.append(b"}")
+    return b"".join(body)
+
+
+def leaderboard_page(
+    challenge: Challenge, version: int, audience: Audience, request: PageRequest
+) -> bytes:
+    """One page cut from the audience's board, which is built once per version (single flight)."""
+    key = _board_key(challenge.id, version, audience)
+    fetch = _redis_fetch(key)
+    body = _cut_page(fetch, request)
+    if body is not None:
+        return body
     with cache_lock(f"lock:{key}", ttl=_REBUILD_LOCK_SECONDS) as got_lock:
         if not got_lock:
             # Another process builds it; past the wait this one builds too (fail open)
-            deadline = time.monotonic() + _VARIANT_WAIT_SECONDS
+            deadline = time.monotonic() + _BOARD_WAIT_SECONDS
             while time.monotonic() < deadline:
-                time.sleep(_VARIANT_POLL_SECONDS)
-                cached = _get_bytes(key)
-                if cached is not None:
-                    return cached
-        # Unset fields stay out, so a row carries only what its audience may see
-        variant = build_variant(challenge, version, audience)
-        body = variant.model_dump_json(exclude_unset=True).encode()
-        _set_bytes(key, body)
-        return body
+                time.sleep(_BOARD_POLL_SECONDS)
+                body = _cut_page(fetch, request)
+                if body is not None:
+                    return body
+        else:
+            # The previous holder may have stored it between the miss and the lock
+            body = _cut_page(fetch, request)
+            if body is not None:
+                return body
+        board = build_board(challenge, version, audience)
+        _store_board(key, board)
+    body = _cut_page(lambda names: [board.get(name) for name in names], request)
+    if body is None:
+        raise RuntimeError(f"The built leaderboard board {key} lacks the view {request.view!r}")
+    return body
 
 
 def _task_score(entry: dict[str, Any], tid: str) -> float | None:
@@ -495,11 +590,11 @@ def _task_points(entry: dict[str, Any], tid: str) -> float:
 
 def _compute_task_ranks(
     entries: list[dict[str, Any]], task_ids: list[str], by_points: bool
-) -> None:
-    """Rank each task tab and place its Baseline row; stored scores are higher-is-better."""
-    baselines = [e for e in entries if e.get("is_baseline_entry")]
-    for baseline in baselines:
-        baseline.setdefault("task_rows_before", {})
+) -> dict[str, list[tuple[int, int]]]:
+    """Rank each task tab; return per task where its Baseline rows go, as (row index, rows
+    before it). Stored scores are higher-is-better."""
+    baselines = [(i, e) for i, e in enumerate(entries) if e.get("is_baseline_entry")]
+    placements: dict[str, list[tuple[int, int]]] = {}
     for tid in task_ids:
         ranked: list[tuple[dict[str, Any], float]] = []
         for e in entries:
@@ -519,13 +614,13 @@ def _compute_task_ranks(
         # Points and scores do not compare, so a tab ranked by points has no Baseline row
         if by_points:
             continue
-        for baseline in baselines:
+        for index, baseline in baselines:
             baseline_score = _task_score(baseline, tid)
             if baseline_score is not None:
                 # A competitor tied with the baseline is listed before it
-                baseline["task_rows_before"][tid] = sum(
-                    1 for _, row_score in ranked if row_score >= baseline_score
-                )
+                rows_before = sum(1 for _, row_score in ranked if row_score >= baseline_score)
+                placements.setdefault(tid, []).append((index, rows_before))
+    return placements
 
 
 def _compute_stage_ranks(
@@ -654,15 +749,58 @@ def _ranked_rows(
     return rows
 
 
-def build_variant(challenge: Challenge, version: int, audience: Audience) -> LeaderboardResponse:
-    """One audience's leaderboard as a response model, serialised once by the caller."""
+def _view_orders(
+    rows: list[dict[str, Any]],
+    audience: Audience,
+    baselines: dict[str, list[tuple[int, int]]],
+) -> dict[str, list[int]]:
+    """Each view's row indices in display order: competitors by the view's rank, the unranked
+    last in overall order; a task view also lists its Baseline row where its score falls."""
+    competitors = [i for i, row in enumerate(rows) if not row.get("is_baseline_entry")]
+
+    def by_rank(view: str) -> list[int]:
+        def key(i: int) -> tuple[bool, int]:
+            rank = _view_rank(rows[i], view)
+            return rank is None, rank or 0
+
+        return sorted(competitors, key=key)
+
+    orders = {OVERALL_VIEW: competitors}
+    orders.update({sid: by_rank(sid) for sid in audience.stage_ids})
+    for tid in audience.task_ids:
+        order = by_rank(tid)
+        for index, rows_before in baselines.get(tid, []):
+            order.insert(rows_before, index)
+        orders[tid] = order
+    return orders
+
+
+def _view_columns(rows: list[dict[str, Any]], view: str, audience: Audience) -> dict[str, bool]:
+    """Whether a view has private scores or points to show, across all its pages."""
+    if view in audience.task_ids:
+        private = any(
+            (row.get("task_scores", {}).get(view) or {}).get("private_score") is not None
+            for row in rows
+        )
+    else:
+        private = any(row.get("private_score") is not None for row in rows)
+    return {
+        "has_private_scores": private,
+        "has_points": any((row.get("total_points") or 0) > 0 for row in rows),
+    }
+
+
+def build_board(challenge: Challenge, version: int, audience: Audience) -> dict[str, bytes]:
+    """One audience's leaderboard as the fields of its Redis hash, each serialised once:
+    ``head``, a row per ``r:<index>``, each view's order as ``v:<view>``, and for
+    competitors the row index of each user as ``u:<user id>``."""
     raw = build_and_cache_leaderboard(challenge.id) or []
     all_tasks = Task.query.filter_by(challenge_id=challenge.id).order_by(Task.id.asc()).all()
     by_id = {str(t.id): t for t in all_tasks}
     tasks = [by_id[tid] for tid in audience.task_ids if tid in by_id]
     rows = _ranked_rows(raw, audience, challenge)
     # Task tabs rank by points only once the points are shown to everyone
-    _compute_task_ranks(
+    baselines = _compute_task_ranks(
         rows,
         list(audience.task_ids),
         bool(challenge.scores_finalized and challenge.reveal_results),
@@ -674,7 +812,7 @@ def build_variant(challenge: Challenge, version: int, audience: Audience) -> Lea
     )
     metric_name, is_normalized = _metric(all_tasks)
     windows = json.loads(audience.windows)
-    return LeaderboardResponse(
+    header = LeaderboardHeader(
         challenge_id=challenge.id,
         challenge_title=challenge.title,
         metric_name=metric_name,
@@ -692,8 +830,22 @@ def build_variant(challenge: Challenge, version: int, audience: Audience) -> Lea
             )
             for t in tasks
         ],
-        leaderboard=[entry_model.model_validate(row) for row in rows],
+        participants=sum(1 for row in rows if not row.get("is_baseline_entry")),
     )
+    # Unset fields stay out, so a row carries only what its audience may see
+    board = {"head": header.model_dump_json(exclude_unset=True).encode()}
+    for i, row in enumerate(rows):
+        entry = entry_model.model_validate(row)
+        board[f"r:{i}"] = entry.model_dump_json(exclude_unset=True).encode()
+    for view, order in _view_orders(rows, audience, baselines).items():
+        meta = {"order": order, **_view_columns(rows, view, audience)}
+        board[f"v:{view}"] = json.dumps(meta, separators=(",", ":")).encode()
+    if audience.role == "competitor":
+        for i, row in enumerate(rows):
+            user_id = (row.get("user") or {}).get("id")
+            if user_id is not None and not row.get("is_baseline_entry"):
+                board[f"u:{user_id}"] = str(i).encode()
+    return board
 
 
 # ── Official results ──

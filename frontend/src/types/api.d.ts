@@ -786,7 +786,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The leaderboard as this viewer's audience sees it; 304 while the ETag still matches. */
+        /**
+         * One page of the leaderboard as this viewer's audience sees it.
+         * @description Query: ``view`` (empty for the general ranking, else a stage or task id), ``page`` and ``per_page``. Ranks are over every row. 304 while the ETag still matches.
+         */
         get: operations["get__api_challenges_{challenge_id}_leaderboard"];
         put?: never;
         post?: never;
@@ -4682,7 +4685,10 @@ export interface components {
              */
             state: string;
         };
-        /** LeaderboardResponse */
+        /**
+         * LeaderboardResponse
+         * @description One page of one view (overall, a stage or a task), ranked over every row.
+         */
         "LeaderboardResponse.cc8acb7": {
             /**
              * Challenge Id
@@ -4695,6 +4701,16 @@ export interface components {
              */
             challenge_title: string | null;
             /**
+             * Has Points
+             * @default false
+             */
+            has_points: boolean;
+            /**
+             * Has Private Scores
+             * @default false
+             */
+            has_private_scores: boolean;
+            /**
              * Is Finalized
              * @default false
              */
@@ -4704,13 +4720,30 @@ export interface components {
              * @default false
              */
             is_normalized: boolean;
-            /** Leaderboard */
-            leaderboard: (components["schemas"]["LeaderboardResponse.cc8acb7.StaffLeaderboardEntry"] | components["schemas"]["LeaderboardResponse.cc8acb7.CompetitorLeaderboardEntry"])[];
+            /** Items */
+            items: (components["schemas"]["LeaderboardResponse.cc8acb7.StaffLeaderboardEntry"] | components["schemas"]["LeaderboardResponse.cc8acb7.CompetitorLeaderboardEntry"])[];
             /**
              * Metric Name
              * @default Score
              */
             metric_name: string;
+            /**
+             * @description Competitors only: their own row, wherever it is ranked
+             * @default null
+             */
+            own_row: components["schemas"]["LeaderboardResponse.cc8acb7.OwnLeaderboardRow"] | null;
+            /** Page */
+            page: number;
+            /** Pages */
+            pages: number;
+            /**
+             * Participants
+             * @description Competitors on the leaderboard, Baseline rows aside
+             * @default 0
+             */
+            participants: number;
+            /** Per Page */
+            per_page: number;
             /**
              * Reveal Results
              * @default true
@@ -4718,6 +4751,8 @@ export interface components {
             reveal_results: boolean;
             /** Tasks */
             tasks: components["schemas"]["LeaderboardResponse.cc8acb7.TaskResponse"][];
+            /** Total */
+            total: number;
             /**
              * Version
              * @description The leaderboard version these bytes were built from
@@ -4776,13 +4811,6 @@ export interface components {
             task_ranks: {
                 [key: string]: number | null;
             };
-            /**
-             * Task Rows Before
-             * @default null
-             */
-            task_rows_before: {
-                [key: string]: number;
-            } | null;
             /**
              * Task Scores
              * @default {}
@@ -4881,6 +4909,20 @@ export interface components {
             surname: string | null;
         };
         /**
+         * OwnLeaderboardRow
+         * @description The competitor's own row in this view, and the page that lists it.
+         */
+        "LeaderboardResponse.cc8acb7.OwnLeaderboardRow": {
+            entry: components["schemas"]["LeaderboardResponse.cc8acb7.CompetitorLeaderboardEntry"];
+            /** Page */
+            page: number;
+            /**
+             * Rank
+             * @default null
+             */
+            rank: number | null;
+        };
+        /**
          * StaffLeaderboardEntry
          * @description A row as admins and the jury get it: adds the counted runs and their times.
          */
@@ -4934,13 +4976,6 @@ export interface components {
             task_ranks: {
                 [key: string]: number | null;
             };
-            /**
-             * Task Rows Before
-             * @default null
-             */
-            task_rows_before: {
-                [key: string]: number;
-            } | null;
             /**
              * Task Scores
              * @default {}
@@ -12219,6 +12254,15 @@ export interface operations {
             };
             /** @description Forbidden */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
