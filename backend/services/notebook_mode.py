@@ -8,7 +8,7 @@ from typing import Any
 from flask import Response
 
 from models import Task
-from services.environment_service import nanocolab_enabled
+from services.environment_service import environment_for_task, image_ready, nanocolab_enabled
 from services.execution import notebook_runs_available
 from utils.error_utils import err
 
@@ -47,8 +47,6 @@ class ExecutionEnvironment:
 
 def execution_environment(task: Task) -> ExecutionEnvironment | ErrorResult:
     """The environment of the task's stage, or of its competition, once its image is built."""
-    from services.environment_service import environment_for_task, image_ready
-
     if not notebook_mode_available():
         return notebook_mode_unavailable()
     env = environment_for_task(task)
