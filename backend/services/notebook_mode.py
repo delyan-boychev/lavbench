@@ -15,14 +15,23 @@ from utils.error_utils import err
 ErrorResult = tuple[Response, int]
 
 
+def notebook_mode_problem() -> str | None:
+    """What this platform lacks for notebook tasks, as an error code; None when it runs them."""
+    if not notebook_runs_available():
+        return "ERR_NOTEBOOK_RUNS_UNAVAILABLE"
+    if not nanocolab_enabled():
+        return "ERR_NOTEBOOK_MODE_UNAVAILABLE"
+    return None
+
+
 def notebook_mode_available() -> bool:
     """The single rule: a notebook run needs a notebook runner and a nanoColab-built image."""
-    return notebook_runs_available() and nanocolab_enabled()
+    return notebook_mode_problem() is None
 
 
 def notebook_mode_unavailable(status: int = 409) -> ErrorResult:
     """The refusal that names what this platform lacks for notebook tasks."""
-    if not notebook_runs_available():
+    if notebook_mode_problem() == "ERR_NOTEBOOK_RUNS_UNAVAILABLE":
         return err("ERR_NOTEBOOK_RUNS_UNAVAILABLE", status)
     return err("ERR_NOTEBOOK_MODE_UNAVAILABLE", status)
 

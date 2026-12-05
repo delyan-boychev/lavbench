@@ -100,9 +100,7 @@ class EnvironmentResponse(BaseModel):
 class EnvironmentListResponse(BaseModel):
     environments: list[EnvironmentResponse]
     setting_locked: bool = Field(description="Every stage is published")
-    environment_locked: bool = Field(
-        description="Every stage's environment and compute are frozen"
-    )
+    environment_locked: bool = Field(description="Every stage's environment and compute are frozen")
 
     model_config = RESPONSE_CONFIG
 
