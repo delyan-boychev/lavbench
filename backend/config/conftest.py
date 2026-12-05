@@ -60,11 +60,8 @@ def ready_execution_environment(request, monkeypatch):
         image=TEST_ENVIRONMENT_IMAGE, cpu_cores=2, memory_gib=8, gpu_type=None
     )
     monkeypatch.setattr("services.submission_service.execution_environment", lambda task: ready)
-    from services.execution import notebook_runs_available
-
     # NanoColab counts as on; whether workers run notebooks stays NOTEBOOK_RUNNER's answer
-    for caller in ("routes.tasks", "routes.challenges", "services.submission_service"):
-        monkeypatch.setattr(f"{caller}.notebook_mode_available", notebook_runs_available)
+    monkeypatch.setattr("services.notebook_mode.nanocolab_enabled", lambda: True)
 
 
 @pytest.fixture(autouse=True)

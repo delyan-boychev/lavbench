@@ -7,8 +7,9 @@ from typing import Any
 
 from flask import Response
 
-from config import Config
 from models import Task
+from services.environment_service import nanocolab_enabled
+from services.execution import notebook_runs_available
 from utils.error_utils import err
 
 ErrorResult = tuple[Response, int]
@@ -16,15 +17,11 @@ ErrorResult = tuple[Response, int]
 
 def notebook_mode_available() -> bool:
     """The single rule: a notebook run needs a notebook runner and a nanoColab-built image."""
-    from services.execution import notebook_runs_available
-
-    return notebook_runs_available() and bool(Config.NANOCOLAB_API_URL)
+    return notebook_runs_available() and nanocolab_enabled()
 
 
 def notebook_mode_unavailable(status: int = 409) -> ErrorResult:
     """The refusal that names what this platform lacks for notebook tasks."""
-    from services.execution import notebook_runs_available
-
     if not notebook_runs_available():
         return err("ERR_NOTEBOOK_RUNS_UNAVAILABLE", status)
     return err("ERR_NOTEBOOK_MODE_UNAVAILABLE", status)
