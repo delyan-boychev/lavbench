@@ -445,6 +445,8 @@
     "file_size": "submission.parquet size:",
     "parquet_sha256": "submission.parquet SHA-256:",
     "notebook_sha256": "solution.ipynb SHA-256:",
+    "evaluator_sha256": "Evaluator SHA-256:",
+    "evaluator_env_sha256": "Evaluator environment SHA-256:",
     "download_parquet": "Download Parquet",
     "download_notebook": "Download notebook",
     "queue_ahead": "About {{count}} runs ahead of you",

@@ -536,7 +536,7 @@ def workspace_scenarios() -> list[tuple]:
 
 
 def scoring_scenarios() -> list[tuple]:
-    """Scoring on the server: a failing evaluator, the evaluator tab for the jury, no workers."""
+    """Server-side scoring: evaluator failures and hashes, the evaluator tab, no workers."""
     out: list[tuple] = [
         (
             "jury",
@@ -556,6 +556,13 @@ def scoring_scenarios() -> list[tuple]:
                 {},
             )
         )
+        # The seed scores the emergency upload with a custom evaluator
+        hashes = [("text", SEED["aliases"][0]), ("sub", SEED["file_submission"])]
+        integrity = {"element": "[data-testid=submission-integrity]"}
+        out += [
+            ("admin", "submission-evaluator-hash", f"{C}/submissions", hashes, integrity),
+            ("jury", "submission-evaluator-hash", f"{C}/submissions", hashes, integrity),
+        ]
         # The staff alert lists the last 15 min only: capture it soon after the seed
         alerts = {"element": "section[aria-labelledby=status-alerts-heading]"}
         status = [("button", "admin.system_status")]

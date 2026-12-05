@@ -430,6 +430,23 @@ describe('SubmissionViewer Component', () => {
       expect(screen.getByText('Cells')).toBeInTheDocument();
     });
 
+    it('shows staff the evaluator a score came from, and nobody else', () => {
+      const scored = {
+        ...notebookRun,
+        evaluator_sha256: 'c'.repeat(64),
+        evaluator_env_sha256: 'd'.repeat(64),
+      };
+      const { unmount } = render(
+        <SubmissionViewer submission={scored} currentUser={{ role: 'jury' }} />,
+      );
+      expect(screen.getByText('Evaluator SHA-256:')).toBeInTheDocument();
+      expect(screen.getByText('c'.repeat(64))).toBeInTheDocument();
+      expect(screen.getByText('d'.repeat(64))).toBeInTheDocument();
+      unmount();
+      render(<SubmissionViewer submission={scored} currentUser={{ role: 'competitor' }} />);
+      expect(screen.queryByText('c'.repeat(64))).toBeNull();
+    });
+
     it('labels a baseline once, without an origin badge', () => {
       render(
         <SubmissionViewer

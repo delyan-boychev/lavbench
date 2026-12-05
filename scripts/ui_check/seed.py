@@ -66,6 +66,17 @@ LIMIT_RUNS_PER_DAY = 2
 WORKSPACE_WAIT_SEC = 600
 # The multipart task request takes only these; data files stream one by one after it
 FORM_FILE_FIELDS = {"baseline_notebook", "evaluator_script"}
+# The emergency task is scored by this evaluator, so staff see the hash of a real score
+EVALUATOR_METRIC = "custom_accuracy"
+EVALUATOR_SOURCE = (
+    f'METRIC_NAME = "{EVALUATOR_METRIC}"\n'
+    'SUBMISSION_COLUMNS = [{"name": "label", "type": "int64"}]\n'
+    'LABELS_COLUMNS = [{"name": "label", "type": "int64"}]\n'
+    "def evaluate(df_sub, df_labels, options=None):\n"
+    "    merged = df_sub.merge(df_labels, on='id', suffixes=('_sub', '_true'))\n"
+    "    hits = merged['label_sub'] == merged['label_true']\n"
+    f"    return {{'{EVALUATOR_METRIC}': float(hits.mean())}}\n"
+)
 
 
 def login(base: str, user: str, password: str) -> smoke.Api:
@@ -202,7 +213,9 @@ def create_task(
     return task["id"]
 
 
-def create_file_task(api: smoke.Api, cid: str, stage_id: str, title: str, files: dict) -> str:
+def create_file_task(
+    api: smoke.Api, cid: str, stage_id: str, title: str, files: dict, metric: str = "accuracy"
+) -> str:
     """A file-mode task: scored from a submitted Parquet, with hidden labels and baseline."""
     code, task = api.multipart(
         "POST",
@@ -212,7 +225,7 @@ def create_file_task(api: smoke.Api, cid: str, stage_id: str, title: str, files:
             "evaluation_mode": "file",
             "description": "Run your notebook in the workspace and submit submission.parquet.",
             "stage_id": stage_id,
-            "metrics_config": json.dumps({"accuracy": {"weight": 1.0, "higher_is_better": True}}),
+            "metrics_config": json.dumps({metric: {"weight": 1.0, "higher_is_better": True}}),
             "public_eval_percentage": "50",
         },
         {field: f for field, f in files.items() if field in FORM_FILE_FIELDS},
@@ -524,7 +537,12 @@ def main() -> None:
         cid,
         stage_id,
         EMERGENCY_TASK_TITLE,
-        {**file_task_files, "baseline_notebook": ("solution.ipynb", baseline)},
+        {
+            **file_task_files,
+            "baseline_notebook": ("solution.ipynb", baseline),
+            "evaluator_script": ("evaluator.py", EVALUATOR_SOURCE.encode()),
+        },
+        metric=EVALUATOR_METRIC,
     )
     code, data = api.send(
         "PUT",
@@ -604,7 +622,7 @@ def main() -> None:
         f"    e = Submission(user_id='{comps[0]['id']}', challenge_id='{cid}', task_id='{tid}',\n"
         "        status='failed', detailed_status='failed_infra', code_cells='[]',\n"
         "        failure_code='evaluator_error',\n"
-        "        logs=\"Error: The task's evaluator failed (EVALUATOR_EXECUTION_FAILED).\",\n"
+        '        logs="Error: The task\'s evaluator failed (EVALUATOR_EXECUTION_FAILED).",\n'
         "        created_at=utcnow())\n"
         "    db.session.add_all([s, e]); db.session.commit(); print(s.id); print(e.id)\n"
     )

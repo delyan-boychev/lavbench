@@ -445,6 +445,8 @@
     "file_size": "Размер на submission.parquet:",
     "parquet_sha256": "SHA-256 на submission.parquet:",
     "notebook_sha256": "SHA-256 на solution.ipynb:",
+    "evaluator_sha256": "SHA-256 на оценителя:",
+    "evaluator_env_sha256": "SHA-256 на средата на оценителя:",
     "download_parquet": "Изтегли Parquet",
     "download_notebook": "Изтегли бележника",
     "queue_ahead": "Пред вас има около {{count}} изпълнения",
