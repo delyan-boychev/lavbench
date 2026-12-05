@@ -629,8 +629,6 @@
     "no_results": "Няма намерени резултати",
     "required_field": "Моля, изберете опция",
     "required_field_input": "Това поле е задължително",
-    "next": "Напред",
-    "previous": "Назад",
     "searching": "Търсене...",
     "not_available": "Няма данни",
     "remove_file": "Премахни {{name}}",
@@ -710,7 +708,10 @@
     "username": "Потребителско име",
     "points_input_placeholder": "Въведете точки",
     "private_hidden_until_final": "Частните резултати остават скрити за журито до финализирането на резултатите.",
-    "others_see_you_as": "Другите ви виждат като {{alias}}"
+    "others_see_you_as": "Другите ви виждат като {{alias}}",
+    "pagination_item_name": "реда",
+    "own_row_on_page": "Вашият ред е на страница {{page}}",
+    "jump_to_own_row": "Към моя ред"
   },
   "markdown": {
     "note": "Забележка",
@@ -764,7 +765,6 @@
     "view": "Преглед",
     "audit_details": "Данни за действието / Метадетайли",
     "justification_reason": "Обосновка / причина",
-    "page_of": "Страница {{current}} от {{total}}",
     "jury_control_hub": "Контролен център на журито",
     "manage_competitions": "Управление на състезания и задачи",
     "create_competition": "Създаване на състезание",
@@ -1226,7 +1226,8 @@
       "bulk_reset_choose": "Изберете състезанието, на чиито състезатели ще бъдат зададени нови пароли. Ще потвърдите на следващата стъпка.",
       "bulk_reset_competition": "Състезание"
     },
-    "system_status": "Състояние на системата"
+    "system_status": "Състояние на системата",
+    "audit_pagination_item_name": "записа"
   },
   "environment": {
     "image": "Образ",

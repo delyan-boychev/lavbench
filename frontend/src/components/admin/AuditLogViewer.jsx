@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import Badge from '../ui/Badge';
 import Button from '../ui/Button';
+import Pagination from '../ui/Pagination';
 import SelectField from '../ui/SelectField';
 import { useApp } from '../../context/AppContext';
 import { useAuditLogsQuery } from '../../hooks/useAuditLogsQuery';
@@ -203,33 +204,14 @@ export default function AuditLogViewer() {
             </table>
           </div>
 
-          {/* Pagination Controls */}
-          {totalPages > 1 && (
-            <div className="flex justify-between items-center mt-4 pt-4 border-t border-white/5">
-              <span className="text-xs text-slate-500">
-                {t('admin.page_of', { current: page, total: totalPages }) ||
-                  `Page ${page} of ${totalPages}`}
-              </span>
-              <div className="flex gap-2">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  disabled={page === 1}
-                >
-                  {t('common.previous')}
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                  disabled={page === totalPages}
-                >
-                  {t('common.next')}
-                </Button>
-              </div>
-            </div>
-          )}
+          <Pagination
+            page={page}
+            pages={totalPages}
+            total={totalItems}
+            perPage={data.per_page}
+            onPageChange={setPage}
+            itemName={t('admin.audit_pagination_item_name')}
+          />
         </div>
       )}
     </div>

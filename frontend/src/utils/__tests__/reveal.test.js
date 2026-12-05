@@ -4,6 +4,7 @@ import {
   focusField,
   focusTargetFor,
   isSingleColumn,
+  pagedListOf,
   returnToTrigger,
   revealElement,
   scrollToElement,
@@ -294,5 +295,19 @@ describe('reveal helpers', () => {
       expect(root.querySelector('button')).not.toHaveFocus();
       expect(window.scrollTo).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('pagedListOf', () => {
+  it('skips the wrappers that hold only the pager', () => {
+    const root = mount(
+      '<section id="list"><ul></ul><div><div><nav id="pager"></nav></div></div></section>',
+    );
+    expect(pagedListOf(root.querySelector('#pager'))).toBe(root.querySelector('#list'));
+    root.remove();
+  });
+
+  it('returns nothing without a pager', () => {
+    expect(pagedListOf(null)).toBeNull();
   });
 });

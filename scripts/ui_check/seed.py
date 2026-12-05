@@ -63,6 +63,10 @@ WORKSPACE_EMERGENCY_TASK = "Notebook outage drill"
 LIMIT_TITLE = "Limits and ties drill"
 LIMIT_TASK_TITLE = "Two-run task"
 LIMIT_RUNS_PER_DAY = 2
+CROWD_TITLE = "Crowded leaderboard drill"
+CROWD_TASK_TITLE = "Crowd task"
+# More than one leaderboard page of 100, so the drill's own row sits on page 2
+CROWD_SIZE = 121
 WORKSPACE_WAIT_SEC = 600
 # The multipart task request takes only these; data files stream one by one after it
 FORM_FILE_FIELDS = {"baseline_notebook", "evaluator_script"}
@@ -179,6 +183,21 @@ def upload_hf_zip(api: smoke.Api, tid: str, body: bytes) -> bool:
     if code != 200:
         raise SystemExit(f"hf zip upload failed: HTTP {code} {data}")
     return True
+
+
+def run_in_backend(container: str, script: str) -> list[str]:
+    """Run a Python script in the backend and return its output lines."""
+    # No shell: UI_CHECK_BACKEND_EXEC, set by the operator, replaces docker exec for a host backend
+    command = shlex.split(os.environ.get("UI_CHECK_BACKEND_EXEC", "")) or [
+        "docker",
+        "exec",
+        "-i",
+        container,
+        "python",
+        "-",
+    ]
+    out = subprocess.run(command, input=script, capture_output=True, text=True, check=True)  # noqa: S603
+    return out.stdout.strip().splitlines()
 
 
 def create_task(
@@ -441,6 +460,55 @@ def seed_limits(api: smoke.Api, base: str, task_files: dict, source: str) -> dic
     }
 
 
+def seed_crowd(api: smoke.Api, container: str, task_files: dict) -> dict:
+    """A leaderboard longer than one page: the drill's competitor ranks last, on page 2."""
+    code, ch = api.send(
+        "POST",
+        "/api/challenges",
+        {
+            "title": CROWD_TITLE,
+            "description": "More competitors than one leaderboard page holds.",
+            "start_time": iso(-dt.timedelta(hours=1)),
+            "end_time": iso(dt.timedelta(days=2)),
+            "timezone": "Europe/Sofia",
+            "gpu_required": False,
+        },
+    )
+    if code != 201:
+        raise SystemExit(f"crowd challenge create failed: HTTP {code} {ch}")
+    cid = ch["id"]
+    tid = create_task(api, cid, None, CROWD_TASK_TITLE, "A long leaderboard.", 60, task_files)
+    own = register(api, cid, "Yana", "Zhekova", "Varna High School of Mathematics")
+    code, data = api.send(
+        "POST",
+        "/api/admin/register-user",
+        {"name": "Kalin", "surname": "Dimov", "role": "jury", "jury_challenges": [cid]},
+    )
+    if code != 201:
+        raise SystemExit(f"crowd jury create failed: HTTP {code} {data}")
+    jury = {"user": data["generated_username"], "password": data["generated_password"]}
+    # Scored runs written directly, since evaluating each would take the worker an hour.
+    # Every three share a score, so rows 100 to 102 tie across the edge of page 1
+    crowd_py = (
+        "from app import create_app\nfrom models import Submission, User, db\n"
+        "from utils.cache_utils import invalidate_leaderboard_cache\n"
+        "from utils.dates import utcnow\napp = create_app()\nwith app.app_context():\n"
+        f"    cid, tid = '{cid}', '{tid}'\n"
+        f"    users = [User(username=f'crowd_{{i:03d}}', password_hash='!', role='competitor',\n"
+        f"        alias_id=f'Crowd-{{i:03d}}', challenge_id=cid) for i in range({CROWD_SIZE})]\n"
+        "    db.session.add_all(users); db.session.flush()\n"
+        "    scores = [round(0.99 - 0.01 * (i // 3), 2) for i in range(len(users))]\n"
+        f"    runs = [*zip([u.id for u in users], scores), ('{own['id']}', 0.5)]\n"
+        "    db.session.add_all(Submission(user_id=uid, challenge_id=cid, task_id=tid,\n"
+        "        status='completed', public_score=score, private_score=score,\n"
+        "        execution_time_ms=1000, code_cells='[]', created_at=utcnow())\n"
+        "        for uid, score in runs)\n"
+        "    db.session.commit(); invalidate_leaderboard_cache(cid); print(cid)\n"
+    )
+    run_in_backend(container, crowd_py)
+    return {"cid": cid, "task_title": CROWD_TASK_TITLE, "competitor": own, "jury": jury}
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--base", default="http://localhost:80")
@@ -626,24 +694,7 @@ def main() -> None:
         "        created_at=utcnow())\n"
         "    db.session.add_all([s, e]); db.session.commit(); print(s.id); print(e.id)\n"
     )
-    # No shell: UI_CHECK_BACKEND_EXEC (set by the operator) replaces docker exec on a host-run backend
-    backend_exec = os.environ.get("UI_CHECK_BACKEND_EXEC", "")
-    command = shlex.split(backend_exec) or [
-        "docker",
-        "exec",
-        "-i",
-        args.backend_container,
-        "python",
-        "-",
-    ]
-    out_proc = subprocess.run(  # noqa: S603
-        command,
-        input=infra_py,
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    infra_id, evaluator_id = out_proc.stdout.strip().splitlines()[-2:]
+    infra_id, evaluator_id = run_in_backend(args.backend_container, infra_py)[-2:]
 
     # An empty challenge with its own competitor, for the empty states
     code, empty = api.send(
@@ -714,6 +765,7 @@ def main() -> None:
     }
     workspaces = seed_workspaces(api, args.base, cid, workspace_files)
     limits = seed_limits(api, args.base, workspace_files, sources[0])
+    crowd = seed_crowd(api, args.backend_container, workspace_files)
 
     seed = {
         "base": args.base,
@@ -746,6 +798,9 @@ def main() -> None:
         # The capture logs these roles in by their seed keys
         "limit_competitor": limits["competitor"],
         "tied_competitor": limits["tied_competitor"],
+        "crowd": crowd,
+        "crowd_competitor": crowd["competitor"],
+        "crowd_jury": crowd["jury"],
     }
     if workspaces:
         # The capture logs these roles in by their seed keys

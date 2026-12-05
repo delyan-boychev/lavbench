@@ -18,14 +18,22 @@ describe('ChallengeService', () => {
   });
 
   describe('getLeaderboard', () => {
-    it('returns challenge leaderboard', async () => {
-      const leaderboard = [{ rank: 1, name: 'Alice', score: 100 }];
-      api.get.mockResolvedValue({ ok: true, status: 200, data: leaderboard });
+    it('returns the first page of the general ranking by default', async () => {
+      const board = { items: [{ rank: 1 }], page: 1, pages: 1, total: 1 };
+      api.get.mockResolvedValue({ ok: true, status: 200, data: board });
 
       const result = await ChallengeService.getLeaderboard(1);
 
-      expect(api.get).toHaveBeenCalledWith('/challenges/1/leaderboard');
-      expect(result.data).toEqual(leaderboard);
+      expect(api.get).toHaveBeenCalledWith('/challenges/1/leaderboard?page=1');
+      expect(result.data).toEqual(board);
+    });
+
+    it('asks for a page of a stage or task view', async () => {
+      api.get.mockResolvedValue({ ok: true, status: 200, data: {} });
+
+      await ChallengeService.getLeaderboard(1, { view: 'task-7', page: 3 });
+
+      expect(api.get).toHaveBeenCalledWith('/challenges/1/leaderboard?page=3&view=task-7');
     });
   });
 

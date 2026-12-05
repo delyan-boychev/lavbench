@@ -90,7 +90,7 @@ class TestChallengeLeaderboardGetEndpoint:
         )
         assert res.status_code == 200
         data = res.get_json()
-        assert "leaderboard" in data
+        assert "items" in data
         assert "challenge_title" in data
         assert data["challenge_title"] == "LB Challenge"
         mock_build.assert_called_once_with(self.challenge.id)
@@ -133,7 +133,7 @@ class TestChallengeLeaderboardGetEndpoint:
         )
         assert res.status_code == 200
         data = res.get_json()
-        assert "leaderboard" in data
+        assert "items" in data
 
     def test_challenge_not_found_returns_404(self, client):
         res = client.get("/api/challenges/99999/leaderboard", headers=self._auth(self.admin_token))
@@ -193,7 +193,7 @@ class TestChallengeLeaderboardGetEndpoint:
             headers=self._auth(self.admin_token),
         )
         assert res.status_code == 200
-        assert res.get_json()["leaderboard"][0]["user"]["alias_id"] == "Alpha"
+        assert res.get_json()["items"][0]["user"]["alias_id"] == "Alpha"
         mock_compute.assert_not_called()
 
     @patch("services.leaderboard_service.build_and_cache_leaderboard")
@@ -240,7 +240,7 @@ class TestChallengeLeaderboardGetEndpoint:
             headers=self._auth(self.competitor_token),
         )
         assert res.status_code == 200
-        leaderboard = res.get_json()["leaderboard"]
+        leaderboard = res.get_json()["items"]
 
         other_item = next(
             item for item in leaderboard if item["user"]["id"] == self.other_competitor.id
@@ -353,7 +353,7 @@ class TestChallengeLeaderboardGetEndpoint:
         assert data["is_finalized"] is True
         assert data["reveal_results"] is False
 
-        leaderboard = data["leaderboard"]
+        leaderboard = data["items"]
         assert len(leaderboard) == 2
         # Since they are ranked on public score (higher is better),
         # Beta-Comp (0.80) should be rank 1, Alpha-Comp (0.50) should be rank 2.
@@ -383,7 +383,7 @@ class TestChallengeLeaderboardGetEndpoint:
         assert "is_finalized" in data
         assert "reveal_results" in data
         assert "tasks" in data
-        assert "leaderboard" in data
+        assert "items" in data
 
     @patch("services.leaderboard_service.build_and_cache_leaderboard")
     def test_competitor_sorting_by_has_submitted(self, mock_build, client):
@@ -441,7 +441,7 @@ class TestChallengeLeaderboardGetEndpoint:
         )
         assert res.status_code == 200
         data = res.get_json()
-        leaderboard = data["leaderboard"]
+        leaderboard = data["items"]
         assert leaderboard[0]["user"]["alias_id"] == "Bob"
         assert leaderboard[0]["rank"] == 1
         assert leaderboard[0]["has_submitted"] is True  # Bob submitted with visible score

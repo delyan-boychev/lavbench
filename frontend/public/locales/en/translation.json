@@ -629,8 +629,6 @@
     "no_results": "No results found",
     "required_field": "Please select an option",
     "required_field_input": "This field is required",
-    "next": "Next",
-    "previous": "Previous",
     "searching": "Searching...",
     "not_available": "N/A",
     "remove_file": "Remove {{name}}",
@@ -710,7 +708,10 @@
     "username": "Username",
     "points_input_placeholder": "Enter points",
     "private_hidden_until_final": "Private scores stay hidden from the jury until the results are finalised.",
-    "others_see_you_as": "Others see you as {{alias}}"
+    "others_see_you_as": "Others see you as {{alias}}",
+    "pagination_item_name": "rows",
+    "own_row_on_page": "Your row is on page {{page}}",
+    "jump_to_own_row": "Jump to my row"
   },
   "markdown": {
     "note": "Note",
@@ -764,7 +765,6 @@
     "view": "View",
     "audit_details": "Action Payload / Meta-details",
     "justification_reason": "Justification/Reason",
-    "page_of": "Page {{current}} of {{total}}",
     "jury_control_hub": "Jury Control Hub",
     "manage_competitions": "Manage Competitions & Tasks",
     "create_competition": "Create Competition",
@@ -1226,7 +1226,8 @@
       "bulk_reset_choose": "Choose the competition whose competitors all get new passwords. You confirm on the next step.",
       "bulk_reset_competition": "Competition"
     },
-    "system_status": "System status"
+    "system_status": "System status",
+    "audit_pagination_item_name": "entries"
   },
   "environment": {
     "image": "Image",

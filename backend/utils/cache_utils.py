@@ -633,12 +633,19 @@ def invalidate_challenge_cache(challenge_id: Any = None) -> None:
         delete_cached(f"challenge:{challenge_id}")
 
 
-def invalidate_leaderboard_cache(challenge_id: Any, delete_only: bool = False) -> None:
+def invalidate_leaderboard_cache(
+    challenge_id: Any, delete_only: bool = False, roster_changed: bool = False
+) -> None:
     """Mark the challenge leaderboard dirty for the beat rebuild, and move its version on now,
-    since a visibility flag may have changed even when no score did."""
+    since a visibility flag may have changed even when no score did. ``roster_changed`` also
+    drops the cached rows, so a competitor added, moved or removed is listed by the next read
+    instead of after the beat rebuild; new scores still wait for the beat."""
     if not challenge_id:
         return
     challenge_id = str(challenge_id)
+    if roster_changed:
+        # Before the version moves, so no board of the new version is built from the old rows
+        delete_cached(leaderboard_cache_key(challenge_id))
     bump_leaderboard_version(challenge_id)
 
     if delete_only:

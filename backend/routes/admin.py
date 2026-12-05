@@ -218,7 +218,7 @@ def register_competitor(
     )
     db.session.commit()
 
-    invalidate_leaderboard_cache(challenge_id)
+    invalidate_leaderboard_cache(challenge_id, roster_changed=True)
 
     return RegisterUserResponse(
         message="Competitor registered successfully.",
@@ -378,7 +378,7 @@ def delete_user(user_id: Any) -> MessageResponse | tuple[FlaskResponse, int]:
     if user.challenge_id:
         from utils.cache_utils import invalidate_leaderboard_cache
 
-        invalidate_leaderboard_cache(user.challenge_id)
+        invalidate_leaderboard_cache(user.challenge_id, roster_changed=True)
 
     return MessageResponse(message=f"User {user.username} has been deleted successfully.")
 
@@ -524,6 +524,9 @@ def register_user(
         },
     )
     db.session.commit()
+
+    if role == "competitor":
+        invalidate_leaderboard_cache(challenge_id, roster_changed=True)
 
     return RegisterUserResponse(
         message=f"{role.capitalize()} registered successfully.",
@@ -749,7 +752,7 @@ def import_competitors_csv(
         )
         db.session.commit()
 
-        invalidate_leaderboard_cache(challenge_id)
+        invalidate_leaderboard_cache(challenge_id, roster_changed=True)
         return ImportCompetitorsResponse(
             message=f"Successfully imported {len(imported)} competitors.",
             competitors=imported,
@@ -1082,9 +1085,9 @@ def update_user(
     db.session.commit()
 
     if old_challenge_id:
-        invalidate_leaderboard_cache(old_challenge_id)
+        invalidate_leaderboard_cache(old_challenge_id, roster_changed=True)
     if user.challenge_id and user.challenge_id != old_challenge_id:
-        invalidate_leaderboard_cache(user.challenge_id)
+        invalidate_leaderboard_cache(user.challenge_id, roster_changed=True)
 
     log_audit(
         request.user["user_id"],

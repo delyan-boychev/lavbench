@@ -89,7 +89,7 @@ capture phases (`capture.py`):
 
 | Phase | State before it | Covers |
 |---|---|---|
-| `main` | seeded | login and its errors, keyboard focus, every competitor page, the cell picker and an oversized notebook, completed, failed and platform-error submissions, leaderboards and their tabs, docs per role, empty states, every admin and jury tab, task create and edit (all form tabs, both evaluation modes, the locked mode and the emergency upload prompt), the file-task submit card, the invalid-labels refusal in the upload list, the Hugging Face data section (empty, a picked ZIP, stored data, locked after publish) and the competitor's HF folder list, file submissions with their downloads, stage create and edit modals, user edit, bulk reset prompt, manual points modal (on a task tab, where grading happens), a manual-points change in the audit log, a two-competition jury's competitor list for each selected competition, the refused late test stage |
+| `main` | seeded | login and its errors, keyboard focus, every competitor page, the cell picker and an oversized notebook, completed, failed and platform-error submissions, leaderboards and their tabs, a leaderboard of two pages (the own row pinned from page 2, the jump to it, staff paging), the audit log paged, docs per role, empty states, every admin and jury tab, task create and edit (all form tabs, both evaluation modes, the locked mode and the emergency upload prompt), the file-task submit card, the invalid-labels refusal in the upload list, the Hugging Face data section (empty, a picked ZIP, stored data, locked after publish) and the competitor's HF folder list, file submissions with their downloads, stage create and edit modals, user edit, bulk reset prompt, manual points modal (on a task tab, where grading happens), a manual-points change in the audit log, a two-competition jury's competitor list for each selected competition, the refused late test stage |
 | `live` | a long-running submission | live log streaming, the admin kill button and its confirmation, the queue with a running item |
 | `actions` | (runs once each) | final selection saved, manual points saved, backup created, competitor registered, CSV import, leaderboard updating live over SSE |
 | `frozen` | emergency freeze on | frozen challenge, submit blocked |
@@ -117,7 +117,9 @@ Scenarios live in `capture.py` `scenarios()`, per phase, as
 `(role, name, path, steps, options)`:
 
 - `role`: `anonymous`, `competitor` (or `competitor2`, `competitor3`), `empty_competitor`,
-  `limit_competitor` and `tied_competitor` (the two-runs-a-day drill), `jury` or `admin`;
+  `limit_competitor` and `tied_competitor` (the two-runs-a-day drill), `crowd_competitor`
+  and `crowd_jury` (a leaderboard of 122 rows, where the competitor ranks last, on page 2),
+  `jury` or `admin`;
 - `path`: where the browser starts;
 - `options`: `{"variants": ONE}` for steps that change data, so they run once. These run
   one at a time, in the listed order, after the phase's other scenarios. `{"element":

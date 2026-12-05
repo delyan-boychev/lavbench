@@ -235,7 +235,7 @@ class TestLeaderboardOrderingAndFinalizationConstraints:
         )
         assert res.status_code == 200
         data = res.get_json()
-        leaderboard = data["leaderboard"]
+        leaderboard = data["items"]
 
         # High score competitor is first
         assert leaderboard[0]["user"]["username"] == "competitor_high_score"
@@ -304,7 +304,7 @@ class TestLeaderboardOrderingAndFinalizationConstraints:
         )
         assert res.status_code == 200
         data = res.get_json()
-        leaderboard = data["leaderboard"]
+        leaderboard = data["items"]
         print("LEADERBOARD:", json.dumps(leaderboard, indent=2))
 
         assert leaderboard[0]["user"]["username"] == "competitor_low_score"

@@ -725,7 +725,19 @@ def main() -> int:
     # ── 8. Leaderboard + jury manual points ────────────────────────────
     section("8. Leaderboard")
     code, data = api.send("GET", f"/api/challenges/{cid}/leaderboard")
-    check("GET leaderboard 200", code == 200 and isinstance(data, dict) and "leaderboard" in data)
+    check("GET leaderboard 200, 100 rows a page by default", code == 200 and isinstance(data, dict)
+          and isinstance(data.get("items"), list) and {"total", "page", "pages"} <= set(data)
+          and data.get("per_page") == 100)
+    code, data = api.send("GET", f"/api/challenges/{cid}/leaderboard?per_page=1")
+    board = data if code == 200 and isinstance(data, dict) else {}
+    check("GET leaderboard page of 1 row",
+          len(board.get("items", [])) <= 1 and board.get("pages") == board.get("total"),
+          f"status={code} pages={board.get('pages')} total={board.get('total')}")
+    code, data = comp.send("GET", f"/api/challenges/{cid}/leaderboard?per_page=1")
+    own = (data.get("own_row") or {}) if code == 200 and isinstance(data, dict) else {}
+    check("competitor leaderboard carries the own row and its page",
+          (own.get("entry") or {}).get("user", {}).get("id") == comp_id and own.get("page", 0) >= 1,
+          f"status={code} own_row={json.dumps(own)[:160]}")
     code, data = _post_register(api,
                                 {"name": "Jury", "surname": "One", "role": "jury", "jury_challenges": [cid]})
     if code == 201 and isinstance(data, dict):
@@ -1204,8 +1216,8 @@ def main() -> int:
                 # briefly for the fresh entry instead of asserting immediately.
                 ts_score = ts = None
                 for _ in range(60):
-                    code, data = api.send("GET", f"/api/challenges/{cid}/leaderboard")
-                    lb = data.get("leaderboard", []) if code == 200 and isinstance(data, dict) else []
+                    code, data = api.send("GET", f"/api/challenges/{cid}/leaderboard?per_page=200")
+                    lb = data.get("items", []) if code == 200 and isinstance(data, dict) else []
                     entry = {}
                     for e in lb:
                         if isinstance(e, dict) and isinstance(e.get("user"), dict) \

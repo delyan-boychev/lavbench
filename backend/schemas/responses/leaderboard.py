@@ -8,7 +8,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 from schemas.responses._base import RESPONSE_CONFIG
-from schemas.responses.common import WindowState
+from schemas.responses.common import PaginatedResponse, WindowState
 from schemas.responses.task import TaskResponse
 
 
@@ -64,7 +64,6 @@ class CompetitorLeaderboardEntry(BaseModel):
     has_submitted: bool = False
     task_ranks: dict[str, int | None] = {}
     stage_ranks: dict[str, int | None] = {}
-    task_rows_before: dict[str, int] | None = None
 
     model_config = RESPONSE_CONFIG
 
@@ -78,7 +77,9 @@ class StaffLeaderboardEntry(CompetitorLeaderboardEntry):
     earliest_submission_time: str | None = None
 
 
-class LeaderboardResponse(BaseModel):
+class LeaderboardHeader(BaseModel):
+    """What every page of one audience's leaderboard shares, whatever the view."""
+
     challenge_id: UUID | None = None
     challenge_title: str | None = None
     metric_name: str = "Score"
@@ -88,9 +89,41 @@ class LeaderboardResponse(BaseModel):
     version: int = Field(0, description="The leaderboard version these bytes were built from")
     window: WindowState | None = None
     tasks: list[TaskResponse]
-    leaderboard: list[StaffLeaderboardEntry | CompetitorLeaderboardEntry]
+    participants: int = Field(0, description="Competitors on the leaderboard, Baseline rows aside")
 
     model_config = RESPONSE_CONFIG
+
+
+class LeaderboardViewColumns(BaseModel):
+    """Whether the whole view, not only this page, has private scores or points to show."""
+
+    has_private_scores: bool = False
+    has_points: bool = False
+
+    model_config = RESPONSE_CONFIG
+
+
+class OwnLeaderboardRow(BaseModel):
+    """The competitor's own row in this view, and the page that lists it."""
+
+    entry: CompetitorLeaderboardEntry
+    rank: int | None = None
+    page: int
+
+    model_config = RESPONSE_CONFIG
+
+
+class LeaderboardResponse(
+    LeaderboardHeader,
+    LeaderboardViewColumns,
+    PaginatedResponse[StaffLeaderboardEntry | CompetitorLeaderboardEntry],
+):
+    """One page of one view (overall, a stage or a task), ranked over every row."""
+
+    per_page: int
+    own_row: OwnLeaderboardRow | None = Field(
+        None, description="Competitors only: their own row, wherever it is ranked"
+    )
 
 
 class ManualPointsResponse(BaseModel):

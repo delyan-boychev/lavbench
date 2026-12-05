@@ -604,6 +604,37 @@ def limit_scenarios() -> list[tuple]:
     ]
 
 
+def crowd_scenarios() -> list[tuple]:
+    """A leaderboard of several pages: the own row pinned from page 2, the jump, staff pages."""
+    crowd = SEED.get("crowd")
+    if not crowd:
+        note_once("seed.json predates the crowd drill: re-seed to capture its scenarios")
+        return []
+    board = f"/challenges/{crowd['cid']}/leaderboard"
+    next_page = [("title", "common.next_page")]
+    return [
+        ("crowd_competitor", "leaderboard-own-row-other-page", board, [], {}),
+        (
+            "crowd_competitor",
+            "leaderboard-jump-to-own-row",
+            board,
+            [("button", "leaderboard.jump_to_own_row")],
+            VIEWPORT,
+        ),
+        (
+            "crowd_competitor",
+            "leaderboard-task-tab-own-row",
+            board,
+            [("text", crowd["task_title"])],
+            {},
+        ),
+        ("crowd_jury", "leaderboard-pages", board, [], {}),
+        ("crowd_jury", "leaderboard-page-2", board, next_page, {}),
+        ("admin", "crowd-leaderboard-pages", board, [], {}),
+        ("admin", "crowd-leaderboard-page-2", board, next_page, {}),
+    ]
+
+
 def final_choice_scenarios() -> list[tuple]:
     """Choosing the final run, which needs two scored runs on a task (the limits drill)."""
     lim = SEED.get("limits")
@@ -1195,6 +1226,13 @@ def scenarios(phase: str) -> list[tuple]:
     admin_tab = ("text_key", "nav.admin_panel_tab")
     out += [
         ("admin", "audit-manual-points", C, [admin_tab, ("button", "admin.audit_logs")], {}),
+        (
+            "admin",
+            "audit-log-page-2",
+            "/admin",
+            [("button", "admin.audit_logs"), ("title", "common.next_page")],
+            {},
+        ),
         ("multi_jury", "competitor-list-selected", C, [admin_tab, REG], {}),
         ("multi_jury", "competitor-list-selected-other", E, [admin_tab, REG], {}),
         # Refused before anything is saved, with the message under the test stage end
@@ -1405,6 +1443,7 @@ def scenarios(phase: str) -> list[tuple]:
         + workspace_scenarios()
         + hf_scenarios()
         + limit_scenarios()
+        + crowd_scenarios()
         + message_scenarios()
         + scoring_scenarios()
     )
