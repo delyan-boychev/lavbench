@@ -175,7 +175,6 @@ def _run(metadata):
         app=None,
         db=None,
         submission_cls=None,
-        challenge_cls=None,
     )
 
 

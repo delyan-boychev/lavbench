@@ -99,9 +99,8 @@ if not HAS_APP:
     app = None
     db = None
     Submission = None
-    Challenge = None
 else:
-    from models import Challenge, Submission, db
+    from models import Submission, db
 
     if DISPATCH_ONLY:
         app = current_app._get_current_object()
@@ -400,9 +399,7 @@ def execute_submission(
         return None
     retrying = False
     try:
-        return run_notebook_submission(
-            self, submission_id, metadata, app, db, Submission, Challenge
-        )
+        return run_notebook_submission(self, submission_id, metadata, app, db, Submission)
     except Retry:
         retrying = True
         raise

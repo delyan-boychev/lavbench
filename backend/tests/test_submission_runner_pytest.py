@@ -206,7 +206,6 @@ class TestSubmissionRunnerDocker:
                 app=None,
                 db=None,
                 submission_cls=None,
-                challenge_cls=None,
             )
 
         # Hardened policy flags are applied inside run_sandbox (asserted in
@@ -259,7 +258,6 @@ class TestSubmissionRunnerDocker:
             app=None,
             db=None,
             submission_cls=None,
-            challenge_cls=None,
         )
         final = report.call_args_list[-1].kwargs
         assert (final["status"], final["failure_code"]) == ("failed", expected)
@@ -298,7 +296,6 @@ class TestSubmissionRunnerDocker:
                 app=None,
                 db=None,
                 submission_cls=None,
-                challenge_cls=None,
             )
 
         # The asset cache must be snapshotted into the sandbox dir, not
@@ -342,7 +339,6 @@ class TestSubmissionRunnerDocker:
                 app=None,
                 db=None,
                 submission_cls=None,
-                challenge_cls=None,
             )
 
         assert captured_run_kwargs.get("mem_limit") == "2048m"
@@ -374,7 +370,6 @@ class TestSubmissionRunnerDocker:
                 app=None,
                 db=None,
                 submission_cls=None,
-                challenge_cls=None,
             )
 
         assert captured_run_kwargs.get("gpu_required") is True
@@ -406,7 +401,6 @@ class TestSubmissionRunnerDocker:
                 app=None,
                 db=None,
                 submission_cls=None,
-                challenge_cls=None,
             )
 
         assert captured_run_kwargs.get("gpu_required") is True
@@ -438,7 +432,6 @@ class TestSubmissionRunnerDocker:
                 app=None,
                 db=None,
                 submission_cls=None,
-                challenge_cls=None,
             )
 
         assert captured_run_kwargs.get("gpu_required") is False
@@ -579,7 +572,6 @@ class TestDockerNotAvailable:
             app=None,
             db=None,
             submission_cls=None,
-            challenge_cls=None,
         )
         assert result is None
         # A worker without Docker is the platform's fault, so the run costs no quota
@@ -604,7 +596,6 @@ class TestDockerNotAvailable:
             app=None,
             db=None,
             submission_cls=None,
-            challenge_cls=None,
         )
         reported = [c.args[1:3] for c in report.call_args_list if len(c.args) >= 3]
         assert ("failed", "failed_infra") in reported
@@ -678,7 +669,6 @@ class TestCodeCellsParseError:
             app=None,
             db=None,
             submission_cls=None,
-            challenge_cls=None,
         )
         assert result is None
 
@@ -776,7 +766,6 @@ class TestReportRuntimeSyncFailure:
             app=None,
             db=None,
             submission_cls=None,
-            challenge_cls=None,
         )
         assert result is None
         failed_reports = [

@@ -79,7 +79,6 @@ class TestRunEvalSubmissionMetadataMode:
             app=None,
             db=None,
             submission_cls=None,
-            challenge_cls=None,
         )
 
     @staticmethod
@@ -342,7 +341,7 @@ class TestFileModeRunner:
     def test_a_file_task_with_code_on_a_worker_is_a_platform_failure(self, mocker):
         report = self._setup(mocker)
         metadata = _base_metadata(evaluation_mode="file")
-        assert sr.run_notebook_submission(None, "sub_file_1", metadata, *[None] * 4) is None
+        assert sr.run_notebook_submission(None, "sub_file_1", metadata, *[None] * 3) is None
         self._assert_nothing_ran()
         final = report.call_args_list[-1].kwargs
         assert (final["status"], final["detailed_status"]) == ("failed", sr.INFRA_FAILURE)
@@ -352,7 +351,7 @@ class TestFileModeRunner:
         report = self._setup(mocker)
         # A file row has no notebook code, so its run content holds none
         metadata = _base_metadata(evaluation_mode="file", user_code=None)
-        result = sr.run_notebook_submission(None, "sub_file_2", metadata, *[None] * 4)
+        result = sr.run_notebook_submission(None, "sub_file_2", metadata, *[None] * 3)
         assert result == "Submission has no user code to execute."
         self._assert_nothing_ran()
         report.assert_not_called()

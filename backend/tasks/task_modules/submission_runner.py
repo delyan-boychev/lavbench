@@ -263,7 +263,6 @@ def run_notebook_submission(
     app: Any,
     db: Any,
     submission_cls: Any,
-    challenge_cls: Any,
 ) -> str | None:
     running_as_worker = app is None
     run_started = time.monotonic()
