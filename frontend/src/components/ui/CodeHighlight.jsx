@@ -3,18 +3,17 @@ import Prism from 'prismjs';
 import 'prismjs/themes/prism-tomorrow.css';
 import 'prismjs/components/prism-python';
 
-function sanitizePrismOutput(html) {
-  if (!html) return '';
-  return html
-    .replace(/<script[\s\S]*?<\/script>/gi, '')
-    .replace(/<iframe[\s\S]*?<\/iframe>/gi, '')
-    .replace(/\bon\w+\s*=\s*"[^"]*"/gi, '')
-    .replace(/\bon\w+\s*=\s*'[^']*'/gi, '')
-    .replace(/\bon\w+\s*=[^\s>]*/gi, '')
-    .replace(
-      /<(\/?)(script|iframe|object|embed|form|input|textarea|select|button|link|meta|style|base|applet|audio|video|source|track|area|map|param|noscript|slot|template|portal)[^>]*>/gi,
-      '<$1span>',
+// React renders the token text, so the code never becomes markup
+function renderTokens(tokens) {
+  return tokens.map((token, index) => {
+    if (typeof token === 'string') return token;
+    const aliases = [].concat(token.alias || []);
+    return (
+      <span key={index} className={['token', token.type, ...aliases].join(' ')}>
+        {renderTokens([].concat(token.content))}
+      </span>
     );
+  });
 }
 
 export default function CodeHighlight({
@@ -27,7 +26,7 @@ export default function CodeHighlight({
   const highlighted = useMemo(() => {
     try {
       const lang = Prism.languages[language] || Prism.languages.python;
-      return sanitizePrismOutput(Prism.highlight(code, lang, language));
+      return renderTokens(Prism.tokenize(code, lang));
     } catch (e) {
       console.error('Prism highlighting error:', e);
       return null;
@@ -61,8 +60,9 @@ export default function CodeHighlight({
       <code
         className={`language-${language}`}
         style={/** @type {React.CSSProperties} */ (codeStyle)}
-        dangerouslySetInnerHTML={{ __html: highlighted }}
-      />
+      >
+        {highlighted}
+      </code>
     </pre>
   );
 }

@@ -1952,10 +1952,12 @@ def worker_download_hf_zip(
         or submission.hf_zip_sha256 != sha256
     ):
         return err("ERR_UNAUTHORIZED", 401)
-    path = hf_zip.hf_zip_path(sha256)
+    # The name the submission recorded, so the path and headers never echo the request
+    recorded = submission.hf_zip_sha256
+    path = hf_zip.hf_zip_path(recorded)
     if not os.path.isfile(path):
         return err("ERR_FILE_NOT_FOUND", 404)
-    return stream_file_response(path, "application/zip", f"{sha256}.zip", sha256=sha256)
+    return stream_file_response(path, "application/zip", f"{recorded}.zip", sha256=recorded)
 
 
 @tasks_bp.route("/worker/tasks/<uuid:task_id>/report-build-error", methods=["POST"])

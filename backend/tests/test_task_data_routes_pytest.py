@@ -489,6 +489,21 @@ def test_a_file_is_removed_with_its_own_route(client, admin, db_session, sample_
     assert stored["saved_name"] not in os.listdir(folder)
 
 
+def test_removal_never_deletes_a_stored_name_outside_the_task_folder(
+    client, admin, db_session, sample_challenge
+):
+    task = _task(db_session, sample_challenge)
+    outside = os.path.join(Config.UPLOAD_FOLDER, "outside.csv")
+    with open(outside, "wb") as handle:
+        handle.write(b"keep")
+    entry = {"filename": "train.csv", "saved_name": "../outside.csv", "visibility": "public"}
+    task.files = json.dumps([entry])
+    db_session.commit()
+    removed = client.delete(f"/api/tasks/{task.id}/files/train.csv", headers=admin)
+    assert removed.status_code == 200
+    assert os.path.exists(outside)
+
+
 def test_the_form_refuses_large_notebooks(client, admin, sample_challenge, monkeypatch):
     monkeypatch.setattr(Config, "MAX_NOTEBOOK_BYTES", 10)
     response = client.post(

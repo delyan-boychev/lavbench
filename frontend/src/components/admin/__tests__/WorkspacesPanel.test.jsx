@@ -236,9 +236,8 @@ describe('WorkspacesPanel', () => {
   ])('drops the readiness chip of an ended stage (%#)', async (changes, line) => {
     renderPanel([{ ...READY, ...changes }]);
     const first = await card('Round 1');
-    expect(within(first).getByTestId('environment-phase').textContent).toMatch(
-      new RegExp(`^${line.replace(/[()]/g, '\\$&')}`),
-    );
+    const phase = within(first).getByTestId('environment-phase').textContent;
+    expect(phase.slice(0, line.length)).toBe(line);
     expect(within(first).queryByTestId('environment-status')).not.toBeInTheDocument();
   });
 

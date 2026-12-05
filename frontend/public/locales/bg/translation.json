@@ -176,7 +176,7 @@
     "ERR_INVALID_FILE_TYPE": "Поддържат се само файлове на Jupyter бележници (.ipynb).",
     "ERR_HF_ZIP_TOO_LARGE": "ZIP архивът за Hugging Face надвишава ограничението от {{limit}}.",
     "ERR_HF_ZIP_INVALID": "ZIP архивът за Hugging Face не може да се използва: {{reason}}",
-    "ERR_INVALID_IMPORT_DATA": "Данните за импортиране трябва да бъдат JSON обект.",
+    "ERR_INVALID_IMPORT_DATA": "Данните за импортиране са невалидни.",
     "ERR_INVALID_LABELS_SCHEMA": "Невалидна схема на labels.parquet.",
     "ERR_INVALID_METRIC_CONFIG": "Невалидна конфигурация на метриките.",
     "ERR_INVALID_METRIC_NAME": "Невалидно име на метрика.",

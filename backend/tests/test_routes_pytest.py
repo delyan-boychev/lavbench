@@ -568,6 +568,9 @@ class TestRouteLevelLogic:
         )
         assert res.status_code == 200
         assert res.mimetype == "application/zip"
+        assert res.headers["Content-Disposition"] == (
+            f'attachment; filename="submissions_challenge_{self.challenge.id}.zip"'
+        )
 
     def test_sse_live_leaderboard_route_is_signal_only(self):
         self.client.set_cookie("auth_token", self.competitor_token, domain="localhost")

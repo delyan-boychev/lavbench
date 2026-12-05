@@ -18,8 +18,7 @@ import uuid
 import zipfile
 from collections.abc import Generator
 from datetime import UTC, datetime
-from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from flask import Blueprint, request
 from flask import Response as FlaskResponse
@@ -82,6 +81,7 @@ from utils.cache_utils import get_coordination_client, invalidate_leaderboard_ca
 from utils.competitor import check_duplicate_demographics, demographics_tuple
 from utils.dates import to_tz_iso, utcnow
 from utils.error_utils import err, format_size
+from utils.files import path_under
 from utils.identity import ALIAS, identity_view, jury_sees_alias, shows_alias
 from utils.ipynb import cells_to_ipynb_json, sanitize_filename_part, wrap_raw_code_cells
 from utils.pagination import extract_pagination, paginated_response
@@ -755,25 +755,30 @@ def import_competitors_csv(
             competitors=imported,
         ), 201
 
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return err("ERR_CSV_PARSE_FAILED", 400, message=f"Failed to parse CSV file: {e!s}")
+        logger.exception("Competitor CSV import failed for challenge %s", challenge_id)
+        return err("ERR_CSV_PARSE_FAILED", 400)
 
 
 BACKUPS_DIR = Config.BACKUPS_DIR
 
 
-def _resolve_backup_path(filename: str) -> Path | None:
-    """Resolve an expected backup filename while containing symlinks and traversal."""
-    if Path(filename).name != filename or not filename.endswith(".tar.gz"):
+def _resolve_backup(filename: str) -> tuple[str, str] | None | Literal[False]:
+    """The listed name and path of the backup *filename*; None if refused, False if missing.
+
+    The name comes from the folder's listing, so no request text reaches the path or headers.
+    """
+    if os.path.basename(filename) != filename or not filename.endswith(".tar.gz"):
         return None
-    backup_root = Path(BACKUPS_DIR).resolve()
-    candidate = (backup_root / filename).resolve()
-    try:
-        candidate.relative_to(backup_root)
-    except ValueError:
+    listed = os.listdir(BACKUPS_DIR) if os.path.isdir(BACKUPS_DIR) else []
+    name = next((entry for entry in listed if entry == filename), None)
+    if name is None:
+        return False
+    path = path_under(BACKUPS_DIR, name)
+    if os.path.islink(path):
         return None
-    return candidate
+    return (name, path) if os.path.isfile(path) else False
 
 
 def _list_backup_files(directory: str) -> list[dict[str, Any]]:
@@ -856,13 +861,14 @@ def stream_backup_status() -> tuple[FlaskResponse, int, dict[str, str]]:
 def download_backup_file(
     filename: str,
 ) -> tuple[Generator[bytes, None, None], int, dict[str, str]] | tuple[FlaskResponse, int]:
-    safe_path = _resolve_backup_path(filename)
-    if safe_path is None:
+    backup = _resolve_backup(filename)
+    if backup is None:
         return err("ERR_INVALID_PATH", 403)
-    if not os.path.isfile(safe_path):
+    if backup is False:
         return err("ERR_NOT_FOUND", 404)
+    name, path = backup
     # Stream from disk — backups can be multi-GB and must not be buffered in RAM
-    return stream_file_response(str(safe_path), "application/gzip", filename)
+    return stream_file_response(path, "application/gzip", name)
 
 
 @admin_bp.route("/backups/<path:filename>", methods=["DELETE"])
@@ -875,13 +881,14 @@ def download_backup_file(
 def delete_backup_file(filename: str) -> MessageResponse | tuple[FlaskResponse, int]:
     if filename.startswith("auto_"):
         return err("ERR_NO_AUTO_BACKUP_DELETE", 403)
-    safe_path = _resolve_backup_path(filename)
-    if safe_path is None:
+    backup = _resolve_backup(filename)
+    if backup is None:
         return err("ERR_INVALID_PATH", 403)
-    if not os.path.isfile(safe_path):
+    if backup is False:
         return err("ERR_NOT_FOUND", 404)
-    os.remove(safe_path)
-    log_audit(request.user["user_id"], "delete", "backup", details={"filename": filename})
+    name, path = backup
+    os.remove(path)
+    log_audit(request.user["user_id"], "delete", "backup", details={"filename": name})
     db.session.commit()
     return MessageResponse(message="Deleted.")
 
@@ -1339,9 +1346,9 @@ def download_submissions_zip(
                 "README.txt",
                 f"No completed competitor submissions found for {target_desc}",
             )
-    zip_filename = "submissions_challenge_{challenge_id}"
-    if stage_id:
-        zip_filename += f"_stage_{stage_id}"
+    zip_filename = f"submissions_challenge_{challenge.id}"
+    if stage:
+        zip_filename += f"_stage_{stage.id}"
     if is_anonymized:
         zip_filename += "_anonymized"
     zip_filename += ".zip"

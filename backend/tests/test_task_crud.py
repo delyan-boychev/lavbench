@@ -460,7 +460,7 @@ class TestCreateTask:
         resp = client.post(url, data=data, headers=headers, content_type="multipart/form-data")
         assert resp.status_code == 400
         assert resp.get_json()["code"] == "ERR_EVALUATOR_SCRIPT_INVALID"
-        assert "Syntax error" in resp.get_json()["error"]
+        assert resp.get_json()["error"] == "Syntax error in evaluator script on line 1."
 
     @patch("routes.tasks.schedule_baseline")
     @patch("utils.cache_utils.invalidate_challenge_cache")

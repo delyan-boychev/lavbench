@@ -637,17 +637,12 @@ def _stage_windows(
     security=[{"cookieAuth": []}],
 )
 def delete_challenge(challenge_id: Any) -> MessageResponse | tuple[FlaskResponse, int]:
-    """Permanently delete a challenge and all its tasks, submissions, and backups."""
+    """Permanently delete a challenge and all its tasks and submissions."""
     challenge = db.get_or_404(Challenge, challenge_id)
     environments = environment_service.challenge_environments(challenge)
     blocked = environment_service.delete_blocked(environments)
     if blocked:
         return blocked
-
-    # Remove competition backups
-    backup_dir = os.path.join("/backups", f"challenge_{challenge_id}")
-    if os.path.isdir(backup_dir):
-        shutil.rmtree(backup_dir, ignore_errors=True)
 
     # Find all jury assignments for this challenge to check later
     from models import JuryChallenge, Stage, Submission, Task, User
@@ -1348,8 +1343,9 @@ def import_challenge() -> tuple[dict[str, Any], int] | tuple[FlaskResponse, int]
             if len(content) > Config.CHALLENGE_ARCHIVE_MAX_MEMBER_BYTES:
                 raise ValueError("challenge.json exceeds the per-file size limit.")
             import_data = json.loads(content.decode("utf-8"))
-        except (OSError, UnicodeDecodeError, ValueError, zipfile.BadZipFile) as exc:
-            return err("ERR_INVALID_ARCHIVE", 400, message=f"Invalid ZIP archive: {exc!s}")
+        except (OSError, UnicodeDecodeError, ValueError, zipfile.BadZipFile):
+            logger.warning("Challenge import refused an archive", exc_info=True)
+            return err("ERR_INVALID_ARCHIVE", 400)
 
         if not isinstance(import_data, dict):
             return err("ERR_INVALID_IMPORT_DATA", 400)
@@ -1360,8 +1356,9 @@ def import_challenge() -> tuple[dict[str, Any], int] | tuple[FlaskResponse, int]
             challenge = import_challenge_from_dict(import_data, zip_ref=zip_ref)
         except SchemaError as e:
             return err("ERR_INVALID_TIMEZONE", 400, message=e.message)
-        except ValueError as e:
-            return err("ERR_INVALID_IMPORT_DATA", 400, message=str(e))
+        except ValueError:
+            logger.warning("Challenge import refused its data", exc_info=True)
+            return err("ERR_INVALID_IMPORT_DATA", 400)
 
     finally:
         if zip_ref:
@@ -1441,6 +1438,6 @@ def download_audit_logs(
         200,
         {
             "Content-Type": "application/json",
-            "Content-Disposition": f'attachment; filename="audit_logs_{challenge_id}.json"',
+            "Content-Disposition": f'attachment; filename="audit_logs_{challenge.id}.json"',
         },
     )

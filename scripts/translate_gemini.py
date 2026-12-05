@@ -594,7 +594,8 @@ FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
 ATX = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]|$)")
 ITEM = re.compile(r"^[ \t]*(?:[-*+]|(\d{1,9})[.)])(?:[ \t]|$)")
 ROW = re.compile(r"^[ \t]*\|")
-TABLE_SEP = re.compile(r"^[ \t]*\|?(?:[ \t]*:?-+:?[ \t]*\|?)+[ \t]*$")
+# Every cell after the first starts at a pipe, so a long run of dashes matches in linear time
+TABLE_SEP = re.compile(r"^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$")
 HR = re.compile(r"^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")
 SETEXT = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
 PIPE = re.compile(r"(?<!\\)\|")
@@ -636,24 +637,24 @@ def _line_kind(line: str) -> str:
     return "para"
 
 
-def _fence_close(line: str) -> re.Pattern[str] | None:
-    """The pattern of the line that closes the fence this line opens, or None."""
+def _fence_close(line: str) -> Callable[[str], object] | None:
+    """The test for the line that closes the fence this line opens, or None."""
     m = FENCE.match(line)
     # A backtick fence's info string has no backticks, otherwise it is inline code
     if not m or (m.group(1)[0] == "`" and "`" in m.group(2)):
         return None
     char, size = re.escape(m.group(1)[0]), len(m.group(1))
-    return re.compile(rf"^[ \t]*{char}{{{size},}}[ \t]*$")
+    return re.compile(rf"^[ \t]*{char}{{{size},}}[ \t]*$").match
 
 
-def _verbatim_close(line: str) -> re.Pattern[str] | None:
+def _verbatim_close(line: str) -> Callable[[str], object] | None:
     """The end of a fence or an HTML comment that this line opens, inside which nothing splits."""
     close = _fence_close(line)
     if close:
         return close
     stripped = line.lstrip(" \t")
     if stripped.startswith("<!--") and "-->" not in stripped[4:]:
-        return re.compile(r".*-->")
+        return lambda later: "-->" in later
     return None
 
 
@@ -689,13 +690,13 @@ def split_blocks(text: str) -> list[Block]:
     start = _front_matter_end(lines)
     if start:
         raw.append((lines[:start], [], "front"))
-    close: re.Pattern[str] | None = None
+    close: Callable[[str], object] | None = None
     end_block = bool(start)
     for line in lines[start:]:
         s = line.rstrip("\r\n")
         if close is not None:
             raw[-1][0].append(line)
-            if close.match(s):
+            if close(s):
                 close = None
             continue
         if not s.strip():

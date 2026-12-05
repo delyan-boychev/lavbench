@@ -18,7 +18,7 @@ def parse_evaluator_script(code: str) -> tuple[dict[str, Any] | None, str | None
     try:
         tree = ast.parse(code)
     except SyntaxError as e:
-        return None, f"Syntax error in evaluator script: {e}"
+        return None, f"Syntax error in evaluator script on line {e.lineno}."
 
     def _get_value(var_name: str) -> Any:
         for node in ast.iter_child_nodes(tree):

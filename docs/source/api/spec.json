@@ -20362,7 +20362,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Permanently delete a challenge and all its tasks, submissions, and backups.",
+        "summary": "Permanently delete a challenge and all its tasks and submissions.",
         "tags": [
           "Challenges"
         ]
