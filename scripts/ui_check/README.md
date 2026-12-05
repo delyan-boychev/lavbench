@@ -118,7 +118,7 @@ Scenarios live in `capture.py` `scenarios()`, per phase, as
 
 - `role`: `anonymous`, `competitor` (or `competitor2`, `competitor3`), `empty_competitor`,
   `limit_competitor` and `tied_competitor` (the two-runs-a-day drill), `crowd_competitor`
-  and `crowd_jury` (a leaderboard of 61 rows, where the competitor ranks last, on page 2),
+  and `crowd_jury` (a leaderboard of 122 rows, where the competitor ranks last, on page 2),
   `jury` or `admin`;
 - `path`: where the browser starts;
 - `options`: `{"variants": ONE}` for steps that change data, so they run once. These run

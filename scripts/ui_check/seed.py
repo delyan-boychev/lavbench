@@ -65,8 +65,8 @@ LIMIT_TASK_TITLE = "Two-run task"
 LIMIT_RUNS_PER_DAY = 2
 CROWD_TITLE = "Crowded leaderboard drill"
 CROWD_TASK_TITLE = "Crowd task"
-# More than one leaderboard page of 50, so the drill's own row sits on page 2
-CROWD_SIZE = 60
+# More than one leaderboard page of 100, so the drill's own row sits on page 2
+CROWD_SIZE = 121
 WORKSPACE_WAIT_SEC = 600
 # The multipart task request takes only these; data files stream one by one after it
 FORM_FILE_FIELDS = {"baseline_notebook", "evaluator_script"}
@@ -488,14 +488,14 @@ def seed_crowd(api: smoke.Api, container: str, task_files: dict) -> dict:
         raise SystemExit(f"crowd jury create failed: HTTP {code} {data}")
     jury = {"user": data["generated_username"], "password": data["generated_password"]}
     # Scored runs written directly, since evaluating each would take the worker an hour.
-    # Every three share a score, so ranks 49 to 51 tie across the edge of page 1
+    # Every three share a score, so rows 100 to 102 tie across the edge of page 1
     crowd_py = (
         "from app import create_app\nfrom models import Submission, User, db\n"
         "from utils.cache_utils import invalidate_leaderboard_cache\n"
         "from utils.dates import utcnow\napp = create_app()\nwith app.app_context():\n"
         f"    cid, tid = '{cid}', '{tid}'\n"
-        f"    users = [User(username=f'crowd_{{i:02d}}', password_hash='!', role='competitor',\n"
-        f"        alias_id=f'Crowd-{{i:02d}}', challenge_id=cid) for i in range({CROWD_SIZE})]\n"
+        f"    users = [User(username=f'crowd_{{i:03d}}', password_hash='!', role='competitor',\n"
+        f"        alias_id=f'Crowd-{{i:03d}}', challenge_id=cid) for i in range({CROWD_SIZE})]\n"
         "    db.session.add_all(users); db.session.flush()\n"
         "    scores = [round(0.99 - 0.01 * (i // 3), 2) for i in range(len(users))]\n"
         f"    runs = [*zip([u.id for u in users], scores), ('{own['id']}', 0.5)]\n"
