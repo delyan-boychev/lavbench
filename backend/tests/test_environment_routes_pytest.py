@@ -2358,6 +2358,23 @@ def test_busy_builds_still_save_and_the_sync_asks_again(
     assert db.session.get(Environment, env_id).build_state == "READY"
 
 
+def test_a_draft_whose_image_is_rebuilding_is_not_ready(
+    client, fake, queued, monkeypatch, sample_challenge, stage, task, tokens, auth_headers
+):
+    monkeypatch.setattr("services.baseline_service.schedule_baseline", lambda *a: None)
+    admin = auth_headers(tokens.admin)
+    env_id = _ready_environment(client, admin, sample_challenge, stage)
+    assert _get(client, admin, sample_challenge, stage).get_json()["status"]["state"] == "ready"
+    fake.build_state = "BUILDING"
+    changed = _set_workspace(client, admin, sample_challenge, requirements="pandas==2.3.3")
+    assert changed.status_code == 200, changed.get_json()
+    environment_service.sync_environment(env_id)
+    body = _get(client, admin, sample_challenge, stage).get_json()
+    assert (body["build"]["state"], body["status"]["state"]) == ("BUILDING", "preparing")
+    refused = _publish(client, admin, sample_challenge, env_id)
+    assert (refused.status_code, refused.get_json()["code"]) == (503, "ERR_ENVIRONMENT_PREPARING")
+
+
 def test_a_stage_takes_its_own_environment_until_published(
     client,
     fake,
