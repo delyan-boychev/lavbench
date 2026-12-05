@@ -155,11 +155,15 @@ class Owner:
             query = query.filter(Task.stage_id.is_(None))
         return list(query.order_by(Task.id).all())
 
-    def environment(self) -> Environment | None:
+    def environment(self, for_update: bool = False) -> Environment | None:
+        """The owner's environment; ``for_update`` reads it again and locks its row to write."""
         if self.stage is not None:
-            env: Environment | None = Environment.query.filter_by(stage_id=self.stage.id).first()
+            query = Environment.query.filter_by(stage_id=self.stage.id)
         else:
-            env = Environment.query.filter_by(challenge_id=self.challenge.id).first()
+            query = Environment.query.filter_by(challenge_id=self.challenge.id)
+        if for_update:
+            query = query.with_for_update().populate_existing()
+        env: Environment | None = query.first()
         return env
 
 
@@ -871,7 +875,7 @@ def apply_workspace_setting(challenge: Challenge, actor_id: Any = None) -> None:
         owners.append(Owner(challenge=challenge, stage=None))
     to_sync = []
     for owner in owners:
-        env = owner.environment()
+        env = owner.environment(for_update=True)
         if env is None:
             if setting is None:
                 continue
@@ -926,7 +930,7 @@ def check_stage_choice(
 def save_stage_choice(stage: Stage, checked: dict[str, Any], actor_id: Any) -> bool:
     """Store a checked stage choice; True when it changed. The caller applies the setting."""
     owner = Owner(challenge=stage.challenge, stage=stage)
-    env = owner.environment() or new_environment(owner)
+    env = owner.environment(for_update=True) or new_environment(owner)
     if env.is_published:
         return False
     before = (env.follows_default, stage_choice_values(env))
@@ -938,6 +942,7 @@ def save_stage_choice(stage: Stage, checked: dict[str, Any], actor_id: Any) -> b
 
 def retry_build(env: Environment, actor_id: Any) -> ErrorResult | None:
     """Ask nanoColab again for a failed build; it rebuilds a failed environment on request."""
+    env = builds.row_for_update(env)
     if env.is_published or not env.lock:
         return err("ERR_ENVIRONMENT_LOCKED", 409)
     if env.build_state != builds.FAILED:
@@ -1245,6 +1250,8 @@ def sync_environment(environment_id: Any) -> str:
         try:
             if not env.is_published:
                 built = builds.ensure_image(env, client, owner.name, SYNC_ACTOR)
+                # Releases the row ensure_image locked before the package and event calls
+                db.session.commit()
             if env.enabled:
                 _sync_event(env, owner, client, now)
         except NanoColabError as exc:
