@@ -4,7 +4,7 @@ import subprocess
 
 import pytest
 
-from models import Environment
+from models import Environment, db
 from services import environment_build as builds
 from services import environment_resolver as resolver
 from services.environment_resolver import RequirementsError, parse_requirements
@@ -220,6 +220,19 @@ def _env(**values):
     )
 
 
+@pytest.fixture
+def stored(db_session, sample_challenge):
+    """A saved environment, since the sync applies nanoColab's answer to its locked row."""
+
+    def make(**values):
+        env = _env(challenge_id=sample_challenge.id, **values)
+        db_session.add(env)
+        db_session.commit()
+        return env
+
+    return make
+
+
 def test_apply_image_follows_nanocolab_to_ready_or_failed():
     env = _env()
     assert builds.apply_image(env, {"image_id": "env-1", "build_state": "BUILDING"}) is False
@@ -227,8 +240,6 @@ def test_apply_image_follows_nanocolab_to_ready_or_failed():
     ready = {"image_id": "env-1", "build_state": "READY", "digest": "r/e@sha256:" + "1" * 64}
     assert builds.apply_image(env, ready) is True
     assert (env.build_state, env.image_digest) == ("READY", ready["digest"])
-    # Already ready: no second notice, so baselines rerun once
-    assert builds.apply_image(env, ready) is False
     failed = {"image_id": "env-1", "build_state": "FAILED", "error": {"code": "TEST_FAILED"}}
     assert builds.apply_image(env, failed) is False
     assert (env.build_state, env.build_error_code, env.image_digest) == (
@@ -236,8 +247,6 @@ def test_apply_image_follows_nanocolab_to_ready_or_failed():
         "TEST_FAILED",
         None,
     )
-    assert builds.apply_image(env, None) is False
-    assert env.build_state == builds.WAITING
 
 
 class _Client:
@@ -260,14 +269,17 @@ class _Client:
         return self.image
 
 
-def test_ensure_image_requests_follows_and_leaves_failures_alone():
+def test_ensure_image_requests_follows_and_leaves_failures_alone(stored):
     building = {"image_id": "env-1", "build_state": "QUEUED"}
     client = _Client(image=building)
-    env = _env()
+    env = stored()
     assert builds.ensure_image(env, client, "Round 1", "lavbench:job:sync") is False
     assert (client.requested, env.build_state) == (["python-3.12"], "QUEUED")
     client.image = {"image_id": "env-1", "build_state": "READY", "digest": "r/e@sha256:" + "2" * 64}
     assert builds.ensure_image(env, client, "Round 1", "lavbench:job:sync") is True
+    assert client.followed == ["env-1"]
+    # Ready: nanoColab is not asked again, so the baselines rerun once
+    assert builds.ensure_image(env, client, "Round 1", "lavbench:job:sync") is False
     assert client.followed == ["env-1"]
     env.build_state = builds.FAILED
     assert builds.ensure_image(env, client, "Round 1", "lavbench:job:sync") is False
@@ -284,13 +296,29 @@ def test_ensure_image_requests_follows_and_leaves_failures_alone():
         (NanoColabError(422, "Too large", code="LOCK_TOO_LARGE"), builds.FAILED),
     ],
 )
-def test_ensure_image_waits_on_busy_builds_and_fails_on_refusals(error, state):
-    env = _env()
+def test_ensure_image_waits_on_busy_builds_and_fails_on_refusals(stored, error, state):
+    env = stored()
     assert builds.ensure_image(env, _Client(error=error), "Round 1", "a") is False
     assert env.build_state == state
 
 
-def test_a_python_base_nanocolab_dropped_fails_the_build():
-    env = _env(python_version="3.10")
+def test_a_python_base_nanocolab_dropped_fails_the_build(stored):
+    env = stored(python_version="3.10")
     assert builds.ensure_image(env, _Client(), "Round 1", "a") is False
     assert (env.build_state, env.build_error_code) == ("FAILED", "PYTHON_BASE_UNKNOWN")
+
+
+def test_an_answer_for_requirements_an_admin_changed_meanwhile_is_dropped(stored):
+    env = stored()
+    ready = {"image_id": "env-1", "build_state": "READY", "digest": "r/e@sha256:" + "3" * 64}
+
+    class _Changing(_Client):
+        def request_image(self, base_image_id, lock, name, actor):
+            # The admin's save commits while nanoColab answers for the old lock
+            db.session.execute(
+                db.update(Environment).where(Environment.id == env.id).values(lock="numpy==2.3.4")
+            )
+            return super().request_image(base_image_id, lock, name, actor)
+
+    assert builds.ensure_image(env, _Changing(image=ready), "Round 1", "a") is False
+    assert (env.lock, env.build_state, env.image_digest) == ("numpy==2.3.4", "WAITING", None)

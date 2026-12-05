@@ -111,9 +111,9 @@ def prepare(
     """Check the requirements and ask nanoColab to build them; nothing is stored here.
 
     The lock is resolved here, then checked by nanoColab's own parser when it accepts the
-    build, so a saved environment always passed both. Returns ``python_version``,
-    ``requirements``, ``lock`` and nanoColab's ``image``, which is None while its builds are
-    busy (the sync requests it later).
+    build, so a saved environment always passed both. The sync follows the build, which has
+    the same image id for the same lock. Returns ``python_version``, ``requirements`` and
+    ``lock``.
     """
     text = normalized_requirements(requirements)
     try:
@@ -136,35 +136,36 @@ def prepare(
         lock = resolve_lock(pins, required, version)
     except RequirementsError as exc:
         return requirements_error(exc, field)
-    image: dict[str, Any] | None = None
     try:
-        image = client.request_image(base["image_id"], lock, name, actor)
+        client.request_image(base["image_id"], lock, name, actor)
     except NanoColabError as exc:
-        if exc.code == "IMAGE_BUILDS_BUSY":
-            # The lock passed nanoColab's parser before its build limit was checked
-            image = None
-        elif exc.status == 422 and (exc.code or "").startswith("LOCK_"):
+        if exc.status == 422 and (exc.code or "").startswith("LOCK_"):
             return _lock_refused(exc, field)
-        elif exc.code == "PYTHON_BASE_UNKNOWN":
+        if exc.code == "PYTHON_BASE_UNKNOWN":
             return python_version_error(bases, field)
-        else:
+        # The lock passed nanoColab's parser before its build limit was checked
+        if exc.code != "IMAGE_BUILDS_BUSY":
             return nanocolab_error(exc)
-    return {"python_version": version, "requirements": text, "lock": lock, "image": image}
+    return {"python_version": version, "requirements": text, "lock": lock}
 
 
-def apply_image(env: Environment, image: dict[str, Any] | None) -> bool:
+def row_for_update(env: Environment) -> Environment:
+    """The environment read again with its row locked until the commit, so writers take turns."""
+    locked: Environment = (
+        Environment.query.filter_by(id=env.id).with_for_update().populate_existing().one()
+    )
+    return locked
+
+
+def apply_image(env: Environment, image: dict[str, Any]) -> bool:
     """Take nanoColab's answer for the environment's build; True when it just became READY."""
-    if image is None:
-        env.build_state = WAITING
-        return False
-    was_ready = env.build_state == READY and bool(env.image_digest)
     state = str(image.get("build_state") or "")
     env.image_id = str(image.get("image_id") or env.image_id)[:63]
     if state == READY and image.get("digest"):
         env.build_state = READY
         env.image_digest = str(image["digest"])[:500]
         env.build_error_code = env.build_error = None
-        return not was_ready
+        return True
     env.image_digest = None
     if state == FAILED:
         reported = image.get("error")
@@ -178,38 +179,53 @@ def apply_image(env: Environment, image: dict[str, Any] | None) -> bool:
     return False
 
 
+def _apply_refusal(env: Environment, exc: NanoColabError) -> None:
+    """A refused build request: ask again later, fail the build, or raise to the sync."""
+    if exc.code in ("IMAGE_BUILDS_BUSY", "IMAGE_NOT_FOUND"):
+        # Busy, or nanoColab no longer knows the image: the next sync asks again
+        env.build_state = WAITING
+        return
+    if exc.status == 422 or exc.code == "PYTHON_BASE_UNKNOWN":
+        env.build_state = FAILED
+        env.build_error_code = (exc.code or "BUILD_FAILED")[:64]
+        env.build_error = (exc.message or "")[:1000] or None
+        return
+    raise exc
+
+
+def _ask_for_image(
+    env: Environment, client: NanoColabClient, name: str, actor: str
+) -> dict[str, Any]:
+    if env.build_state in BUILDING_STATES and env.image_id:
+        return client.get_image(env.image_id)
+    bases = python_bases(client.catalog()["images"])
+    base = next((b for b in bases if b["version"] == env.python_version), None)
+    if base is None:
+        message = f"nanoColab no longer offers Python {env.python_version}."
+        return {"build_state": FAILED, "error": {"code": "PYTHON_BASE_UNKNOWN", "message": message}}
+    return client.request_image(base["image_id"], env.lock, name, actor)
+
+
 def ensure_image(env: Environment, client: NanoColabClient, name: str, actor: str) -> bool:
     """Request or follow the environment's build; True when it just became READY.
 
     A failed build stays failed until an admin asks again, since nanoColab rebuilds a
-    failed environment on every request.
+    failed environment on every request. The answer is applied with the row locked, and
+    dropped when an admin changed the requirements during the call; the caller commits.
     """
     if not env.lock or env.build_state in (NONE, FAILED):
         return False
     if env.build_state == READY and env.image_digest:
         return False
+    lock = env.lock
+    answer: dict[str, Any] | NanoColabError
     try:
-        if env.build_state in BUILDING_STATES and env.image_id:
-            return apply_image(env, client.get_image(env.image_id))
-        bases = python_bases(client.catalog()["images"])
-        base = next((b for b in bases if b["version"] == env.python_version), None)
-        if base is None:
-            env.build_state = FAILED
-            env.build_error_code = "PYTHON_BASE_UNKNOWN"
-            env.build_error = f"nanoColab no longer offers Python {env.python_version}."
-            return False
-        return apply_image(env, client.request_image(base["image_id"], env.lock, name, actor))
+        answer = _ask_for_image(env, client, name, actor)
     except NanoColabError as exc:
-        if exc.code == "IMAGE_BUILDS_BUSY":
-            env.build_state = WAITING
-            return False
-        if exc.code == "IMAGE_NOT_FOUND":
-            # nanoColab no longer knows it; the next sync asks again
-            env.build_state = WAITING
-            return False
-        if exc.status == 422 or exc.code == "PYTHON_BASE_UNKNOWN":
-            env.build_state = FAILED
-            env.build_error_code = (exc.code or "BUILD_FAILED")[:64]
-            env.build_error = (exc.message or "")[:1000] or None
-            return False
-        raise
+        answer = exc
+    if row_for_update(env).lock != lock:
+        return False
+    if isinstance(answer, NanoColabError):
+        _apply_refusal(env, answer)
+        return False
+    return apply_image(env, answer)
