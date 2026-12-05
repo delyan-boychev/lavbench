@@ -228,6 +228,26 @@ def test_heading_and_table_row_are_blocks_of_their_own_line(tg):
     assert kinds(tg, "# H\nText right after\n| a |\nnot a row\n") == ["h1", "para", "row", "para"]
 
 
+@pytest.mark.parametrize("line", ["|---|", "| --- | :-: |", "|:--|--:|", "  | - |"])
+def test_table_separator_rows(tg, line):
+    assert tg.TABLE_SEP.match(line)
+
+
+@pytest.mark.parametrize("line", ["| a |", "| --- x |", "| - - |"])
+def test_table_rows_that_are_not_separators(tg, line):
+    assert not tg.TABLE_SEP.match(line)
+
+
+def test_table_separator_check_is_linear_on_a_long_dash_run(tg):
+    # The old pattern backtracked exponentially on this line
+    assert not tg.TABLE_SEP.match("|" + "-" * 5000 + "x")
+
+
+def test_html_comment_closes_on_the_line_with_its_end(tg):
+    text = "<!-- note\nstill inside --> after\n\nText\n"
+    assert kinds(tg, text) == ["html", "para"]
+
+
 def test_crlf_blocks_keep_their_line_ends(tg):
     blocks = tg.split_blocks("a\r\nb\r\n\r\nc\r\n")
     assert [(b.text, b.eol, b.sep) for b in blocks] == [
