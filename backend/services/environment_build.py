@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+import re
+from typing import Any, TypeGuard
 
 from flask import Response
 
@@ -32,6 +33,14 @@ ACTIVE_STATES = BUILDING_STATES | {WAITING}
 # nanoColab's lock refusals with their own reason; the rest share lock_refused
 LOCK_REASONS = {"LOCK_TOO_LARGE": "lock_too_large", "LOCK_TORCH_INDEX": "torch_index"}
 RESOLVE_RETRY_SECONDS = 30
+# <registry>/<repository>@sha256:<64 hex>: a digest names one image, so no tag can move it.
+# At most 473 characters, so it fits the stored column
+DIGEST_REFERENCE = re.compile(r"^[a-z0-9][a-z0-9._:/-]{0,400}@sha256:[0-9a-f]{64}$")
+
+
+def pins_a_digest(reference: Any) -> TypeGuard[str]:
+    """The image reference names one image by its digest."""
+    return isinstance(reference, str) and bool(DIGEST_REFERENCE.fullmatch(reference))
 
 
 def minor_version(python: str) -> str:
@@ -157,19 +166,30 @@ def row_for_update(env: Environment) -> Environment:
     return locked
 
 
+def _build_error(state: str, image: dict[str, Any]) -> dict[str, Any] | None:
+    """The build's error, or None while it is still on its way."""
+    if state == FAILED:
+        reported = image.get("error")
+        return reported if isinstance(reported, dict) else {}
+    if state == READY:
+        # No worker runs an image that is not pinned by digest
+        digest = str(image.get("digest") or "")[:200]
+        return {"code": "INVALID_DIGEST", "message": f"nanoColab reported no digest: {digest!r}"}
+    return None
+
+
 def apply_image(env: Environment, image: dict[str, Any]) -> bool:
     """Take nanoColab's answer for the environment's build; True when it just became READY."""
     state = str(image.get("build_state") or "")
     env.image_id = str(image.get("image_id") or env.image_id)[:63]
-    if state == READY and image.get("digest"):
+    if state == READY and pins_a_digest(image.get("digest")):
         env.build_state = READY
-        env.image_digest = str(image["digest"])[:500]
+        env.image_digest = str(image["digest"])
         env.build_error_code = env.build_error = None
         return True
     env.image_digest = None
-    if state == FAILED:
-        reported = image.get("error")
-        error: dict[str, Any] = reported if isinstance(reported, dict) else {}
+    error = _build_error(state, image)
+    if error is not None:
         env.build_state = FAILED
         env.build_error_code = str(error.get("code") or "BUILD_FAILED")[:64]
         env.build_error = str(error.get("message") or "")[:1000] or None
