@@ -94,7 +94,8 @@ SUBMIT_CLOSED = {"element": "[data-testid=submit-closed]"}
 VIEWPORT = {"element": "viewport"}
 _notes: set[str] = set()
 # Every competition answer: the admin list, a competition and the competitor views
-CHALLENGES_API = re.compile(r"/api/challenges(\?.*)?$|/api/challenges/[0-9a-f-]{36}(\?.*)?$")
+CHALLENGES_API = r"/api/challenges(\?.*)?$|/api/challenges/[0-9a-f-]{36}(\?.*)?$"
+ENVIRONMENTS_API = r"/api/challenges/[0-9a-f-]{36}/environments$"
 # Unpublished builds in the states a seeded stack never holds for long
 BUILDS = [
     {"state": "BUILDING", "error_code": None, "error": None, "digest": None},
@@ -120,13 +121,13 @@ def challenge_dicts(body: object):
             yield from challenge_dicts(value)
 
 
-def session_ends_in(body: dict, seconds: int) -> dict:
+def session_ends_in(body: dict, seconds: int) -> None:
     """The session's end moves close, as if the login were a day old."""
     ends = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + seconds))
-    return {**body, "session_expires_at": ends}
+    body["session_expires_at"] = ends
 
 
-def build_states(body: dict, show_message: bool = True) -> dict:
+def build_states(body: dict, show_message: bool = True) -> None:
     """Unpublished builds building, failed and waiting, with the status each one gives."""
     unpublished = [
         row for row in body.get("environments", []) if row.get("id") and not row["published_at"]
@@ -143,10 +144,9 @@ def build_states(body: dict, show_message: bool = True) -> dict:
                 "code": "ERR_ENVIRONMENT_BUILD_FAILED" if failed else None,
                 "message": error,
             }
-    return body
 
 
-def test_stage_differs(body: object) -> object:
+def test_stage_differs(body: object) -> None:
     for challenge in challenge_dicts(body):
         if challenge.get("workspace"):
             contest = [stage for stage in challenge.get("stages", []) if not stage.get("is_test")]
@@ -156,22 +156,11 @@ def test_stage_differs(body: object) -> object:
                     contest, (["python_version", "packages", "compute"], ["compute"]), strict=False
                 )
             ]
-    return body
 
 
-def notebook_mode_off(body: object) -> object:
+def notebook_runs_off(body: object) -> None:
     for challenge in challenge_dicts(body):
         challenge["notebook_runs_available"] = False
-    return body
-
-
-# ("patch_api", name, *args) rewrites these answers, for states a seeded stack does not reach
-API_PATCHES = {
-    "session_ends_in": ("**/api/auth/me", session_ends_in),
-    "build_states": ("**/api/challenges/*/environments", build_states),
-    "test_stage_differs": (CHALLENGES_API, test_stage_differs),
-    "notebook_mode_off": (CHALLENGES_API, notebook_mode_off),
-}
 
 
 def label(lang: str, key: str) -> str:
@@ -229,7 +218,7 @@ TASK_PROBLEM_ALERT = {
     "since": None,
     "link": {"section": "competition-mgmt", "challenge_id": None, "task_id": None},
 }
-# What the api_edit step changes in an answer, for states the seed does not produce
+# ("api_edit", url regex, name, *args) changes a GET answer in place, for states the seed lacks
 EDITS = {
     "task_problems": lambda body: _set_all(
         _tasks(body), problem_codes=["ERR_TASK_LABELS_MISSING", "ERR_BASELINE_FAILED"]
@@ -242,6 +231,10 @@ EDITS = {
     "final_selection": lambda body: body.update(is_final_selection=True),
     "task_problem_alert": lambda body: body["alerts"].insert(0, TASK_PROBLEM_ALERT),
     "baseline": lambda body: body.update(is_baseline=True),
+    "session_ends_in": session_ends_in,
+    "build_states": build_states,
+    "test_stage_differs": test_stage_differs,
+    "notebook_runs_off": notebook_runs_off,
 }
 BUSY = {"error": "The server is busy.", "code": "ERR_SERVICE_BUSY"}
 ARCHIVED = {
@@ -481,8 +474,8 @@ def workspace_scenarios() -> list[tuple]:
             "competition-form-environment-states",
             "/admin",
             [
-                ("patch_api", "build_states"),
-                ("patch_api", "test_stage_differs"),
+                ("api_edit", ENVIRONMENTS_API, "build_states"),
+                ("api_edit", CHALLENGES_API, "test_stage_differs"),
                 edit(w["challenge_title"]),
             ],
             WORKSPACE_SETTINGS,
@@ -506,7 +499,7 @@ def workspace_scenarios() -> list[tuple]:
             "admin",
             "stage-form-environment-failed",
             "/admin",
-            [("patch_api", "build_states"), edit(stage_titles["next"])],
+            [("api_edit", ENVIRONMENTS_API, "build_states"), edit(stage_titles["next"])],
             STAGE_FORM,
         ),
         # Publishing froze the live stage's environment and compute
@@ -530,7 +523,7 @@ def workspace_scenarios() -> list[tuple]:
             "admin",
             "workspaces-view-build-states",
             "/admin",
-            [("patch_api", "build_states"), trial],
+            [("api_edit", ENVIRONMENTS_API, "build_states"), trial],
             WORKSPACES_VIEW,
         ),
         (
@@ -593,7 +586,7 @@ def workspace_scenarios() -> list[tuple]:
             "ws_jury",
             "workspaces-view-build-states-readonly",
             "/admin",
-            [("patch_api", "build_states", False), trial],
+            [("api_edit", ENVIRONMENTS_API, "build_states", False), trial],
             WORKSPACES_VIEW,
         ),
         (
@@ -1255,7 +1248,7 @@ def scenarios(phase: str) -> list[tuple]:
             "competitor",
             "session-expiry-warning",
             C,
-            [("patch_api", "session_ends_in", 300)],
+            [("api_edit", r"/api/auth/me$", "session_ends_in", 300)],
             HEADER,
         ),
         ("competitor", "notebook-too-large", C, [("upload", "oversized")], {}),
@@ -1428,7 +1421,7 @@ def scenarios(phase: str) -> list[tuple]:
             "admin",
             "task-create-notebook-unavailable",
             "/admin",
-            [("patch_api", "notebook_mode_off"), MGMT, ("button", "admin.add_task")],
+            [("api_edit", CHALLENGES_API, "notebook_runs_off"), MGMT, ("button", "admin.add_task")],
             {},
         ),
         # Competitors submitted to this task, so its scoring cannot change
@@ -1774,24 +1767,15 @@ def run_steps(page, context, net: Network, steps: list, lang: str, variant: str)
                 page.locator("input[type=password]").fill("wrong-password")
                 page.locator("button[type=submit]").click()
                 net.settle()
-        elif kind == "patch_api":
-            url, change = API_PATCHES[step[1]]
+        elif kind == "api_edit":
 
-            def patch(route, *_request, change=change, args=step[2:]) -> None:
+            def edit(route, *_request, change=EDITS[step[2]], args=step[3:]) -> None:
                 response = route.fetch()
                 if route.request.method != "GET" or not response.ok:
                     route.fulfill(response=response)
                     return
-                route.fulfill(response=response, json=change(response.json(), *args))
-
-            page.route(url, patch)
-            page.reload()
-        elif kind == "api_edit":
-
-            def edit(route, *_request, change=EDITS[step[2]]) -> None:
-                response = route.fetch()
                 body = response.json()
-                change(body)
+                change(body, *args)
                 route.fulfill(response=response, json=body)
 
             page.route(re.compile(step[1]), edit)
