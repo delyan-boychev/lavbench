@@ -66,7 +66,8 @@ docker inspect "$redis" >/dev/null 2>&1 || docker run -d --name "$redis" --memor
 # Come back after a Docker restart (the down script stops them explicitly)
 docker update --restart unless-stopped "$pg" "$redis" >/dev/null
 docker start "$pg" "$redis" >/dev/null
-until docker exec "$pg" pg_isready -U lavbench_user -d lavbench_db >/dev/null 2>&1; do sleep 1; done
+# Over TCP: the first-run init server answers on the socket only, then restarts
+until docker exec "$pg" pg_isready -h 127.0.0.1 -U lavbench_user -d lavbench_db >/dev/null 2>&1; do sleep 1; done
 
 export DATABASE_URL="postgresql://lavbench_user:$POSTGRES_PASSWORD@127.0.0.1:$pg_port/lavbench_db"
 export CELERY_BROKER_URL="redis://127.0.0.1:$redis_port/0"

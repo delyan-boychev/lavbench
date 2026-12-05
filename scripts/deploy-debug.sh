@@ -73,7 +73,7 @@ if ! docker ps --format '{{.Names}}' | grep -q "^lavbench_db$"; then
   POSTGRES_DB=$(grep "^POSTGRES_DB=" .env 2>/dev/null | tail -1 | cut -d= -f2-) || true
   : "${POSTGRES_USER:=lavbench_user}"
   : "${POSTGRES_DB:=lavbench_db}"
-  until docker compose exec -T db pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB" &>/dev/null || [ $RETRIES -eq 0 ]; do
+  until docker compose exec -T db pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" &>/dev/null || [ $RETRIES -eq 0 ]; do
     sleep 1
     RETRIES=$((RETRIES - 1))
   done
