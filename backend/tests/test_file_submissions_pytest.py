@@ -1219,6 +1219,21 @@ def test_the_label_cache_is_staged_beside_it_and_left_clean(file_task, tmp_path)
     assert not [name for name in os.listdir(folder) if name.endswith(".part")]
 
 
+def test_a_rebuild_keeps_the_cache_a_running_check_was_granted(file_task, tmp_path):
+    rules = file_submission.parquet_rules(file_task)
+    good = tmp_path / "good.parquet"
+    good.write_bytes(GOOD)
+    assert file_submission.check_parquet(str(good), rules) is None
+    cache = file_submission.label_cache_path(rules)
+    stats = os.path.splitext(cache)[0] + ".json"
+    before = (os.stat(cache).st_ino, os.stat(stats).st_ino)
+    # A concurrent miss builds the same cache again; the sandbox grant is per inode
+    built = file_submission.build_label_stats(str(rules.labels_path), cache)
+    assert "stats" in built
+    assert (os.stat(cache).st_ino, os.stat(stats).st_ino) == before
+    assert not [n for n in os.listdir(os.path.dirname(cache)) if n.endswith(".part")]
+
+
 def test_deleting_a_task_prunes_its_label_cache(
     client, tokens, csrf_headers, file_task, db_session, environment
 ):
