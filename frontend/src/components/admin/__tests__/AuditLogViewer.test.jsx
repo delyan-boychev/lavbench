@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderWithProviders } from '../../../test-utils';
 import AuditLogViewer from '../AuditLogViewer';
 import api from '../../../services/ApiService';
@@ -189,5 +189,31 @@ describe('AuditLogViewer Component', () => {
 
     expect(await screen.findByText('Points for Sentiment: 7 → 7.25')).toBeInTheDocument();
     expect(screen.getByText('Points for t2: — → 12.5')).toBeInTheDocument();
+  });
+  it('pages through the log with the shared pagination', async () => {
+    const log = { timestamp: '2026-06-24T19:00:00Z', target_type: 'user', details: {} };
+    api.get.mockImplementation((url) =>
+      Promise.resolve({
+        ok: true,
+        data: {
+          logs: [{ ...log, id: url, action_type: 'create' }],
+          total: 20,
+          pages: 2,
+          page: url.includes('page=2') ? 2 : 1,
+          per_page: 15,
+        },
+      }),
+    );
+
+    renderWithProviders(<AuditLogViewer />);
+
+    expect(await screen.findByText('1-15')).toBeInTheDocument();
+    expect(screen.getByText(/entries/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Next Page' }));
+
+    await waitFor(() =>
+      expect(api.get).toHaveBeenLastCalledWith(expect.stringContaining('page=2&per_page=15')),
+    );
+    expect(await screen.findByText('16-20')).toBeInTheDocument();
   });
 });

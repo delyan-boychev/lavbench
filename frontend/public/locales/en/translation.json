@@ -629,8 +629,6 @@
     "no_results": "No results found",
     "required_field": "Please select an option",
     "required_field_input": "This field is required",
-    "next": "Next",
-    "previous": "Previous",
     "searching": "Searching...",
     "not_available": "N/A",
     "remove_file": "Remove {{name}}",
@@ -767,7 +765,6 @@
     "view": "View",
     "audit_details": "Action Payload / Meta-details",
     "justification_reason": "Justification/Reason",
-    "page_of": "Page {{current}} of {{total}}",
     "jury_control_hub": "Jury Control Hub",
     "manage_competitions": "Manage Competitions & Tasks",
     "create_competition": "Create Competition",
@@ -1229,7 +1226,8 @@
       "bulk_reset_choose": "Choose the competition whose competitors all get new passwords. You confirm on the next step.",
       "bulk_reset_competition": "Competition"
     },
-    "system_status": "System status"
+    "system_status": "System status",
+    "audit_pagination_item_name": "entries"
   },
   "environment": {
     "image": "Image",
