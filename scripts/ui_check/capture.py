@@ -1499,6 +1499,9 @@ def run_steps(page, context, net: Network, steps: list, lang: str, variant: str)
             # ui/SelectField is a combobox button with a listbox, not a native <select>
             combo = page.get_by_role("combobox", name=re.compile(rf"^\s*{re.escape(name)}"))
             if combo.count():
+                # The listbox closes on a page scroll; flush the scroll into view before opening it
+                combo.first.scroll_into_view_if_needed()
+                page.evaluate("new Promise(requestAnimationFrame)")
                 combo.first.click()
                 # A plain name matches as a substring; an escaped regex trips on "/" in labels
                 option = page.get_by_role("option", name=wanted)
