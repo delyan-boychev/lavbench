@@ -22,6 +22,7 @@ from models import (
     Workspace,
     db,
 )
+from routes import environment as environment_routes
 from services import (
     environment_package,
     environment_service,
@@ -33,6 +34,8 @@ from tests.helpers.nanocolab_fake import IMAGES, install
 from utils.auth_utils import generate_token
 from utils.cache_utils import delete_cached, get_cached, set_cached
 from utils.dates import utcnow
+from utils.sse import close_pubsub, subscribe_channel
+from utils.sse_utils import environment_channel
 
 NOTEBOOK = json.dumps({"nbformat": 4, "nbformat_minor": 5, "metadata": {}, "cells": []}).encode()
 
@@ -2209,6 +2212,81 @@ def test_bulk_needs_the_typed_count_and_answers_per_student(
     results = {r["key"]: (r["ok"], r["code"]) for r in done.get_json()["results"]}
     assert results == {ids[0]: (True, None), ids[1]: (False, "ERR_WORKSPACE_NOT_OPENED")}
     assert AuditLog.query.filter_by(action_type="workspace_stop").one().details["bulk"] is True
+
+
+def _heard(pubsub):
+    """Every signal received until the broker is quiet, as (kind, channel)."""
+    heard = []
+    while message := pubsub.get_message(ignore_subscribe_messages=True, timeout=0.3):
+        heard.append((message["type"], message["channel"].decode()))
+    return sorted(heard)
+
+
+def test_a_workspace_action_signals_only_its_student_and_the_staff(
+    client,
+    fake,
+    queued,
+    sample_challenge,
+    stage,
+    task,
+    sample_competitor,
+    sample_other_competitor,
+    tokens,
+    auth_headers,
+):
+    admin = auth_headers(tokens.admin)
+    student = auth_headers(tokens.competitor)
+    env_id = _opened(client, admin, student, sample_challenge, stage, task)
+    everyone = environment_channel(sample_challenge.id)
+    mine = environment_channel(sample_challenge.id, sample_competitor.id)
+    other = environment_channel(sample_challenge.id, sample_other_competitor.id)
+    staff = environment_channel(sample_challenge.id, "*")
+    pubsub = subscribe_channel(everyone, mine, other, patterns=[staff])
+    try:
+        own = client.post(f"/api/tasks/{task.id}/environment/restart", headers=student)
+        assert own.status_code == 202, own.get_json()
+        by_student = _heard(pubsub)
+        fake.workspaces[Workspace.query.one().workspace_id]["operation"]["state"] = "SUCCEEDED"
+        url = _ws_url(sample_challenge, env_id, sample_competitor, "restart")
+        assert client.post(url, json={}, headers=admin).status_code == 202
+        by_staff = _heard(pubsub)
+        bulk = client.post(
+            f"{_ws_url(sample_challenge, env_id)}/bulk",
+            json={"action": "stop", "user_ids": [str(sample_competitor.id)], "confirm_count": 1},
+            headers=admin,
+        )
+        assert bulk.status_code == 200, bulk.get_json()
+        by_bulk = _heard(pubsub)
+    finally:
+        close_pubsub(pubsub)
+    # The student's own channel, heard by the staff's pattern too; a bulk tells everyone
+    assert by_student == by_staff == [("message", mine), ("pmessage", mine)]
+    assert by_bulk == [("message", everyone)]
+
+
+def test_the_live_stream_adds_a_students_own_channel_and_the_staffs_pattern(
+    client, fake, db_session, sample_challenge, sample_competitor, tokens, auth_headers, monkeypatch
+):
+    # The stream ends the session before streaming, so the users must be committed
+    db_session.commit()
+    streams = []
+
+    def stream(channel, user_id, **extra):
+        streams.append((channel, extra))
+        return lambda: iter([": keep-alive\n\n"])
+
+    monkeypatch.setattr(environment_routes, "signal_stream", stream)
+    everyone = environment_channel(sample_challenge.id)
+    mine = environment_channel(sample_challenge.id, sample_competitor.id)
+    url = f"/api/challenges/{sample_challenge.id}/environment/live"
+    for token in (tokens.competitor, tokens.admin):
+        response = client.get(url, headers=auth_headers(token))
+        assert response.status_code == 200
+        response.close()
+    assert streams == [
+        (everyone, {"also": [mine]}),
+        (everyone, {"patterns": [f"{everyone}_user_*"]}),
+    ]
 
 
 def test_bulk_restarts_two_thousand_students_from_one_list_read(
