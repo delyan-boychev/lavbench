@@ -2,43 +2,31 @@
 
 from __future__ import annotations
 
-import math
 import re
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
+from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from config import Config
 from schemas.common import _parse_datetime_strict
 from schemas.exceptions import SchemaError
+from services.nanocolab_limits import cpu_profiles, current_limits, workspace_gib_range
 
 IMAGE_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9.-]{0,62}$")
 PROFILE_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 GIB = 1024**3
-# The CPU disk range nanoColab accepts; the disk is the work space plus the task data
-MIN_DISK_GIB = 10
-MAX_DISK_GIB = 100
 WORKSPACE_DEFAULT_GIB = 10
-WORKSPACE_MIN_GIB = MIN_DISK_GIB
-WORKSPACE_MAX_GIB = max(
-    WORKSPACE_MIN_GIB, MAX_DISK_GIB - math.ceil(Config.NANOCOLAB_PACKAGE_MAX_BYTES / GIB)
-)
-
-
-# Used when nanoColab's image listing has no profiles yet
-DEFAULT_PROFILES: tuple[dict[str, Any], ...] = (
-    {"id": "cpu-compact", "name": "CPU Compact", "cpu_cores": 2, "memory_gib": 8},
-    {"id": "cpu-standard", "name": "CPU Standard", "cpu_cores": 2, "memory_gib": 12},
-)
 
 
 def workspace_size_error() -> SchemaError:
+    low, high = workspace_gib_range()
     return SchemaError(
         "ERR_INVALID_WORKSPACE_SIZE",
-        f"Storage per student must be between {WORKSPACE_MIN_GIB} and {WORKSPACE_MAX_GIB} GiB.",
-        min=WORKSPACE_MIN_GIB,
-        max=WORKSPACE_MAX_GIB,
+        f"Storage per student must be between {low} and {high} GiB.",
+        min=low,
+        max=high,
     )
 
 
@@ -65,7 +53,7 @@ class WorkspaceSettingSchema(BaseModel):
     @classmethod
     def _check_profile(cls, v: str) -> str:
         if v and not PROFILE_ID_PATTERN.fullmatch(v):
-            names = ", ".join(profile["name"] for profile in DEFAULT_PROFILES)
+            names = ", ".join(str(profile["name"]) for profile in cpu_profiles())
             raise SchemaError(
                 "ERR_INVALID_WORKSPACE_PROFILE",
                 f"Machine must be one of: {names}.",
@@ -78,7 +66,8 @@ class WorkspaceSettingSchema(BaseModel):
     def _check_size(cls, v: Any) -> int:
         if isinstance(v, bool) or not isinstance(v, int):
             raise workspace_size_error()
-        if not WORKSPACE_MIN_GIB <= v <= WORKSPACE_MAX_GIB:
+        low, high = workspace_gib_range()
+        if not low <= v <= high:
             raise workspace_size_error()
         return v
 
@@ -107,3 +96,98 @@ class ExtendEnvironmentSchema(BaseModel):
         if not 8 <= len(v) <= 2000:
             raise SchemaError("ERR_REASON_REQUIRED")
         return v
+
+
+class IdleShutdownSchema(BaseModel):
+    """A test stage's idle shutdown; null never stops idle servers."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    idle_shutdown_seconds: int | None
+
+    @field_validator("idle_shutdown_seconds", mode="before")
+    @classmethod
+    def _check_seconds(cls, v: Any) -> int | None:
+        if v is None:
+            return None
+        events = current_limits()["events"]
+        low, high = events["idle_shutdown_seconds_min"], events["idle_shutdown_seconds_max"]
+        if isinstance(v, bool) or not isinstance(v, int) or not low <= v <= high:
+            raise SchemaError(
+                "ERR_INVALID_IDLE_SHUTDOWN",
+                f"Idle shutdown must be between {low // 60} and {high // 60} minutes, or off.",
+                min=low // 60,
+                max=high // 60,
+            )
+        return v
+
+
+def _reason(v: Any, required: bool) -> str | None:
+    """A staff reason for nanoColab's audit log: 8 to 500 characters when given or required."""
+    text = v.strip() if isinstance(v, str) else ""
+    if not text and not required:
+        return None
+    if not 8 <= len(text) <= 500:
+        raise SchemaError("ERR_REASON_REQUIRED")
+    return text
+
+
+class WorkspaceReasonSchema(BaseModel):
+    """An optional reason, for actions nanoColab audits without asking for one."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str | None = None
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def _check_reason(cls, v: Any) -> str | None:
+        return _reason(v, required=False)
+
+
+class StopWorkspaceSchema(WorkspaceReasonSchema):
+    """Keeping a workspace closed needs a reason; a plain stop does not."""
+
+    keep_closed: bool = False
+
+    @model_validator(mode="after")
+    def _reason_to_keep_closed(self) -> StopWorkspaceSchema:
+        if self.keep_closed and not self.reason:
+            raise SchemaError("ERR_REASON_REQUIRED", field="reason")
+        return self
+
+
+class StaffAccessSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def _check_reason(cls, v: Any) -> str | None:
+        return _reason(v, required=True)
+
+
+class EndStaffAccessSchema(WorkspaceReasonSchema):
+    session_id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9-]+$")
+
+
+class BulkWorkspaceSchema(WorkspaceReasonSchema):
+    """Stop or restart many workspaces; the admin types how many to confirm."""
+
+    action: Literal["stop", "restart"]
+    user_ids: list[UUID] = Field(min_length=1, max_length=Config.NANOCOLAB_BULK_MAX_USERS)
+    confirm_count: int
+
+    @model_validator(mode="after")
+    def _confirmed(self) -> BulkWorkspaceSchema:
+        self.user_ids = list(dict.fromkeys(self.user_ids))
+        count = len(self.user_ids)
+        if self.confirm_count != count:
+            raise SchemaError(
+                "ERR_BULK_CONFIRM_MISMATCH",
+                f"Type the number of selected workspaces ({count}) to confirm.",
+                field="confirm_count",
+                count=count,
+            )
+        return self

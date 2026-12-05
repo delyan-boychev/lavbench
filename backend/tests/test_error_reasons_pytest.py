@@ -6,7 +6,10 @@ import os
 
 import pytest
 
-from services.environment_package import MAX_ENTRIES, PackageError, check_caps
+from services.environment_package import PackageError, check_caps
+from services.nanocolab_limits import FALLBACK_LIMITS
+
+MAX_ENTRIES = FALLBACK_LIMITS["assets"]["files_max"]
 
 BACKEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOCALES = os.path.join(BACKEND, "..", "frontend", "public", "locales")

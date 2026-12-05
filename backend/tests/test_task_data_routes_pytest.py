@@ -14,6 +14,7 @@ import pytest
 from config import Config
 from models import AuditLog, Environment, Stage, Task, WorkspaceSetting
 from services import hf_zip
+from services.nanocolab_limits import FALLBACK_LIMITS
 from tests.helpers.hf import CONFIG, hf_zip_bytes
 from utils.auth_utils import generate_token
 from utils.dates import utcnow
@@ -311,7 +312,7 @@ def test_the_projected_package_must_fit_the_caps(
 ):
     _environments_on(db_session, sample_challenge)
     task = _task(db_session, sample_challenge)
-    monkeypatch.setattr(Config, "NANOCOLAB_PACKAGE_MAX_BYTES", 100)
+    monkeypatch.setitem(FALLBACK_LIMITS["assets"], "zip_max_bytes", 100)
     data = hf_zip_bytes({"models/acme/tiny/w.bin": os.urandom(500)}, compression=0)
     response = _put_zip(client, admin, task, data)
     assert response.status_code == 413
@@ -319,8 +320,8 @@ def test_the_projected_package_must_fit_the_caps(
     assert body["code"] == "ERR_ENVIRONMENT_PACKAGE_TOO_LARGE"
     assert "larger than" in body["error"]
     assert body["limit"]
-    monkeypatch.setattr(Config, "NANOCOLAB_PACKAGE_MAX_BYTES", 10**9)
-    monkeypatch.setattr("services.environment_package.MAX_ENTRIES", 2)
+    monkeypatch.setitem(FALLBACK_LIMITS["assets"], "zip_max_bytes", 10**9)
+    monkeypatch.setitem(FALLBACK_LIMITS["assets"], "files_max", 2)
     many = hf_zip_bytes({f"datasets/acme/d/{i}.txt": b"x" for i in range(3)})
     response = _put_zip(client, admin, task, many)
     assert response.status_code == 413
@@ -331,7 +332,7 @@ def test_without_environments_the_package_caps_do_not_apply(
     client, admin, db_session, sample_challenge, monkeypatch
 ):
     task = _task(db_session, sample_challenge)
-    monkeypatch.setattr(Config, "NANOCOLAB_PACKAGE_MAX_BYTES", 1)
+    monkeypatch.setitem(FALLBACK_LIMITS["assets"], "zip_max_bytes", 1)
     assert _put_zip(client, admin, task, hf_zip_bytes()).status_code == 200
 
 
@@ -470,7 +471,7 @@ def test_public_files_count_in_the_projected_package(
 ):
     _environments_on(db_session, sample_challenge)
     task = _task(db_session, sample_challenge)
-    monkeypatch.setattr(Config, "NANOCOLAB_PACKAGE_MAX_BYTES", 10)
+    monkeypatch.setitem(FALLBACK_LIMITS["assets"], "zip_max_bytes", 10)
     public = _put_file(client, admin, task, "big.csv", b"x" * 20)
     assert public.get_json()["code"] == "ERR_ENVIRONMENT_PACKAGE_TOO_LARGE"
     assert _put_file(client, admin, task, "big.csv", b"x" * 20, "hidden").status_code == 200

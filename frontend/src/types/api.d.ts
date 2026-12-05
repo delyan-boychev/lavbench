@@ -575,6 +575,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/challenges/{challenge_id}/environments/{environment_id}/idle-shutdown": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set how long a test stage's server may stay idle before nanoColab stops it; null never stops it. Contest stages never stop idle servers. */
+        put: operations["put__api_challenges_{challenge_id}_environments_{environment_id}_idle-shutdown"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/challenges/{challenge_id}/environments/{environment_id}/publish": {
         parameters: {
             query?: never;
@@ -599,10 +616,112 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List every student with their workspace and latest submission, as ``utils.identity`` lets this viewer see them. */
+        /** List every student with their live workspace, the actions this viewer may take and the latest submission, as ``utils.identity`` lets this viewer see them. nanoColab is asked at most once per 15 s per stage; ``stale`` marks the last known values when it does not answer. */
         get: operations["get__api_challenges_{challenge_id}_environments_{environment_id}_workspaces"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/challenges/{challenge_id}/environments/{environment_id}/workspaces/bulk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop or restart the selected students' workspaces, never keeping them closed; ``confirm_count`` must equal the number selected. One result per student. */
+        post: operations["post__api_challenges_{challenge_id}_environments_{environment_id}_workspaces_bulk"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/challenges/{challenge_id}/environments/{environment_id}/workspaces/{user_id}/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Let the student open a kept-closed workspace again; the server stays off. */
+        post: operations["post__api_challenges_{challenge_id}_environments_{environment_id}_workspaces_{user_id}_release"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/challenges/{challenge_id}/environments/{environment_id}/workspaces/{user_id}/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restart a running student server: running code stops, saved files stay. An ``Idempotency-Key`` header makes a retry of the same click restart only once. */
+        post: operations["post__api_challenges_{challenge_id}_environments_{environment_id}_workspaces_{user_id}_restart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/challenges/{challenge_id}/environments/{environment_id}/workspaces/{user_id}/staff-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Open a student's running workspace to this admin for 30 minutes; opening it again renews it. The browser posts the token to ``launch_url`` in a new tab, and JupyterHub then asks the admin once to authorize access to the student's server. The student's card shows the access, and nanoColab sees the student's alias only. */
+        post: operations["post__api_challenges_{challenge_id}_environments_{environment_id}_workspaces_{user_id}_staff-access"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/challenges/{challenge_id}/environments/{environment_id}/workspaces/{user_id}/staff-access/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End a staff access to a student's workspace at once. */
+        post: operations["post__api_challenges_{challenge_id}_environments_{environment_id}_workspaces_{user_id}_staff-access_end"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/challenges/{challenge_id}/environments/{environment_id}/workspaces/{user_id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop a student's server; their saved files stay. ``keep_closed`` (with a reason) also refuses every launch until an admin releases the workspace. Returns the new row. */
+        post: operations["post__api_challenges_{challenge_id}_environments_{environment_id}_workspaces_{user_id}_stop"];
         delete?: never;
         options?: never;
         head?: never;
@@ -960,7 +1079,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List nanoColab's workspace images and compute profiles, the size limits and publish lead. */
+        /** List nanoColab's workspace images and compute profiles, its published limits, the work space range and the publish lead. */
         get: operations["get__api_environment_images"];
         put?: never;
         post?: never;
@@ -1190,6 +1309,23 @@ export interface paths {
         put?: never;
         /** Create the student's workspace on first use and return a single-use launch token. */
         post: operations["post__api_tasks_{task_id}_environment_launch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/{task_id}/environment/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restart the student's own running workspace: running code stops, saved files stay. An ``Idempotency-Key`` header makes a retry of the same click restart only once. */
+        post: operations["post__api_tasks_{task_id}_environment_restart"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2447,6 +2583,26 @@ export interface components {
             /** Username */
             username: string;
         };
+        /**
+         * BulkWorkspaceSchema
+         * @description Stop or restart many workspaces; the admin types how many to confirm.
+         */
+        "BulkWorkspaceSchema.7706a86": {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "stop" | "restart";
+            /** Confirm Count */
+            confirm_count: number;
+            /**
+             * Reason
+             * @default null
+             */
+            reason: string | null;
+            /** User Ids */
+            user_ids: string[];
+        };
         /** ChallengeResponse */
         "ChallengeResponse.7ed3705": {
             /**
@@ -3354,6 +3510,16 @@ export interface components {
              */
             reason: string;
         };
+        /** EndStaffAccessSchema */
+        "EndStaffAccessSchema.7706a86": {
+            /**
+             * Reason
+             * @default null
+             */
+            reason: string | null;
+            /** Session Id */
+            session_id: string;
+        };
         /** EnvironmentLaunchResponse */
         "EnvironmentLaunchResponse.0a78ff8": {
             /** Expires At */
@@ -3417,6 +3583,12 @@ export interface components {
              * @default null
              */
             id: string | null;
+            /**
+             * Idle Shutdown Seconds
+             * @description Practice rounds only: nanoColab stops servers idle this long
+             * @default null
+             */
+            idle_shutdown_seconds: number | null;
             /**
              * Image Digest
              * @default null
@@ -3561,6 +3733,12 @@ export interface components {
              * @default null
              */
             id: string | null;
+            /**
+             * Idle Shutdown Seconds
+             * @description Practice rounds only: nanoColab stops servers idle this long
+             * @default null
+             */
+            idle_shutdown_seconds: number | null;
             /**
              * Image Digest
              * @default null
@@ -4246,6 +4424,14 @@ export interface components {
             status: string;
             /** Version */
             version: string;
+        };
+        /**
+         * IdleShutdownSchema
+         * @description A test stage's idle shutdown; null never stops idle servers.
+         */
+        "IdleShutdownSchema.7706a86": {
+            /** Idle Shutdown Seconds */
+            idle_shutdown_seconds: number | null;
         };
         /**
          * ImportCompetitorsForm
@@ -6945,6 +7131,211 @@ export interface components {
                 [key: string]: unknown;
             }[];
         };
+        /**
+         * StaffAccessLaunchResponse
+         * @description Post launch_token to launch_url in a new tab, as a student launch does.
+         */
+        "StaffAccessLaunchResponse.0a78ff8": {
+            /**
+             * Authorize Access
+             * @description JupyterHub asks the staff member to authorize access to the student's server once per session; they click Authorize
+             * @default true
+             */
+            authorize_access: boolean;
+            /**
+             * Expires At
+             * @description When the single-use launch token expires
+             */
+            expires_at: string;
+            /** Launch Token */
+            launch_token: string;
+            /** Launch Url */
+            launch_url: string;
+            /** Session Id */
+            session_id: string;
+            /**
+             * Until
+             * @description When the staff access ends
+             * @default null
+             */
+            until: string | null;
+            workspace: components["schemas"]["StaffAccessLaunchResponse.0a78ff8.WorkspaceLiveResponse"];
+        };
+        /** KeptClosedResponse */
+        "StaffAccessLaunchResponse.0a78ff8.KeptClosedResponse": {
+            /**
+             * By
+             * @default null
+             */
+            by: string | null;
+            /**
+             * Reason
+             * @default null
+             */
+            reason: string | null;
+            /**
+             * Since
+             * @default null
+             */
+            since: string | null;
+        };
+        /** StaffAccessResponse */
+        "StaffAccessLaunchResponse.0a78ff8.StaffAccessResponse": {
+            /**
+             * By
+             * @description The staff member's name, for admins only
+             * @default null
+             */
+            by: string | null;
+            /**
+             * Session Id
+             * @description For admins, to end the access
+             * @default null
+             */
+            session_id: string | null;
+            /**
+             * Since
+             * @default null
+             */
+            since: string | null;
+            /**
+             * Until
+             * @default null
+             */
+            until: string | null;
+        };
+        /** WorkspaceExitResponse */
+        "StaffAccessLaunchResponse.0a78ff8.WorkspaceExitResponse": {
+            /**
+             * At
+             * @default null
+             */
+            at: string | null;
+            /**
+             * Reason
+             * @description oom, staff, student, system, window, idle, cancelled or error
+             */
+            reason: string;
+        };
+        /**
+         * WorkspaceLiveResponse
+         * @description One workspace as an action left it; the list adds names and submissions.
+         */
+        "StaffAccessLaunchResponse.0a78ff8.WorkspaceLiveResponse": {
+            /**
+             * Actions
+             * @description What this viewer may do now; empty for the jury
+             */
+            actions?: ("open" | "restart" | "stop" | "end_access" | "release")[];
+            /**
+             * @description For admins only
+             * @default null
+             */
+            kept_closed: components["schemas"]["StaffAccessLaunchResponse.0a78ff8.KeptClosedResponse"] | null;
+            /**
+             * Last Activity At
+             * @description JupyterHub updates it about every five minutes
+             * @default null
+             */
+            last_activity_at: string | null;
+            /** @default null */
+            last_exit: components["schemas"]["StaffAccessLaunchResponse.0a78ff8.WorkspaceExitResponse"] | null;
+            /** Opened */
+            opened: boolean;
+            /** @default null */
+            problem: components["schemas"]["StaffAccessLaunchResponse.0a78ff8.WorkspaceProblemResponse"] | null;
+            /**
+             * Staff Access
+             * @description Open staff access; none for the jury
+             */
+            staff_access?: components["schemas"]["StaffAccessLaunchResponse.0a78ff8.StaffAccessResponse"][];
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "closed" | "kept_closed" | "restarting" | "restoring" | "resetting" | "problem" | "starting" | "stopping" | "running" | "stopped" | "not_opened" | "unknown";
+            /**
+             * State Since
+             * @default null
+             */
+            state_since: string | null;
+            /**
+             * @description Only while running
+             * @default null
+             */
+            usage: components["schemas"]["StaffAccessLaunchResponse.0a78ff8.WorkspaceUsageResponse"] | null;
+            /**
+             * User Id
+             * @description Null in the jury's alias views
+             * @default null
+             */
+            user_id: string | null;
+            /**
+             * Waiting For Capacity
+             * @default false
+             */
+            waiting_for_capacity: boolean;
+        };
+        /** WorkspaceProblemResponse */
+        "StaffAccessLaunchResponse.0a78ff8.WorkspaceProblemResponse": {
+            /**
+             * At
+             * @default null
+             */
+            at: string | null;
+            /** Code */
+            code: string;
+            /**
+             * Message
+             * @description nanoColab's text, for admins only
+             * @default null
+             */
+            message: string | null;
+        };
+        /** WorkspaceUsageResponse */
+        "StaffAccessLaunchResponse.0a78ff8.WorkspaceUsageResponse": {
+            /**
+             * Cpu Cores
+             * @default null
+             */
+            cpu_cores: number | null;
+            /**
+             * Cpu Limit Cores
+             * @default null
+             */
+            cpu_limit_cores: number | null;
+            /**
+             * Disk Bytes
+             * @description The student's files, without the task data
+             * @default null
+             */
+            disk_bytes: number | null;
+            /**
+             * Disk Limit Bytes
+             * @default null
+             */
+            disk_limit_bytes: number | null;
+            /**
+             * Memory Bytes
+             * @default null
+             */
+            memory_bytes: number | null;
+            /**
+             * Memory Limit Bytes
+             * @default null
+             */
+            memory_limit_bytes: number | null;
+            /**
+             * Sampled At
+             * @default null
+             */
+            sampled_at: string | null;
+        };
+        /** StaffAccessSchema */
+        "StaffAccessSchema.7706a86": {
+            /** Reason */
+            reason: string;
+        };
         /** StageResponse */
         "StageResponse.7ed3705": {
             /**
@@ -7030,6 +7421,50 @@ export interface components {
              * @enum {string}
              */
             state: "not_started" | "open" | "grace" | "frozen" | "closed";
+        };
+        /**
+         * StopWorkspaceSchema
+         * @description Keeping a workspace closed needs a reason; a plain stop does not.
+         */
+        "StopWorkspaceSchema.7706a86": {
+            /**
+             * Keep Closed
+             * @default false
+             */
+            keep_closed: boolean;
+            /**
+             * Reason
+             * @default null
+             */
+            reason: string | null;
+        };
+        /** StudentWorkspaceResponse */
+        "StudentWorkspaceResponse.0a78ff8": {
+            /** Actions */
+            actions?: "restart"[];
+            /**
+             * @description Set while an organiser can open the student's workspace
+             * @default null
+             */
+            staff_access: components["schemas"]["StudentWorkspaceResponse.0a78ff8.StudentStaffAccessResponse"] | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "closed" | "kept_closed" | "restarting" | "restoring" | "resetting" | "problem" | "starting" | "stopping" | "running" | "stopped" | "not_opened" | "unknown";
+        };
+        /** StudentStaffAccessResponse */
+        "StudentWorkspaceResponse.0a78ff8.StudentStaffAccessResponse": {
+            /**
+             * Since
+             * @default null
+             */
+            since: string | null;
+            /**
+             * Until
+             * @default null
+             */
+            until: string | null;
         };
         /** SubmissionResponse */
         "SubmissionResponse.aad2a03": {
@@ -8265,6 +8700,39 @@ export interface components {
             starts_at: string;
             /** Status */
             status: string;
+            /**
+             * @description The live workspace, inside the window only
+             * @default null
+             */
+            workspace: components["schemas"]["TaskEnvironmentResponse.0a78ff8.StudentWorkspaceResponse"] | null;
+        };
+        /** StudentStaffAccessResponse */
+        "TaskEnvironmentResponse.0a78ff8.StudentStaffAccessResponse": {
+            /**
+             * Since
+             * @default null
+             */
+            since: string | null;
+            /**
+             * Until
+             * @default null
+             */
+            until: string | null;
+        };
+        /** StudentWorkspaceResponse */
+        "TaskEnvironmentResponse.0a78ff8.StudentWorkspaceResponse": {
+            /** Actions */
+            actions?: "restart"[];
+            /**
+             * @description Set while an organiser can open the student's workspace
+             * @default null
+             */
+            staff_access: components["schemas"]["TaskEnvironmentResponse.0a78ff8.StudentStaffAccessResponse"] | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "closed" | "kept_closed" | "restarting" | "restoring" | "resetting" | "problem" | "starting" | "stopping" | "running" | "stopped" | "not_opened" | "unknown";
         };
         /** TaskFileDeleteQuery */
         "TaskFileDeleteQuery.605fb63": {
@@ -9064,6 +9532,31 @@ export interface components {
              */
             user_code: string | null;
         };
+        /** WorkspaceBulkResponse */
+        "WorkspaceBulkResponse.0a78ff8": {
+            /** Results */
+            results: components["schemas"]["WorkspaceBulkResponse.0a78ff8.WorkspaceBulkResultResponse"][];
+        };
+        /** WorkspaceBulkResultResponse */
+        "WorkspaceBulkResponse.0a78ff8.WorkspaceBulkResultResponse": {
+            /**
+             * Code
+             * @default null
+             */
+            code: string | null;
+            /**
+             * Key
+             * @description The student's user id
+             */
+            key: string;
+            /**
+             * Message
+             * @default null
+             */
+            message: string | null;
+            /** Ok */
+            ok: boolean;
+        };
         /** WorkspaceImagesResponse */
         "WorkspaceImagesResponse.0a78ff8": {
             /** Auto Publish Lead Hours */
@@ -9072,6 +9565,13 @@ export interface components {
             available: boolean;
             /** Images */
             images: components["schemas"]["WorkspaceImagesResponse.0a78ff8.WorkspaceImageResponse"][];
+            /**
+             * Limits
+             * @description nanoColab's GET /v1/limits as last cached, or its built-in defaults
+             */
+            limits: {
+                [key: string]: unknown;
+            };
             /** Profiles */
             profiles: components["schemas"]["WorkspaceImagesResponse.0a78ff8.WorkspaceProfileResponse"][];
             workspace_gib: components["schemas"]["WorkspaceImagesResponse.0a78ff8.WorkspaceSizeResponse"];
@@ -9132,11 +9632,100 @@ export interface components {
         };
         /** WorkspaceListResponse */
         "WorkspaceListResponse.0a78ff8": {
+            /**
+             * Stale
+             * @description nanoColab did not answer, so these are the last known values
+             * @default false
+             */
+            stale: boolean;
+            /**
+             * Updated At
+             * @description When nanoColab built the live list
+             * @default null
+             */
+            updated_at: string | null;
             /** Workspaces */
             workspaces: components["schemas"]["WorkspaceListResponse.0a78ff8.WorkspaceRowResponse"][];
         };
+        /** KeptClosedResponse */
+        "WorkspaceListResponse.0a78ff8.KeptClosedResponse": {
+            /**
+             * By
+             * @default null
+             */
+            by: string | null;
+            /**
+             * Reason
+             * @default null
+             */
+            reason: string | null;
+            /**
+             * Since
+             * @default null
+             */
+            since: string | null;
+        };
+        /** StaffAccessResponse */
+        "WorkspaceListResponse.0a78ff8.StaffAccessResponse": {
+            /**
+             * By
+             * @description The staff member's name, for admins only
+             * @default null
+             */
+            by: string | null;
+            /**
+             * Session Id
+             * @description For admins, to end the access
+             * @default null
+             */
+            session_id: string | null;
+            /**
+             * Since
+             * @default null
+             */
+            since: string | null;
+            /**
+             * Until
+             * @default null
+             */
+            until: string | null;
+        };
+        /** WorkspaceExitResponse */
+        "WorkspaceListResponse.0a78ff8.WorkspaceExitResponse": {
+            /**
+             * At
+             * @default null
+             */
+            at: string | null;
+            /**
+             * Reason
+             * @description oom, staff, student, system, window, idle, cancelled or error
+             */
+            reason: string;
+        };
+        /** WorkspaceProblemResponse */
+        "WorkspaceListResponse.0a78ff8.WorkspaceProblemResponse": {
+            /**
+             * At
+             * @default null
+             */
+            at: string | null;
+            /** Code */
+            code: string;
+            /**
+             * Message
+             * @description nanoColab's text, for admins only
+             * @default null
+             */
+            message: string | null;
+        };
         /** WorkspaceRowResponse */
         "WorkspaceListResponse.0a78ff8.WorkspaceRowResponse": {
+            /**
+             * Actions
+             * @description What this viewer may do now; empty for the jury
+             */
+            actions?: ("open" | "restart" | "stop" | "end_access" | "release")[];
             /**
              * Alias
              * @description Null for the jury before a blind start
@@ -9148,6 +9737,19 @@ export interface components {
              * @default null
              */
             created_at: string | null;
+            /**
+             * @description For admins only
+             * @default null
+             */
+            kept_closed: components["schemas"]["WorkspaceListResponse.0a78ff8.KeptClosedResponse"] | null;
+            /**
+             * Last Activity At
+             * @description JupyterHub updates it about every five minutes
+             * @default null
+             */
+            last_activity_at: string | null;
+            /** @default null */
+            last_exit: components["schemas"]["WorkspaceListResponse.0a78ff8.WorkspaceExitResponse"] | null;
             /**
              * Last Launched At
              * @default null
@@ -9163,8 +9765,36 @@ export interface components {
              * @default null
              */
             last_submission_status: string | null;
+            /**
+             * Name
+             * @description The student's name, for admins only
+             * @default null
+             */
+            name: string | null;
             /** Opened */
             opened: boolean;
+            /** @default null */
+            problem: components["schemas"]["WorkspaceListResponse.0a78ff8.WorkspaceProblemResponse"] | null;
+            /**
+             * Staff Access
+             * @description Open staff access; none for the jury
+             */
+            staff_access?: components["schemas"]["WorkspaceListResponse.0a78ff8.StaffAccessResponse"][];
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "closed" | "kept_closed" | "restarting" | "restoring" | "resetting" | "problem" | "starting" | "stopping" | "running" | "stopped" | "not_opened" | "unknown";
+            /**
+             * State Since
+             * @default null
+             */
+            state_since: string | null;
+            /**
+             * @description Only while running
+             * @default null
+             */
+            usage: components["schemas"]["WorkspaceListResponse.0a78ff8.WorkspaceUsageResponse"] | null;
             /**
              * User Id
              * @description Null in the jury's alias views
@@ -9176,6 +9806,231 @@ export interface components {
              * @default null
              */
             username: string | null;
+            /**
+             * Waiting For Capacity
+             * @default false
+             */
+            waiting_for_capacity: boolean;
+        };
+        /** WorkspaceUsageResponse */
+        "WorkspaceListResponse.0a78ff8.WorkspaceUsageResponse": {
+            /**
+             * Cpu Cores
+             * @default null
+             */
+            cpu_cores: number | null;
+            /**
+             * Cpu Limit Cores
+             * @default null
+             */
+            cpu_limit_cores: number | null;
+            /**
+             * Disk Bytes
+             * @description The student's files, without the task data
+             * @default null
+             */
+            disk_bytes: number | null;
+            /**
+             * Disk Limit Bytes
+             * @default null
+             */
+            disk_limit_bytes: number | null;
+            /**
+             * Memory Bytes
+             * @default null
+             */
+            memory_bytes: number | null;
+            /**
+             * Memory Limit Bytes
+             * @default null
+             */
+            memory_limit_bytes: number | null;
+            /**
+             * Sampled At
+             * @default null
+             */
+            sampled_at: string | null;
+        };
+        /**
+         * WorkspaceLiveResponse
+         * @description One workspace as an action left it; the list adds names and submissions.
+         */
+        "WorkspaceLiveResponse.0a78ff8": {
+            /**
+             * Actions
+             * @description What this viewer may do now; empty for the jury
+             */
+            actions?: ("open" | "restart" | "stop" | "end_access" | "release")[];
+            /**
+             * @description For admins only
+             * @default null
+             */
+            kept_closed: components["schemas"]["WorkspaceLiveResponse.0a78ff8.KeptClosedResponse"] | null;
+            /**
+             * Last Activity At
+             * @description JupyterHub updates it about every five minutes
+             * @default null
+             */
+            last_activity_at: string | null;
+            /** @default null */
+            last_exit: components["schemas"]["WorkspaceLiveResponse.0a78ff8.WorkspaceExitResponse"] | null;
+            /** Opened */
+            opened: boolean;
+            /** @default null */
+            problem: components["schemas"]["WorkspaceLiveResponse.0a78ff8.WorkspaceProblemResponse"] | null;
+            /**
+             * Staff Access
+             * @description Open staff access; none for the jury
+             */
+            staff_access?: components["schemas"]["WorkspaceLiveResponse.0a78ff8.StaffAccessResponse"][];
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "closed" | "kept_closed" | "restarting" | "restoring" | "resetting" | "problem" | "starting" | "stopping" | "running" | "stopped" | "not_opened" | "unknown";
+            /**
+             * State Since
+             * @default null
+             */
+            state_since: string | null;
+            /**
+             * @description Only while running
+             * @default null
+             */
+            usage: components["schemas"]["WorkspaceLiveResponse.0a78ff8.WorkspaceUsageResponse"] | null;
+            /**
+             * User Id
+             * @description Null in the jury's alias views
+             * @default null
+             */
+            user_id: string | null;
+            /**
+             * Waiting For Capacity
+             * @default false
+             */
+            waiting_for_capacity: boolean;
+        };
+        /** KeptClosedResponse */
+        "WorkspaceLiveResponse.0a78ff8.KeptClosedResponse": {
+            /**
+             * By
+             * @default null
+             */
+            by: string | null;
+            /**
+             * Reason
+             * @default null
+             */
+            reason: string | null;
+            /**
+             * Since
+             * @default null
+             */
+            since: string | null;
+        };
+        /** StaffAccessResponse */
+        "WorkspaceLiveResponse.0a78ff8.StaffAccessResponse": {
+            /**
+             * By
+             * @description The staff member's name, for admins only
+             * @default null
+             */
+            by: string | null;
+            /**
+             * Session Id
+             * @description For admins, to end the access
+             * @default null
+             */
+            session_id: string | null;
+            /**
+             * Since
+             * @default null
+             */
+            since: string | null;
+            /**
+             * Until
+             * @default null
+             */
+            until: string | null;
+        };
+        /** WorkspaceExitResponse */
+        "WorkspaceLiveResponse.0a78ff8.WorkspaceExitResponse": {
+            /**
+             * At
+             * @default null
+             */
+            at: string | null;
+            /**
+             * Reason
+             * @description oom, staff, student, system, window, idle, cancelled or error
+             */
+            reason: string;
+        };
+        /** WorkspaceProblemResponse */
+        "WorkspaceLiveResponse.0a78ff8.WorkspaceProblemResponse": {
+            /**
+             * At
+             * @default null
+             */
+            at: string | null;
+            /** Code */
+            code: string;
+            /**
+             * Message
+             * @description nanoColab's text, for admins only
+             * @default null
+             */
+            message: string | null;
+        };
+        /** WorkspaceUsageResponse */
+        "WorkspaceLiveResponse.0a78ff8.WorkspaceUsageResponse": {
+            /**
+             * Cpu Cores
+             * @default null
+             */
+            cpu_cores: number | null;
+            /**
+             * Cpu Limit Cores
+             * @default null
+             */
+            cpu_limit_cores: number | null;
+            /**
+             * Disk Bytes
+             * @description The student's files, without the task data
+             * @default null
+             */
+            disk_bytes: number | null;
+            /**
+             * Disk Limit Bytes
+             * @default null
+             */
+            disk_limit_bytes: number | null;
+            /**
+             * Memory Bytes
+             * @default null
+             */
+            memory_bytes: number | null;
+            /**
+             * Memory Limit Bytes
+             * @default null
+             */
+            memory_limit_bytes: number | null;
+            /**
+             * Sampled At
+             * @default null
+             */
+            sampled_at: string | null;
+        };
+        /**
+         * WorkspaceReasonSchema
+         * @description An optional reason, for actions nanoColab audits without asking for one.
+         */
+        "WorkspaceReasonSchema.7706a86": {
+            /**
+             * Reason
+             * @default null
+             */
+            reason: string | null;
         };
         /**
          * WorkspaceSubmitSchema
@@ -10602,6 +11457,60 @@ export interface operations {
             };
         };
     };
+    "put__api_challenges_{challenge_id}_environments_{environment_id}_idle-shutdown": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                challenge_id: string;
+                environment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IdleShutdownSchema.7706a86"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvironmentResponse.0a78ff8"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+        };
+    };
     "post__api_challenges_{challenge_id}_environments_{environment_id}_publish": {
         parameters: {
             query?: never;
@@ -10711,6 +11620,389 @@ export interface operations {
             };
             /** @description Unprocessable Content */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+        };
+    };
+    "post__api_challenges_{challenge_id}_environments_{environment_id}_workspaces_bulk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                challenge_id: string;
+                environment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkWorkspaceSchema.7706a86"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceBulkResponse.0a78ff8"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+        };
+    };
+    "post__api_challenges_{challenge_id}_environments_{environment_id}_workspaces_{user_id}_release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                challenge_id: string;
+                environment_id: string;
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspaceReasonSchema.7706a86"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceLiveResponse.0a78ff8"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+        };
+    };
+    "post__api_challenges_{challenge_id}_environments_{environment_id}_workspaces_{user_id}_restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                challenge_id: string;
+                environment_id: string;
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspaceReasonSchema.7706a86"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceLiveResponse.0a78ff8"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+        };
+    };
+    "post__api_challenges_{challenge_id}_environments_{environment_id}_workspaces_{user_id}_staff-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                challenge_id: string;
+                environment_id: string;
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StaffAccessSchema.7706a86"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffAccessLaunchResponse.0a78ff8"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+        };
+    };
+    "post__api_challenges_{challenge_id}_environments_{environment_id}_workspaces_{user_id}_staff-access_end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                challenge_id: string;
+                environment_id: string;
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EndStaffAccessSchema.7706a86"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceLiveResponse.0a78ff8"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+        };
+    };
+    "post__api_challenges_{challenge_id}_environments_{environment_id}_workspaces_{user_id}_stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                challenge_id: string;
+                environment_id: string;
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StopWorkspaceSchema.7706a86"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceLiveResponse.0a78ff8"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12316,6 +13608,73 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EnvironmentLaunchResponse.0a78ff8"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+        };
+    };
+    "post__api_tasks_{task_id}_environment_restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudentWorkspaceResponse.0a78ff8"];
                 };
             };
             /** @description Forbidden */

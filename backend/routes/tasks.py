@@ -1211,9 +1211,10 @@ def _workspace_notebook(
     if not isinstance(source, environment_service.WorkspaceSource):
         return source
     db.session.commit()
-    meta = environment_service.export_metadata(source, SOLUTION_NOTEBOOK)
-    if not isinstance(meta, environment_service.ExportMeta):
-        return meta
+    described = environment_service.export_describe(source, [SOLUTION_NOTEBOOK])
+    if not isinstance(described, list):
+        return described
+    [meta] = described
     if expected_sha256 is not None and meta.sha256 != expected_sha256:
         return err("ERR_WORKSPACE_NOTEBOOK_CHANGED", 409)
     directory = incoming_dir()
@@ -1315,12 +1316,11 @@ def submit_workspace(
                 return source
             rules = parquet_rules(task)
             db.session.commit()
-            metas = []
-            for name in (SUBMISSION_PARQUET, SOLUTION_NOTEBOOK):
-                meta = environment_service.export_metadata(source, name)
-                if not isinstance(meta, environment_service.ExportMeta):
-                    return meta
-                metas.append(meta)
+            metas = environment_service.export_describe(
+                source, [SUBMISSION_PARQUET, SOLUTION_NOTEBOOK]
+            )
+            if not isinstance(metas, list):
+                return metas
             refused = _precheck(task, metas[0].sha256)
             if refused:
                 return refused

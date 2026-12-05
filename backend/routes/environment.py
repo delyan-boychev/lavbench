@@ -1,4 +1,4 @@
-"""nanoColab environments: admin publish and extension, jury read-only views, student launch."""
+"""nanoColab environments: publish, extension, live workspaces, staff actions and student launch."""
 
 from __future__ import annotations
 
@@ -13,21 +13,32 @@ from models import Challenge, Environment, Task, db
 from routes.tasks import check_task_started
 from schemas.environment import (
     WORKSPACE_DEFAULT_GIB,
-    WORKSPACE_MAX_GIB,
-    WORKSPACE_MIN_GIB,
+    BulkWorkspaceSchema,
+    EndStaffAccessSchema,
     ExtendEnvironmentSchema,
+    IdleShutdownSchema,
+    StaffAccessSchema,
+    StopWorkspaceSchema,
+    WorkspaceReasonSchema,
 )
 from schemas.responses import ErrorResponse
 from schemas.responses.environment import (
     EnvironmentLaunchResponse,
     EnvironmentListResponse,
     EnvironmentResponse,
+    StaffAccessLaunchResponse,
+    StudentWorkspaceResponse,
     TaskEnvironmentResponse,
+    WorkspaceBulkResponse,
     WorkspaceImagesResponse,
     WorkspaceListResponse,
+    WorkspaceLiveResponse,
 )
 from services import environment_service as envs
+from services import workspace_service as ws
 from services.environment_package import solution_path
+from services.nanocolab_client import STAFF, STUDENT
+from services.nanocolab_limits import current_limits, workspace_gib_range
 from utils.access import ensure_registered
 from utils.auth_utils import jury_access_required, login_required, rate_limit, role_required
 from utils.cache import invalidate_entity_cache
@@ -69,22 +80,22 @@ def _environment(challenge_id: Any, environment_id: Any) -> tuple[Environment, e
     security=[{"cookieAuth": []}],
 )
 def list_workspace_images() -> dict[str, Any] | ErrorResult:
-    """List nanoColab's workspace images and compute profiles, the size limits and publish lead."""
-    limits = {
-        "workspace_gib": {
-            "min": WORKSPACE_MIN_GIB,
-            "max": WORKSPACE_MAX_GIB,
-            "default": WORKSPACE_DEFAULT_GIB,
-        },
+    """List nanoColab's workspace images and compute profiles, its published limits, the
+    work space range and the publish lead."""
+    catalog: dict[str, Any] = {"available": False, "images": [], "profiles": []}
+    if envs.nanocolab_enabled():
+        end_db_transaction()
+        listed = envs.workspace_catalog()
+        if isinstance(listed, tuple):
+            return listed
+        catalog = {"available": True, **listed}
+    low, high = workspace_gib_range()
+    return {
+        **catalog,
+        "workspace_gib": {"min": low, "max": high, "default": WORKSPACE_DEFAULT_GIB},
         "auto_publish_lead_hours": Config.NANOCOLAB_AUTO_PUBLISH_LEAD_HOURS,
+        "limits": current_limits(),
     }
-    if not envs.nanocolab_enabled():
-        return {"available": False, "images": [], "profiles": [], **limits}
-    end_db_transaction()
-    catalog = envs.workspace_catalog()
-    if isinstance(catalog, tuple):
-        return catalog
-    return {"available": True, **catalog, **limits}
 
 
 @environment_bp.route("/challenges/<uuid:challenge_id>/environments", methods=["GET"])
@@ -170,6 +181,34 @@ def extend_environment(
 
 
 @environment_bp.route(
+    "/challenges/<uuid:challenge_id>/environments/<uuid:environment_id>/idle-shutdown",
+    methods=["PUT"],
+)
+@role_required(["admin"])
+@api.validate(
+    json=IdleShutdownSchema,
+    resp=Response(
+        HTTP_200=EnvironmentResponse,
+        HTTP_404=ErrorResponse,
+        HTTP_409=ErrorResponse,
+        HTTP_422=ErrorResponse,
+    ),
+    tags=["Environment"],
+    security=[{"cookieAuth": []}],
+)
+def set_idle_shutdown(
+    challenge_id: Any, environment_id: Any, json: IdleShutdownSchema
+) -> dict[str, Any] | ErrorResult:
+    """Set how long a test stage's server may stay idle before nanoColab stops it; null
+    never stops it. Contest stages never stop idle servers."""
+    env, owner = _environment(challenge_id, environment_id)
+    error = envs.set_idle_shutdown(env, json.idle_shutdown_seconds, request.user["user_id"])
+    if error:
+        return error
+    return envs.environment_dict(env, owner)
+
+
+@environment_bp.route(
     "/challenges/<uuid:challenge_id>/environments/<uuid:environment_id>/workspaces",
     methods=["GET"],
 )
@@ -181,10 +220,162 @@ def extend_environment(
     security=[{"cookieAuth": []}],
 )
 def list_workspaces(challenge_id: Any, environment_id: Any) -> dict[str, Any]:
-    """List every student with their workspace and latest submission, as ``utils.identity``
-    lets this viewer see them."""
+    """List every student with their live workspace, the actions this viewer may take and the
+    latest submission, as ``utils.identity`` lets this viewer see them. nanoColab is asked at
+    most once per 15 s per stage; ``stale`` marks the last known values when it does not answer."""
     env, owner = _environment(challenge_id, environment_id)
-    return {"workspaces": envs.workspace_rows(env, owner, request.user["role"])}
+    return ws.workspace_list(env, owner, request.user["role"])
+
+
+WORKSPACE_URL = (
+    "/challenges/<uuid:challenge_id>/environments/<uuid:environment_id>/workspaces/<uuid:user_id>"
+)
+WORKSPACE_ERRORS = {
+    "HTTP_404": ErrorResponse,
+    "HTTP_409": ErrorResponse,
+    "HTTP_422": ErrorResponse,
+    "HTTP_503": ErrorResponse,
+}
+
+
+def _target(challenge_id: Any, environment_id: Any, user_id: Any) -> ws.Target | ErrorResult:
+    env, owner = _environment(challenge_id, environment_id)
+    return ws.target(env, owner, user_id)
+
+
+@environment_bp.route(f"{WORKSPACE_URL}/stop", methods=["POST"])
+@role_required(["admin"])
+@rate_limit(max_requests=30, window_seconds=60)
+@api.validate(
+    json=StopWorkspaceSchema,
+    resp=Response(HTTP_200=WorkspaceLiveResponse, **WORKSPACE_ERRORS),
+    tags=["Environment"],
+    security=[{"cookieAuth": []}],
+)
+def stop_workspace(
+    challenge_id: Any, environment_id: Any, user_id: Any, json: StopWorkspaceSchema
+) -> dict[str, Any] | ErrorResult:
+    """Stop a student's server; their saved files stay. ``keep_closed`` (with a reason) also
+    refuses every launch until an admin releases the workspace. Returns the new row."""
+    item = _target(challenge_id, environment_id, user_id)
+    if not isinstance(item, ws.Target):
+        return item
+    return ws.stop(item, request.user["user_id"], json.keep_closed, json.reason)
+
+
+@environment_bp.route(f"{WORKSPACE_URL}/release", methods=["POST"])
+@role_required(["admin"])
+@rate_limit(max_requests=30, window_seconds=60)
+@api.validate(
+    json=WorkspaceReasonSchema,
+    resp=Response(HTTP_200=WorkspaceLiveResponse, **WORKSPACE_ERRORS),
+    tags=["Environment"],
+    security=[{"cookieAuth": []}],
+)
+def release_workspace(
+    challenge_id: Any, environment_id: Any, user_id: Any, json: WorkspaceReasonSchema
+) -> dict[str, Any] | ErrorResult:
+    """Let the student open a kept-closed workspace again; the server stays off."""
+    item = _target(challenge_id, environment_id, user_id)
+    if not isinstance(item, ws.Target):
+        return item
+    return ws.release(item, request.user["user_id"], json.reason)
+
+
+@environment_bp.route(f"{WORKSPACE_URL}/restart", methods=["POST"])
+@role_required(["admin"])
+@rate_limit(max_requests=30, window_seconds=60)
+@api.validate(
+    json=WorkspaceReasonSchema,
+    resp=Response(HTTP_202=WorkspaceLiveResponse, **WORKSPACE_ERRORS),
+    tags=["Environment"],
+    security=[{"cookieAuth": []}],
+)
+def restart_workspace(
+    challenge_id: Any, environment_id: Any, user_id: Any, json: WorkspaceReasonSchema
+) -> tuple[dict[str, Any], int] | ErrorResult:
+    """Restart a running student server: running code stops, saved files stay. An
+    ``Idempotency-Key`` header makes a retry of the same click restart only once."""
+    item = _target(challenge_id, environment_id, user_id)
+    if not isinstance(item, ws.Target):
+        return item
+    admin_id = request.user["user_id"]
+    key = ws.restart_key(admin_id, request.headers.get("Idempotency-Key"), item.workspace_id)
+    result = ws.restart(item, admin_id, STAFF, key, json.reason)
+    return result if isinstance(result, tuple) else (result, 202)
+
+
+@environment_bp.route(f"{WORKSPACE_URL}/staff-access", methods=["POST"])
+@role_required(["admin"])
+@rate_limit(max_requests=10, window_seconds=60)
+@api.validate(
+    json=StaffAccessSchema,
+    resp=Response(HTTP_200=StaffAccessLaunchResponse, **WORKSPACE_ERRORS),
+    tags=["Environment"],
+    security=[{"cookieAuth": []}],
+)
+def start_staff_access(
+    challenge_id: Any, environment_id: Any, user_id: Any, json: StaffAccessSchema
+) -> tuple[dict[str, Any], int, dict[str, str]] | ErrorResult:
+    """Open a student's running workspace to this admin for 30 minutes; opening it again
+    renews it. The browser posts the token to ``launch_url`` in a new tab, and JupyterHub then
+    asks the admin once to authorize access to the student's server. The student's card shows
+    the access, and nanoColab sees the student's alias only."""
+    item = _target(challenge_id, environment_id, user_id)
+    if not isinstance(item, ws.Target):
+        return item
+    result = ws.start_staff_access(item, request.user["user_id"], json.reason)
+    if isinstance(result, tuple):
+        return result
+    return result, 200, {"Cache-Control": "no-store"}
+
+
+@environment_bp.route(f"{WORKSPACE_URL}/staff-access/end", methods=["POST"])
+@role_required(["admin"])
+@rate_limit(max_requests=30, window_seconds=60)
+@api.validate(
+    json=EndStaffAccessSchema,
+    resp=Response(HTTP_200=WorkspaceLiveResponse, **WORKSPACE_ERRORS),
+    tags=["Environment"],
+    security=[{"cookieAuth": []}],
+)
+def end_staff_access(
+    challenge_id: Any, environment_id: Any, user_id: Any, json: EndStaffAccessSchema
+) -> dict[str, Any] | ErrorResult:
+    """End a staff access to a student's workspace at once."""
+    item = _target(challenge_id, environment_id, user_id)
+    if not isinstance(item, ws.Target):
+        return item
+    return ws.end_staff_access(item, request.user["user_id"], json.session_id, json.reason)
+
+
+@environment_bp.route(
+    "/challenges/<uuid:challenge_id>/environments/<uuid:environment_id>/workspaces/bulk",
+    methods=["POST"],
+)
+@role_required(["admin"])
+@rate_limit(max_requests=10, window_seconds=60)
+@api.validate(
+    json=BulkWorkspaceSchema,
+    resp=Response(HTTP_200=WorkspaceBulkResponse, **WORKSPACE_ERRORS),
+    tags=["Environment"],
+    security=[{"cookieAuth": []}],
+)
+def bulk_workspaces(
+    challenge_id: Any, environment_id: Any, json: BulkWorkspaceSchema
+) -> dict[str, Any] | ErrorResult:
+    """Stop or restart the selected students' workspaces, never keeping them closed;
+    ``confirm_count`` must equal the number selected. One result per student."""
+    env, owner = _environment(challenge_id, environment_id)
+    return ws.bulk(
+        env,
+        owner,
+        json.action,
+        json.user_ids,
+        request.user["user_id"],
+        request.headers.get("Idempotency-Key"),
+        json.reason,
+    )
 
 
 @environment_bp.route("/challenges/<uuid:challenge_id>/environment/live", methods=["GET"])
@@ -240,7 +431,7 @@ def get_task_environment(task_id: Any) -> dict[str, Any] | ErrorResult:
     if env is None or not env.enabled:
         return err("ERR_ENVIRONMENT_NOT_ENABLED", 409)
     timezone = owner.challenge.timezone or "UTC"
-    return {
+    body = {
         "status": envs.student_status(env, owner),
         # The start has passed but the workspaces are not published, so no time is shown
         "overdue": envs.environment_phase(env, owner) == "overdue",
@@ -249,6 +440,8 @@ def get_task_environment(task_id: Any) -> dict[str, Any] | ErrorResult:
         "starts_at": to_tz_iso(owner.start, timezone),
         "ends_at": to_tz_iso(owner.ends_at, timezone),
     }
+    body["workspace"] = ws.student_workspace(env, owner, request.user["user_id"])
+    return body
 
 
 @environment_bp.route("/tasks/<uuid:task_id>/environment/launch", methods=["POST"])
@@ -277,3 +470,39 @@ def launch_task_environment(
     if isinstance(result, tuple):
         return result
     return result, 200, {"Cache-Control": "no-store"}
+
+
+@environment_bp.route("/tasks/<uuid:task_id>/environment/restart", methods=["POST"])
+@login_required
+@role_required(["competitor"])
+@rate_limit(max_requests=5, window_seconds=600)
+@api.validate(
+    resp=Response(
+        HTTP_202=StudentWorkspaceResponse,
+        HTTP_403=ErrorResponse,
+        HTTP_404=ErrorResponse,
+        HTTP_409=ErrorResponse,
+        HTTP_503=ErrorResponse,
+    ),
+    tags=["Environment"],
+    security=[{"cookieAuth": []}],
+)
+def restart_task_environment(task_id: Any) -> tuple[dict[str, Any], int] | ErrorResult:
+    """Restart the student's own running workspace: running code stops, saved files stay.
+    An ``Idempotency-Key`` header makes a retry of the same click restart only once."""
+    task = _student_task(task_id)
+    if not isinstance(task, Task):
+        return task
+    owner = envs.owner_of_task(task)
+    env = owner.environment()
+    if env is None or not env.enabled:
+        return err("ERR_ENVIRONMENT_NOT_ENABLED", 409)
+    if envs.student_status(env, owner) in ("not_open", "closed"):
+        return err("ERR_ENVIRONMENT_NOT_OPEN", 409)
+    user_id = request.user["user_id"]
+    item = ws.target(env, owner, user_id)
+    if not isinstance(item, ws.Target):
+        return item
+    key = ws.restart_key(user_id, request.headers.get("Idempotency-Key"), item.workspace_id)
+    result = ws.restart(item, user_id, STUDENT, key, None)
+    return result if isinstance(result, tuple) else (result, 202)

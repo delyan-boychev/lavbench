@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -50,6 +50,9 @@ class EnvironmentResponse(BaseModel):
     workspace_gib: int
     data_gib: int
     disk_gib: int
+    idle_shutdown_seconds: int | None = Field(
+        None, description="Practice rounds only: nanoColab stops servers idle this long"
+    )
     gpu_type: str | None = None
     image_id: str
     image_name: str | None = None
@@ -107,15 +110,93 @@ class WorkspaceImagesResponse(BaseModel):
     profiles: list[WorkspaceProfileResponse]
     workspace_gib: WorkspaceSizeResponse
     auto_publish_lead_hours: int
+    limits: dict[str, Any] = Field(
+        description="nanoColab's GET /v1/limits as last cached, or its built-in defaults"
+    )
 
     model_config = RESPONSE_CONFIG
 
 
-class WorkspaceRowResponse(BaseModel):
+WorkspaceState = Literal[
+    "closed",
+    "kept_closed",
+    "restarting",
+    "restoring",
+    "resetting",
+    "problem",
+    "starting",
+    "stopping",
+    "running",
+    "stopped",
+    "not_opened",
+    "unknown",
+]
+WorkspaceAction = Literal["open", "restart", "stop", "end_access", "release"]
+
+
+class WorkspaceProblemResponse(BaseModel):
+    code: str
+    message: str | None = Field(None, description="nanoColab's text, for admins only")
+    at: str | None = None
+
+
+class WorkspaceExitResponse(BaseModel):
+    reason: str = Field(description="oom, staff, student, system, window, idle, cancelled or error")
+    at: str | None = None
+
+
+class WorkspaceUsageResponse(BaseModel):
+    cpu_cores: float | None = None
+    cpu_limit_cores: float | None = None
+    memory_bytes: int | None = None
+    memory_limit_bytes: int | None = None
+    disk_bytes: int | None = Field(None, description="The student's files, without the task data")
+    disk_limit_bytes: int | None = None
+    sampled_at: str | None = None
+
+
+class StaffAccessResponse(BaseModel):
+    session_id: str | None = Field(None, description="For admins, to end the access")
+    by: str | None = Field(None, description="The staff member's name, for admins only")
+    since: str | None = None
+    until: str | None = None
+
+
+class KeptClosedResponse(BaseModel):
+    by: str | None = None
+    reason: str | None = None
+    since: str | None = None
+
+
+class WorkspaceLiveResponse(BaseModel):
+    """One workspace as an action left it; the list adds names and submissions."""
+
     user_id: UUID | None = Field(None, description="Null in the jury's alias views")
-    alias: str | None = Field(None, description="Null for the jury before a blind start")
-    username: str | None = None
     opened: bool
+    state: WorkspaceState
+    state_since: str | None = None
+    waiting_for_capacity: bool = False
+    problem: WorkspaceProblemResponse | None = None
+    last_exit: WorkspaceExitResponse | None = None
+    last_activity_at: str | None = Field(
+        None, description="JupyterHub updates it about every five minutes"
+    )
+    usage: WorkspaceUsageResponse | None = Field(None, description="Only while running")
+    staff_access: list[StaffAccessResponse] = Field(
+        default_factory=list, description="Open staff access; none for the jury"
+    )
+    kept_closed: KeptClosedResponse | None = Field(None, description="For admins only")
+    actions: list[WorkspaceAction] = Field(
+        default_factory=list, description="What this viewer may do now; empty for the jury"
+    )
+
+    model_config = RESPONSE_CONFIG
+
+
+class WorkspaceRowResponse(WorkspaceLiveResponse):
+    alias: str | None = Field(None, description="Null for the jury before a blind start")
+    name: str | None = Field(None, description="The student's name, for admins only")
+    username: str | None = None
     created_at: str | None = None
     last_launched_at: str | None = None
     last_submission_at: str | None = None
@@ -123,7 +204,26 @@ class WorkspaceRowResponse(BaseModel):
 
 
 class WorkspaceListResponse(BaseModel):
+    updated_at: str | None = Field(None, description="When nanoColab built the live list")
+    stale: bool = Field(
+        False, description="nanoColab did not answer, so these are the last known values"
+    )
     workspaces: list[WorkspaceRowResponse]
+
+    model_config = RESPONSE_CONFIG
+
+
+class StudentStaffAccessResponse(BaseModel):
+    since: str | None = None
+    until: str | None = None
+
+
+class StudentWorkspaceResponse(BaseModel):
+    state: WorkspaceState
+    actions: list[Literal["restart"]] = Field(default_factory=list)
+    staff_access: StudentStaffAccessResponse | None = Field(
+        None, description="Set while an organiser can open the student's workspace"
+    )
 
     model_config = RESPONSE_CONFIG
 
@@ -135,6 +235,40 @@ class TaskEnvironmentResponse(BaseModel):
     open_path: str
     starts_at: str
     ends_at: str
+    workspace: StudentWorkspaceResponse | None = Field(
+        None, description="The live workspace, inside the window only"
+    )
+
+    model_config = RESPONSE_CONFIG
+
+
+class StaffAccessLaunchResponse(BaseModel):
+    """Post launch_token to launch_url in a new tab, as a student launch does."""
+
+    launch_url: str
+    launch_token: str
+    expires_at: str = Field(description="When the single-use launch token expires")
+    session_id: str
+    until: str | None = Field(None, description="When the staff access ends")
+    authorize_access: bool = Field(
+        True,
+        description="JupyterHub asks the staff member to authorize access to the student's "
+        "server once per session; they click Authorize",
+    )
+    workspace: WorkspaceLiveResponse
+
+    model_config = RESPONSE_CONFIG
+
+
+class WorkspaceBulkResultResponse(BaseModel):
+    key: str = Field(description="The student's user id")
+    ok: bool
+    code: str | None = None
+    message: str | None = None
+
+
+class WorkspaceBulkResponse(BaseModel):
+    results: list[WorkspaceBulkResultResponse]
 
     model_config = RESPONSE_CONFIG
 

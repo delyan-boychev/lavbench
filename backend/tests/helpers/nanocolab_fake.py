@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import copy
 import hashlib
 import json
 import re
@@ -11,7 +12,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import requests
 from jsonschema import Draft202012Validator
@@ -20,7 +21,8 @@ from referencing.jsonschema import DRAFT202012
 
 from config import Config
 from services import nanocolab_client
-from utils.cache_utils import get_coordination_client
+from services.nanocolab_limits import FALLBACK_LIMITS
+from utils.cache_utils import get_coordination_client, get_redis_client
 
 SPEC_PATH = Path(__file__).resolve().parent.parent / "contracts" / "nanocolab-v1.openapi.json"
 SPEC: dict[str, Any] = json.loads(SPEC_PATH.read_text(encoding="utf-8"))
@@ -29,14 +31,9 @@ _REGISTRY = Registry().with_resource("urn:nanocolab", Resource(SPEC, DRAFT202012
 API_URL = "https://nanocolab.test"
 STORAGE_URL = "https://storage.nanocolab.test"
 API_KEY = "ncak_testkey0_" + "s" * 40
-IMMUTABLE_AFTER_PUBLISH = (
-    "starts_at",
-    "profile",
-    "image_id",
-    "asset_version",
-    "max_attendance",
-    "retention_days",
-)
+PROBLEM_BASE = "tag:noai-bg.com,2026:nanocolab/problems/"
+FROZEN_AFTER_PUBLISH = ("starts_at", "profile", "image_id", "asset_version")
+GROW_ONLY = ("max_attendance", "retention_days")
 IMAGES = [
     {
         "image_id": "python-ml",
@@ -45,6 +42,9 @@ IMAGES = [
         "digest": "registry.test/workspace-python-ml@sha256:" + "a" * 64,
         "packages": [{"name": "pandas", "version": "2.2.3"}],
         "default": True,
+        "kind": "base",
+        "accelerator": "cpu",
+        "build_state": "READY",
     },
     {
         "image_id": "python-base",
@@ -53,11 +53,10 @@ IMAGES = [
         "digest": "registry.test/workspace-python-base@sha256:" + "b" * 64,
         "packages": [],
         "default": False,
+        "kind": "base",
+        "accelerator": "cpu",
+        "build_state": "READY",
     },
-]
-PROFILES = [
-    {"id": "cpu-compact", "name": "CPU Compact", "cpu_cores": 2, "memory_gib": 8},
-    {"id": "cpu-standard", "name": "CPU Standard", "cpu_cores": 2, "memory_gib": 12},
 ]
 
 
@@ -70,29 +69,66 @@ def _operation(template: str, method: str) -> dict[str, Any]:
     return operation
 
 
-def _json_schema_pointer(template: str, method: str, where: str) -> str:
+def _schema_pointer(template: str, method: str, where: str, media: str) -> str:
     escaped = template.replace("~", "~0").replace("/", "~1")
-    return f"/paths/{escaped}/{method.lower()}/{where}/content/application~1json/schema"
+    return f"/paths/{escaped}/{method.lower()}/{where}/content/{media.replace('/', '~1')}/schema"
 
 
 def validate_request(template: str, method: str, body: Any) -> None:
     if "requestBody" not in _operation(template, method):
         assert body is None, f"{method} {template} takes no body"
         return
-    pointer = _json_schema_pointer(template, method, "requestBody")
+    pointer = _schema_pointer(template, method, "requestBody", "application/json")
     schema_validator(pointer).validate(body)
+
+
+def problem_status(template: str, method: str, code: str) -> int:
+    """The one status the spec gives this code on this operation."""
+    for status, response in _operation(template, method)["responses"].items():
+        if code in response.get("x-problem-codes", []):
+            return int(status)
+    raise AssertionError(f"{method} {template} never answers {code}")
 
 
 def validate_response(template: str, method: str, status: int, body: Any) -> None:
     responses = _operation(template, method)["responses"]
     assert str(status) in responses, f"{method} {template} never answers {status}"
-    if "application/json" not in responses[str(status)].get("content", {}):
+    content = responses[str(status)].get("content", {})
+    if "application/problem+json" in content:
+        assert body["code"] in responses[str(status)]["x-problem-codes"]
+        media = "application/problem+json"
+    elif "application/json" in content:
+        media = "application/json"
+    else:
         return
-    pointer = _json_schema_pointer(template, method, f"responses/{status}")
+    pointer = _schema_pointer(template, method, f"responses/{status}", media)
     schema_validator(pointer).validate(body)
 
 
+def problem_body(code: str, status: int, detail: str, **members: Any) -> dict[str, Any]:
+    return {
+        "type": PROBLEM_BASE + code,
+        "title": code.replace("_", " ").capitalize(),
+        "status": status,
+        "detail": detail,
+        "instance": f"urn:uuid:{uuid.uuid4()}",
+        "code": code,
+        **members,
+    }
+
+
+class ProblemError(Exception):
+    """Raised by a handler and answered as application/problem+json."""
+
+    def __init__(self, code: str, detail: str = "Refused", **members: Any) -> None:
+        super().__init__(code)
+        self.code = code
+        self.detail = detail
+        self.members = members
+
+
 ROUTES = [
+    ("GET", "/v1/limits"),
     ("GET", "/v1/images"),
     ("POST", "/v1/assets/{version}/uploads"),
     ("POST", "/v1/assets/{version}/complete"),
@@ -100,10 +136,17 @@ ROUTES = [
     ("PUT", "/v1/events/{external_id}"),
     ("GET", "/v1/events/{external_id}/readiness"),
     ("PUT", "/v1/events/{external_id}/workspaces/{external_user_id}"),
+    ("POST", "/v1/events/{external_id}/workspaces"),
+    ("GET", "/v1/events/{external_id}/workspaces"),
     ("POST", "/v1/workspaces/{workspace_id}/launch"),
+    ("POST", "/v1/workspaces/{workspace_id}/stop"),
+    ("POST", "/v1/workspaces/{workspace_id}/release"),
+    ("POST", "/v1/workspaces/{workspace_id}/restart"),
+    ("POST", "/v1/workspaces/{workspace_id}/staff-sessions"),
+    ("POST", "/v1/workspaces/{workspace_id}/staff-sessions/{session_id}/end"),
     ("GET", "/v1/events"),
     ("POST", "/v1/events/{external_id}/cancel"),
-    ("POST", "/v1/workspaces/{workspace_id}/export/metadata"),
+    ("POST", "/v1/workspaces/{workspace_id}/export/describe"),
     ("POST", "/v1/workspaces/{workspace_id}/export/raw"),
 ]
 
@@ -127,12 +170,23 @@ def _parse(value: str) -> datetime:
     return datetime.fromisoformat(value)
 
 
+def _now() -> str:
+    return _iso(datetime.now(UTC))
+
+
+def _entity_tag(body: dict[str, Any]) -> str:
+    digest = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+    return f'"{digest[:32]}"'
+
+
 class FakeNanoColab(requests.adapters.BaseAdapter):
     """Answers the client like nanoColab /v1 would, keeping state in memory."""
 
     def __init__(self) -> None:
         super().__init__()
         self.calls: list[tuple[str, str]] = []
+        # Every call as (method, template, headers, body), to check what LavBench sent
+        self.requests: list[tuple[str, str, dict[str, str], Any]] = []
         self.assets: dict[str, dict[str, Any]] = {}
         self.events: dict[str, dict[str, Any]] = {}
         self.workspaces: dict[str, dict[str, Any]] = {}
@@ -150,19 +204,55 @@ class FakeNanoColab(requests.adapters.BaseAdapter):
         self.raw_body: bytes | None = None
         # Every export request as (workspace_id, body), to check what LavBench asked for
         self.export_requests: list[tuple[str, dict[str, Any]]] = []
-        self.profiles: list[dict[str, Any]] = [dict(p) for p in PROFILES]
+        self.limits: dict[str, Any] = copy.deepcopy(FALLBACK_LIMITS)
+        self.limits["client"] = {
+            "client_id": "lavbench",
+            "key_id": "testkey0",
+            "key_expires_at": None,
+            "scopes": sorted(nanocolab_client.REQUIRED_SCOPES),
+        }
         self.images: list[dict[str, Any]] = [dict(i) for i in IMAGES]
+        self.page_size = 1000
+        self.idempotency: dict[str, tuple[str, dict[str, Any]]] = {}
+        self.status_observed_at: str | None = _now()
+
+    @property
+    def profiles(self) -> list[dict[str, Any]]:
+        profiles: list[dict[str, Any]] = self.limits["compute"]["cpu_profiles"]
+        return profiles
+
+    @profiles.setter
+    def profiles(self, value: list[dict[str, Any]]) -> None:
+        self.limits["compute"]["cpu_profiles"] = value
 
     def fail(
         self,
         method: str,
         template: str,
-        status: int,
-        detail: Any,
+        code: str | None = None,
+        *,
+        status: int | None = None,
+        detail: str = "Refused",
         headers: dict[str, str] | None = None,
+        **members: Any,
     ) -> None:
-        """Make the next calls to one route fail with this status and detail."""
-        self.failures[(method, template)] = (status, detail, headers or {})
+        """Make the next calls to one route fail with this problem code.
+
+        ``code=None`` with a ``status`` answers without a problem body, as a proxy or the
+        edge rate limit would.
+        """
+        headers = dict(headers or {})
+        if code is None:
+            assert status is not None
+            self.failures[(method, template)] = (status, None, headers)
+            return
+        status = status or problem_status(template, method, code)
+        retry = members.get("retry_after_seconds")
+        if retry is not None:
+            headers.setdefault("Retry-After", str(retry))
+        body = problem_body(code, status, detail, **members)
+        validate_response(template, method, status, body)
+        self.failures[(method, template)] = (status, body, headers)
 
     def close(self) -> None:
         return None
@@ -176,26 +266,38 @@ class FakeNanoColab(requests.adapters.BaseAdapter):
         matched = _match(method, parts.path)
         assert matched, f"the client called an unknown route: {method} {parts.path}"
         template, params = matched
+        assert not _operation(template, method).get("deprecated"), f"{template} is deprecated"
         body = json.loads(request.body) if request.body else None
         validate_request(template, method, body)
+        headers = {str(k): str(v) for k, v in request.headers.items()}
         self.calls.append((method, template))
+        self.requests.append((method, template, headers, body))
+        params["query"] = parts.query
         if "/export" in template:
             self.export_requests.append((params["workspace_id"], body))
-        if template == "/v1/workspaces/{workspace_id}/export/raw" and (
-            (method, template) not in self.failures
-        ):
-            return self._raw_export(request, params["workspace_id"], body)
         if (method, template) in self.failures:
-            status, detail, headers = self.failures[(method, template)]
-            payload: Any = {"detail": detail}
-            # Tests may inject statuses the spec does not list, such as a proxy's 502
-            if str(status) in _operation(template, method)["responses"]:
-                validate_response(template, method, status, payload)
-        else:
-            status, payload = self._handle(method, template, params, body)
-            headers = {}
+            status, payload, answer_headers = self.failures[(method, template)]
+            return self._response(request, status, payload, answer_headers)
+        try:
+            if template == "/v1/workspaces/{workspace_id}/export/raw":
+                return self._raw_export(request, params["workspace_id"], body)
+            status, payload, answer_headers = self._handle(method, template, params, body, headers)
+        except ProblemError as problem:
+            return self._problem(request, template, method, problem)
+        if status != 304:
             validate_response(template, method, status, payload)
-        return self._response(request, status, payload, headers)
+        return self._response(request, status, payload, answer_headers)
+
+    def _problem(
+        self, request: requests.PreparedRequest, template: str, method: str, problem: ProblemError
+    ) -> requests.Response:
+        status = problem_status(template, method, problem.code)
+        body = problem_body(problem.code, status, problem.detail, **problem.members)
+        validate_response(template, method, status, body)
+        headers = {}
+        if problem.members.get("retry_after_seconds") is not None:
+            headers["Retry-After"] = str(problem.members["retry_after_seconds"])
+        return self._response(request, status, body, headers)
 
     def _response(
         self,
@@ -208,7 +310,9 @@ class FakeNanoColab(requests.adapters.BaseAdapter):
         response.status_code = status
         response.request = request
         response.url = request.url or ""
-        response.headers.update({"Content-Type": "application/json", **headers})
+        problem = status >= 400 and isinstance(payload, dict)
+        kind = "application/problem+json" if problem else "application/json"
+        response.headers.update({"Content-Type": kind, **headers})
         response._content = json.dumps(payload).encode() if payload is not None else b""
         return response
 
@@ -249,6 +353,7 @@ class FakeNanoColab(requests.adapters.BaseAdapter):
 
     def _event_response(self, external_id: str) -> dict[str, Any]:
         event = self.events[external_id]
+        retention = int(event.get("retention_days", 1))
         return {
             "event_id": str(uuid.uuid5(uuid.NAMESPACE_URL, external_id)),
             "external_id": external_id,
@@ -259,6 +364,11 @@ class FakeNanoColab(requests.adapters.BaseAdapter):
             "effective_ends_at": event["ends_at"],
             "published_at": event.get("published_at"),
             "max_attendance": event["max_attendance"],
+            "retention_days": retention,
+            "purge_after": _iso(_parse(event["ends_at"]) + timedelta(days=retention)),
+            "idle_shutdown_seconds": event.get("idle_shutdown_seconds"),
+            "profile": {**event["profile"], "provisioned_disk_gib": None},
+            "package_bytes": None,
             "export_paths": event.get("export_paths", []),
             "image_id": event["image_id"],
             "environment_digest": next(
@@ -267,11 +377,41 @@ class FakeNanoColab(requests.adapters.BaseAdapter):
             "cancelled_at": event.get("cancelled_at"),
         }
 
+    def _event(self, external_id: str) -> dict[str, Any]:
+        event = self.events.get(external_id)
+        if event is None:
+            raise ProblemError("EVENT_NOT_FOUND", "Event not found")
+        return event
+
     def _handle(
+        self,
+        method: str,
+        template: str,
+        params: dict[str, str],
+        body: Any,
+        headers: dict[str, str],
+    ) -> tuple[int, Any, dict[str, str]]:
+        if template == "/v1/limits":
+            tag = _entity_tag(self.limits)
+            cache = {"ETag": tag, "Cache-Control": "private, max-age=300"}
+            if headers.get("If-None-Match") == tag:
+                return 304, None, cache
+            return 200, self.limits, cache
+        if template == "/v1/events/{external_id}/workspaces" and method == "POST":
+            return 200, self._roster(params["external_id"], body), {}
+        if template == "/v1/events/{external_id}/workspaces":
+            return 200, self._list(params["external_id"], params["query"]), {}
+        if template.startswith("/v1/workspaces/{workspace_id}/") and "/export/" not in template:
+            action = template.removeprefix("/v1/workspaces/{workspace_id}/")
+            return self._workspace_action(action, params, body, headers)
+        status, payload = self._handle_events(method, template, params, body)
+        return status, payload, {}
+
+    def _handle_events(
         self, method: str, template: str, params: dict[str, str], body: Any
     ) -> tuple[int, Any]:
         if template == "/v1/images":
-            return 200, {"images": self.images, "profiles": self.profiles}
+            return 200, {"images": self.images, "profiles": []}
         if template == "/v1/assets/{version}/uploads":
             version = params["version"]
             if version in self.assets and self.assets[version]["state"] != "UPLOADING":
@@ -285,21 +425,19 @@ class FakeNanoColab(requests.adapters.BaseAdapter):
         if template == "/v1/assets/{version}/complete":
             asset = self.assets.get(params["version"])
             if asset is None:
-                return 404, {"detail": "Asset not found"}
+                raise ProblemError("ASSET_NOT_FOUND", "Asset not found")
             if not asset.get("uploaded"):
-                return 409, {"detail": "The ZIP has not been uploaded"}
+                raise ProblemError("ASSET_UPLOAD_INCOMPLETE", "The ZIP has not been uploaded")
             asset.update(state=self.complete_state, error=self.complete_error)
             return 202, self._asset(params["version"])
         if template == "/v1/assets/{version}":
             if params["version"] not in self.assets:
-                return 404, {"detail": "Asset not found"}
+                raise ProblemError("ASSET_NOT_FOUND", "Asset not found")
             return 200, self._asset(params["version"])
         if template == "/v1/events/{external_id}":
             return self._put_event(params["external_id"], body)
         if template == "/v1/events/{external_id}/readiness":
-            event = self.events.get(params["external_id"])
-            if event is None:
-                return 404, {"detail": "Event not found"}
+            event = self._event(params["external_id"])
             if not event.get("published_at"):
                 return 200, {
                     "status": "PREPARING",
@@ -313,59 +451,46 @@ class FakeNanoColab(requests.adapters.BaseAdapter):
         if template == "/v1/events" and method == "GET":
             return 200, {"events": [self._event_response(e) for e in sorted(self.events)]}
         if template == "/v1/events/{external_id}/cancel":
-            event = self.events.get(params["external_id"])
-            if event is None:
-                return 404, {"detail": "Event not found"}
-            event.setdefault("cancelled_at", _iso(datetime.now(UTC)))
+            event = self._event(params["external_id"])
+            event.setdefault("cancelled_at", _now())
             return 200, self._event_response(params["external_id"])
-        if template == "/v1/workspaces/{workspace_id}/export/metadata":
-            workspace = self._export_workspace(params["workspace_id"], body)
-            if workspace is None:
-                return 404, {"detail": "Workspace not found"}
-            result: dict[str, Any] = {
-                "workspace_id": params["workspace_id"],
-                "source": "LIVE",
-                "path": body["path"],
-            }
-            data = self.files.get((params["workspace_id"], body["path"]))
-            if data is None:
-                return 200, {**result, "status": "MISSING"}
-            return 200, {
-                **result,
-                "status": "OK",
-                "size": len(data),
-                "sha256": hashlib.sha256(data).hexdigest(),
-                "modified_at": _iso(datetime.now(UTC)),
-            }
-        if template == "/v1/workspaces/{workspace_id}/launch":
-            workspace = self.workspaces.get(params["workspace_id"])
-            if workspace is None or workspace["external_user_id"] != body["external_user_id"]:
-                return 404, {"detail": "Workspace not found"}
-            expires = datetime.now(UTC) + timedelta(seconds=60)
-            return 200, {
-                "launch_url": "https://hub.nanocolab.test/hub/launch",
-                "launch_token": uuid.uuid4().hex,
-                "expires_at": _iso(expires),
-            }
+        if template == "/v1/workspaces/{workspace_id}/export/describe":
+            return 200, self._describe(params["workspace_id"], body)
         raise AssertionError(f"unhandled {method} {template}")
 
-    def _export_workspace(self, workspace_id: str, body: dict[str, Any]) -> dict[str, Any] | None:
+    def _owned(self, workspace_id: str, external_user_id: str) -> dict[str, Any]:
         workspace = self.workspaces.get(workspace_id)
-        if workspace is None or workspace["external_user_id"] != body["external_user_id"]:
-            return None
+        if workspace is None or workspace["external_user_id"] != external_user_id:
+            raise ProblemError("WORKSPACE_NOT_FOUND", "Workspace not found")
         return workspace
+
+    def _describe(self, workspace_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        self._owned(workspace_id, body["external_user_id"])
+        limit = self.limits["export"]["raw_file_max_bytes"]
+        files: list[dict[str, Any]] = []
+        for path in body["paths"]:
+            data = self.files.get((workspace_id, path))
+            if data is None:
+                files.append({"path": path, "status": "MISSING"})
+                continue
+            files.append(
+                {
+                    "path": path,
+                    "status": "TOO_LARGE" if len(data) > limit else "OK",
+                    "size": len(data),
+                    "sha256": hashlib.sha256(data).hexdigest(),
+                    "modified_at": _now(),
+                }
+            )
+        return {"workspace_id": workspace_id, "source": "LIVE", "generation": 1, "files": files}
 
     def _raw_export(
         self, request: requests.PreparedRequest, workspace_id: str, body: dict[str, Any]
     ) -> requests.Response:
-        template = "/v1/workspaces/{workspace_id}/export/raw"
-        if self._export_workspace(workspace_id, body) is None:
-            return self._response(request, 404, {"detail": "Workspace not found"}, {})
+        self._owned(workspace_id, body["external_user_id"])
         data = self.files.get((workspace_id, body["path"]))
         if data is None:
-            detail = {"detail": "The file does not exist in the workspace"}
-            validate_response(template, "POST", 404, detail)
-            return self._response(request, 404, detail, {})
+            raise ProblemError("FILE_NOT_FOUND", "The file does not exist in the workspace")
         digest = base64.b64encode(hashlib.sha256(data).digest()).decode()
         response = requests.Response()
         response.status_code = 200
@@ -388,68 +513,315 @@ class FakeNanoColab(requests.adapters.BaseAdapter):
 
     def _put_event(self, external_id: str, body: dict[str, Any]) -> tuple[int, Any]:
         if body["image_id"] not in {i["image_id"] for i in self.images}:
-            return 422, {"detail": "Unknown workspace image"}
+            raise ProblemError("IMAGE_UNKNOWN", "Unknown workspace image")
+        disk = self.limits["disk"]
+        if not disk["work_gib_min"] <= body["profile"]["disk_gib"] <= disk["work_gib_max"]:
+            raise ProblemError("VALUE_OUT_OF_LIMITS", "disk_gib is out of limits")
+        if body["max_attendance"] > self.limits["events"]["max_attendance"]:
+            raise ProblemError("VALUE_OUT_OF_LIMITS", "max_attendance is out of limits")
         current = self.events.get(external_id)
         if current and current.get("cancelled_at"):
-            return 409, {"detail": "The event was cancelled"}
+            raise ProblemError("EVENT_CANCELLED", "The event was cancelled")
+        body = {"retention_days": 1, **body}
         if current and current.get("published_at"):
             if not body.get("published"):
-                return 409, {"detail": "A published event cannot be unpublished"}
-            conflicts = [k for k in IMMUTABLE_AFTER_PUBLISH if body.get(k) != current.get(k)]
+                raise ProblemError("EVENT_UNPUBLISH_REFUSED", "Published events stay published")
+            frozen = [k for k in FROZEN_AFTER_PUBLISH if body.get(k) != current.get(k)]
+            if frozen:
+                raise ProblemError("EVENT_FIELDS_FROZEN", "Fields cannot change", fields=frozen)
+            lower = [k for k in GROW_ONLY if body[k] < current[k]]
             if _parse(body["ends_at"]) < _parse(current["ends_at"]):
-                conflicts.append("ends_at")
-            if conflicts:
-                return 409, {
-                    "detail": {
-                        "message": "These fields cannot change after the event is published",
-                        "fields": conflicts,
-                    }
-                }
-            current.update(
-                name=body["name"],
-                export_paths=body.get("export_paths", []),
-                ends_at=body["ends_at"],
-                extension_reason=body.get("extension_reason"),
-            )
+                lower.append("ends_at")
+            if lower:
+                raise ProblemError("EVENT_VALUE_DECREASED", "Values can only grow", fields=lower)
+            for key in ("name", "ends_at", "max_attendance", "retention_days", "actor"):
+                current[key] = body[key]
+            for key in ("export_paths", "extension_reason", "idle_shutdown_seconds", "actor_role"):
+                current[key] = body.get(key)
             return 200, self._event_response(external_id)
         event = {**body, "planned_ends_at": body["ends_at"]}
         if body.get("published"):
-            event["published_at"] = _iso(datetime.now(UTC))
+            event["published_at"] = _now()
         self.events[external_id] = event
         return (200 if current else 201), self._event_response(external_id)
 
+    @staticmethod
+    def workspace_id(external_id: str, external_user_id: str) -> str:
+        return hashlib.sha256(f"{external_id}\n{external_user_id}".encode()).hexdigest()
+
+    def _create(self, external_id: str, users: list[str]) -> list[tuple[str, bool]]:
+        """Create the missing workspaces of these users, all or none, as nanoColab does."""
+        event = self._event(external_id)
+        if event.get("cancelled_at"):
+            raise ProblemError("EVENT_CANCELLED", "The event was cancelled")
+        if not event.get("published_at"):
+            raise ProblemError("EVENT_NOT_PUBLISHED", "The event is not published")
+        if datetime.now(UTC) >= _parse(event["ends_at"]):
+            raise ProblemError("EVENT_ENDED", "The event has ended")
+        ids = [self.workspace_id(external_id, user) for user in users]
+        new = {workspace_id for workspace_id in ids if workspace_id not in self.workspaces}
+        used = sum(1 for w in self.workspaces.values() if w["external_id"] == external_id)
+        if used + len(new) > event["max_attendance"]:
+            raise ProblemError(
+                "ATTENDANCE_LIMIT_REACHED",
+                "The event has reached its maximum attendance",
+                max_attendance=event["max_attendance"],
+                used=used,
+                requested_new=len(new),
+            )
+        for user, workspace_id in zip(users, ids, strict=True):
+            if workspace_id in new:
+                self.workspaces[workspace_id] = {
+                    "external_id": external_id,
+                    "external_user_id": user,
+                    "requested_at": _now(),
+                }
+        return [(workspace_id, workspace_id in new) for workspace_id in ids]
+
     def _ensure_workspace(self, external_id: str, external_user_id: str) -> tuple[int, Any]:
-        event = self.events.get(external_id)
-        if event is None:
-            return 404, {"detail": "Event not found"}
-        workspace_id = hashlib.sha256(f"{external_id}\n{external_user_id}".encode()).hexdigest()
-        existing = self.workspaces.get(workspace_id)
-        if existing is None:
-            now = datetime.now(UTC)
-            if not _parse(event["starts_at"]) <= now < _parse(event["ends_at"]):
-                return 409, {"detail": "Official workspace is outside the competition window"}
-            count = sum(1 for w in self.workspaces.values() if w["external_id"] == external_id)
-            if count >= event["max_attendance"]:
-                return 409, {"detail": "The event has reached its maximum attendance"}
-            existing = {
-                "external_id": external_id,
-                "external_user_id": external_user_id,
-                "requested_at": _iso(now),
-            }
-            self.workspaces[workspace_id] = existing
-            status = 201
-        else:
-            status = 200
-        return status, {
+        [(workspace_id, created)] = self._create(external_id, [external_user_id])
+        return (201 if created else 200), {
             "workspace_id": workspace_id,
             "event_id": str(uuid.uuid5(uuid.NAMESPACE_URL, external_id)),
             "external_user_id": external_user_id,
             "kind": "OFFICIAL",
             "state": "REQUESTED",
-            "requested_at": existing["requested_at"],
+            "requested_at": self.workspaces[workspace_id]["requested_at"],
             "stopped_at": None,
             "archive_id": None,
         }
+
+    def _roster(self, external_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        users = [user["external_user_id"] for user in body["users"]]
+        assert len(users) == len(set(users)), "a roster batch repeats a user"
+        assert len(users) <= self.limits["roster"]["users_per_request_max"]
+        created = self._create(external_id, users)
+        event = self.events[external_id]
+        used = sum(1 for w in self.workspaces.values() if w["external_id"] == external_id)
+        return {
+            "event_id": str(uuid.uuid5(uuid.NAMESPACE_URL, external_id)),
+            "attendance": {"used": used, "max": event["max_attendance"]},
+            "workspaces": [
+                {
+                    "external_user_id": user,
+                    "workspace_id": workspace_id,
+                    "state": "REQUESTED",
+                    "disk": {"generation": 1, "state": "PENDING", "problem": None},
+                }
+                for user, (workspace_id, _) in zip(users, created, strict=True)
+            ],
+        }
+
+    def row(self, workspace_id: str) -> dict[str, Any]:
+        """The workspace's list row as nanoColab reports it."""
+        workspace = self.workspaces[workspace_id]
+        return {
+            "workspace_id": workspace_id,
+            "external_user_id": workspace["external_user_id"],
+            "state": workspace.get("state", "REQUESTED"),
+            "server": workspace.get("server") or {"state": "NONE"},
+            "last_exit": workspace.get("last_exit"),
+            "problem": workspace.get("problem"),
+            "operation": workspace.get("operation"),
+            "activity": workspace.get("activity"),
+            "usage": workspace.get("usage"),
+            "disk": {"generation": 1, "state": "PENDING", "created_at": None, "zone": None},
+            "block": workspace.get("block"),
+            "staff_sessions": workspace.get("staff_sessions", []),
+            "resets": {"count": 0, "last_at": None, "last_actor_role": None},
+            "archive_id": None,
+        }
+
+    def _list(self, external_id: str, query: str) -> dict[str, Any]:
+        self._event(external_id)
+        args = parse_qs(query)
+        limit = min(int(args.get("limit", ["1000"])[0]), self.page_size)
+        start = int(args.get("cursor", ["0"])[0])
+        ids = sorted(
+            (w["external_user_id"], workspace_id)
+            for workspace_id, w in self.workspaces.items()
+            if w["external_id"] == external_id
+        )
+        page = ids[start : start + limit]
+        return {
+            "event_id": str(uuid.uuid5(uuid.NAMESPACE_URL, external_id)),
+            "generated_at": _now(),
+            "sources": {
+                "status_observed_at": self.status_observed_at,
+                "usage_sampled_at": None,
+                "activity_observed_at": None,
+            },
+            "next_cursor": str(start + limit) if start + limit < len(ids) else None,
+            "workspaces": [self.row(workspace_id) for _, workspace_id in page],
+        }
+
+    def set_server(self, workspace_id: str, state: str, **extra: Any) -> None:
+        """Put a workspace's server into a state, as the controller would report it."""
+        self.workspaces[workspace_id]["server"] = {"state": state, "since": _now(), **extra}
+
+    def _workspace_action(
+        self,
+        action: str,
+        params: dict[str, str],
+        body: dict[str, Any],
+        headers: dict[str, str],
+    ) -> tuple[int, Any, dict[str, str]]:
+        workspace_id = params["workspace_id"]
+        workspace = self._owned(workspace_id, body["external_user_id"])
+        if action == "launch":
+            return 200, self._launch(workspace_id, workspace), {}
+        if action == "stop":
+            return 200, self._stop(workspace_id, workspace, body), {}
+        if action == "release":
+            workspace["block"] = None
+            return 200, {"workspace_id": workspace_id, "block": None}, {}
+        if action == "restart":
+            return self._restart(workspace_id, workspace, body, headers)
+        if action == "staff-sessions":
+            return self._staff_session(workspace_id, workspace, body)
+        session_id = params["session_id"]
+        sessions = workspace.get("staff_sessions", [])
+        if not any(s["session_id"] == session_id for s in sessions):
+            raise ProblemError("STAFF_SESSION_NOT_FOUND", "No such staff session")
+        workspace["staff_sessions"] = [s for s in sessions if s["session_id"] != session_id]
+        ended = {"session_id": session_id, "ended_at": _now(), "end_cause": "END"}
+        return 200, {**ended, "ended_by": body["actor"]}, {}
+
+    def _launch(self, workspace_id: str, workspace: dict[str, Any]) -> dict[str, Any]:
+        event = self.events[workspace["external_id"]]
+        if event.get("cancelled_at"):
+            raise ProblemError("EVENT_CANCELLED", "The event was cancelled")
+        if workspace.get("block"):
+            raise ProblemError("WORKSPACE_BLOCKED", "Kept closed", block=workspace["block"])
+        now = datetime.now(UTC)
+        if not _parse(event["starts_at"]) <= now < _parse(event["ends_at"]):
+            raise ProblemError("OUTSIDE_WINDOW", "Outside the event window")
+        self.set_server(workspace_id, "RUNNING")
+        return {
+            "launch_url": "https://hub.nanocolab.test/hub/launch",
+            "launch_token": uuid.uuid4().hex,
+            "expires_at": _iso(now + timedelta(seconds=60)),
+            "session_ends_at": event["ends_at"],
+        }
+
+    def _stop(
+        self, workspace_id: str, workspace: dict[str, Any], body: dict[str, Any]
+    ) -> dict[str, Any]:
+        if body.get("block"):
+            assert body.get("actor_role") == "STAFF" and len(body.get("reason") or "") >= 8
+            workspace["block"] = workspace.get("block") or {
+                "actor": body["actor"],
+                "reason": body["reason"],
+                "since": _now(),
+            }
+        ended = len(workspace.get("staff_sessions", []))
+        workspace["staff_sessions"] = []
+        running = (workspace.get("server") or {}).get("state") in ("RUNNING", "STARTING")
+        if running:
+            self.set_server(workspace_id, "STOPPED")
+            workspace["last_exit"] = {"reason": "STAFF", "at": _now(), "exit_code": 0}
+        return {
+            "workspace_id": workspace_id,
+            "server": "STOPPED" if running else "NOT_RUNNING",
+            "block": workspace.get("block"),
+            "sessions_revoked": 1 if body.get("block") else 0,
+            "staff_sessions_ended": ended,
+        }
+
+    def _restart(
+        self,
+        workspace_id: str,
+        workspace: dict[str, Any],
+        body: dict[str, Any],
+        headers: dict[str, str],
+    ) -> tuple[int, Any, dict[str, str]]:
+        key = headers.get("Idempotency-Key", "")
+        if not key:
+            raise ProblemError("IDEMPOTENCY_KEY_MISSING", "Idempotency-Key header required")
+        if not re.fullmatch(r'"[\x20-\x7e]{1,255}"', key):
+            raise ProblemError("IDEMPOTENCY_KEY_INVALID", "Idempotency-Key is not an sf-string")
+        fingerprint = json.dumps([workspace_id, body], sort_keys=True)
+        if key in self.idempotency:
+            stored, answer = self.idempotency[key]
+            if stored != fingerprint:
+                raise ProblemError("IDEMPOTENCY_KEY_REUSED", "Key reused with another request")
+            return 202, answer, {"Idempotent-Replayed": "true"}
+        if workspace.get("block"):
+            raise ProblemError("WORKSPACE_BLOCKED", "Kept closed", block=workspace["block"])
+        operation = workspace.get("operation")
+        if operation and operation["state"] in ("QUEUED", "RUNNING"):
+            raise ProblemError(
+                "OPERATION_IN_PROGRESS",
+                "Another operation is in progress",
+                operation_id=operation["operation_id"],
+                kind=operation["kind"],
+                retry_after_seconds=5,
+            )
+        if (workspace.get("server") or {}).get("state") not in ("RUNNING", "FAILED"):
+            raise ProblemError("SERVER_NOT_RUNNING", "Not running", retry_after_seconds=30)
+        workspace["operation"] = {
+            "operation_id": str(uuid.uuid4()),
+            "kind": "RESTART",
+            "state": "QUEUED",
+            "actor_role": body["actor_role"],
+            "requested_at": _now(),
+            "started_at": None,
+            "finished_at": None,
+            "restarts": True,
+            "queue_position": None,
+            "result": None,
+            "error": None,
+        }
+        answer = {"workspace_id": workspace_id, "operation": workspace["operation"]}
+        self.idempotency[key] = (fingerprint, answer)
+        return 202, answer, {}
+
+    def _staff_session(
+        self, workspace_id: str, workspace: dict[str, Any], body: dict[str, Any]
+    ) -> tuple[int, Any, dict[str, str]]:
+        if workspace.get("block"):
+            raise ProblemError("WORKSPACE_BLOCKED", "Kept closed", block=workspace["block"])
+        if (workspace.get("server") or {}).get("state") != "RUNNING":
+            raise ProblemError("SERVER_NOT_RUNNING", "Workspace is not running")
+        sessions = workspace.setdefault("staff_sessions", [])
+        now = datetime.now(UTC)
+        expires = _iso(now + timedelta(seconds=body.get("duration_seconds", 1800)))
+        staff = body["staff_external_id"]
+        mine = next((s for s in sessions if s["staff_external_id"] == staff), None)
+        status = 200
+        if mine is None:
+            limit = self.limits["staff_sessions"]["active_per_workspace_max"]
+            if len(sessions) >= limit:
+                raise ProblemError(
+                    "STAFF_SESSION_LIMIT_REACHED",
+                    "Too many staff sessions",
+                    limit=limit,
+                    scope="workspace",
+                )
+            mine = {
+                "session_id": str(uuid.uuid4()),
+                "staff_external_id": staff,
+                "created_at": _iso(now),
+                "opened_at": None,
+                "expires_at": expires,
+            }
+            sessions.append(mine)
+            status = 201
+        mine["expires_at"] = expires
+        return (
+            status,
+            {
+                "session_id": mine["session_id"],
+                "workspace_id": workspace_id,
+                "staff_hub_username": f"lbs-{staff}",
+                "created_at": mine["created_at"],
+                "expires_at": mine["expires_at"],
+                "launch_url": "https://hub.nanocolab.test/hub/launch",
+                "launch_token": uuid.uuid4().hex,
+                "launch_expires_at": _iso(now + timedelta(seconds=60)),
+            },
+            {},
+        )
 
 
 def install(monkeypatch: Any, tmp_path: Path) -> FakeNanoColab:
@@ -468,9 +840,12 @@ def install(monkeypatch: Any, tmp_path: Path) -> FakeNanoColab:
         return new
 
     monkeypatch.setattr(nanocolab_client, "_new_session", session)
-    # A fresh nanoColab starts with a closed circuit, whatever earlier tests left in Redis
-    redis = get_coordination_client()
-    if redis is not None:
-        with contextlib.suppress(Exception):
-            redis.delete(nanocolab_client.CIRCUIT_KEY)
+    # A fresh nanoColab starts with a closed circuit and no cached limits or workspace lists,
+    # whatever earlier tests left in Redis
+    for redis in (get_coordination_client(), get_redis_client()):
+        if redis is not None:
+            with contextlib.suppress(Exception):
+                stale = list(redis.scan_iter("nanocolab:*"))
+                if stale:
+                    redis.delete(*stale)
     return fake

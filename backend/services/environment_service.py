@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import math
 import os
 import re
+import time
 import uuid
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -20,14 +23,13 @@ from models import (
     Challenge,
     Environment,
     Stage,
-    Submission,
     Task,
     User,
     Workspace,
     WorkspaceSetting,
     db,
 )
-from schemas.environment import DEFAULT_PROFILES, WORKSPACE_DEFAULT_GIB
+from schemas.environment import WORKSPACE_DEFAULT_GIB
 from services.audit_service import log_action
 from services.environment_package import (
     PackageError,
@@ -41,16 +43,22 @@ from services.environment_package import (
     solution_path,
 )
 from services.nanocolab_client import (
-    ExportIntegrityError,
-    NanoColabBusyError,
+    STAFF,
+    SYSTEM,
     NanoColabClient,
     NanoColabError,
     NanoColabUnavailableError,
 )
+from services.nanocolab_limits import cpu_profiles, current_limits, refresh_limits
+from services.nanocolab_problems import (
+    EXPORT_RETRY_SECONDS,
+    file_too_large,
+    nanocolab_error,
+    sync_failed,
+)
 from utils.cache_utils import cache_lock, get_cached, get_coordination_client, set_cached
-from utils.dates import to_tz_iso, utcnow
-from utils.error_utils import err, format_size, with_retry_after
-from utils.identity import jury_sees_alias, shows_alias
+from utils.dates import parse_iso_utc, to_tz_iso, utcnow
+from utils.error_utils import err, with_retry_after
 from utils.request_helpers import end_db_transaction
 from utils.sse_utils import publish_environment_update
 from utils.text import numbered_folder_name
@@ -64,14 +72,17 @@ FAILED = "FAILED"
 UPLOADING = "UPLOADING"
 VALIDATING = "VALIDATING"
 NANOCOLAB_VALIDATING = frozenset({"UPLOADING", "QUEUED", "PROCESSING"})
-SYNC_ACTOR = "lavbench-sync"
+SYNC_ACTOR = "lavbench:job:sync"
+ROSTER_ACTOR = "lavbench:job:sync_roster"
+# A changed roster goes out at the next sync, an unchanged one every ten minutes
+ROSTER_SWEEP_SECONDS = 600
+ROSTER_KEEP_SECONDS = 7 * 86400
 DEFAULT_RETENTION_DAYS = 30
-MAX_RETENTION_DAYS = 365
-MAX_ATTENDANCE = 10000
 MIN_ATTENDANCE_HEADROOM = 2
+# Owner decision: test stages stop servers idle for an hour unless the admin changes it
+TEST_STAGE_IDLE_SHUTDOWN_SECONDS = 3600
 SYNC_LOCK_TTL = 3600
 READINESS_TTL = 86400
-EXPORT_RETRY_SECONDS = 10
 RECONCILE_LOCK = "nanocolab_reconcile"
 IMAGE_NAMES_KEY = "nanocolab:image_names"
 # Kept a day so an outage does not blank the names; the sync beat refreshes them hourly
@@ -199,8 +210,9 @@ def _utc_iso(value: datetime) -> str:
     return value.replace(tzinfo=UTC).isoformat()
 
 
-def _actor(user_id: Any) -> str:
-    return str(user_id)
+def user_actor(user_id: Any) -> str:
+    """nanoColab's audit actor for a LavBench user: an opaque id, never a name."""
+    return f"lavbench:user:{str(user_id).lower()}"
 
 
 def attendance(owner: Owner) -> int:
@@ -212,7 +224,7 @@ def attendance(owner: Owner) -> int:
         math.ceil(registered * Config.NANOCOLAB_ATTENDANCE_HEADROOM_PERCENT / 100),
         MIN_ATTENDANCE_HEADROOM,
     )
-    return min(registered + headroom, MAX_ATTENDANCE)
+    return min(registered + headroom, int(current_limits()["events"]["max_attendance"]))
 
 
 def default_archive_until(owner: Owner) -> datetime:
@@ -222,7 +234,16 @@ def default_archive_until(owner: Owner) -> datetime:
 def retention_days(env: Environment, owner: Owner) -> int:
     archive_until = env.archive_until or default_archive_until(owner)
     days = math.ceil((archive_until - owner.ends_at).total_seconds() / 86400)
-    return max(1, min(days, MAX_RETENTION_DAYS))
+    return max(1, min(days, int(current_limits()["events"]["retention_days_max"])))
+
+
+def idle_shutdown_seconds(env: Environment, owner: Owner) -> int | None:
+    """When nanoColab stops an idle server: test stages only, never during a contest."""
+    if owner.stage is None or not owner.stage.is_test:
+        return None
+    if env.idle_shutdown_seconds is None:
+        return TEST_STAGE_IDLE_SHUTDOWN_SECONDS
+    return env.idle_shutdown_seconds or None
 
 
 def event_payload(
@@ -232,7 +253,7 @@ def event_payload(
     published: bool,
     extension_reason: str | None = None,
 ) -> dict[str, Any]:
-    """The full desired state; after publish nanoColab only accepts a later end and metadata."""
+    """The full desired state; after publish attendance and retention only grow."""
     frozen = env.is_published
     payload: dict[str, Any] = {
         "name": owner.name[:200],
@@ -242,16 +263,23 @@ def event_payload(
             "compute_kind": env.compute_kind,
             "cpu_cores": env.cpu_cores,
             "memory_gib": env.memory_gib,
-            "disk_gib": env.disk_gib,
+            # The work space only: nanoColab adds the package and filesystem overhead
+            "disk_gib": env.workspace_gib,
             "gpu_type": env.gpu_type if env.compute_kind == "GPU" else None,
         },
         "image_id": env.image_id,
         "asset_version": env.asset_version,
-        "max_attendance": env.max_attendance if frozen else attendance(owner),
-        "retention_days": env.retention_days if frozen else retention_days(env, owner),
+        "max_attendance": max(env.max_attendance or 0, attendance(owner))
+        if frozen
+        else attendance(owner),
+        "retention_days": max(env.retention_days or 0, retention_days(env, owner))
+        if frozen
+        else retention_days(env, owner),
+        "idle_shutdown_seconds": idle_shutdown_seconds(env, owner),
         "published": published,
         "export_paths": export_paths(owner.tasks()),
         "actor": actor,
+        "actor_role": SYSTEM if actor.startswith("lavbench:job:") else STAFF,
     }
     if extension_reason:
         payload["extension_reason"] = extension_reason
@@ -450,15 +478,6 @@ def _store_readiness(env: Environment, readiness: dict[str, Any]) -> None:
     set_cached(_readiness_key(env.id), entry, timeout=READINESS_TTL)
 
 
-def _parse_iso(value: Any) -> datetime | None:
-    if not isinstance(value, str):
-        return None
-    try:
-        return datetime.fromisoformat(value).astimezone(UTC).replace(tzinfo=None)
-    except ValueError:
-        return None
-
-
 def _error_fields(env: Environment) -> dict[str, Any]:
     fields = env.package_error_fields or {}
     return {key: fields.get(key) for key in ("limit", "detail", "folder", "reason")}
@@ -504,7 +523,7 @@ def environment_status(env: Environment | None, timezone: str = "UTC") -> dict[s
     if not env.is_published:
         return {**status, "state": "ready"}
     readiness = cached_readiness(env)
-    fetched_at = _parse_iso(readiness.get("fetched_at")) if readiness else None
+    fetched_at = parse_iso_utc(readiness.get("fetched_at")) if readiness else None
     if readiness is None or fetched_at is None:
         return {**status, "state": "unknown"}
     status["fetched_at"] = to_tz_iso(fetched_at, timezone)
@@ -514,7 +533,7 @@ def environment_status(env: Environment | None, timezone: str = "UTC") -> dict[s
         return {**status, "state": "ready"}
     if readiness["status"] == "BLOCKED":
         return {**status, "state": "problem", "message": readiness.get("message")}
-    since = _parse_iso(readiness.get("preparing_since")) or fetched_at
+    since = parse_iso_utc(readiness.get("preparing_since")) or fetched_at
     alert_after = timedelta(minutes=Config.NANOCOLAB_PREPARING_ALERT_MINUTES)
     return {
         **status,
@@ -566,10 +585,8 @@ def setting_locked(envs: list[Environment | None]) -> bool:
     return bool(envs) and all(env is not None and env.is_published for env in envs)
 
 
-def environment_data_gib(env: Environment | None, owner: Owner) -> int:
-    """The task data's size in GiB: frozen once published, measured from the files before."""
-    if env is not None and env.is_published:
-        return max(0, int(env.disk_gib) - int(env.workspace_gib))
+def environment_data_gib(owner: Owner) -> int:
+    """The task data's size in GiB, measured from the files, which publishing freezes."""
     try:
         return data_gib(package_plan(owner.tasks()))
     except PackageError:
@@ -592,8 +609,7 @@ def environment_dict(
     if not show_message:
         status["message"] = None
     workspace_gib = int(source.workspace_gib) if source else WORKSPACE_DEFAULT_GIB
-    data = environment_data_gib(env, owner)
-    published = env is not None and env.is_published
+    data = environment_data_gib(owner)
     image_id = source.image_id if source else ""
     publish_at = auto_publish_at(env, owner)
     # Once due it is no longer a time ahead; the phase line then says it publishes when ready
@@ -612,7 +628,8 @@ def environment_dict(
         "memory_gib": source.memory_gib if source else 8,
         "workspace_gib": workspace_gib,
         "data_gib": data,
-        "disk_gib": env.disk_gib if published and env else workspace_gib + data,
+        "disk_gib": workspace_gib + data,
+        "idle_shutdown_seconds": idle_shutdown_seconds(env, owner) if env else None,
         "gpu_type": env.gpu_type if env else None,
         "image_id": image_id,
         "image_name": names.get(image_id),
@@ -629,33 +646,7 @@ def environment_dict(
     }
 
 
-def _guard_refusal(exc: NanoColabError) -> ErrorResult | None:
-    """The client's own refusal (open circuit, no free call slot): 503 with Retry-After."""
-    if isinstance(exc, NanoColabBusyError):
-        seconds = exc.retry_after or Config.NANOCOLAB_BUSY_RETRY_SECONDS
-        return with_retry_after(err("ERR_NANOCOLAB_UNAVAILABLE", 503), seconds)
-    return None
-
-
 # ── Competition setting ──
-
-
-def workspace_profiles(listed: Any) -> list[dict[str, Any]]:
-    """nanoColab's compute profiles, or the built-in ones when it lists none."""
-    profiles = []
-    for item in listed if isinstance(listed, list) else []:
-        if not isinstance(item, dict):
-            continue
-        profile: dict[str, Any] = {
-            key: item.get(key) for key in ("id", "name", "cpu_cores", "memory_gib")
-        }
-        named = all(isinstance(profile[key], str) and profile[key] for key in ("id", "name"))
-        sized = all(
-            type(profile[key]) is int and profile[key] > 0 for key in ("cpu_cores", "memory_gib")
-        )
-        if named and sized:
-            profiles.append(profile)
-    return profiles or [dict(profile) for profile in DEFAULT_PROFILES]
 
 
 def usable_image(image: dict[str, Any]) -> bool:
@@ -684,11 +675,12 @@ def workspace_catalog() -> dict[str, Any] | ErrorResult:
     except NanoColabError as exc:
         # The cached names stay as they are, so an outage does not blank them
         logger.warning("nanoColab image catalog failed: %s", exc.message)
-        return _guard_refusal(exc) or err("ERR_NANOCOLAB_UNAVAILABLE", 503)
+        return nanocolab_error(exc)
     images = [image for image in catalog["images"] if usable_image(image)]
     names = {"names": _image_names(images), "fetched_at": _utc_iso(utcnow())}
     set_cached(IMAGE_NAMES_KEY, names, timeout=IMAGE_NAMES_TTL)
-    return {"images": images, "profiles": workspace_profiles(catalog["profiles"])}
+    refresh_limits(client)
+    return {"images": images, "profiles": cpu_profiles()}
 
 
 def _cached_image_names() -> dict[str, Any] | None:
@@ -707,7 +699,7 @@ def image_names() -> dict[str, str]:
 def refresh_image_names() -> bool:
     """Ask nanoColab for the catalog when the cached names are missing or old; True if asked."""
     cached = _cached_image_names()
-    fetched_at = _parse_iso(cached.get("fetched_at")) if cached else None
+    fetched_at = parse_iso_utc(cached.get("fetched_at")) if cached else None
     if fetched_at is not None:
         age = (utcnow() - fetched_at).total_seconds()
         if 0 <= age < IMAGE_NAMES_REFRESH_SECONDS:
@@ -728,12 +720,12 @@ def check_workspace_setting(
     stored = _setting_values(setting)
     resolved = {
         **values,
-        "cpu_cores": setting.cpu_cores if setting else DEFAULT_PROFILES[0]["cpu_cores"],
-        "memory_gib": setting.memory_gib if setting else DEFAULT_PROFILES[0]["memory_gib"],
+        "cpu_cores": setting.cpu_cores if setting else cpu_profiles()[0]["cpu_cores"],
+        "memory_gib": setting.memory_gib if setting else cpu_profiles()[0]["memory_gib"],
     }
     if values["enabled"]:
         archive_until = values["archive_until"]
-        latest = ends_at + timedelta(days=MAX_RETENTION_DAYS)
+        latest = ends_at + timedelta(days=int(current_limits()["events"]["retention_days_max"]))
         if archive_until is not None and not ends_at < archive_until <= latest:
             return err(
                 "ERR_INVALID_ARCHIVE_DATE",
@@ -799,7 +791,6 @@ def _derive(env: Environment, setting: WorkspaceSetting | None, owner: Owner) ->
     env.compute_kind, env.gpu_type = "CPU", None
     env.workspace_gib = setting.workspace_gib
     env.archive_until = setting.archive_until
-    env.disk_gib = env.workspace_gib + environment_data_gib(None, owner)
     env.sync_error = None
 
 
@@ -896,7 +887,6 @@ def ensure_package(env: Environment, owner: Owner, client: NanoColabClient) -> N
         _package_failed(env, exc.code, exc.message, exc.fields)
         env.package_fingerprint = None
         return
-    env.disk_gib = env.workspace_gib + data_gib(plan)
     current = fingerprint(plan)
     if current == env.package_fingerprint and env.asset_version:
         if env.package_state in (READY, FAILED):
@@ -960,18 +950,40 @@ def _put_event(
     actor: str,
     published: bool,
     extension_reason: str | None = None,
+    actor_id: Any = None,
 ) -> None:
     payload = event_payload(env, owner, actor, published, extension_reason)
-    _apply_event(env, payload, client.put_event(owner.external_id, payload))
+    _apply_event(env, payload, client.put_event(owner.external_id, payload), actor_id)
 
 
-def _apply_event(env: Environment, payload: dict[str, Any], event: dict[str, Any]) -> None:
+def _apply_event(
+    env: Environment, payload: dict[str, Any], event: dict[str, Any], actor_id: Any = None
+) -> None:
     env.event_id = str(event.get("event_id") or "")[:64] or None
     env.image_digest = str(event.get("environment_digest") or "")[:500] or None
+    if env.is_published:
+        _audit_growth(env, payload, actor_id)
     env.max_attendance = payload["max_attendance"]
     env.retention_days = payload["retention_days"]
     env.synced_at = utcnow()
     env.sync_error = None
+
+
+def _audit_growth(env: Environment, payload: dict[str, Any], actor_id: Any) -> None:
+    """A published event's attendance and retention only grow; each raise is audited."""
+    for field, action in (
+        ("max_attendance", "attendance_raised"),
+        ("retention_days", "retention_extended"),
+    ):
+        old = getattr(env, field)
+        if old is not None and payload[field] > old:
+            log_action(
+                admin_id=actor_id,
+                action_type=action,
+                target_type="environment",
+                target_id=env.id,
+                details={"old": old, "new": payload[field]},
+            )
 
 
 def _audit_publish(env: Environment, actor_id: Any) -> None:
@@ -982,6 +994,60 @@ def _audit_publish(env: Environment, actor_id: Any) -> None:
         target_id=env.id,
         details={"asset_version": env.asset_version, "max_attendance": env.max_attendance},
     )
+
+
+def roster_due(env: Environment, owner: Owner, now: datetime) -> bool:
+    """A published contest stage within the roster lead time before its start."""
+    lead = Config.NANOCOLAB_ROSTER_LEAD_HOURS
+    if lead <= 0 or not env.is_published or (owner.stage is not None and owner.stage.is_test):
+        return False
+    return owner.start - timedelta(hours=lead) <= now < owner.start
+
+
+def sync_roster(env: Environment, owner: Owner, client: NanoColabClient) -> None:
+    """Create every registered student's workspace record; a repeat creates nothing."""
+    users = sorted(
+        str(user_id).lower()
+        for (user_id,) in db.session.query(User.id).filter_by(
+            role="competitor", challenge_id=owner.challenge.id
+        )
+    )
+    if not users:
+        return
+    key = f"nanocolab:roster:{env.id}"
+    fingerprint = hashlib.sha256("\n".join(users).encode()).hexdigest()
+    cached = get_cached(key)
+    last: dict[str, Any] = cached if isinstance(cached, dict) else {}
+    changed = last.get("fingerprint") != fingerprint
+    if not changed and 0 <= time.time() - float(last.get("sent_at") or 0) < ROSTER_SWEEP_SECONDS:
+        return
+    size = max(1, int(current_limits()["roster"]["users_per_request_max"]))
+    disks: Counter[str] = Counter()
+    attendance: dict[str, Any] = {}
+    for first in range(0, len(users), size):
+        answer = client.ensure_roster(owner.external_id, users[first : first + size], ROSTER_ACTOR)
+        attendance = answer.get("attendance") or {}
+        disks.update(
+            str((row.get("disk") or {}).get("state"))
+            for row in answer.get("workspaces") or []
+            if isinstance(row, dict)
+        )
+    set_cached(
+        key, {"fingerprint": fingerprint, "sent_at": time.time()}, timeout=ROSTER_KEEP_SECONDS
+    )
+    if changed:
+        log_action(
+            admin_id=None,
+            action_type="roster_sync",
+            target_type="environment",
+            target_id=env.id,
+            details={
+                "users": len(users),
+                "used": attendance.get("used"),
+                "max": attendance.get("max"),
+                "disks": dict(sorted(disks.items())),
+            },
+        )
 
 
 def sync_environment(environment_id: Any) -> str:
@@ -1012,6 +1078,9 @@ def sync_environment(environment_id: Any) -> str:
                     _audit_publish(env, None)
                 if env.is_published:
                     _store_readiness(env, client.get_readiness(owner.external_id))
+                # After the PUT, so the attendance already covers every registered student
+                if roster_due(env, owner, now):
+                    sync_roster(env, owner, client)
             elif auto_publish_due(env, owner, now) and env.package_state != UPLOADING:
                 env.sync_error = "Automatic publish is due, but the package is not ready."
         except NanoColabError as exc:
@@ -1082,14 +1151,6 @@ def package_error(exc: PackageError) -> ErrorResult:
     return err("ERR_ENVIRONMENT_PACKAGE_FAILED", 422, message=exc.message)
 
 
-def _sync_failed(exc: NanoColabError) -> ErrorResult:
-    refused = _guard_refusal(exc)
-    if refused:
-        return refused
-    message = exc.message or f"nanoColab returned {exc.status}"
-    return err("ERR_ENVIRONMENT_SYNC_FAILED", 502, message=message)
-
-
 def _preparing() -> ErrorResult:
     return with_retry_after(
         err("ERR_ENVIRONMENT_PREPARING", 503), Config.NANOCOLAB_SYNC_INTERVAL_SECONDS
@@ -1124,13 +1185,13 @@ def publish_environment(env: Environment, actor_id: Any) -> ErrorResult | None:
     with cache_lock(f"nanocolab_sync:{env.id}", ttl=SYNC_LOCK_TTL) as got:
         if not got:
             return _preparing()
-        payload = event_payload(env, owner, _actor(actor_id), published=True)
+        payload = event_payload(env, owner, user_actor(actor_id), published=True)
         external_id = owner.external_id
         end_db_transaction()
         try:
             event = client.put_event(external_id, payload)
         except NanoColabError as exc:
-            return _sync_failed(exc)
+            return nanocolab_error(exc, fallback=sync_failed)
         _apply_event(env, payload, event)
         env.published_at = utcnow()
         db.session.commit()
@@ -1175,10 +1236,10 @@ def extend_environment(
                 db.session.rollback()
                 return _preparing()
             try:
-                _put_event(env, owner, client, _actor(actor_id), True, reason)
+                _put_event(env, owner, client, user_actor(actor_id), True, reason, actor_id)
             except NanoColabError as exc:
                 db.session.rollback()
-                return _sync_failed(exc)
+                return nanocolab_error(exc, fallback=sync_failed)
             db.session.commit()
     db.session.commit()
     log_action(
@@ -1196,22 +1257,28 @@ def extend_environment(
     return None
 
 
+def set_idle_shutdown(env: Environment, seconds: int | None, actor_id: Any) -> ErrorResult | None:
+    """Store a test stage's idle shutdown; the next sync sends it, published or not."""
+    owner = owner_of(env)
+    if owner.stage is None or not owner.stage.is_test:
+        return err("ERR_IDLE_SHUTDOWN_TEST_STAGE_ONLY", 409)
+    old = idle_shutdown_seconds(env, owner)
+    env.idle_shutdown_seconds = seconds or 0
+    log_action(
+        admin_id=actor_id,
+        action_type="update",
+        target_type="environment",
+        target_id=env.id,
+        details={"idle_shutdown_seconds": {"old": old, "new": seconds}},
+    )
+    db.session.commit()
+    if env.enabled:
+        enqueue_sync(env.id)
+    publish_environment_update(owner.challenge.id)
+    return None
+
+
 # ── Students ──
-
-
-def _launch_error(exc: NanoColabError) -> ErrorResult:
-    refused = _guard_refusal(exc)
-    if refused:
-        return refused
-    if isinstance(exc, NanoColabUnavailableError) and exc.retry_after:
-        return with_retry_after(err("ERR_ENVIRONMENT_PREPARING", 503), exc.retry_after)
-    if exc.status == 409 and "maximum attendance" in exc.message:
-        return err("ERR_ENVIRONMENT_FULL", 409)
-    if exc.status == 409 and "window" in exc.message:
-        return err("ERR_ENVIRONMENT_NOT_OPEN", 409)
-    logger.warning("Workspace launch failed with %s: %s", exc.status, exc.message)
-    result = err("ERR_NANOCOLAB_UNAVAILABLE", 503)
-    return with_retry_after(result, exc.retry_after) if exc.retry_after else result
 
 
 def _workspace_row(env_id: Any, user_id: Any, workspace_id: str) -> Workspace:
@@ -1258,7 +1325,7 @@ def launch_workspace(task: Task, user_id: Any) -> dict[str, Any] | ErrorResult:
         workspace_id = str(client.ensure_workspace(external_id, subject)["workspace_id"])
         launch = client.launch(workspace_id, subject)
     except NanoColabError as exc:
-        return _launch_error(exc)
+        return nanocolab_error(exc)
     except KeyError:
         return err("ERR_NANOCOLAB_UNAVAILABLE", 503)
     row = _workspace_row(env_id, user_id, workspace_id)
@@ -1279,62 +1346,6 @@ def launch_workspace(task: Task, user_id: Any) -> dict[str, Any] | ErrorResult:
         "expires_at": str(launch.get("expires_at") or ""),
         "open_path": open_path,
     }
-
-
-def _latest_submissions(task_ids: list[Any]) -> dict[str, Any]:
-    """Each user's latest submission to these tasks, as ``created_at`` and ``status``."""
-    if not task_ids:
-        return {}
-    newest = (
-        db.session.query(Submission.user_id, db.func.max(Submission.created_at).label("latest"))
-        .filter(Submission.task_id.in_(task_ids))
-        .group_by(Submission.user_id)
-        .subquery()
-    )
-    rows = (
-        db.session.query(Submission.user_id, Submission.created_at, Submission.status)
-        .join(
-            newest,
-            (Submission.user_id == newest.c.user_id) & (Submission.created_at == newest.c.latest),
-        )
-        .filter(Submission.task_id.in_(task_ids))
-        .order_by(Submission.id)
-        .all()
-    )
-    return {str(row.user_id): row for row in rows}
-
-
-def workspace_rows(env: Environment, owner: Owner, viewer_role: str) -> list[dict[str, Any]]:
-    """Every registered student with their workspace and latest submission in this owner."""
-    timezone = owner.challenge.timezone or "UTC"
-    by_alias = viewer_role == "jury" and jury_sees_alias(owner.challenge)
-    show_alias = shows_alias(viewer_role, owner.challenge)
-    students = (
-        User.query.filter_by(role="competitor", challenge_id=owner.challenge.id)
-        .order_by(User.alias_id)
-        .all()
-    )
-    workspaces = {str(w.user_id): w for w in Workspace.query.filter_by(environment_id=env.id)}
-    latest = _latest_submissions([task.id for task in owner.tasks()])
-    rows = []
-    for user in students:
-        workspace = workspaces.get(str(user.id))
-        sub = latest.get(str(user.id))
-        rows.append(
-            {
-                "user_id": None if by_alias else user.id,
-                "alias": user.alias_id if show_alias else None,
-                "username": None if by_alias else user.username,
-                "opened": workspace is not None,
-                "created_at": to_tz_iso(workspace.created_at, timezone) if workspace else None,
-                "last_launched_at": to_tz_iso(workspace.last_launched_at, timezone)
-                if workspace and workspace.last_launched_at
-                else None,
-                "last_submission_at": to_tz_iso(sub.created_at, timezone) if sub else None,
-                "last_submission_status": sub.status if sub else None,
-            }
-        )
-    return rows
 
 
 # ── Workspace exports ──
@@ -1369,41 +1380,6 @@ def _missing(filename: str, folder: str) -> ErrorResult:
         file=filename,
         folder=folder,
     )
-
-
-def _too_large() -> ErrorResult:
-    limit = format_size(Config.NANOCOLAB_EXPORT_MAX_BYTES)
-    return err(
-        "ERR_WORKSPACE_FILE_TOO_LARGE",
-        413,
-        message=f"The file exceeds the {limit} limit.",
-        limit=limit,
-    )
-
-
-def _export_error(exc: NanoColabError, missing: ErrorResult) -> ErrorResult:
-    refused = _guard_refusal(exc)
-    if refused:
-        return refused
-    if isinstance(exc, ExportIntegrityError):
-        return err("ERR_WORKSPACE_EXPORT_INTEGRITY", 502)
-    if isinstance(exc, NanoColabUnavailableError):
-        # A 503 with Retry-After is nanoColab's own "archive storage busy"; the rest is an outage
-        if exc.retry_after:
-            return with_retry_after(err("ERR_WORKSPACE_EXPORT_UNAVAILABLE", 503), exc.retry_after)
-        return with_retry_after(err("ERR_NANOCOLAB_UNAVAILABLE", 503), EXPORT_RETRY_SECONDS)
-    if exc.status == 404:
-        return missing
-    if exc.status == 409:
-        return with_retry_after(
-            err("ERR_WORKSPACE_EXPORT_UNAVAILABLE", 409), exc.retry_after or EXPORT_RETRY_SECONDS
-        )
-    if exc.status == 410:
-        return err("ERR_WORKSPACE_ARCHIVE_PURGED", 410)
-    if exc.status == 413:
-        return _too_large()
-    logger.warning("Workspace export failed with %s: %s", exc.status, exc.message)
-    return with_retry_after(err("ERR_NANOCOLAB_UNAVAILABLE", 503), EXPORT_RETRY_SECONDS)
 
 
 def published_environment(task: Task) -> Environment | ErrorResult:
@@ -1470,37 +1446,42 @@ def _client() -> NanoColabClient | ErrorResult:
     return client
 
 
-def export_metadata(source: WorkspaceSource, filename: str) -> ExportMeta | ErrorResult:
-    """Ask nanoColab for a file's size and sha256 without moving its content."""
+def export_describe(
+    source: WorkspaceSource, filenames: list[str]
+) -> list[ExportMeta] | ErrorResult:
+    """Size and sha256 of the task folder's files in one call, without moving their content."""
     client = _client()
     if not isinstance(client, NanoColabClient):
         return client
-    remote = f"{source.folder}/{filename}"
-    missing = _missing(filename, source.folder)
+    remotes = [f"{source.folder}/{filename}" for filename in filenames]
     try:
-        meta = client.export_metadata(source.workspace_id, source.subject, remote)
+        described = client.export_describe(source.workspace_id, source.subject, remotes)
     except NanoColabError as exc:
-        if exc.status == 404:
-            logger.warning("nanoColab does not know workspace %s", source.workspace_id)
-            return with_retry_after(err("ERR_NANOCOLAB_UNAVAILABLE", 503), EXPORT_RETRY_SECONDS)
-        return _export_error(exc, missing)
-    size = meta.get("size")
-    if meta.get("status") == "MISSING":
-        return missing
-    if (
-        meta.get("status") == "TOO_LARGE"
-        or not isinstance(size, int)
-        or (size > Config.NANOCOLAB_EXPORT_MAX_BYTES)
-    ):
-        return _too_large()
-    return ExportMeta(
-        filename=filename,
-        remote=remote,
-        size=size,
-        sha256=str(meta.get("sha256") or ""),
-        source=str(meta.get("source") or "") or None,
-        modified_at=str(meta.get("modified_at") or "") or None,
-    )
+        return nanocolab_error(exc, missing=_missing(filenames[0], source.folder))
+    files = {str(item.get("path")): item for item in described.get("files") or []}
+    metas = []
+    for filename, remote in zip(filenames, remotes, strict=True):
+        meta = files.get(remote) or {"status": "MISSING"}
+        size = meta.get("size")
+        if meta.get("status") == "MISSING":
+            return _missing(filename, source.folder)
+        if (
+            meta.get("status") == "TOO_LARGE"
+            or not isinstance(size, int)
+            or size > Config.NANOCOLAB_EXPORT_MAX_BYTES
+        ):
+            return file_too_large()
+        metas.append(
+            ExportMeta(
+                filename=filename,
+                remote=remote,
+                size=size,
+                sha256=str(meta.get("sha256") or ""),
+                source=str(described.get("source") or "") or None,
+                modified_at=str(meta.get("modified_at") or "") or None,
+            )
+        )
+    return metas
 
 
 def fetch_export(
@@ -1519,7 +1500,7 @@ def fetch_export(
         with open(local, "wb") as target:
             got = client.export_raw(source.workspace_id, source.subject, meta.remote, target, limit)
     except NanoColabError as exc:
-        return _export_error(exc, _missing(meta.filename, source.folder))
+        return nanocolab_error(exc, missing=_missing(meta.filename, source.folder))
     if got["sha256"] != meta.sha256 or got["size"] != meta.size:
         return err("ERR_WORKSPACE_EXPORT_INTEGRITY", 502)
     return ExportedFile(

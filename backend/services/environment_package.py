@@ -16,6 +16,7 @@ from config import Config
 from models import Task
 from schemas.environment import GIB
 from services import hf_zip
+from services.nanocolab_limits import current_limits
 from utils.error_utils import format_size
 from utils.files import file_sha256, task_file_visibility
 from utils.json_utils import safe_json_loads
@@ -24,8 +25,6 @@ from utils.text import is_safe_path, is_valid_folder_name
 BUILDER_VERSION = 1
 SOLUTION_NOTEBOOK = "solution.ipynb"
 SUBMISSION_PARQUET = "submission.parquet"
-MAX_ENTRIES = 2000
-MAX_EXPORT_PATHS = 16
 FIXED_TIME = (1980, 1, 1, 0, 0, 0)
 FILE_MODE = 0o100644 << 16
 CHUNK = 1024 * 1024
@@ -295,17 +294,18 @@ def hf_entries(tasks: list[Task]) -> tuple[list[PackageEntry], list[Duplicate]]:
 
 
 def check_caps(file_count: int, total_bytes: int) -> None:
-    """2,000 entries and ``NANOCOLAB_PACKAGE_MAX_BYTES``; ``detail`` gives the value."""
-    if file_count > MAX_ENTRIES:
+    """nanoColab's published file count and ZIP size caps; ``detail`` gives the value."""
+    assets = current_limits()["assets"]
+    if file_count > assets["files_max"]:
         raise PackageError(
             "ERR_ENVIRONMENT_PACKAGE_TOO_LARGE",
-            f"The package would hold {file_count} files, more than {MAX_ENTRIES}.",
-            limit=str(MAX_ENTRIES),
+            f"The package would hold {file_count} files, more than {assets['files_max']}.",
+            limit=str(assets["files_max"]),
             detail=str(file_count),
             reason="package_files",
         )
-    if total_bytes > Config.NANOCOLAB_PACKAGE_MAX_BYTES:
-        limit = format_size(Config.NANOCOLAB_PACKAGE_MAX_BYTES)
+    if total_bytes > assets["zip_max_bytes"]:
+        limit = format_size(assets["zip_max_bytes"])
         raise PackageError(
             "ERR_ENVIRONMENT_PACKAGE_TOO_LARGE",
             f"The package would be {format_size(total_bytes)}, larger than {limit}.",
@@ -340,12 +340,13 @@ def check_projected(
 
 def package_plan(tasks: list[Task]) -> PackagePlan:
     """The structure and caps checks of a package, without reading any HF ZIP's contents."""
-    if len(export_paths(tasks)) > MAX_EXPORT_PATHS:
+    most = current_limits()["events"]["export_paths_max"]
+    if len(export_paths(tasks)) > most:
         raise PackageError(
             "ERR_ENVIRONMENT_TOO_MANY_TASKS",
-            f"Workspaces read back at most {MAX_EXPORT_PATHS} files: one per notebook "
+            f"Workspaces read back at most {most} files: one per notebook "
             "task and two per file task.",
-            limit=str(MAX_EXPORT_PATHS),
+            limit=str(most),
         )
     check_folders(tasks)
     public = [entry for task in tasks for entry in public_entries(task)]
@@ -464,8 +465,9 @@ def build(
                 hashes[entry.arcname] = digest.hexdigest()
         _check_duplicates(sources, duplicates, hashes)
         size = os.path.getsize(path)
-        if size > Config.NANOCOLAB_PACKAGE_MAX_BYTES:
-            limit = format_size(Config.NANOCOLAB_PACKAGE_MAX_BYTES)
+        most = current_limits()["assets"]["zip_max_bytes"]
+        if size > most:
+            limit = format_size(most)
             raise PackageError(
                 "ERR_ENVIRONMENT_PACKAGE_TOO_LARGE",
                 f"The package is {format_size(size)}, larger than {limit}.",

@@ -221,7 +221,7 @@ Administrators and the jury can upload and remove the data. Once the task's work
 | Limit | Default | When it is exceeded |
 | :--- | :--- | :--- |
 | `HF_ZIP_MAX_BYTES` | 10 GiB | The upload fails with the limit in its message. |
-| `NANOCOLAB_PACKAGE_MAX_BYTES` | 10 GiB | With workspaces on, the public files, notebooks and every HF ZIP of the tasks that share the workspaces must fit together; the message gives the projected size and the limit. |
+| Workspace package size | 10 GiB | With workspaces on, the public files, notebooks and every HF ZIP of the tasks that share the workspaces must fit together; the message gives the projected size and the limit. nanoColab publishes this limit, and LavBench follows it. |
 | Files in the workspace package | 2,000 | Counted the same way; the message gives the projected count. |
 
 With workspaces on, two tasks that share workspaces may carry the same folder (for example `models/<org>/<name>`) only with identical content; otherwise the upload is refused and the message names the folder and the other task.
@@ -712,7 +712,7 @@ You choose the workspace setting once per competition. Every stage, the test sta
 2. Turn on **Give students a workspace** and fill in:
    - **Image**: chosen from nanoColab's catalog. Hover the info icon to see its installed libraries. If the list cannot load, the field says so and **Retry** asks again.
    - **Machine**: one of the machines nanoColab offers, for example "CPU Compact (2 vCPU, 8 GiB memory)" or "CPU Standard (2 vCPU, 12 GiB memory)". They differ in memory, and a single model must fit in memory, so pick the larger machine for bigger models. When nanoColab lists none, these two are offered.
-   - **Storage per student (GiB)**: the student's own room for files and outputs, 10 GiB by default, from 10 to 90 GiB. The hint under it shows the disk per student with the task files, for example "Disk with task files: 13 GiB", or a range such as "12-15 GiB" when the stages' task files differ. The task files are each stage's package (the tasks' public files, solution notebooks and unpacked Hugging Face data), rounded up to whole GiB and recomputed when tasks change, until publish.
+   - **Storage per student (GiB)**: the student's own room for files and outputs, 10 GiB by default, from 10 to 100 GiB (the range nanoColab publishes; the task files come on top). The hint under it shows the disk per student with the task files, for example "Disk with task files: 13 GiB", or a range such as "12-15 GiB" when the stages' task files differ. The task files are each stage's package (the tasks' public files, solution notebooks and unpacked Hugging Face data), rounded up to whole GiB and recomputed when tasks change, until publish.
    - **Publish automatically**, if you want it. The line under it says when: by default "24 h before each stage starts", or "24 h before the competition starts" without stages (the lead is `NANOCOLAB_AUTO_PUBLISH_LEAD_HOURS`).
    - **More options** → **Keep archives until**: optional. Left empty, each stage's archives are kept for 30 days after its end. A chosen date must be after the competition ends and at most 365 days later. A refused date opens **More options** and moves the cursor to the field.
 3. Click **Create Competition** or **Save Changes**. The setting is saved with the rest of the form.
@@ -770,7 +770,7 @@ A refused value in **Student workspaces** is shown under its field and in a noti
 | :--- | :--- |
 | "Choose an image from the list." | The image is not in nanoColab's catalog (`ERR_INVALID_WORKSPACE_IMAGE`). |
 | "Machine must be one of: CPU Compact, CPU Standard." | The machine is not one nanoColab offers (`ERR_INVALID_WORKSPACE_PROFILE`). |
-| "Storage per student must be between 10 and 90 GiB." | nanoColab accepts CPU disks of 10 to 100 GiB, and the 90 GiB maximum leaves room for a task package of up to 10 GiB (`NANOCOLAB_PACKAGE_MAX_BYTES`; a lower limit raises the maximum) (`ERR_INVALID_WORKSPACE_SIZE`). |
+| "Storage per student must be between 10 and 100 GiB." | The range is the work space nanoColab accepts per student; it adds the task files on top, so they no longer reduce the maximum (`ERR_INVALID_WORKSPACE_SIZE`). |
 | "Keep archives until a date after the competition ends, at most 365 days later." | The archive date is out of range (`ERR_INVALID_ARCHIVE_DATE`). |
 | "Round 1, Round 2 would have workspaces open at the same time, counting the grace period after each end. A student has one workspace at a time, so leave a gap between them." | Two stages overlap, counting the grace period after each end (`ERR_ENVIRONMENT_OVERLAP`). It is checked when you turn workspaces on, add a stage or move one; move a stage so they leave a gap. |
 | "The workspace service is unavailable" | nanoColab did not answer while you changed the image or machine (`ERR_NANOCOLAB_UNAVAILABLE`). Other edits of the competition still save; try the change again later. |

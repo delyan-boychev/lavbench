@@ -22,11 +22,16 @@ from models import (
     Workspace,
     db,
 )
-from schemas.environment import WORKSPACE_MAX_GIB
-from services import environment_package, environment_service, nanocolab_client
+from services import (
+    environment_package,
+    environment_service,
+    nanocolab_client,
+    nanocolab_limits,
+    workspace_service,
+)
 from tests.helpers.nanocolab_fake import IMAGES, install
 from utils.auth_utils import generate_token
-from utils.cache_utils import delete_cached
+from utils.cache_utils import delete_cached, get_cached, set_cached
 from utils.dates import utcnow
 
 NOTEBOOK = json.dumps({"nbformat": 4, "nbformat_minor": 5, "metadata": {}, "cells": []}).encode()
@@ -270,7 +275,7 @@ def test_nanocolab_is_asked_only_when_the_image_or_profile_changes(
     admin = auth_headers(tokens.admin)
     assert _set_workspace(client, admin, sample_challenge).status_code == 200
     fake.calls.clear()
-    fake.fail("GET", "/v1/images", 503, "down")
+    fake.fail("GET", "/v1/images", status=503)
     resized = _set_workspace(client, admin, sample_challenge, workspace_gib=30)
     assert resized.status_code == 200
     assert ("GET", "/v1/images") not in fake.calls
@@ -305,8 +310,8 @@ def test_field_errors_name_the_field_and_the_allowed_values(
     assert profile["allowed"] == "CPU Compact, CPU Standard"
     assert profile["error"] == "Machine must be one of: CPU Compact, CPU Standard."
     size = _set_workspace(client, admin, sample_challenge, workspace_gib=5).get_json()
-    assert (size["min"], size["max"]) == (10, WORKSPACE_MAX_GIB)
-    assert f"between 10 and {WORKSPACE_MAX_GIB} GiB" in size["error"]
+    assert (size["min"], size["max"]) == (10, 100)
+    assert "between 10 and 100 GiB" in size["error"]
     assert Environment.query.count() == 0
 
 
@@ -327,11 +332,13 @@ def test_profiles_come_from_nanocolab_with_a_built_in_fallback(
     listing = client.get("/api/environment/images", headers=admin).get_json()
     assert listing["available"] is True
     assert [p["id"] for p in listing["profiles"]] == ["cpu-compact", "cpu-standard"]
-    assert listing["workspace_gib"] == {"min": 10, "max": WORKSPACE_MAX_GIB, "default": 10}
+    assert listing["workspace_gib"] == {"min": 10, "max": 100, "default": 10}
     fake.profiles = [
-        {"id": "cpu-large", "name": "CPU Large", "cpu_cores": 2, "memory_gib": 12},
-        {"id": "broken", "name": "", "cpu_cores": 2, "memory_gib": 8},
+        {"id": "cpu-large", "name": "CPU Large", "cpu_cores": 2, "memory_gib": 12, "per_node": 2},
+        {"id": "broken", "name": "", "cpu_cores": 2, "memory_gib": 8, "per_node": 3},
     ]
+    # Five minutes later the cached limits are refreshed
+    delete_cached(nanocolab_limits.LIMITS_KEY)
     listing = client.get("/api/environment/images", headers=admin).get_json()
     assert [p["id"] for p in listing["profiles"]] == ["cpu-large"]
     refused = _set_workspace(client, admin, sample_challenge).get_json()
@@ -452,7 +459,6 @@ def test_disk_is_the_work_space_plus_the_task_data(
     env = Environment.query.one()
     data = environment_package.data_gib(environment_package.package_plan([task]))
     assert data > 1
-    assert env.disk_gib == 12 + data
     body = _get(client, admin, sample_challenge, stage).get_json()
     assert (body["workspace_gib"], body["data_gib"], body["disk_gib"]) == (12, data, 12 + data)
     with open(f"{Config.UPLOAD_FOLDER}/task_{task.id}/2_extra.csv", "wb") as handle:
@@ -465,8 +471,8 @@ def test_disk_is_the_work_space_plus_the_task_data(
     assert body["data_gib"] == data + 16
     assert body["disk_gib"] == 12 + data + 16
     assert environment_service.sync_environment(env.id) == "ok"
-    assert Environment.query.one().disk_gib == 12 + data + 16
-    assert fake.events[f"stage-{stage.id}"]["profile"]["disk_gib"] == 12 + data + 16
+    # nanoColab adds the package to the work space itself
+    assert fake.events[f"stage-{stage.id}"]["profile"]["disk_gib"] == 12
 
 
 def test_phase_follows_publish_and_the_stage_window(
@@ -632,7 +638,7 @@ def test_environment_list_never_calls_nanocolab_for_image_names(
     delete_cached(environment_service.IMAGE_NAMES_KEY)
     assert _get(client, admin, sample_challenge, stage).get_json()["image_name"] is None
     # Outage
-    fake.fail("GET", "/v1/images", 503, "down")
+    fake.fail("GET", "/v1/images", status=503)
     assert _get(client, admin, sample_challenge, stage).get_json()["image_name"] is None
     # Redis down
     monkeypatch.setattr("utils.cache_utils.get_redis_client", lambda: None)
@@ -654,7 +660,7 @@ def test_sync_beat_refreshes_image_names_and_an_outage_keeps_them(
     assert fake.calls == []
     # Once old, a failed catalog call keeps the good names
     monkeypatch.setattr(environment_service, "IMAGE_NAMES_REFRESH_SECONDS", -1)
-    fake.fail("GET", "/v1/images", 503, "down")
+    fake.fail("GET", "/v1/images", status=503)
     assert environment_service.refresh_image_names() is True
     assert fake.calls and set(fake.calls) == {("GET", "/v1/images")}
     assert environment_service.image_names()["python-ml"] == "Python ML (CPU)"
@@ -747,7 +753,7 @@ def test_sync_uploads_the_package_and_puts_the_event_with_grace(
     assert payload["published"] is False
     assert payload["max_attendance"] == 2 + 2
     assert payload["export_paths"] == ["image-classification/solution.ipynb"]
-    assert payload["actor"] == "lavbench-sync"
+    assert (payload["actor"], payload["actor_role"]) == ("lavbench:job:sync", "SYSTEM")
     names = sorted(_zip_names(fake.uploads[env.asset_version]))
     assert names == ["image-classification/solution.ipynb", "image-classification/train.csv"]
     status = _get(client, auth_headers(tokens.admin), sample_challenge, stage)
@@ -824,7 +830,12 @@ def test_preparing_alerts_after_the_threshold(
 def test_sync_failure_carries_nanocolab_message(
     client, fake, queued, sample_challenge, stage, task, tokens, auth_headers, jury_token
 ):
-    fake.fail("PUT", "/v1/events/{external_id}", 409, "This task package belongs to another owner")
+    fake.fail(
+        "PUT",
+        "/v1/events/{external_id}",
+        "ASSET_OWNED_BY_OTHER_CLIENT",
+        detail="This task package belongs to another owner",
+    )
     response = _save(client, auth_headers(tokens.admin), sample_challenge, stage)
     assert environment_service.sync_environment(response.get_json()["id"]) == "problem"
     status = _get(client, auth_headers(tokens.admin), sample_challenge, stage)
@@ -850,7 +861,7 @@ def test_sync_records_the_last_nanocolab_contact(
     assert set(contact) == {b"ok_at"}
     assert 0 < r.ttl(environment_service.NANOCOLAB_CONTACT_KEY) <= 86400
 
-    fake.fail("PUT", "/v1/events/{external_id}", 503, "maintenance")
+    fake.fail("PUT", "/v1/events/{external_id}", status=503)
     environment_service.sync_environment(env_id)
     contact = r.hgetall(environment_service.NANOCOLAB_CONTACT_KEY)
     assert {b"ok_at", b"unavailable_at", b"unavailable_error"} <= set(contact)
@@ -918,7 +929,146 @@ def test_publish_sends_published_and_freezes_attendance(
     create_user(username="late_comer", challenge_id=sample_challenge.id)
     db_session.commit()
     assert environment_service.sync_environment(env_id) == "ok"
-    assert fake.events[f"stage-{stage.id}"]["max_attendance"] == 2 + 2
+    # Attendance grows with registrations after publish, and each raise is audited
+    assert fake.events[f"stage-{stage.id}"]["max_attendance"] == 3 + 2
+    raised = AuditLog.query.filter_by(action_type="attendance_raised").one()
+    assert (raised.admin_id, raised.details) == (None, {"old": 4, "new": 5})
+    User.query.filter_by(username="late_comer").delete()
+    db_session.commit()
+    assert environment_service.sync_environment(env_id) == "ok"
+    assert fake.events[f"stage-{stage.id}"]["max_attendance"] == 3 + 2
+
+
+def _roster_calls(fake):
+    return [r for r in fake.requests if r[:2] == ("POST", "/v1/events/{external_id}/workspaces")]
+
+
+def test_roster_creates_contest_workspaces_within_the_lead_time(
+    client,
+    fake,
+    queued,
+    db_session,
+    create_user,
+    sample_challenge,
+    stage,
+    task,
+    sample_competitor,
+    tokens,
+    auth_headers,
+):
+    admin = auth_headers(tokens.admin)
+    stage.start_time = utcnow() + timedelta(hours=2)
+    stage.end_time = utcnow() + timedelta(hours=4)
+    db_session.commit()
+    fake.limits["roster"]["users_per_request_max"] = 1
+    env_id = _ready_environment(client, admin, sample_challenge, stage)
+    assert _roster_calls(fake) == []
+    assert _publish(client, admin, sample_challenge, env_id).status_code == 200
+    delete_cached(nanocolab_limits.LIMITS_KEY)
+    nanocolab_limits.refresh_limits()
+    assert environment_service.sync_environment(env_id) == "ok"
+    students = User.query.filter_by(role="competitor", challenge_id=sample_challenge.id).count()
+    calls = _roster_calls(fake)
+    assert len(calls) == students == len(fake.workspaces)
+    assert {(body["actor"], body["actor_role"]) for *_, body in calls} == {
+        ("lavbench:job:sync_roster", "SYSTEM")
+    }
+    synced = AuditLog.query.filter_by(action_type="roster_sync").one()
+    assert synced.details == {
+        "users": students,
+        "used": students,
+        "max": fake.events[f"stage-{stage.id}"]["max_attendance"],
+        "disks": {"PENDING": students},
+    }
+    # Unchanged, it waits ten minutes; a new student goes out at the next sync
+    fake.requests.clear()
+    assert environment_service.sync_environment(env_id) == "ok"
+    assert _roster_calls(fake) == []
+    create_user(username="late_comer", challenge_id=sample_challenge.id)
+    db_session.commit()
+    assert environment_service.sync_environment(env_id) == "ok"
+    assert len(_roster_calls(fake)) == students + 1
+    assert len(fake.workspaces) == students + 1
+    assert AuditLog.query.filter_by(action_type="roster_sync").count() == 2
+    key = f"nanocolab:roster:{env_id}"
+    set_cached(key, {**get_cached(key), "sent_at": 0})
+    fake.requests.clear()
+    assert environment_service.sync_environment(env_id) == "ok"
+    assert len(_roster_calls(fake)) == students + 1
+    assert AuditLog.query.filter_by(action_type="roster_sync").count() == 2
+
+
+@pytest.mark.parametrize("case", ["test_stage", "started", "turned_off", "unpublished"])
+def test_roster_is_only_for_published_contests_before_the_start(
+    client,
+    fake,
+    queued,
+    db_session,
+    monkeypatch,
+    sample_challenge,
+    stage,
+    task,
+    sample_competitor,
+    tokens,
+    auth_headers,
+    case,
+):
+    admin = auth_headers(tokens.admin)
+    if case != "started":
+        stage.start_time = utcnow() + timedelta(hours=2)
+        stage.end_time = utcnow() + timedelta(hours=4)
+    stage.is_test = case == "test_stage"
+    db_session.commit()
+    if case == "turned_off":
+        monkeypatch.setattr(Config, "NANOCOLAB_ROSTER_LEAD_HOURS", 0)
+    env_id = _ready_environment(client, admin, sample_challenge, stage)
+    if case != "unpublished":
+        assert _publish(client, admin, sample_challenge, env_id).status_code == 200
+    assert environment_service.sync_environment(env_id) == "ok"
+    assert _roster_calls(fake) == []
+    assert fake.workspaces == {}
+
+
+def test_idle_shutdown_is_for_test_stages_only(
+    client,
+    fake,
+    queued,
+    db_session,
+    sample_challenge,
+    stage,
+    task,
+    tokens,
+    jury_token,
+    auth_headers,
+):
+    admin = auth_headers(tokens.admin)
+    env_id = _ready_environment(client, admin, sample_challenge, stage)
+    event = f"stage-{stage.id}"
+    assert fake.events[event]["idle_shutdown_seconds"] is None
+    url = f"/api/challenges/{sample_challenge.id}/environments/{env_id}/idle-shutdown"
+    refused = client.put(url, json={"idle_shutdown_seconds": 1800}, headers=admin)
+    assert (refused.status_code, refused.get_json()["code"]) == (
+        409,
+        "ERR_IDLE_SHUTDOWN_TEST_STAGE_ONLY",
+    )
+    stage.is_test = True
+    db_session.commit()
+    assert environment_service.sync_environment(env_id) == "ok"
+    assert fake.events[event]["idle_shutdown_seconds"] == 3600
+    short = client.put(url, json={"idle_shutdown_seconds": 60}, headers=admin).get_json()
+    assert (short["code"], short["min"], short["max"]) == ("ERR_INVALID_IDLE_SHUTDOWN", 15, 1440)
+    saved = client.put(url, json={"idle_shutdown_seconds": 1800}, headers=admin)
+    assert saved.get_json()["idle_shutdown_seconds"] == 1800
+    assert environment_service.sync_environment(env_id) == "ok"
+    assert fake.events[event]["idle_shutdown_seconds"] == 1800
+    assert _publish(client, admin, sample_challenge, env_id).status_code == 200
+    never = client.put(url, json={"idle_shutdown_seconds": None}, headers=admin)
+    assert never.get_json()["idle_shutdown_seconds"] is None
+    assert environment_service.sync_environment(env_id) == "ok"
+    assert fake.events[event]["idle_shutdown_seconds"] is None
+    assert AuditLog.query.filter_by(action_type="update", target_type="environment").count() == 2
+    jury = auth_headers(jury_token)
+    assert client.put(url, json={"idle_shutdown_seconds": None}, headers=jury).status_code == 403
 
 
 def test_publish_waits_for_the_package(
@@ -1461,19 +1611,10 @@ def test_launch_errors(
     assert preparing.headers["Retry-After"] == "15"
     fake.readiness = {"status": "READY", "message": "ok", "retry_after_seconds": 10}
     environment_service.sync_environment(env_id)
-    fake.fail(
-        "PUT",
-        "/v1/events/{external_id}/workspaces/{external_user_id}",
-        409,
-        "The event has reached its maximum attendance",
-    )
+    ensure = "/v1/events/{external_id}/workspaces/{external_user_id}"
+    fake.fail("PUT", ensure, "ATTENDANCE_LIMIT_REACHED", max_attendance=4, used=4, requested_new=1)
     assert client.post(url, headers=student).get_json()["code"] == "ERR_ENVIRONMENT_FULL"
-    fake.fail(
-        "PUT",
-        "/v1/events/{external_id}/workspaces/{external_user_id}",
-        403,
-        "Missing scope workspaces:launch",
-    )
+    fake.fail("PUT", ensure, "INSUFFICIENT_SCOPE", detail="Missing scope workspaces:launch")
     hidden = client.post(url, headers=student).get_json()
     assert hidden["code"] == "ERR_NANOCOLAB_UNAVAILABLE"
     assert "scope" not in hidden["error"]
@@ -1722,6 +1863,7 @@ def _event(fake, external_id):
         "ends_at": "2099-11-16T12:00:00+00:00",
         "max_attendance": 3,
         "image_id": "python-ml",
+        "profile": {"compute_kind": "CPU", "cpu_cores": 2, "memory_gib": 8, "disk_gib": 10},
     }
 
 
@@ -1828,7 +1970,9 @@ def test_reconciliation_has_its_own_beat_entry():
     assert schedule["nanocolab-reconcile"]["schedule"] > schedule["nanocolab-sync"]["schedule"]
 
 
-def test_sync_beat_warms_the_image_names(app, fake, db_session, redis_flush, monkeypatch):
+def test_sync_beat_warms_the_image_names_and_the_limits(
+    app, fake, db_session, redis_flush, monkeypatch
+):
     import tasks
 
     monkeypatch.setattr(tasks, "RUNS_INTERNAL", True)
@@ -1836,3 +1980,313 @@ def test_sync_beat_warms_the_image_names(app, fake, db_session, redis_flush, mon
     delete_cached(environment_service.IMAGE_NAMES_KEY)
     assert tasks.sync_environments() == {"queued": 0}
     assert environment_service.image_names()["python-ml"] == "Python ML (CPU)"
+    fake.limits["roster"]["users_per_request_max"] = 7
+    delete_cached(nanocolab_limits.LIMITS_KEY)
+    assert tasks.sync_environments() == {"queued": 0}
+    assert nanocolab_limits.current_limits()["roster"]["users_per_request_max"] == 7
+
+
+# ── Live workspaces and staff actions ──
+
+
+LIST_CALL = ("GET", "/v1/events/{external_id}/workspaces")
+
+
+def _opened(client, admin, student, challenge, stage, task):
+    """A published, open stage where the student has launched their workspace."""
+    env_id = _ready_environment(client, admin, challenge, stage)
+    assert _publish(client, admin, challenge, env_id).status_code == 200
+    environment_service.sync_environment(env_id)
+    launch = client.post(f"/api/tasks/{task.id}/environment/launch", headers=student)
+    assert launch.status_code == 200, launch.get_json()
+    return env_id
+
+
+def _ws_url(challenge, env_id, user=None, action=""):
+    base = f"/api/challenges/{challenge.id}/environments/{env_id}/workspaces"
+    return f"{base}/{user.id}/{action}" if user else base
+
+
+def _row_of(body, username):
+    return next(row for row in body["workspaces"] if row["username"] == username)
+
+
+def test_workspace_list_shows_live_state_and_actions_per_viewer(
+    client,
+    fake,
+    queued,
+    sample_challenge,
+    stage,
+    task,
+    sample_competitor,
+    sample_other_competitor,
+    tokens,
+    auth_headers,
+    jury_token,
+):
+    admin = auth_headers(tokens.admin)
+    env_id = _opened(client, admin, auth_headers(tokens.competitor), sample_challenge, stage, task)
+    body = client.get(_ws_url(sample_challenge, env_id), headers=admin).get_json()
+    assert (body["stale"], bool(body["updated_at"])) == (False, True)
+    mine = _row_of(body, sample_competitor.username)
+    assert (mine["state"], mine["actions"]) == ("running", ["open", "restart", "stop"])
+    assert mine["name"] == sample_competitor.username
+    other = _row_of(body, sample_other_competitor.username)
+    assert (other["state"], other["actions"]) == ("not_opened", [])
+    jury = client.get(_ws_url(sample_challenge, env_id), headers=auth_headers(jury_token))
+    assert all(
+        row["actions"] == [] and row["name"] is None for row in jury.get_json()["workspaces"]
+    )
+    # Both views came from one nanoColab call
+    assert fake.calls.count(LIST_CALL) == 1
+
+
+def test_keep_closed_needs_a_reason_and_refuses_launches_until_released(
+    client, fake, queued, sample_challenge, stage, task, sample_competitor, tokens, auth_headers
+):
+    admin = auth_headers(tokens.admin)
+    student = auth_headers(tokens.competitor)
+    env_id = _opened(client, admin, student, sample_challenge, stage, task)
+    url = _ws_url(sample_challenge, env_id, sample_competitor, "stop")
+    refused = client.post(url, json={"keep_closed": True}, headers=admin)
+    assert (refused.status_code, refused.get_json()["code"]) == (422, "ERR_REASON_REQUIRED")
+    closed = client.post(url, json={"keep_closed": True, "reason": "Left the exam"}, headers=admin)
+    assert closed.status_code == 200, closed.get_json()
+    row = closed.get_json()
+    assert (row["state"], row["actions"]) == ("kept_closed", ["release"])
+    assert (row["kept_closed"]["by"], row["kept_closed"]["reason"]) == (
+        "sample_admin",
+        "Left the exam",
+    )
+    launch = client.post(f"/api/tasks/{task.id}/environment/launch", headers=student)
+    assert (launch.status_code, launch.get_json()["code"]) == (409, "ERR_WORKSPACE_KEPT_CLOSED")
+    audit = AuditLog.query.filter_by(action_type="workspace_keep_closed").one()
+    assert (audit.reason, str(audit.target_user_id)) == ("Left the exam", str(sample_competitor.id))
+    released = client.post(
+        _ws_url(sample_challenge, env_id, sample_competitor, "release"), json={}, headers=admin
+    )
+    assert released.get_json()["state"] == "stopped"
+    assert AuditLog.query.filter_by(action_type="workspace_release").count() == 1
+    again = client.post(f"/api/tasks/{task.id}/environment/launch", headers=student)
+    assert again.status_code == 200
+
+
+def test_a_kept_closed_stop_the_hub_did_not_finish_says_so(
+    client, fake, queued, sample_challenge, stage, task, sample_competitor, tokens, auth_headers
+):
+    admin = auth_headers(tokens.admin)
+    env_id = _opened(client, admin, auth_headers(tokens.competitor), sample_challenge, stage, task)
+    fake.fail(
+        "POST",
+        "/v1/workspaces/{workspace_id}/stop",
+        "NOTEBOOK_SERVICE_UNAVAILABLE",
+        block_recorded=True,
+    )
+    url = _ws_url(sample_challenge, env_id, sample_competitor, "stop")
+    response = client.post(
+        url, json={"keep_closed": True, "reason": "Left the exam"}, headers=admin
+    )
+    assert (response.status_code, response.get_json()["code"]) == (
+        503,
+        "ERR_WORKSPACE_STOP_INCOMPLETE",
+    )
+    assert response.headers["Retry-After"]
+    audit = AuditLog.query.filter_by(action_type="workspace_keep_closed").one()
+    assert audit.details == {"server": "NOT_STOPPED"}
+    row = _row_of(
+        client.get(_ws_url(sample_challenge, env_id), headers=admin).get_json(), "sample_comp"
+    )
+    assert row["state"] == "kept_closed"
+
+
+def test_restart_by_staff_repeats_one_key_and_the_student_waits_for_it(
+    client, fake, queued, sample_challenge, stage, task, sample_competitor, tokens, auth_headers
+):
+    admin = auth_headers(tokens.admin)
+    student = auth_headers(tokens.competitor)
+    env_id = _opened(client, admin, student, sample_challenge, stage, task)
+    url = _ws_url(sample_challenge, env_id, sample_competitor, "restart")
+    first = client.post(url, json={}, headers={**admin, "Idempotency-Key": "click-1"})
+    assert (first.status_code, first.get_json()["state"]) == (202, "restarting")
+    again = client.post(url, json={}, headers={**admin, "Idempotency-Key": "click-1"})
+    assert again.status_code == 202
+    keys = {
+        headers["Idempotency-Key"]
+        for _, template, headers, _ in fake.requests
+        if template == "/v1/workspaces/{workspace_id}/restart"
+    }
+    assert len(keys) == 1
+    restart = f"/api/tasks/{task.id}/environment/restart"
+    busy = client.post(restart, headers=student)
+    assert (busy.status_code, busy.get_json()["code"], busy.headers["Retry-After"]) == (
+        409,
+        "ERR_WORKSPACE_BUSY",
+        "5",
+    )
+    workspace_id = Workspace.query.one().workspace_id
+    fake.workspaces[workspace_id]["operation"]["state"] = "SUCCEEDED"
+    mine = client.post(restart, headers=student)
+    assert mine.status_code == 202, mine.get_json()
+    assert mine.get_json() == {"state": "restarting", "actions": [], "staff_access": None}
+    by_student = AuditLog.query.filter_by(action_type="workspace_restart", admin_id=None).one()
+    assert str(by_student.target_user_id) == str(sample_competitor.id)
+
+
+def test_staff_access_names_the_alias_and_the_student_is_told(
+    client,
+    fake,
+    queued,
+    sample_challenge,
+    stage,
+    task,
+    sample_competitor,
+    sample_admin,
+    tokens,
+    auth_headers,
+):
+    admin = auth_headers(tokens.admin)
+    student = auth_headers(tokens.competitor)
+    env_id = _opened(client, admin, student, sample_challenge, stage, task)
+    url = _ws_url(sample_challenge, env_id, sample_competitor, "staff-access")
+    short = client.post(url, json={"reason": "help"}, headers=admin)
+    assert (short.status_code, short.get_json()["code"]) == (422, "ERR_REASON_REQUIRED")
+    opened = client.post(url, json={"reason": "The student asked for help"}, headers=admin)
+    assert opened.status_code == 200, opened.get_json()
+    assert opened.headers["Cache-Control"] == "no-store"
+    body = opened.get_json()
+    assert (bool(body["launch_token"]), body["authorize_access"]) == (True, True)
+    assert body["workspace"]["staff_access"][0]["by"] == "sample_admin"
+    assert "end_access" in body["workspace"]["actions"]
+    sent = next(b for _, t, _, b in fake.requests if t.endswith("/staff-sessions"))
+    assert (sent["subject_label"], sent["staff_external_id"]) == (
+        sample_competitor.alias_id,
+        str(sample_admin.id).lower(),
+    )
+    card = client.get(f"/api/tasks/{task.id}/environment", headers=student).get_json()
+    assert card["workspace"]["staff_access"]["until"] == body["until"]
+    ended = client.post(
+        f"{url}/end", json={"session_id": body["session_id"]}, headers=admin
+    ).get_json()
+    assert (ended["staff_access"], "end_access" in ended["actions"]) == ([], False)
+    card = client.get(f"/api/tasks/{task.id}/environment", headers=student).get_json()
+    assert card["workspace"]["staff_access"] is None
+    assert {a.action_type for a in AuditLog.query.filter_by(target_type="environment")} >= {
+        "staff_access_start",
+        "staff_access_end",
+    }
+
+
+def test_bulk_needs_the_typed_count_and_answers_per_student(
+    client,
+    fake,
+    queued,
+    sample_challenge,
+    stage,
+    task,
+    sample_competitor,
+    sample_other_competitor,
+    tokens,
+    auth_headers,
+):
+    admin = auth_headers(tokens.admin)
+    env_id = _opened(client, admin, auth_headers(tokens.competitor), sample_challenge, stage, task)
+    ids = [str(sample_competitor.id), str(sample_other_competitor.id)]
+    url = f"{_ws_url(sample_challenge, env_id)}/bulk"
+    wrong = client.post(
+        url, json={"action": "stop", "user_ids": ids, "confirm_count": 1}, headers=admin
+    )
+    assert (wrong.status_code, wrong.get_json()["code"], wrong.get_json()["count"]) == (
+        422,
+        "ERR_BULK_CONFIRM_MISMATCH",
+        2,
+    )
+    done = client.post(
+        url, json={"action": "stop", "user_ids": ids, "confirm_count": 2}, headers=admin
+    )
+    assert done.status_code == 200, done.get_json()
+    results = {r["key"]: (r["ok"], r["code"]) for r in done.get_json()["results"]}
+    assert results == {ids[0]: (True, None), ids[1]: (False, "ERR_WORKSPACE_NOT_OPENED")}
+    assert AuditLog.query.filter_by(action_type="workspace_stop").one().details["bulk"] is True
+
+
+def test_bulk_restarts_two_thousand_students_from_one_list_read(
+    client,
+    fake,
+    queued,
+    db_session,
+    sample_challenge,
+    stage,
+    task,
+    tokens,
+    auth_headers,
+    monkeypatch,
+):
+    admin = auth_headers(tokens.admin)
+    fake.limits["events"]["max_attendance"] = 2500
+    delete_cached(nanocolab_limits.LIMITS_KEY)
+    nanocolab_limits.refresh_limits()
+    students = [
+        User(
+            username=f"bulk-{n:04d}",
+            password_hash="unused",
+            role="competitor",
+            alias_id=f"alias-{n:04d}",
+            challenge_id=sample_challenge.id,
+        )
+        for n in range(2000)
+    ]
+    db_session.add_all(students)
+    db_session.commit()
+    env_id = _ready_environment(client, admin, sample_challenge, stage)
+    assert _publish(client, admin, sample_challenge, env_id).status_code == 200
+    [external_id] = fake.events
+    # As the roster would have left them, then every server up
+    fake._create(external_id, [workspace_service.subject(user.id) for user in students])
+    for workspace_id in list(fake.workspaces):
+        fake.set_server(workspace_id, "RUNNING")
+    monkeypatch.setattr(workspace_service, "LIST_FRESH_SECONDS", 3600)
+    ids = [str(user.id) for user in students]
+    done = client.post(
+        f"{_ws_url(sample_challenge, env_id)}/bulk",
+        json={"action": "restart", "user_ids": ids, "confirm_count": 2000},
+        headers=admin,
+    )
+    assert done.status_code == 200, done.get_json()
+    assert all(result["ok"] for result in done.get_json()["results"])
+    assert fake.calls.count(("POST", "/v1/workspaces/{workspace_id}/restart")) == 2000
+    assert AuditLog.query.filter_by(action_type="workspace_restart").count() == 2000
+    listed = client.get(_ws_url(sample_challenge, env_id), headers=admin).get_json()
+    rows = [row for row in listed["workspaces"] if row["username"].startswith("bulk-")]
+    assert (len(rows), {row["state"] for row in rows}) == (2000, {"restarting"})
+    # Two pages of 1000 rows, read once for the whole bulk and the list after it
+    assert fake.calls.count(LIST_CALL) == 2
+
+
+def test_workspace_actions_need_a_published_stage_and_a_registered_student(
+    client,
+    fake,
+    queued,
+    create_user,
+    db_session,
+    sample_challenge,
+    stage,
+    task,
+    sample_competitor,
+    tokens,
+    auth_headers,
+    jury_token,
+):
+    admin = auth_headers(tokens.admin)
+    env_id = _ready_environment(client, admin, sample_challenge, stage)
+    url = _ws_url(sample_challenge, env_id, sample_competitor, "restart")
+    early = client.post(url, json={}, headers=admin)
+    assert (early.status_code, early.get_json()["code"]) == (409, "ERR_ENVIRONMENT_NOT_OPEN")
+    assert _publish(client, admin, sample_challenge, env_id).status_code == 200
+    stranger = create_user(username="stranger")
+    db_session.commit()
+    missing = client.post(
+        _ws_url(sample_challenge, env_id, stranger, "restart"), json={}, headers=admin
+    )
+    assert (missing.status_code, missing.get_json()["code"]) == (404, "ERR_USER_NOT_FOUND")
+    jury = client.post(url, json={}, headers=auth_headers(jury_token))
+    assert jury.status_code == 403

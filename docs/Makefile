@@ -15,7 +15,7 @@ ifeq (, $(shell which micromamba 2>/dev/null))
   PYCMD = python3
 endif
 
-.PHONY: help clean html html-bg livehtml fetch-spec
+.PHONY: help clean html html-bg livehtml fetch-spec build-spec
 
 help:
 	@$(LBCMD) -M help "$(SOURCEDIR)" "$(BUILDDIR)" $(SPHINXOPTS)
@@ -26,7 +26,11 @@ clean:
 fetch-spec:
 	@$(PYCMD) $(SCRIPTSDIR)/_generate_api_spec.py
 
-html: fetch-spec
+# Builds use the committed spec.json and never call whatever backend listens on port 5001
+build-spec:
+	@API_SPEC_SKIP_FETCH=1 $(PYCMD) $(SCRIPTSDIR)/_generate_api_spec.py
+
+html: build-spec
 	@$(LBCMD) -b html "$(SOURCEDIR)" "$(BUILDDIR)" $(SPHINXOPTS)
 
 # Bulgarian docs build — sources live in source/bg (guides symlinked from
@@ -34,5 +38,5 @@ html: fetch-spec
 html-bg:
 	@$(LBCMD) -b html -c "$(SOURCEDIR)" "$(SOURCEDIR)/bg" "$(BUILDDIR)/html-bg" $(SPHINXOPTS) -D language=bg
 
-livehtml: fetch-spec
+livehtml: build-spec
 	@$(LBCMD) -b html "$(SOURCEDIR)" "$(BUILDDIR)" $(SPHINXOPTS) -a -E --watch "$(SOURCEDIR)"
