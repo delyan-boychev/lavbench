@@ -29,7 +29,7 @@ SERVER_DISK_WARN_RATIO = 0.10
 STUCK_SECONDS = 15 * 60
 RECENT_MINUTES = 15
 NANOCOLAB_UNREACHABLE_SECONDS = 180
-# Codes the jury sees, besides the environment and task alerts of its competitions
+# Codes the jury sees, besides the COMPETITION_ALERT_CODES of its own competitions
 JURY_ALERT_CODES = frozenset(
     {
         "SCORING_NO_SCORER",
