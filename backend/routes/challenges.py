@@ -1012,6 +1012,23 @@ def create_stage(
     return stage.to_dict(challenge.timezone or "UTC"), 201
 
 
+def _checked_stage_environment(
+    stage: Stage, json: UpdateStageSchema
+) -> dict[str, Any] | tuple[FlaskResponse, int] | None:
+    """The stage environment the request sets, checked; None when it sets none."""
+    if "environment" not in json.model_fields_set or json.environment is None:
+        return None
+    if request.user["role"] != "admin":
+        return err("ERR_ACCESS_DENIED", 403)
+    if not environment_service.nanocolab_enabled():
+        return err("ERR_NANOCOLAB_DISABLED", 422, field="environment.use_default")
+    return environment_service.check_stage_choice(
+        stage,
+        json.environment.model_dump(),
+        environment_service.user_actor(request.user["user_id"]),
+    )
+
+
 @challenges_bp.route("/<uuid:challenge_id>/stages/<uuid:stage_id>", methods=["PUT"])
 @role_required(["admin", "jury"])
 @jury_access_required
@@ -1065,20 +1082,9 @@ def update_stage(
     if blocked:
         return blocked
 
-    checked_env: dict[str, Any] | None = None
-    if "environment" in fields and json.environment is not None:
-        if request.user["role"] != "admin":
-            return err("ERR_ACCESS_DENIED", 403)
-        if not environment_service.nanocolab_enabled():
-            return err("ERR_NANOCOLAB_DISABLED", 422, field="environment.use_default")
-        checked = environment_service.check_stage_choice(
-            stage,
-            json.environment.model_dump(),
-            environment_service.user_actor(request.user["user_id"]),
-        )
-        if isinstance(checked, tuple):
-            return checked
-        checked_env = checked
+    checked_env = _checked_stage_environment(stage, json)
+    if isinstance(checked_env, tuple):
+        return checked_env
 
     if "title" in fields:
         stage.title = json.title
