@@ -894,7 +894,9 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
                                   className="mt-2 whitespace-pre-wrap break-words"
                                 >
                                   {task.problem_codes.map((code) => (
-                                    <div key={code}>{problemText(task, code)}</div>
+                                    <div key={code}>
+                                      {problemText(code, task.problem_fields?.[code])}
+                                    </div>
                                   ))}
                                 </Notice>
                               )}

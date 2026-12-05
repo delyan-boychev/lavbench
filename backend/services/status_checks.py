@@ -98,6 +98,8 @@ class TaskProblemReading:
     challenge_title: str
     codes: list[str]
     active_round: bool
+    # The message fields stored with a code (reason, file, values), as the task dict has them
+    fields: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -619,6 +621,11 @@ def _task_problems(r: Readings, ev: Evaluation) -> None:
                     "competition-mgmt",
                     key=f"TASK_PROBLEM:{task.task_id}:{code}",
                     params={
+                        **{
+                            name: value
+                            for name, value in task.fields.get(code, {}).items()
+                            if value is None or isinstance(value, str | int | float)
+                        },
                         "task": task.task_title,
                         "challenge": task.challenge_title,
                         "problem": code,

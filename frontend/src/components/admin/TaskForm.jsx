@@ -903,7 +903,7 @@ export default function TaskForm({
           <p className="font-semibold uppercase tracking-wider">{t('admin.task_problems_title')}</p>
           <ul className="mt-1 pl-4 list-disc space-y-1">
             {problemCodes.map((code) => (
-              <li key={code}>{problemText(problemTask, code)}</li>
+              <li key={code}>{problemText(code, problemTask?.problem_fields?.[code])}</li>
             ))}
           </ul>
         </Notice>

@@ -94,11 +94,10 @@ describe('useApiError', () => {
       missing_ids: 1,
       unexpected_ids: 1,
     };
-    const task = { problem_fields: { ERR_BASELINE_SUBMISSION_MISMATCH: fields } };
-    expect(result.current(task, 'ERR_BASELINE_SUBMISSION_MISMATCH')).toBe(
+    expect(result.current('ERR_BASELINE_SUBMISSION_MISMATCH', fields)).toBe(
       'The stored baseline_submission.parquet does not match the new labels.parquet: 1 of the 3 expected ids are missing and 1 ids are not in the task. Upload a matching baseline.',
     );
-    expect(result.current(task, 'ERR_TASK_LABELS_MISSING')).toBe('The task has no labels.parquet.');
+    expect(result.current('ERR_TASK_LABELS_MISSING')).toBe('The task has no labels.parquet.');
   });
 
   it("fills a server time in the viewer's language and the plural count", () => {

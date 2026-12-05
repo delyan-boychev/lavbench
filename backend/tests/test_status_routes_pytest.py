@@ -656,6 +656,26 @@ class TestJuryProjection:
         }
         assert challenges == {str(sample_challenge.id), str(other.id)}
 
+    def test_task_problem_alert_has_the_stored_fields(
+        self, client, status_env, tokens, auth_headers, db_session, sample_challenge
+    ):
+        code = "ERR_BASELINE_SUBMISSION_MISMATCH"
+        db_session.add(
+            Task(
+                challenge_id=sample_challenge.id,
+                title="Mismatch",
+                problem_codes=[code],
+                problem_fields={code: {"reason": "missing_ids", "detail": "Ids differ."}},
+            )
+        )
+        db_session.commit()
+        status_env["broker"] = _healthy()
+        body = client.get("/api/admin/system-status", headers=auth_headers(tokens.admin)).get_json()
+        (params,) = [a["params"] for a in body["alerts"] if a["code"] == "TASK_PROBLEM"]
+        assert params["reason"] == "missing_ids"
+        assert params["detail"] == "Ids differ."
+        assert params["problem"] == code
+
     def test_jury_sees_scoring_alerts_but_not_infrastructure(
         self, client, status_env, create_user, auth_headers
     ):

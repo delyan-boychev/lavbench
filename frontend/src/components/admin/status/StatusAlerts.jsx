@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import Button from '../../ui/Button';
 import Notice from '../../ui/Notice';
 import { formatDateTime } from '../../../utils/formatDate';
+import { useTaskProblemText } from '../../../hooks/useApiError';
 
 // Codes whose minutes are null when the event never happened
 const NEVER_KEYS = new Set(['BACKUP_OVERDUE', 'SCHEDULER_STALE']);
@@ -16,13 +17,14 @@ function alertKey(alert) {
 }
 
 /** Translate the params that are codes or may be missing before they fill the text. */
-function alertParams(alert, t) {
+function alertParams(alert, t, problemText) {
   const { code, params } = alert;
   const values = { ...params };
   if (params.challenge != null) {
     values.name = params.stage ? `${params.challenge} / ${params.stage}` : params.challenge;
   }
-  if (code === 'TASK_PROBLEM') values.problem = t(`api.${params.problem}`, params.problem);
+  // The params also hold the problem's own fields (reason, file, values)
+  if (code === 'TASK_PROBLEM') values.problem = problemText(params.problem, params);
   if (code === 'WORKER_PROBLEM') {
     values.problem = t(`status.worker_problem.${params.problem}`, params.problem);
   }
@@ -43,6 +45,7 @@ function alertParams(alert, t) {
  */
 export default function StatusAlerts({ alerts, timeZone, onOpenLink }) {
   const { t } = useTranslation();
+  const problemText = useTaskProblemText();
   const errors = alerts.filter((alert) => alert.severity === 'error').length;
 
   return (
@@ -61,7 +64,7 @@ export default function StatusAlerts({ alerts, timeZone, onOpenLink }) {
       ) : (
         <ul className="flex flex-col gap-2">
           {alerts.map((alert) => {
-            const params = alertParams(alert, t);
+            const params = alertParams(alert, t, problemText);
             const showLink = onOpenLink && alert.link.section !== 'system-status';
             return (
               <li key={alert.key}>
