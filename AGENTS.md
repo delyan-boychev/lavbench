@@ -59,7 +59,7 @@ lavbench/
 │   ├── services/                      # Business logic
 │   │   └── evaluation/                # Parquet evaluation engine (metrics, validation, engine)
 │   ├── tasks/                         # Celery app (__init__) + beat schedule
-│   │   └── task_modules/              # Submission runner, image builder, system
+│   │   └── task_modules/              # Submission runner, environment image pull, system
 │   ├── utils/                         # Helpers (error_utils, worker_utils, sse_utils, cache_utils, auth_utils, wsgi, spec...)
 │   ├── scripts/                       # Migration, lint & maintenance (migrate.py, checks, setup-admin.py)
 │   └── tests/                         # pytest (config/conftest.py: client, auth, model fixtures)
@@ -90,7 +90,7 @@ The backend is packaged: **no top-level `*_utils.py`, `config.py`, or `task_modu
 | Logging setup | `backend/config/log_config.py` | `from config.log_config import setup_logging` |
 | Pytest fixtures | `backend/config/conftest.py` | — (auto-loaded; root `backend/conftest.py` shim bootstraps env vars first) |
 | Celery app + beat | `backend/tasks/__init__.py` | `from tasks import celery` (task names `tasks.execute_submission`, `tasks.score_submission`, ...) |
-| Runner / image builder / system | `backend/tasks/task_modules/` | `from tasks.task_modules.X import ...` |
+| Runner / environment image / system | `backend/tasks/task_modules/` | `from tasks.task_modules.X import ...` |
 | API errors | `backend/utils/error_utils.py` | `from utils.error_utils import err` |
 | Auth (JWT, cookies, roles) | `backend/utils/auth_utils.py` | `from utils.auth_utils import login_required, role_required` |
 | Worker / sandbox helpers | `backend/utils/worker_utils.py` | `from utils.worker_utils import ...` |
@@ -235,7 +235,7 @@ spectree 2.0.1 **always validates responses** when `resp=` is specified — no o
 ### Key Rules
 - Request body → `json: SomeSchema` parameter (validated model object, access fields directly)
 - Query params → `query: QueryModel` parameter
-- Validation failure returns `422` with specific error code (e.g. `ERR_INVALID_DOCKER_IMAGE`)
+- Validation failure returns `422` with specific error code (e.g. `ERR_INVALID_TIMEZONE`)
 - `_format_validation_error_for_response` in `schemas/__init__.py` extracts `SchemaError` from Pydantic's `ctx["error"]`; falls back to `ERR_VALIDATION`
 - `SchemaError(code, message)` base class is `ValueError` — raise in `@field_validator` and `@model_validator`
 
@@ -249,14 +249,14 @@ class SchemaError(ValueError):
 ### Form Data Coercion
 Form fields arrive as strings. Each schema defines `@field_validator(mode="before")` helpers:
 ```python
-@field_validator("gpu_required", mode="before")
+@field_validator("ban_magic_commands", mode="before")
 @classmethod
 def _coerce_bool(cls, v):
     if isinstance(v, str):
         return v.lower() in ("true", "1", "yes")
     return v
 
-@field_validator("ram_limit_mb", mode="before")
+@field_validator("time_limit_sec", mode="before")
 @classmethod
 def _coerce_int(cls, v):
     if v is None or v == "":
@@ -621,10 +621,11 @@ cd backend && micromamba run -n lavbench_backend mypy . --no-incremental
 - **One submission path** — every submission (cells, baselines, later file and workspace uploads) is created by `services.submission_service.create_submission`, which applies registration, the window and readiness gates, the AST rules and the quotas. Never insert a `Submission` from a route
 - **Every score on the server** — workers only execute notebooks and upload the Parquet to `POST /api/worker/submission-output/<id>`; `services.scoring.run_score_step` (queue `score`, `celery_score`) scores both modes. Never accept a score from a worker
 - **`NOTEBOOK_RUNNER`** (`workers` or `none`) — notebook dispatch goes only through `services.execution.notebook_runner()`; with `none`, notebook tasks and submits are refused with `ERR_NOTEBOOK_RUNS_UNAVAILABLE`
-- **Quota rules** — a rejected notebook creates no row; baselines and `detailed_status="failed_infra"` (platform failures: enqueue, never picked up, lost worker, sync, GPU, Docker, image build, Celery soft limit, a failing evaluator with `failure_code="evaluator_error"`) never count; the daily limit resets at midnight in the challenge timezone (`utils.dates.local_day_start_utc`)
+- **Quota rules** — a rejected notebook creates no row; baselines and `detailed_status="failed_infra"` (platform failures: enqueue, never picked up, lost worker, sync, GPU, Docker, environment image pull, Celery soft limit, a failing evaluator with `failure_code="evaluator_error"`) never count; the daily limit resets at midnight in the challenge timezone (`utils.dates.local_day_start_utc`)
 - **One home for result rules** — deadlines with the grace, the run that counts, the final-selection window and when finalising is possible live only in `services/contest_rules.py`; routes, queries and the frontend use it (or the values the API sends) and never re-implement them
 - **One status writer** — submission statuses and the final selection change only through `services.submission_status` (`transition`, `select_final`): a conditional UPDATE against the transition table that returns whether it applied; never assign `Submission.status` in a writer
 - **One score-visibility rule** — whether a viewer may see private scores comes only from `utils.score_visibility.can_view_private_scores` (admins always, jury once final, competitors once final and revealed); responses null what may not be seen, and the frontend follows the data
+- **One environment rule** — notebook runs use their stage's (or competition's) nanoColab-built image and compute from `services.notebook_mode.execution_environment`; whether notebook mode exists at all (a notebook runner and nanoColab) comes only from `notebook_mode_available()`
 - **One window rule** — whether a competition, stage or task is not started, open, in grace, frozen or closed, and its `changes_at`, come only from `services.contest_rules.window_state`; clients render the `window` the API sends and never derive it from their own clock
 - **One ranking key** — every leaderboard, the official ranking and the scores CSV order rows with `contest_rules.ranking_key` and rank them with `assign_overall_ranks`: equal values share a rank and list alphabetically by the shown name; runtime never breaks ties
 - **Leaderboard bytes are per audience** — the cached board holds no per-student data; build and page it only through `leaderboard_service.leaderboard_audience` and `leaderboard_page` (a competitor's `own_row` is added per request, never stored), and add any new visibility input to the audience
