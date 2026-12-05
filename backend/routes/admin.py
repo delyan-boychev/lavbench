@@ -18,7 +18,7 @@ import uuid
 import zipfile
 from collections.abc import Generator
 from datetime import UTC, datetime
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from flask import Blueprint, request
 from flask import Response as FlaskResponse
@@ -764,12 +764,21 @@ def import_competitors_csv(
 BACKUPS_DIR = Config.BACKUPS_DIR
 
 
-def _resolve_backup_path(filename: str) -> str | None:
-    """The backup archive named *filename* in the backup folder, never a link out of it."""
+def _resolve_backup(filename: str) -> tuple[str, str] | None | Literal[False]:
+    """The listed name and path of the backup *filename*; None if refused, False if missing.
+
+    The name comes from the folder's listing, so no request text reaches the path or headers.
+    """
     if os.path.basename(filename) != filename or not filename.endswith(".tar.gz"):
         return None
-    path = path_under(BACKUPS_DIR, filename)
-    return None if os.path.islink(path) else path
+    listed = os.listdir(BACKUPS_DIR) if os.path.isdir(BACKUPS_DIR) else []
+    name = next((entry for entry in listed if entry == filename), None)
+    if name is None:
+        return False
+    path = path_under(BACKUPS_DIR, name)
+    if os.path.islink(path):
+        return None
+    return (name, path) if os.path.isfile(path) else False
 
 
 def _list_backup_files(directory: str) -> list[dict[str, Any]]:
@@ -852,13 +861,14 @@ def stream_backup_status() -> tuple[FlaskResponse, int, dict[str, str]]:
 def download_backup_file(
     filename: str,
 ) -> tuple[Generator[bytes, None, None], int, dict[str, str]] | tuple[FlaskResponse, int]:
-    safe_path = _resolve_backup_path(filename)
-    if safe_path is None:
+    backup = _resolve_backup(filename)
+    if backup is None:
         return err("ERR_INVALID_PATH", 403)
-    if not os.path.isfile(safe_path):
+    if backup is False:
         return err("ERR_NOT_FOUND", 404)
+    name, path = backup
     # Stream from disk — backups can be multi-GB and must not be buffered in RAM
-    return stream_file_response(safe_path, "application/gzip", filename)
+    return stream_file_response(path, "application/gzip", name)
 
 
 @admin_bp.route("/backups/<path:filename>", methods=["DELETE"])
@@ -871,13 +881,14 @@ def download_backup_file(
 def delete_backup_file(filename: str) -> MessageResponse | tuple[FlaskResponse, int]:
     if filename.startswith("auto_"):
         return err("ERR_NO_AUTO_BACKUP_DELETE", 403)
-    safe_path = _resolve_backup_path(filename)
-    if safe_path is None:
+    backup = _resolve_backup(filename)
+    if backup is None:
         return err("ERR_INVALID_PATH", 403)
-    if not os.path.isfile(safe_path):
+    if backup is False:
         return err("ERR_NOT_FOUND", 404)
-    os.remove(safe_path)
-    log_audit(request.user["user_id"], "delete", "backup", details={"filename": filename})
+    name, path = backup
+    os.remove(path)
+    log_audit(request.user["user_id"], "delete", "backup", details={"filename": name})
     db.session.commit()
     return MessageResponse(message="Deleted.")
 
