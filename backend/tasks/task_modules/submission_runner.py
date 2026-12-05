@@ -952,9 +952,6 @@ def register_worker_specs(sender: Any, **kwargs: Any) -> None:
         _start_heartbeat(sender)
         _cached_worker_spec = _write_worker_spec(r, worker_name, spec)
         logger.info("Worker specs registered: %s", spec)
-
-        # Images are built on demand from the submission's scoped capabilities
-        # so workers never receive global task enumeration access
     except Exception as e:
         logger.error("Failed to register specs: %s", e)
 

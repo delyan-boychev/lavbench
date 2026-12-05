@@ -757,3 +757,21 @@ def test_notebook_tasks_are_not_ready_without_a_notebook_runner(
     assert "ERR_NOTEBOOK_RUNS_UNAVAILABLE" not in readiness_problems(file_task)
     # Derived from the platform, never stored with the task
     assert not db.session.get(Task, notebook.id).problem_codes
+
+
+def test_notebook_tasks_are_not_ready_without_nanocolab(
+    client, admin, db_session, sample_challenge, monkeypatch
+):
+    from services.task_data import readiness_problems
+
+    notebook = _task(db_session, sample_challenge)
+    file_task = _task(db_session, sample_challenge, title="File", folder="file", mode="file")
+    assert "ERR_NOTEBOOK_MODE_UNAVAILABLE" not in readiness_problems(notebook)
+    monkeypatch.setattr("services.notebook_mode.nanocolab_enabled", lambda: False)
+    assert "ERR_NOTEBOOK_MODE_UNAVAILABLE" in readiness_problems(notebook)
+    assert "ERR_NOTEBOOK_MODE_UNAVAILABLE" in _view(client, admin, notebook)["problem_codes"]
+    assert "ERR_NOTEBOOK_MODE_UNAVAILABLE" not in readiness_problems(file_task)
+    # Without workers too, the refusal names the missing workers first
+    monkeypatch.setattr(Config, "NOTEBOOK_RUNNER", "none")
+    assert "ERR_NOTEBOOK_RUNS_UNAVAILABLE" in readiness_problems(notebook)
+    assert "ERR_NOTEBOOK_MODE_UNAVAILABLE" not in readiness_problems(notebook)
