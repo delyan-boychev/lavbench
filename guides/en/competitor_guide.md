@@ -287,7 +287,7 @@ Click any submission to show it in the submission viewer, with its log. The page
 
 ### Pages and Your Row
 
-The leaderboard shows 50 rows per page; the page buttons under the table move between pages, and every tab (general, stages and tasks) has its own pages. Ranks count every competitor, so rank 451 on page 10 is your place among everyone.
+The leaderboard shows 100 rows per page; the page buttons under the table move between pages, and every tab (general, stages and tasks) has its own pages. Ranks count every competitor, so rank 451 on page 5 is your place among everyone.
 
 Your own row shows your name to you, with "Others see you as" and your pseudonym under it: that is how the other competitors see you until the results are published. When your row is on another page, it is pinned at the top of the table with your rank on that tab:
 
