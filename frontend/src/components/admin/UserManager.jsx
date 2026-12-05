@@ -1,6 +1,7 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import InputField from '../ui/InputField';
+import Badge from '../ui/Badge';
 import FormView from '../ui/FormView';
 import SelectField from '../ui/SelectField';
 import Pagination from '../ui/Pagination';
@@ -212,21 +213,15 @@ export default function UserManager({
                           {user.name} {user.surname}
                         </span>
                         {user.is_anonymous && (
-                          <span
-                            className="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700/60 uppercase tracking-wider"
+                          <Badge
+                            status="anonymous"
                             title={t('admin.competitor_reg.requested_anonymity_title')}
-                          >
-                            {t('admin.competitor_reg.anon_badge')}
-                          </span>
+                          />
                         )}
                       </div>
                     </td>
                     <td>
-                      <span
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${user.role === 'admin' ? 'border-rose-500/30 bg-rose-500/10 text-rose-400' : user.role === 'jury' ? 'border-amber-500/30 bg-amber-500/10 text-amber-400' : 'border-blue-500/30 bg-blue-500/10 text-blue-400'}`}
-                      >
-                        {t('badge.' + user.role)}
-                      </span>
+                      <Badge status={user.role} />
                     </td>
                     <td>{user.email || '—'}</td>
                     <td style={{ textAlign: 'right' }}>

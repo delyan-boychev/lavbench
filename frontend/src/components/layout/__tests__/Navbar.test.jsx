@@ -184,6 +184,28 @@ describe('Navbar Component', () => {
     expect(await screen.findByText('Competitor Guide Content')).toBeInTheDocument();
   });
 
+  it('explains a failed guide load in an error notice, in the API error text', async () => {
+    useAuth.mockReturnValue({
+      currentUser: { username: 'testuser', role: 'competitor', alias_id: 'Alias-123' },
+      logout: mockLogout,
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 503,
+        json: () => Promise.resolve({ error: 'Busy', code: 'ERR_SERVICE_BUSY' }),
+      }),
+    );
+
+    renderWithProviders(<Navbar />);
+    fireEvent.click(screen.getByText('Docs'));
+
+    const notice = await screen.findByRole('alert');
+    expect(notice).toHaveTextContent('The server is busy. Please try again in a few seconds.');
+    expect(notice).toHaveClass('text-rose-400');
+  });
+
   it("falls back to the first guide the role may read instead of another role's tab", async () => {
     useAuth.mockReturnValue({
       currentUser: { username: 'testuser', role: 'competitor', alias_id: 'Alias-123' },

@@ -80,6 +80,20 @@ describe('CompetitionBar Component', () => {
     expect(screen.getByText('Challenge Alpha')).toBeInTheDocument();
   });
 
+  it('marks an archived competition with a badge', () => {
+    useAuth.mockReturnValue({ currentUser: { id: 1, username: 'admin', role: 'admin' } });
+    const archived = { id: 3, title: 'Challenge Gamma', is_archived: true };
+    useApp.mockReturnValue({
+      challenges: [...mockChallenges, archived],
+      selectedChallenge: archived,
+      setSelectedChallengeById: mockSetSelectedChallengeById,
+    });
+
+    renderBar('/challenges/3');
+
+    expect(screen.getByText('Archived')).toHaveClass('rounded-full');
+  });
+
   it('renders stylized badge instead of selectbox for competitor role', () => {
     useAuth.mockReturnValue({
       currentUser: { id: 2, username: 'competitor_user', role: 'competitor' },

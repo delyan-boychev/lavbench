@@ -883,11 +883,14 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
                                 })}
                               </span>
                               {expandedErrorTask === task.id && task.problem_codes?.length > 0 && (
-                                <div className="mt-2 p-2 bg-amber-900/20 border border-amber-500/30 rounded text-[11px] text-amber-300 whitespace-pre-wrap break-words">
+                                <Notice
+                                  tone="warning"
+                                  className="mt-2 whitespace-pre-wrap break-words"
+                                >
                                   {task.problem_codes.map((code) => (
                                     <div key={code}>{problemText(task, code)}</div>
                                   ))}
-                                </div>
+                                </Notice>
                               )}
                             </div>
                             <div className="flex flex-wrap gap-2">

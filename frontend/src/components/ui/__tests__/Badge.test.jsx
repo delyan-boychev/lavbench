@@ -89,4 +89,28 @@ describe('Badge Component', () => {
     rerender(<Badge status="env_uploading" label="Uploading 40%" />);
     expect(screen.getByText('Uploading 40%')).toBeInTheDocument();
   });
+
+  it.each([
+    ['anonymous', 'Anon'],
+    ['you', 'You'],
+    ['baseline', 'Baseline'],
+    ['final_selection', 'Final selection'],
+    ['action_create', 'Create'],
+    ['action_update', 'Update'],
+    ['action_delete', 'Delete'],
+    ['action_finalize', 'Finalize'],
+  ])('labels the %s status', (status, label) => {
+    render(<Badge status={status} />);
+    expect(screen.getByText(label)).toBeInTheDocument();
+  });
+
+  it('marks the final selection with a star', () => {
+    const { container } = render(<Badge status="final_selection" />);
+    expect(container.querySelector('svg')).toBeInTheDocument();
+  });
+
+  it('explains itself in a tooltip when given a title', () => {
+    render(<Badge status="anonymous" title="Requested anonymity" />);
+    expect(screen.getByText('Anon')).toHaveAttribute('title', 'Requested anonymity');
+  });
 });

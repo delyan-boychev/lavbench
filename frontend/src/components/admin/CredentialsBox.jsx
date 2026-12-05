@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import Notice from '../ui/Notice';
 import { revealElement } from '../../utils/reveal';
 
 /**
@@ -38,24 +39,25 @@ export default function CredentialsBox({
   }, [username, password]);
 
   return (
-    <div
+    <Notice
       ref={ref}
+      tone="success"
       role="status"
-      className={`p-5 bg-indigo-500/10 border border-indigo-500/30 rounded-xl flex flex-col gap-2.5 animate-fadein ${className}`}
+      className={`flex flex-col gap-2.5 animate-fadein ${className}`}
     >
       <div className="flex justify-between items-center">
-        <h3 className="font-bold text-sm text-indigo-300 font-sans">{title}</h3>
+        <h3 className="font-bold text-sm">{title}</h3>
         {onClear && (
           <button
             type="button"
             onClick={onClear}
-            className="text-xs font-bold text-indigo-400 hover:underline bg-transparent border-0 cursor-pointer"
+            className="font-bold hover:underline bg-transparent border-0 cursor-pointer"
           >
             {clearLabel}
           </button>
         )}
       </div>
-      <div className="text-xs flex flex-col gap-1 leading-relaxed text-slate-300">
+      <div className="flex flex-col gap-1 leading-relaxed text-slate-300">
         {personLabel && (
           <div>
             <strong>{personLabel}</strong> {person}
@@ -75,6 +77,6 @@ export default function CredentialsBox({
         </div>
         {help && <p className="text-[10px] text-slate-500 mt-2 font-medium">{help}</p>}
       </div>
-    </div>
+    </Notice>
   );
 }

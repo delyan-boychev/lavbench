@@ -5,6 +5,7 @@ import { useNotifications } from '../../context/NotificationsContext';
 import { saveBlob } from '../../utils/download';
 import { useTranslation } from 'react-i18next';
 import { ChevronRight, Download, Pencil } from 'lucide-react';
+import Badge from '../ui/Badge';
 import { formatScore } from '../../utils/formatScore';
 import { roundPoints } from '../../utils/points';
 import { competitorKey } from '../../utils/competitorKey';
@@ -299,19 +300,16 @@ export default function Row({
         <td className="px-4 py-3 text-left min-w-[150px]">
           {isBaseline ? (
             <div className="flex items-center gap-2">
-              <span className="text-sm font-extrabold px-3 py-1 rounded-full border border-indigo-500/40 bg-indigo-500/10 text-indigo-400">
-                {t('leaderboard.baseline_label', { defaultValue: entry.label })}
-              </span>
+              <Badge
+                status="baseline"
+                label={t('leaderboard.baseline_label', { defaultValue: entry.label })}
+              />
             </div>
           ) : showIdentity ? (
             <div className="flex flex-col gap-0.5 min-w-0">
               <div className="flex items-center gap-2 text-sm font-bold text-slate-100">
                 <span className="truncate">{displayName}</span>
-                {isCurrentUser && (
-                  <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-400 border border-indigo-500/30">
-                    {t('leaderboard.you_badge')}
-                  </span>
-                )}
+                {isCurrentUser && <Badge status="you" />}
               </div>
               {othersSeeAlias && (
                 <span className="text-[11px] text-slate-400" data-testid="others-see-alias">

@@ -58,7 +58,11 @@
     "results_pending": "Results pending",
     "results_final": "Results final",
     "results_published": "Results published",
-    "killed": "Stopped"
+    "killed": "Stopped",
+    "anonymous": "Anon",
+    "you": "You",
+    "baseline": "Baseline",
+    "final_selection": "Final selection"
   },
   "auth": {
     "email_username": "Username",
@@ -90,7 +94,6 @@
     "no_competition_assigned": "No Competition Assigned",
     "archived_suffix": " (Archived)",
     "no_competitions_placeholder": "No competitions",
-    "archived_pill": "Archived",
     "challenge_tab": "Challenge",
     "leaderboard_tab": "Leaderboard",
     "submissions_tab": "Submissions",
@@ -379,7 +382,6 @@
     "baseline_submissions": "Baseline Solutions",
     "no_baselines": "No baseline submissions available",
     "submission_id": "Submission #{{id}}",
-    "final_selection_star": "FINAL SELECTION",
     "public_score": "Public Score",
     "private_score": "Private Score",
     "selected_final_help": "This is your selected final submission for this task.",
@@ -417,7 +419,6 @@
     "no_competitors_found": "No competitors found",
     "search_competitor_placeholder": "Search by alias, name, or school...",
     "switch_competitor": "Switch Competitor",
-    "baseline_label": "Baseline",
     "download": "Download",
     "download_error": "Error downloading submission",
     "download_failed": "Download failed",
@@ -641,7 +642,6 @@
   "leaderboard": {
     "loading": "Loading leaderboard...",
     "no_submissions": "No scored submissions yet. Be the first!",
-    "you_badge": "You",
     "competitor_demographics": "Competitor Demographics",
     "real_name": "Real Name:",
     "school": "School:",
@@ -894,7 +894,6 @@
       "school_grade_header": "School / Grade",
       "city_header": "City",
       "actions_header": "Actions",
-      "anon_badge": "Anon",
       "double_blind_badge": "[Double-Blind]",
       "hidden_badge": "[Hidden]",
       "reset_pw_btn": "Reset PW",

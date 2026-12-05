@@ -18,6 +18,8 @@ describe('CredentialsBox', () => {
     render(<CredentialsBox {...props} />);
     const box = screen.getByRole('status');
     expect(box).toHaveTextContent('Login details');
+    // A success notice, like the other results of an account change
+    expect(box).toHaveClass('text-emerald-300');
     expect(screen.getByText('ivan01')).toBeInTheDocument();
     expect(screen.getByText('s3cret')).toBeInTheDocument();
     expect(screen.queryByRole('button')).not.toBeInTheDocument();

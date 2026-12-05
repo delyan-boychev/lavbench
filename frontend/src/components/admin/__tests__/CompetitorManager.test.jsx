@@ -223,6 +223,10 @@ describe('CompetitorManager', () => {
     expect(screen.queryByText(/Smith/)).not.toBeInTheDocument();
     expect(screen.queryByText('alice_s')).not.toBeInTheDocument();
     expect(screen.getByText('Download Credentials (CSV)')).toBeInTheDocument();
+    // The import result is a success notice
+    expect(
+      screen.getByText('Download Credentials (CSV)').closest('.text-emerald-300'),
+    ).not.toBeNull();
   });
 
   it('shows registered competitors table when list is non-empty', () => {
@@ -244,6 +248,24 @@ describe('CompetitorManager', () => {
     expect(screen.getByText('A001')).toBeInTheDocument();
     expect(screen.getByText(/Bob/)).toBeInTheDocument();
     expect(screen.getByText('bobj')).toBeInTheDocument();
+    expect(screen.queryByTitle(/anonymity/i)).not.toBeInTheDocument();
+  });
+
+  it('marks a competitor who asked for anonymity with a badge', () => {
+    const competitors = [
+      {
+        id: 1,
+        alias_id: 'A001',
+        name: 'Bob',
+        surname: 'Jones',
+        username: 'bobj',
+        is_anonymous: true,
+      },
+    ];
+    render(<CompetitorManager {...baseProps} competitorsList={competitors} />);
+    expect(screen.getByTitle('Requested anonymity from other competitors')).toHaveTextContent(
+      'Anon',
+    );
   });
 
   it('shows empty state when no competitors found', () => {
@@ -280,7 +302,7 @@ describe('CompetitorManager', () => {
     const message = 'Passwords were reset for 1 competitor.';
     render(<CompetitorManager {...baseProps} bulkResetMessage={message} />);
     expect(screen.getByText('Passwords Reset Successfully')).toBeInTheDocument();
-    expect(screen.getByText(message)).toBeInTheDocument();
+    expect(screen.getByText(message).closest('.text-emerald-300')).not.toBeNull();
     expect(screen.queryByText(/User1/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Test/)).not.toBeInTheDocument();
   });

@@ -179,6 +179,18 @@ describe('ChallengeList role-based actions', () => {
     }
   });
 
+  it("lists a task's problems in a warning notice once its warning is opened", () => {
+    const task = { ...challenge.tasks[0], problem_codes: ['ERR_TASK_LABELS_MISSING'] };
+    useAdminChallengesQuery.mockReturnValue({
+      data: { items: [{ ...challenge, tasks: [task] }], total: 1, pages: 1 },
+    });
+    renderAs('admin');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Task Problems' }));
+    const problem = screen.getByText('The task has no labels.parquet.');
+    expect(problem.parentElement).toHaveClass('text-amber-300');
+  });
+
   it('imports the picked challenge file', async () => {
     mockImportChallenge.mockResolvedValue({ ok: true, data: {} });
     renderAs('admin');

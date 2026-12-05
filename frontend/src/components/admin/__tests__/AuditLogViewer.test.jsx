@@ -122,6 +122,29 @@ describe('AuditLogViewer Component', () => {
     expect(screen.getByText('Student: comp_ana')).toBeInTheDocument();
   });
 
+  it('labels each action with a badge, in its own colour when it has one', async () => {
+    const log = { timestamp: '2026-06-24T19:00:00Z', target_type: 'user', details: {} };
+    api.get.mockResolvedValue({
+      ok: true,
+      data: {
+        logs: [
+          { ...log, id: 'log-5', action_type: 'delete' },
+          { ...log, id: 'log-6', action_type: 'launch' },
+        ],
+        total: 2,
+        pages: 1,
+        page: 1,
+      },
+    });
+
+    renderWithProviders(<AuditLogViewer />);
+
+    const badge = (text) =>
+      screen.getAllByText(text).find((el) => el.classList.contains('rounded-full'));
+    await waitFor(() => expect(badge('Delete')).toHaveClass('text-rose-400'));
+    expect(badge('Open workspace')).toHaveClass('text-slate-400');
+  });
+
   it('shows the old and new manual points with their decimals', async () => {
     api.get.mockResolvedValue({
       ok: true,

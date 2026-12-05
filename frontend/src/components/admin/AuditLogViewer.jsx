@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import Badge from '../ui/Badge';
 import Button from '../ui/Button';
 import SelectField from '../ui/SelectField';
 import { useApp } from '../../context/AppContext';
@@ -61,24 +62,6 @@ export default function AuditLogViewer() {
   };
 
   const formatDate = (iso) => formatDateTime(iso, selectedChallenge?.timezone || 'UTC');
-
-  const getActionBadge = (action) => {
-    const base = 'px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ';
-    switch (action) {
-      case 'create':
-        return base + 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20';
-      case 'update':
-        return base + 'bg-amber-500/10 text-amber-400 border border-amber-500/20';
-      case 'delete':
-        return base + 'bg-rose-500/10 text-rose-400 border border-rose-500/20';
-      case 'finalize':
-        return base + 'bg-indigo-500/10 text-indigo-400 border border-indigo-500/20';
-      case 'archive':
-        return base + 'bg-slate-500/10 text-slate-400 border border-slate-500/20';
-      default:
-        return base + 'bg-slate-500/10 text-slate-300 border border-white/10';
-    }
-  };
 
   return (
     <div className="bg-[#0d0e18] border border-white/5 p-8 rounded-2xl animate-fadein">
@@ -145,9 +128,10 @@ export default function AuditLogViewer() {
                         </span>
                       </td>
                       <td className="py-3.5 px-4">
-                        <span className={getActionBadge(log.action_type)}>
-                          {t(`admin.actions.${log.action_type}`, String(log.action_type))}
-                        </span>
+                        <Badge
+                          status={`action_${log.action_type}`}
+                          label={t(`admin.actions.${log.action_type}`, String(log.action_type))}
+                        />
                       </td>
                       <td className="py-3.5 px-4">
                         <span className="font-semibold text-slate-300">

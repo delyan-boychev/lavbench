@@ -2,6 +2,7 @@ import React from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router';
 import { useAuth } from '../../AuthContext';
 import { useApp } from '../../context/AppContext';
+import Badge from '../ui/Badge';
 import SelectField from '../ui/SelectField';
 import { useTranslation } from 'react-i18next';
 import { Layout, Trophy, Pencil, Shield, Flag, CircleHelp } from 'lucide-react';
@@ -176,9 +177,7 @@ export default function CompetitionBar() {
               className="min-w-0 max-w-[60vw] md:max-w-md"
             />
           )}
-          {selectedChallenge?.is_archived && (
-            <span className="pill pill-muted">{t('nav.archived_pill')}</span>
-          )}
+          {selectedChallenge?.is_archived && <Badge status="archived" />}
           {currentUser?.role === 'competitor' && selectedChallenge && (
             <button
               type="button"

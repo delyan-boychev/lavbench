@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FileText, Upload, X } from 'lucide-react';
+import Badge from './Badge';
 import FileDropZone from './FileDropZone';
+import Notice from './Notice';
 
 export default function FileUploader({
   files = [],
@@ -67,9 +69,10 @@ export default function FileUploader({
           <h3 className="text-sm font-bold text-slate-200 uppercase tracking-wider">{label}</h3>
           {required && <span className="text-rose-500 text-xs font-bold">*</span>}
           {missingRequired.length > 0 && (
-            <span className="text-[10px] text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded-full border border-amber-500/20">
-              {t('admin.tasks.missing_required_files', { files: missingRequired.join(', ') })}
-            </span>
+            <Badge
+              status="check_warning"
+              label={t('admin.tasks.missing_required_files', { files: missingRequired.join(', ') })}
+            />
           )}
         </div>
       )}
@@ -138,9 +141,7 @@ export default function FileUploader({
       )}
 
       {isOverLimit && maxFiles && (
-        <p className="text-xs text-amber-400 bg-amber-500/10 border border-amber-500/20 p-3 rounded-lg">
-          {t('admin.tasks.max_files_reached', { count: maxFiles })}
-        </p>
+        <Notice tone="warning">{t('admin.tasks.max_files_reached', { count: maxFiles })}</Notice>
       )}
 
       {!hideFileList && files.length > 0 && (

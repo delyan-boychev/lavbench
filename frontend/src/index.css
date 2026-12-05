@@ -147,9 +147,7 @@
 }
 
 [data-theme='light']
-  .text-white:not([data-theme='dark'] *):not(button):not(button *):not(.btn):not(.btn *):not(
-    .pill
-  ):not(.pill *):not(.badge):not(.badge *) {
+  .text-white:not([data-theme='dark'] *):not(button):not(button *):not(.btn):not(.btn *) {
   color: var(--color-slate-100) !important;
 }
 
@@ -444,29 +442,6 @@ body {
   @apply bg-indigo-600/10 text-indigo-400 border-indigo-500/30;
 }
 
-.pill {
-  @apply text-[10px] font-bold px-2 py-0.5 rounded-full border inline-flex items-center gap-1 leading-none;
-}
-
-.pill-accent {
-  @apply border-indigo-500/30 bg-indigo-500/10 text-indigo-400;
-}
-.pill-success {
-  @apply border-emerald-500/30 bg-emerald-500/10 text-emerald-400;
-}
-.pill-warning {
-  @apply border-amber-500/30 bg-amber-500/10 text-amber-400;
-}
-.pill-danger {
-  @apply border-rose-500/30 bg-rose-500/10 text-rose-400;
-}
-.pill-info {
-  @apply border-blue-500/30 bg-blue-500/10 text-blue-400;
-}
-.pill-muted {
-  @apply border-slate-500/30 bg-slate-800 text-slate-400;
-}
-
 .empty-state {
   @apply flex flex-col items-center justify-center p-12 text-center text-slate-500 gap-2.5;
 }
@@ -515,10 +490,6 @@ body {
 }
 .file-drop-zone.is-disabled {
   @apply opacity-50 cursor-not-allowed hover:border-slate-700 hover:bg-slate-900/50;
-}
-
-.toast {
-  @apply fixed bottom-6 right-6 flex items-center gap-3 bg-slate-900 border border-slate-800 p-4 rounded-lg shadow-2xl z-50 transition-all duration-300;
 }
 
 .prose {

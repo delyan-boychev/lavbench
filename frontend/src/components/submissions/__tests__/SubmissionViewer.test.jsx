@@ -422,8 +422,18 @@ describe('SubmissionViewer Component', () => {
           currentUser={{ role: 'admin' }}
         />,
       );
-      expect(screen.getByText('Baseline')).toBeInTheDocument();
+      expect(screen.getByText('Baseline')).toHaveClass('rounded-full');
       expect(screen.queryByText('BASELINE')).toBeNull();
+    });
+
+    it('marks the final selection with a badge', () => {
+      render(
+        <SubmissionViewer
+          submission={{ ...notebookRun, is_final_selection: true }}
+          currentUser={{ role: 'admin' }}
+        />,
+      );
+      expect(screen.getByText('Final selection')).toHaveClass('rounded-full');
     });
 
     it('hides the sandbox time of a file submission', () => {
