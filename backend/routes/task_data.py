@@ -46,6 +46,7 @@ from utils.error_utils import err, format_size
 from utils.files import (
     BASELINE_SUBMISSION_FILE,
     LABELS_FILE,
+    path_under,
     task_file_visibility,
     unique_saved_name,
     upload_root,
@@ -77,8 +78,9 @@ _UPLOAD_ERRORS = {
 }
 
 
-def _task_dir(task_id: Any) -> str:
-    return os.path.join(upload_root(), f"task_{task_id}")
+def _task_file(task_id: Any, saved_name: str) -> str:
+    """A stored task file's path, confined to the task's upload folder."""
+    return path_under(path_under(upload_root(), f"task_{task_id}"), saved_name)
 
 
 def _files(task: Task) -> list[dict[str, Any]]:
@@ -248,8 +250,9 @@ def _install_file(
             if refused:
                 return refused
         saved_name = unique_saved_name(filename)
-        os.makedirs(_task_dir(task_id), exist_ok=True)
-        os.replace(received.path, os.path.join(_task_dir(task_id), saved_name))
+        target = _task_file(task_id, saved_name)
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        os.replace(received.path, target)
         entry = {
             "filename": filename,
             "saved_name": saved_name,
@@ -273,8 +276,8 @@ def _install_file(
         )
         db.session.commit()
     if previous is not None:
-        with contextlib.suppress(OSError):
-            os.remove(os.path.join(_task_dir(task_id), os.path.basename(previous["saved_name"])))
+        with contextlib.suppress(OSError, ValueError):
+            os.remove(_task_file(task_id, previous["saved_name"]))
         if filename == LABELS_FILE and previous.get("sha256") != received.sha256:
             prune_label_cache(previous.get("sha256"))
     return task
@@ -369,8 +372,8 @@ def delete_task_file(
             query.reason,
         )
         db.session.commit()
-    with contextlib.suppress(OSError):
-        os.remove(os.path.join(_task_dir(task_id), os.path.basename(previous["saved_name"])))
+    with contextlib.suppress(OSError, ValueError):
+        os.remove(_task_file(task_id, previous["saved_name"]))
     if filename == LABELS_FILE:
         prune_label_cache(old_labels)
     if filename in (LABELS_FILE, BASELINE_SUBMISSION_FILE):

@@ -18,7 +18,6 @@ import uuid
 import zipfile
 from collections.abc import Generator
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any, cast
 
 from flask import Blueprint, request
@@ -82,6 +81,7 @@ from utils.cache_utils import get_coordination_client, invalidate_leaderboard_ca
 from utils.competitor import check_duplicate_demographics, demographics_tuple
 from utils.dates import to_tz_iso, utcnow
 from utils.error_utils import err, format_size
+from utils.files import path_under
 from utils.identity import ALIAS, identity_view, jury_sees_alias, shows_alias
 from utils.ipynb import cells_to_ipynb_json, sanitize_filename_part, wrap_raw_code_cells
 from utils.pagination import extract_pagination, paginated_response
@@ -763,17 +763,12 @@ def import_competitors_csv(
 BACKUPS_DIR = Config.BACKUPS_DIR
 
 
-def _resolve_backup_path(filename: str) -> Path | None:
-    """Resolve an expected backup filename while containing symlinks and traversal."""
-    if Path(filename).name != filename or not filename.endswith(".tar.gz"):
+def _resolve_backup_path(filename: str) -> str | None:
+    """The backup archive named *filename* in the backup folder, never a link out of it."""
+    if os.path.basename(filename) != filename or not filename.endswith(".tar.gz"):
         return None
-    backup_root = Path(BACKUPS_DIR).resolve()
-    candidate = (backup_root / filename).resolve()
-    try:
-        candidate.relative_to(backup_root)
-    except ValueError:
-        return None
-    return candidate
+    path = path_under(BACKUPS_DIR, filename)
+    return None if os.path.islink(path) else path
 
 
 def _list_backup_files(directory: str) -> list[dict[str, Any]]:
@@ -862,7 +857,7 @@ def download_backup_file(
     if not os.path.isfile(safe_path):
         return err("ERR_NOT_FOUND", 404)
     # Stream from disk — backups can be multi-GB and must not be buffered in RAM
-    return stream_file_response(str(safe_path), "application/gzip", filename)
+    return stream_file_response(safe_path, "application/gzip", filename)
 
 
 @admin_bp.route("/backups/<path:filename>", methods=["DELETE"])

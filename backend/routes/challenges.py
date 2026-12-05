@@ -637,17 +637,12 @@ def _stage_windows(
     security=[{"cookieAuth": []}],
 )
 def delete_challenge(challenge_id: Any) -> MessageResponse | tuple[FlaskResponse, int]:
-    """Permanently delete a challenge and all its tasks, submissions, and backups."""
+    """Permanently delete a challenge and all its tasks and submissions."""
     challenge = db.get_or_404(Challenge, challenge_id)
     environments = environment_service.challenge_environments(challenge)
     blocked = environment_service.delete_blocked(environments)
     if blocked:
         return blocked
-
-    # Remove competition backups
-    backup_dir = os.path.join("/backups", f"challenge_{challenge_id}")
-    if os.path.isdir(backup_dir):
-        shutil.rmtree(backup_dir, ignore_errors=True)
 
     # Find all jury assignments for this challenge to check later
     from models import JuryChallenge, Stage, Submission, Task, User

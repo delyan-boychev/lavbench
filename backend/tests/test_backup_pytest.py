@@ -378,7 +378,7 @@ def test_resolve_backup_path_accepts_contained_backup(tmp_path):
     backup.write_bytes(b"backup")
 
     with patch("routes.admin.BACKUPS_DIR", str(backup_dir)):
-        assert _resolve_backup_path(backup.name) == backup.resolve()
+        assert _resolve_backup_path(backup.name) == str(backup)
 
 
 def test_backup_list_is_newest_first_by_modification_time(tmp_path):
@@ -783,3 +783,38 @@ def test_list_backups_returns_size_and_type(client, tokens, auth_headers, monkey
     assert rows["manual_20260101_000000.tar.gz"]["type"] == "manual"
     assert rows["auto_20260101_000000.tar.gz"]["type"] == "auto"
     assert rows["manual_20260101_000000.tar.gz"]["size_mb"] == 0.0
+
+
+@pytest.mark.parametrize("name", ["sub/manual.tar.gz", "../manual.tar.gz", "linked.tar.gz"])
+def test_backup_routes_refuse_a_path_outside_the_folder(
+    client, tokens, auth_headers, csrf_headers, monkeypatch, tmp_path, name
+):
+    import routes.admin as admin_routes
+
+    backup_dir = tmp_path / "backups"
+    (backup_dir / "sub").mkdir(parents=True)
+    (backup_dir / "sub" / "manual.tar.gz").write_bytes(b"x")
+    (tmp_path / "manual.tar.gz").write_bytes(b"x")
+    (backup_dir / "linked.tar.gz").symlink_to(tmp_path / "manual.tar.gz")
+    monkeypatch.setattr(admin_routes, "BACKUPS_DIR", str(backup_dir))
+    download = client.get(f"/api/admin/backups/{name}/download", headers=auth_headers(tokens.admin))
+    delete = client.delete(f"/api/admin/backups/{name}", headers=csrf_headers(tokens.admin))
+    for resp in (download, delete):
+        assert resp.status_code == 403
+        assert resp.get_json()["code"] == "ERR_INVALID_PATH"
+    assert (tmp_path / "manual.tar.gz").exists()
+
+
+def test_backup_download_streams_a_contained_backup(
+    client, tokens, auth_headers, monkeypatch, tmp_path
+):
+    import routes.admin as admin_routes
+
+    (tmp_path / "manual_20260101_000000.tar.gz").write_bytes(b"backup")
+    monkeypatch.setattr(admin_routes, "BACKUPS_DIR", str(tmp_path))
+    resp = client.get(
+        "/api/admin/backups/manual_20260101_000000.tar.gz/download",
+        headers=auth_headers(tokens.admin),
+    )
+    assert resp.status_code == 200
+    assert resp.data == b"backup"

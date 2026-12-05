@@ -709,6 +709,7 @@ class TestWorkerEndpoints:
         assert resp.status_code == 200
         assert resp.data == b"PK zip bytes"
         assert resp.headers["ETag"] == f'"{sha256}"'
+        assert resp.headers["Content-Disposition"] == f'attachment; filename="{sha256}.zip"'
 
     def test_another_zip_or_a_finished_attempt_is_refused(self):
         sha256 = self._store()
