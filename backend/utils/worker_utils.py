@@ -157,7 +157,7 @@ def _file_matches(path: str, size_bytes: int | None, sha256: str | None) -> bool
 
 
 def _lock_path(dest: str) -> str:
-    """``<dir>/../.locks/<dir>-<name>.lock``: outside the data dir baked into task images."""
+    """``<dir>/../.locks/<dir>-<name>.lock``: outside the data dir copied into the sandbox."""
     dest_dir, name = os.path.split(dest)
     parent, dir_name = os.path.split(dest_dir)
     return os.path.join(parent, ".locks", f"{dir_name}-{name}.lock")

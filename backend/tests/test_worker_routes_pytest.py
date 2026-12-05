@@ -386,7 +386,7 @@ class TestWorkerEndpoints:
         assert sub.finished_at is not None and sub.finished_at >= before
 
     def test_report_progress_building_env_does_not_stamp_executed_at(self):
-        # Pre-execution phase (image build / GPU acquisition) must not start the
+        # Pre-execution phase (image pull / GPU acquisition) must not start the
         # watchdog clock
         self.client.post(
             f"/api/worker/report/{self.submission.id}",
