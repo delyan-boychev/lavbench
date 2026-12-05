@@ -1412,6 +1412,7 @@
     "worker_problem": {
       "hf_cache": "the Hugging Face cache could not be prepared",
       "sync": "files could not be synced from the server",
+      "sandbox": "the sandbox could not be started",
       "platform": "a platform failure"
     },
     "components": {

@@ -564,7 +564,7 @@ Jobs leave markers in the broker Redis, and the snapshot reads them instead of a
 | `system:scheduler_tick` | The watchdog and the leaderboard rebuild, on every run (broker clock) | 1 hour |
 | `backup:last_failure` | A failed backup; the next successful backup deletes it | 7 days |
 | `nanocolab:contact` | Every environment sync: the last success, and the last failure with its error | 24 hours |
-| `worker_problem:<worker>` | A run that failed on the platform: `hf_cache`, `sync` or `platform`; the worker's next normal run deletes it | 1 hour |
+| `worker_problem:<worker>` | A run that failed on the platform: `hf_cache`, `sync`, `sandbox` or `platform`; the worker's next normal run deletes it | 1 hour |
 | `worker_spec:<worker>` | The worker's heartbeat (see section 10); deleted on a clean shutdown | 24 hours |
 
 A heartbeat carries the worker's queues, hardware, queue priority steps, `version` (the package version plus the build id), `disk_free_bytes` (the fuller of the Hugging Face cache and run directory disks) and `last_seen` on the broker clock. A worker that stops cleanly deletes its heartbeat, so only a lost worker shows as offline. The build id comes from `LAVBENCH_BUILD`, a build argument of the backend and worker images that `scripts/deploy-server.sh` and `scripts/deploy-worker.sh` set to the short git commit; the version then reads `<package version>+<commit>`, a PEP 440 local version label. Without it the version is the package version alone.

@@ -20,6 +20,7 @@ from utils.worker_utils import (
     DOWNLOAD_TEMP_PREFIX,
     DownloadError,
     MockModel,
+    SandboxStartError,
     StreamingLogList,
     copy_file_verified,
     download_file,
@@ -595,17 +596,16 @@ class TestRunCommandStreaming:
         mock_volume = mocker.MagicMock()
         mock_volume.name = "lavbench_seed_vol"
         mock_client.volumes.create.return_value = mock_volume
-        logs = []
-        retcode, _stdout, stderr, _is_timeout = run_sandbox(
-            mock_client,
-            "bad:latest",
-            ["cmd"],
-            seed_dir=str(seed),
-            collect_files=[],
-            logs_list=logs,
-        )
-        assert retcode == -1
-        assert "failed to create container" in stderr
+        with pytest.raises(SandboxStartError, match="failed to create container"):
+            run_sandbox(
+                mock_client,
+                "bad:latest",
+                ["cmd"],
+                seed_dir=str(seed),
+                collect_files=[],
+                logs_list=[],
+            )
+        mock_volume.remove.assert_called_once_with()
 
     def test_storage_opt_failure_fails_closed_and_cleans_up(self, mocker, tmp_path):
         """Reject sandboxes when the daemon cannot enforce the storage quota."""
@@ -615,17 +615,15 @@ class TestRunCommandStreaming:
         mock_client.containers.create.side_effect = Exception(
             "Backing Filesystem: extfs is not supported for storage_opt"
         )
-        logs = []
-        retcode, _stdout, stderr, _is_timeout = run_sandbox(
-            mock_client,
-            "test:latest",
-            ["echo", "hello"],
-            seed_dir=str(seed),
-            collect_files=[],
-            logs_list=logs,
-        )
-        assert retcode == -1
-        assert "storage_opt" in stderr
+        with pytest.raises(SandboxStartError, match="storage_opt"):
+            run_sandbox(
+                mock_client,
+                "test:latest",
+                ["echo", "hello"],
+                seed_dir=str(seed),
+                collect_files=[],
+                logs_list=[],
+            )
         assert mock_client.containers.create.call_count == 1
         mock_client.volumes.create.return_value.remove.assert_called_once_with()
 
@@ -927,16 +925,15 @@ class TestSeededRunCommandStreaming:
         mock_volume.name = "lavbench_seed_vol"
         mock_client.volumes.create.return_value = mock_volume
 
-        retcode, _stdout, stderr, _is_timeout = run_command_streaming(
-            mock_client,
-            "test:latest",
-            ["python", "-u", "script.py"],
-            [],
-            seed_dir=str(seed),
-        )
+        with pytest.raises(SandboxStartError, match="archive failed"):
+            run_command_streaming(
+                mock_client,
+                "test:latest",
+                ["python", "-u", "script.py"],
+                [],
+                seed_dir=str(seed),
+            )
 
-        assert retcode == -1
-        assert "archive failed" in stderr
         mock_container.remove.assert_called_once_with(force=True)
         mock_volume.remove.assert_called_once()
 
