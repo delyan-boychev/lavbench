@@ -9,6 +9,8 @@
 # Never point this at a stack whose data you want to keep: "down" deletes every volume.
 # HTTPS_PORT moves the TLS listener when another service already holds port 443.
 # NOTEBOOK_RUNNER=none starts the platform without evaluation workers (file tasks only).
+# Notebook runs need nanoColab: set NANOCOLAB_API_URL (and its key, see .env.example) for the
+# backend and ENVIRONMENT_REGISTRY, the registry nanoColab pushes to, for the worker.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -68,6 +70,7 @@ up() {
     -e HF_CACHE_DIR="/var/lib/lavbench/hf_cache" \
     -e TASK_CACHE_DIR="/var/lib/lavbench/task_cache" \
     -e LAVBENCH_WORKSPACE_DIR="/var/lib/lavbench/workspace" \
+    -e ENVIRONMENT_REGISTRY="${ENVIRONMENT_REGISTRY:-}" \
     -e CPU_WORKER_CONCURRENCY="2" -e WORKER_SANDBOX_STORAGE_OPT="" \
     -v /var/run/docker.sock:/var/run/docker.sock \
     -v lavbench_task_cache:/var/lib/lavbench/task_cache \

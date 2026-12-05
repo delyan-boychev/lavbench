@@ -356,13 +356,8 @@ def save_environment(client: Api, cid: str,
     return client.send("PUT", f"/api/challenges/{cid}", {"workspace": workspace}, timeout=120.0)
 
 
-def ensure_environment(client: Api, cid: str, prefix: str = "") -> None:
-    """Save the competition environment, then wait until every environment image is READY."""
-    code, data = save_environment(client, cid)
-    check(f"{prefix}save the competition environment 200", code == 200,
-          f"got {code} {str(data)[:200]}")
-    if code != 200:
-        return
+def wait_for_environment(client: Api, cid: str) -> tuple[bool, str]:
+    """Wait until every environment image of the competition is READY; (ready, detail)."""
     deadline = time.time() + ENVIRONMENT_BUILD_TIMEOUT
     states: list = []
     while True:
@@ -379,6 +374,17 @@ def ensure_environment(client: Api, cid: str, prefix: str = "") -> None:
         time.sleep(10)
     detail = (f"FAILED {failed.get('error_code')}: {str(failed.get('error'))[:200]}" if failed
               else f"states={states}")
+    return ready, detail
+
+
+def ensure_environment(client: Api, cid: str, prefix: str = "") -> None:
+    """Save the competition environment, then wait until every environment image is READY."""
+    code, data = save_environment(client, cid)
+    check(f"{prefix}save the competition environment 200", code == 200,
+          f"got {code} {str(data)[:200]}")
+    if code != 200:
+        return
+    ready, detail = wait_for_environment(client, cid)
     check(f"{prefix}environment image READY (within {ENVIRONMENT_BUILD_TIMEOUT}s)", ready, detail)
 
 
