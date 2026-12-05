@@ -10,6 +10,7 @@ import {
 import { useUploadQueue } from '../../hooks/useUploadQueue';
 import TaskService from '../../services/TaskService';
 import TaskForm from './TaskForm';
+import { notebookModeOn } from '../../utils/notebookMode';
 import { formatDateTime } from '../../utils/formatDate';
 import { formatMetricName } from '../../utils/metrics';
 import { useApiError, useApiErrorText } from '../../hooks/useApiError';
@@ -32,9 +33,6 @@ const CODE_FIELDS = {
 };
 // Form fields the server names that this form shows under another key
 const FIELD_KEYS = { baseline_notebook: 'baseline' };
-
-/** Notebooks run only where the server says the platform can run them. */
-const notebookModeOn = (challenge) => challenge?.notebook_runs_available !== false;
 
 /** The form fields of a stored task. */
 function formOfTask(task) {
@@ -189,6 +187,7 @@ export default function TaskManager({
 
   // The server reports both locks with the task; a refusal still lands under its field
   const modeLocked = Boolean(editingTask?.mode_locked);
+  // The task's competition, found once for the form
   const taskChallengeId = editingTask ? editingTask.challenge_id : selectedChallenge?.id;
   const taskChallenge =
     (challenges || []).find((c) => String(c.id) === String(taskChallengeId)) || selectedChallenge;
@@ -538,8 +537,7 @@ export default function TaskManager({
       onClose={handleClose}
       handleSaveCreateTask={handleSaveCreateTask}
       handleSaveUpdateTask={handleSaveUpdateTask}
-      challenges={challenges}
-      selectedChallenge={selectedChallenge}
+      taskChallenge={taskChallenge}
       availableMetrics={availableMetrics}
       formatMetricName={formatMetricName}
       taskFiles={taskFiles}
@@ -559,7 +557,6 @@ export default function TaskManager({
       isAdmin={isAdmin}
       published={published}
       modeLocked={modeLocked}
-      notebookModeAvailable={notebookModeOn(taskChallenge)}
       needsReason={needsReason}
       onToggleEmergency={handleToggleEmergency}
       emergencyBusy={emergencyBusy}

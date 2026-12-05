@@ -580,7 +580,7 @@
       "emergency_notice": "Emergency upload allowed by the organisers: you can also upload your notebook here.",
       "clear_selection": "Clear",
       "cells_hint": "Every code cell is selected. Untick the cells you do not want to send.",
-      "runs_unavailable": "Notebook submissions are not available: this platform has no evaluation workers to run them. Ask the organisers."
+      "runs_unavailable": "Notebook submissions are not available: this platform cannot run notebooks. Ask the organisers."
     },
     "howto": {
       "title": "How this stage works",
