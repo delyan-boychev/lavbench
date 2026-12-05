@@ -61,12 +61,11 @@ from utils.dates import iso_z
 from utils.dates import to_utc as _to_utc
 from utils.error_utils import err, format_size
 from utils.files import copy_with_digest
-from utils.ipynb import sanitize_filename_part
 from utils.json_utils import safe_json_loads
 from utils.pagination import extract_pagination, paginated_response
 from utils.request_helpers import release_db_before_body
 from utils.spec import api
-from utils.streaming import stream_open_handle_response
+from utils.streaming import attachment, stream_open_handle_response
 from utils.task_visibility import filter_challenge_for_competitor
 
 logger = logging.getLogger(__name__)
@@ -1272,8 +1271,7 @@ def export_challenge(
             os.unlink(archive_path)
         raise
 
-    safe_title = sanitize_filename_part(challenge.title) or "challenge"
-    download_name = f"challenge_{safe_title}.zip"
+    download_name = f"challenge_{challenge.title}.zip"
 
     archive_handle = open(archive_path, "rb")  # noqa: SIM115 — closed by the generator
 
@@ -1438,6 +1436,6 @@ def download_audit_logs(
         200,
         {
             "Content-Type": "application/json",
-            "Content-Disposition": f'attachment; filename="audit_logs_{challenge.id}.json"',
+            "Content-Disposition": attachment(f"audit_logs_{challenge.id}.json"),
         },
     )

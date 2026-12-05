@@ -124,7 +124,7 @@ from utils.files import (
     unique_saved_name,
 )
 from utils.identity import resolve_competitor
-from utils.ipynb import notebook_cells, sanitize_filename_part
+from utils.ipynb import notebook_cells
 from utils.json_utils import safe_json_loads
 from utils.request_helpers import end_db_transaction, release_db_before_body
 from utils.spec import api
@@ -1135,9 +1135,8 @@ def download_task_file(
         if not os.path.isfile(file_path):
             return err("ERR_NOT_FOUND", 404)
         # Stream from disk (files can be up to 500 MB — never buffer in RAM)
-        safe_filename = sanitize_filename_part(filename)
         return stream_file_response(
-            file_path, "application/octet-stream", safe_filename, sha256=entry.get("sha256")
+            file_path, "application/octet-stream", entry["filename"], sha256=entry.get("sha256")
         )
 
     if task.baseline_notebook_path:
@@ -1145,9 +1144,8 @@ def download_task_file(
         if filename == baseline_basename:
             if not os.path.isfile(task.baseline_notebook_path):
                 return err("ERR_NOT_FOUND", 404)
-            safe_filename = sanitize_filename_part(filename)
             return stream_file_response(
-                task.baseline_notebook_path, "application/octet-stream", safe_filename
+                task.baseline_notebook_path, "application/octet-stream", baseline_basename
             )
 
     return err("ERR_FILE_NOT_FOUND", 404)
@@ -1901,10 +1899,9 @@ def worker_download_task_file(
 
     entry = next((f for f in files_meta if f["filename"] == filename), None)
     # Hidden files (labels, the baseline submission) stay on the server
-    saved_name = entry["saved_name"] if entry and task_file_visibility(entry) == "public" else None
-
-    if not saved_name:
+    if entry is None or task_file_visibility(entry) != "public" or not entry.get("saved_name"):
         return err("ERR_FILE_NOT_FOUND", 404)
+    saved_name = entry["saved_name"]
 
     if ".." in saved_name or "/" in saved_name or "\\" in saved_name:
         return err("ERR_INVALID_FILENAME", 400)
@@ -1913,10 +1910,9 @@ def worker_download_task_file(
     file_path = os.path.join(task_upload_dir, saved_name)
     if not os.path.isfile(file_path):
         return err("ERR_FILE_NOT_FOUND", 404)
-    safe_filename = sanitize_filename_part(filename)
     # Stream from disk (files can be up to 500 MB — never buffer in RAM)
     return stream_file_response(
-        file_path, "application/octet-stream", safe_filename, sha256=entry.get("sha256")
+        file_path, "application/octet-stream", entry["filename"], sha256=entry.get("sha256")
     )
 
 

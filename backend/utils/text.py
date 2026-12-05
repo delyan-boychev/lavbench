@@ -1,9 +1,12 @@
-"""Text helpers: Bulgarian transliteration, task folder names and run log tails."""
+"""Text helpers: Bulgarian transliteration, file and folder names, and run log tails."""
 
 from __future__ import annotations
 
 import re
 import unicodedata
+
+from unidecode import unidecode
+from werkzeug.utils import secure_filename
 
 _BULGARIAN_TO_LATIN = {
     "а": "a",
@@ -43,6 +46,9 @@ FOLDER_NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 # The workspace root also holds the shared Hugging Face folders
 RESERVED_FOLDER_NAMES = frozenset({"models", "datasets"})
 DEFAULT_FOLDER_NAME = "task"
+DOWNLOAD_NAME_MAX_LENGTH = 200
+DOWNLOAD_EXTENSION_MAX_LENGTH = 16
+DEFAULT_DOWNLOAD_NAME = "download"
 
 
 def transliterate_bulgarian(text: str) -> str:
@@ -50,6 +56,31 @@ def transliterate_bulgarian(text: str) -> str:
     if not text:
         return ""
     return "".join(_BULGARIAN_TO_LATIN.get(c, c) for c in text.lower())
+
+
+def _latin(text: str) -> str:
+    """The text in ASCII, Bulgarian spelt as ``transliterate_bulgarian`` does but keeping case."""
+    letters: list[str] = []
+    for c in text:
+        latin = _BULGARIAN_TO_LATIN.get(c.lower())
+        letters.append(c if latin is None else latin.capitalize() if c.isupper() else latin)
+    return unidecode("".join(letters))
+
+
+def sanitize_filename_part(text: str) -> str:
+    """One name segment in ASCII letters, digits, ``-`` and single ``_``, or ``unnamed``."""
+    return re.sub(r"[^A-Za-z0-9-]+", "_", _latin(text)).strip("_") or "unnamed"
+
+
+def download_filename(name: str) -> str:
+    """A safe attachment name that keeps the extension: ``train.csv`` stays ``train.csv``."""
+    safe = secure_filename(_latin(name))
+    stem, dot, extension = safe.rpartition(".")
+    if not dot or len(extension) > DOWNLOAD_EXTENSION_MAX_LENGTH:
+        stem, extension = safe, ""
+    suffix = f".{extension}" if extension else ""
+    stem = stem[: DOWNLOAD_NAME_MAX_LENGTH - len(suffix)].rstrip("._-")
+    return f"{stem or DEFAULT_DOWNLOAD_NAME}{suffix}"
 
 
 def task_folder_name(title: str) -> str:
