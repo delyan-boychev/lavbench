@@ -25,6 +25,7 @@ When a task involves **3+ distinct conceptual steps** or requires searching mult
 4. Verify subagent results by running tests/lint after merging
 5. For `explore` subagents, specify depth: `"quick"` / `"medium"` / `"very thorough"`
 6. Do **NOT** delegate single reads, edits, or greps — do them directly
+7. Every implementation brief requires the **Code Quality** section below, and asks for a report of what was checked, simplified and removed
 
 ### Commits, branches and pull requests
 - One branch per pull request, cut from the current `main`. Never push to `main`; the maintainer merges, agents never merge.
@@ -400,6 +401,40 @@ npm run lint:comments   # Advisory comment-style checks (eslint.comments.config.
 - No commented-out code; no bare `# noqa` (always `# noqa: CODE`); `# TODO: <imperative> ...` format
 - Warnings: comments should start with a capital letter and not end with a period
 - Run: `python scripts/check_comments.py` (defaults to the whole backend, or pass explicit files)
+
+---
+
+## Code Quality
+
+Every change meets these rules. Before opening a pull request, read the whole diff once as a reviewer against them.
+
+### Efficiency
+- Size every path for a contest of about 2,000 students acting at once.
+- No N+1 queries: load related rows in one query (`selectinload`, a join or an `IN` list), never one per row in a loop.
+- One batched call instead of one per item to the database, Redis, nanoColab or Docker; every read, loop and page has a bound.
+- Work that does not change per request (clients, compiled patterns, parsed settings) is done once, not on every call.
+- Polling multiplies by every open page: live views use the signal-only SSE and refetch pattern, not new timers.
+
+### Simplicity
+- The smallest design that solves the whole problem; prefer deleting code to adding it.
+- No new layer, flag, setting, abstraction or fallback without a present need. A setting exists only when deployments really differ.
+- Short functions that do one thing, and names that say what a thing is. A boolean parameter that switches a function between two behaviours becomes two functions.
+- Use the established standard or a library feature before inventing a mechanism.
+
+### Design
+- One owner per concern: one module or class owns each rule, state and side effect behind a small interface, and everything else calls it (see the "One ..." rules in Important Gotchas).
+- A class where it owns state and behaviour (a client with its connection pool, a model); plain functions for stateless logic. No god-functions.
+- Routes stay thin: validate, check access, call a service, shape the response. Business rules live in `services/`.
+
+### No dead code
+- A change deletes everything it replaces in the same pull request: code paths, settings and their `.env.example` lines, `ERR_*` codes with their locale keys, translation keys, tests, docs and scripts.
+- Nothing is deployed yet, so no compatibility shims, unused parameters or code kept for later.
+- Before a pull request, check for leftovers: ruff flags unused imports and variables, `check_error_codes.py` unused `ERR_*` codes and `check_translations.py` orphaned keys; for every function, class, component, setting or file the change replaced, search for its remaining references (`rg -w <name>`).
+
+### Fixes
+- Fix the root cause. No sleeps, extra retries, broad `except`, special cases or hidden UI that mask a problem; a retry is only for a genuinely transient failure, bounded and logged.
+- A bug fix comes with a test that fails without it, and its commit body says what was wrong and why the fix belongs where it is.
+- A fix that needs a product or design decision stops and asks the maintainer, with options and a recommendation.
 
 ---
 
