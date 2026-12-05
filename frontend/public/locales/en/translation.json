@@ -854,7 +854,7 @@
       "edit_stage_number_placeholder": "Leave blank to auto-increment",
       "stage_number_optional": "Stage Number (Optional)",
       "reveal_results_and_points_desc": "Reveal results and points to competitors (otherwise finalization is jury-internal only)",
-      "workspace_hint": "Workspaces use the competition's settings.",
+      "workspace_hint": "Workspaces use the competition's settings. A stage can set its own environment and compute.",
       "workspace_settings_link": "Edit workspace settings",
       "environment": {
         "title": "Environment and compute",
