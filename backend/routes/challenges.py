@@ -1436,6 +1436,6 @@ def download_audit_logs(
         200,
         {
             "Content-Type": "application/json",
-            "Content-Disposition": f'attachment; filename="audit_logs_{challenge_id}.json"',
+            "Content-Disposition": f'attachment; filename="audit_logs_{challenge.id}.json"',
         },
     )

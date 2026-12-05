@@ -260,3 +260,6 @@ class TestAuditLogsRoute:
             f"/api/challenges/{challenge.id}/audit-logs/download", headers=headers
         )
         assert res.status_code == 200
+        assert res.headers["Content-Disposition"] == (
+            f'attachment; filename="audit_logs_{challenge.id}.json"'
+        )

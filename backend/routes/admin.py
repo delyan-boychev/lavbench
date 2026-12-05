@@ -1334,9 +1334,9 @@ def download_submissions_zip(
                 "README.txt",
                 f"No completed competitor submissions found for {target_desc}",
             )
-    zip_filename = "submissions_challenge_{challenge_id}"
-    if stage_id:
-        zip_filename += f"_stage_{stage_id}"
+    zip_filename = f"submissions_challenge_{challenge.id}"
+    if stage:
+        zip_filename += f"_stage_{stage.id}"
     if is_anonymized:
         zip_filename += "_anonymized"
     zip_filename += ".zip"
