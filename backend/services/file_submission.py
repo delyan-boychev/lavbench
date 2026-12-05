@@ -300,8 +300,8 @@ def _staged_file(cache_path: str) -> str:
 def _install_once(staged: str, final: str) -> None:
     """Link a staged cache file into place unless a concurrent build already did.
 
-    The name is the labels' sha256, so an existing file holds the same ids; replacing it
-    would cut off a running check, whose sandbox grant is bound to the old file.
+    The name is the labels' sha256, so a valid existing file holds the same ids; replacing
+    it would cut off a running check, whose sandbox grant is bound to the old file.
     """
     with contextlib.suppress(FileExistsError):
         os.link(staged, final)
@@ -310,6 +310,11 @@ def _install_once(staged: str, final: str) -> None:
 def build_label_stats(labels_path: str, cache_path: str) -> dict[str, Any]:
     """Read the labels in the child, at the ceiling: columns, id statistics and cached ids."""
     ceiling = _ceiling_mb()
+    if _read_stats(cache_path) is None:
+        # A stale or broken cache serves no check, so the new one may take its place
+        for stale in (cache_path, _stats_path(cache_path)):
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(stale)
     ids_path, stats_path = _staged_file(cache_path), _staged_file(cache_path)
     try:
         result = _run_child(
