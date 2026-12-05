@@ -417,7 +417,12 @@ class TestImportChallenge:
         }
         res = self._import_zip(client, headers, payload)
         assert res.status_code == 400
-        assert "title" in res.get_json()["error"].lower()
+        # The reason goes to the log, never the exception text to the client
+        body = res.get_json()
+        assert (body["code"], body["error"]) == (
+            "ERR_INVALID_IMPORT_DATA",
+            "The import data is invalid.",
+        )
 
     def test_import_challenge_invalid_json(self, client, tokens):
         import io
@@ -438,9 +443,10 @@ class TestImportChallenge:
             data={"file": (zip_buf, "challenge.zip")},
         )
         assert res.status_code == 400
-        assert (
-            "invalid" in res.get_json()["error"].lower()
-            or "corrupt" in res.get_json()["error"].lower()
+        body = res.get_json()
+        assert (body["code"], body["error"]) == (
+            "ERR_INVALID_ARCHIVE",
+            "Invalid or corrupt ZIP archive.",
         )
 
     def test_import_challenge_not_a_dict(self, client, tokens):
@@ -462,7 +468,7 @@ class TestImportChallenge:
             data={"file": (zip_buf, "challenge.zip")},
         )
         assert res.status_code == 400
-        assert "object" in res.get_json()["error"].lower()
+        assert res.get_json()["code"] == "ERR_INVALID_IMPORT_DATA"
 
     def test_import_challenge_no_data(self, client, tokens):
         headers = {
@@ -764,6 +770,21 @@ class TestImportCompetitorsCsv:
             data={"file": (io.BytesIO(b"\xff\xfe\x00\x01"), "competitors.csv")},
         )
         assert res.status_code == 400
+
+    def test_import_competitors_failure_keeps_the_exception_out_of_the_response(
+        self, client, tokens, sample_challenge, monkeypatch
+    ):
+        def fail(*_args):
+            raise RuntimeError("connection to /var/run/postgresql refused")
+
+        monkeypatch.setattr("routes.admin.generate_unique_username", fail)
+        res = self._upload_csv(client, sample_challenge.id, tokens.admin)
+        assert res.status_code == 400
+        body = res.get_json()
+        assert (body["code"], body["error"]) == (
+            "ERR_CSV_PARSE_FAILED",
+            "Failed to parse CSV file.",
+        )
 
     def test_import_competitors_missing_columns(self, client, tokens, sample_challenge):
         csv_data = "name,grade\nAlice,10\n"

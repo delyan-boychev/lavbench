@@ -76,7 +76,7 @@ DEFAULT_ERROR_MESSAGES = {
     "ERR_INVALID_UPLOAD_FORMAT": "Only ZIP files uploaded as multipart/form-data are supported.",
     "ERR_NO_DATA_PROVIDED": "No data provided.",
     "ERR_INVALID_ARCHIVE": "Invalid or corrupt ZIP archive.",
-    "ERR_INVALID_IMPORT_DATA": "Import data must be a JSON object.",
+    "ERR_INVALID_IMPORT_DATA": "The import data is invalid.",
     # challenges.py — manual points (shared with leaderboard.py)
     "ERR_MISSING_MANUAL_POINTS": "Cannot finalize. A competitor is missing manual points for a task.",
     "ERR_EDITING_BLOCKED": "Cannot modify manual points.",

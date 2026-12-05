@@ -755,9 +755,10 @@ def import_competitors_csv(
             competitors=imported,
         ), 201
 
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return err("ERR_CSV_PARSE_FAILED", 400, message=f"Failed to parse CSV file: {e!s}")
+        logger.exception("Competitor CSV import failed for challenge %s", challenge_id)
+        return err("ERR_CSV_PARSE_FAILED", 400)
 
 
 BACKUPS_DIR = Config.BACKUPS_DIR

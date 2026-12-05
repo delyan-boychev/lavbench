@@ -176,7 +176,7 @@
     "ERR_INVALID_FILE_TYPE": "Only Jupyter Notebook (.ipynb) files are supported.",
     "ERR_HF_ZIP_TOO_LARGE": "The Hugging Face ZIP exceeds the {{limit}} limit.",
     "ERR_HF_ZIP_INVALID": "The Hugging Face ZIP cannot be used: {{reason}}",
-    "ERR_INVALID_IMPORT_DATA": "Import data must be a JSON object.",
+    "ERR_INVALID_IMPORT_DATA": "The import data is invalid.",
     "ERR_INVALID_LABELS_SCHEMA": "Invalid labels.parquet schema.",
     "ERR_INVALID_METRIC_CONFIG": "Invalid metrics configuration.",
     "ERR_INVALID_METRIC_NAME": "Invalid metric name.",

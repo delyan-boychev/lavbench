@@ -1343,8 +1343,9 @@ def import_challenge() -> tuple[dict[str, Any], int] | tuple[FlaskResponse, int]
             if len(content) > Config.CHALLENGE_ARCHIVE_MAX_MEMBER_BYTES:
                 raise ValueError("challenge.json exceeds the per-file size limit.")
             import_data = json.loads(content.decode("utf-8"))
-        except (OSError, UnicodeDecodeError, ValueError, zipfile.BadZipFile) as exc:
-            return err("ERR_INVALID_ARCHIVE", 400, message=f"Invalid ZIP archive: {exc!s}")
+        except (OSError, UnicodeDecodeError, ValueError, zipfile.BadZipFile):
+            logger.warning("Challenge import refused an archive", exc_info=True)
+            return err("ERR_INVALID_ARCHIVE", 400)
 
         if not isinstance(import_data, dict):
             return err("ERR_INVALID_IMPORT_DATA", 400)
@@ -1355,8 +1356,9 @@ def import_challenge() -> tuple[dict[str, Any], int] | tuple[FlaskResponse, int]
             challenge = import_challenge_from_dict(import_data, zip_ref=zip_ref)
         except SchemaError as e:
             return err("ERR_INVALID_TIMEZONE", 400, message=e.message)
-        except ValueError as e:
-            return err("ERR_INVALID_IMPORT_DATA", 400, message=str(e))
+        except ValueError:
+            logger.warning("Challenge import refused its data", exc_info=True)
+            return err("ERR_INVALID_IMPORT_DATA", 400)
 
     finally:
         if zip_ref:

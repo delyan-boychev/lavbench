@@ -59,10 +59,10 @@ class TestValidateEvaluatorScript:
     # ── Syntax error ──
 
     def test_syntax_error(self):
-        result, err = parse_evaluator_script("def foo(:")
+        result, err = parse_evaluator_script("x = 1\ndef foo(:")
         assert result is None
-        assert err is not None
-        assert "Syntax error" in err
+        # Only the line: the parser's own text never reaches the response
+        assert err == "Syntax error in evaluator script on line 2."
 
     # ── METRIC_NAME errors ──
 
