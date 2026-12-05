@@ -1794,7 +1794,6 @@
           "ASSET_UPLOAD_UNAVAILABLE",
           "ASSET_VERSION_EXISTS",
           "ASSET_VERSION_PREFIX",
-          "ASSET_WORKER_NOT_STARTED",
           "ATTENDANCE_LIMIT_REACHED",
           "CONCURRENT_UPDATE",
           "EVENT_CANCELLED",
@@ -1837,21 +1836,17 @@
           "METHOD_NOT_ALLOWED",
           "NOTEBOOK_SERVICE_PREPARING",
           "NOTEBOOK_SERVICE_UNAVAILABLE",
-          "OBJECT_LINK_INVALID",
-          "OBJECT_NOT_FOUND",
-          "OBJECT_UPLOAD_CONFLICT",
-          "OBJECT_UPLOAD_HASH_MISMATCH",
-          "OBJECT_UPLOAD_SIZE_MISMATCH",
-          "OBJECT_UPLOAD_TOO_LARGE",
           "OPERATIONS_BUSY",
           "OPERATION_IN_PROGRESS",
           "OUTSIDE_WINDOW",
           "PROFILE_NOT_ALLOWED",
           "PYTHON_BASE_UNKNOWN",
+          "REQUEST_TOO_LARGE",
           "ROUTE_NOT_FOUND",
           "SERVER_NOT_RUNNING",
           "SERVER_OTHER_WORKSPACE",
           "SERVER_STARTING",
+          "SERVICE_UNAVAILABLE",
           "STAFF_SESSION_LIMIT_REACHED",
           "STAFF_SESSION_NOT_FOUND",
           "UNAUTHENTICATED",
@@ -2244,7 +2239,7 @@
             "type": "string"
           },
           "staff_external_id": {
-            "description": "The client's ID for the staff member; their Hub user is staff_hub_username_prefix plus this ID.",
+            "description": "The client's ID for the staff member. Each session gets its own Hub user, staff_hub_username_prefix plus this ID, a dot and the session ID without hyphens, which may enter only this student's server.",
             "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
             "title": "Staff External Id",
             "type": "string"
@@ -2377,6 +2372,7 @@
             "type": "string"
           },
           "staff_hub_username": {
+            "description": "This session's own Hub user; it is deleted when the session ends.",
             "title": "Staff Hub Username",
             "type": "string"
           },
@@ -3309,9 +3305,9 @@
     }
   },
   "info": {
-    "description": "Server-to-server API that LavBench uses to run competition workspaces on nano-colab.\n\n## Authentication\nEvery call except the signed storage links sends `Authorization: Bearer <api key>`. Keys look like\n`ncak_<key id>_<secret>`, are issued per client and live only in the LavBench backend. nano-colab stores\nonly their SHA-256. Each operation lists the scope it needs in `x-required-scope`. A missing or unknown key\ngets 401 `UNAUTHENTICATED`; a key without the scope gets 403 `INSUFFICIENT_SCOPE`. Both send the RFC 6750\n`WWW-Authenticate: Bearer` challenge. Browsers never call this API.\n\n## Typical flow\n0. `GET /v1/limits` for the bounds every later call is checked against; cache it by its `ETag`.\n1. `GET /v1/images` to choose an `image_id`. For a competition's own environment, take a `kind=python` base,\n   resolve the requirements plus its `required_packages` into a hashed lock, `POST /v1/images` with the base\n   and the lock, then poll `GET /v1/images/{image_id}` until `READY`.\n2. Upload the task package: `POST /v1/assets/{version}/uploads`, PUT the ZIP to the returned URL,\n   `POST /v1/assets/{version}/complete`, then poll `GET /v1/assets/{version}` until `READY`.\n3. `PUT /v1/events/{external_id}` with the stage's schedule and profile. Repeat it with `published: true` to\n   publish, and repeat it again whenever LavBench changes the stage. LavBench timing is the source of truth.\n4. Poll `GET /v1/events/{external_id}/readiness` until `READY`.\n5. Before the start, `POST /v1/events/{external_id}/workspaces` creates the registered competitors'\n   workspace records in batches of up to `limits.roster.users_per_request_max`; repeat it for late\n   registrations. When a competitor opens their environment: `PUT /v1/events/{external_id}/workspaces/{external_user_id}`,\n   then `POST /v1/workspaces/{workspace_id}/launch`, and hand the token to that competitor's browser.\n6. To collect submissions: `POST /v1/workspaces/{workspace_id}/export/describe` gives the declared files'\n   sizes and SHA-256 in one call, and `POST /v1/workspaces/{workspace_id}/export/raw` streams one of them.\n7. `GET /v1/events/{external_id}/workspaces` lists every workspace with its server state, last exit,\n   problem, usage, disk, block and staff sessions; poll it, its sources are at most seconds old.\n8. `POST /v1/workspaces/{workspace_id}/stop` stops a competitor's notebook server and keeps the disk; with\n   `block` (scope `workspaces:manage`) it also keeps the workspace closed until\n   `POST /v1/workspaces/{workspace_id}/release`. `POST /v1/workspaces/{workspace_id}/restart` restarts a\n   running server as an operation and needs an `Idempotency-Key`.\n9. `POST /v1/workspaces/{workspace_id}/staff-sessions` gives staff a time-limited launch into a running\n   workspace (scope `workspaces:staff-access`); `.../staff-sessions/{session_id}/end` ends it early.\n10. `POST /v1/events/{external_id}/cancel` stops every server of an event and blocks new launches;\n   `GET /v1/events` lists the client's own events, for finding events to cancel.\n\n## Conventions\n- IDs are deterministic. Every PUT and the roster call are idempotent, so a timed-out request can be\n  repeated as-is. Other actions that are not naturally idempotent take an `Idempotency-Key` header (an\n  RFC 9651 sf-string); the first final response is replayed with `Idempotent-Replayed: true`.\n- Operations that accept several scopes list them in `x-accepted-scopes`.\n- Times are ISO 8601 and must include a timezone.\n- Every refusal is an RFC 9457 problem (`application/problem+json`) with a stable `code`; switch on `code`,\n  never on `detail`, which is English for people. Each operation lists its codes in `x-problem-codes` per\n  status, and `ProblemCode` lists them all. Retryable problems send `Retry-After` and `retry_after_seconds`;\n  wait at least that long. Other refusals will not succeed if repeated unchanged.\n- Launch tokens, upload URLs and exported file contents are secrets or student data: do not log them.\n\n## Versioning\n`info.version` follows semantic versioning: a minor release only adds paths, optional request fields,\nresponse members, enum values and problem codes, so ignore members you do not know. Operations and fields\nthat 2.0 removes are marked `deprecated`; deprecated operations also send `Deprecation` and `Sunset` headers.\nIn 1.1 these are the base64 JSON export, `.../export/metadata` (use `.../export/describe`),\n`GET /v1/workspaces/{workspace_id}`, `profiles` in `GET /v1/images` (use `GET /v1/limits`) and\n`capacity` in readiness (always null).\n",
+    "description": "Server-to-server API that LavBench uses to run competition workspaces on nano-colab.\n\n## Authentication\nEvery call except the signed storage links sends `Authorization: Bearer <api key>`. Keys look like\n`ncak_<key id>_<secret>`, are issued per client and live only in the LavBench backend. nano-colab stores\nonly their SHA-256. Each operation lists the scope it needs in `x-required-scope`. A missing or unknown key\ngets 401 `UNAUTHENTICATED`; a key without the scope gets 403 `INSUFFICIENT_SCOPE`. Both send the RFC 6750\n`WWW-Authenticate: Bearer` challenge. Browsers never call this API.\n\n## Typical flow\n0. `GET /v1/limits` for the bounds every later call is checked against; cache it by its `ETag`.\n1. `GET /v1/images` to choose an `image_id`. For a competition's own environment, take a `kind=python` base,\n   resolve the requirements plus its `required_packages` into a hashed lock, `POST /v1/images` with the base\n   and the lock, then poll `GET /v1/images/{image_id}` until `READY`.\n2. Upload the task package: `POST /v1/assets/{version}/uploads`, PUT the ZIP to the returned URL,\n   `POST /v1/assets/{version}/complete`, then poll `GET /v1/assets/{version}` until `READY`.\n3. `PUT /v1/events/{external_id}` with the stage's schedule and profile. Repeat it with `published: true` to\n   publish, and repeat it again whenever LavBench changes the stage. LavBench timing is the source of truth.\n4. Poll `GET /v1/events/{external_id}/readiness` until `READY`.\n5. Before the start, `POST /v1/events/{external_id}/workspaces` creates the registered competitors'\n   workspace records in batches of up to `limits.roster.users_per_request_max`; repeat it for late\n   registrations. When a competitor opens their environment: `PUT /v1/events/{external_id}/workspaces/{external_user_id}`,\n   then `POST /v1/workspaces/{workspace_id}/launch`, and hand the token to that competitor's browser.\n6. To collect submissions: `POST /v1/workspaces/{workspace_id}/export/describe` gives the declared files'\n   sizes and SHA-256 in one call, and `POST /v1/workspaces/{workspace_id}/export/raw` streams one of them.\n7. `GET /v1/events/{external_id}/workspaces` lists every workspace with its server state, last exit,\n   problem, usage, disk, block and staff sessions; poll it, its sources are at most seconds old.\n8. `POST /v1/workspaces/{workspace_id}/stop` stops a competitor's notebook server and keeps the disk; with\n   `block` (scope `workspaces:manage`) it also keeps the workspace closed until\n   `POST /v1/workspaces/{workspace_id}/release`. `POST /v1/workspaces/{workspace_id}/restart` restarts a\n   running server as an operation and needs an `Idempotency-Key`.\n9. `POST /v1/workspaces/{workspace_id}/staff-sessions` gives staff a time-limited launch into a running\n   workspace (scope `workspaces:staff-access`); `.../staff-sessions/{session_id}/end` ends it early.\n10. `POST /v1/events/{external_id}/cancel` stops every server of an event and blocks new launches;\n   `GET /v1/events` lists the client's own events, for finding events to cancel.\n\n## Conventions\n- IDs are deterministic. Every PUT and the roster call are idempotent, so a timed-out request can be\n  repeated as-is. Other actions that are not naturally idempotent take an `Idempotency-Key` header (an\n  RFC 9651 sf-string); the first final response is replayed with `Idempotent-Replayed: true`.\n- Operations that accept several scopes list them in `x-accepted-scopes`.\n- Times are ISO 8601 and must include a timezone.\n- Every refusal is an RFC 9457 problem (`application/problem+json`) with a stable `code`; switch on `code`,\n  never on `detail`, which is English for people. Each operation lists its codes in `x-problem-codes` per\n  status, and `ProblemCode` lists them all. Retryable problems send `Retry-After` and `retry_after_seconds`;\n  wait at least that long. Other refusals will not succeed if repeated unchanged. Any operation can answer\n  503 `SERVICE_UNAVAILABLE` while nano-colab's database is unreachable, and a request body above the\n  deployment's limit gets 413 `REQUEST_TOO_LARGE` before it is read.\n- Launch tokens, upload URLs and exported file contents are secrets or student data: do not log them.\n\n## Versioning\n`info.version` follows semantic versioning: a minor release only adds paths, optional request fields,\nresponse members, enum values and problem codes, so ignore members you do not know. Operations and fields\nthat 2.0 removes are marked `deprecated`; deprecated operations also send `Deprecation` and `Sunset` headers.\nIn 1.1 these are the base64 JSON export, `.../export/metadata` (use `.../export/describe`),\n`GET /v1/workspaces/{workspace_id}`, `profiles` in `GET /v1/images` (use `GET /v1/limits`) and\n`capacity` in readiness (always null).\n",
     "title": "nano-colab compute API (v1)",
-    "version": "1.1.0"
+    "version": "1.1.1"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -3395,6 +3391,27 @@
             "x-problem-codes": [
               "ASSET_VERSION_PREFIX",
               "VALIDATION_FAILED"
+            ]
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE: Temporarily unavailable; retry",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the same request.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "x-problem-codes": [
+              "SERVICE_UNAVAILABLE"
             ]
           }
         },
@@ -3515,7 +3532,7 @@
                 }
               }
             },
-            "description": "ASSET_STORAGE_UNCONFIGURED: Task package storage is not configured; ASSET_WORKER_NOT_STARTED: Processing queued but not started; retry",
+            "description": "ASSET_STORAGE_UNCONFIGURED: Task package storage is not configured; SERVICE_UNAVAILABLE: Temporarily unavailable; retry",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before retrying the same request.",
@@ -3526,7 +3543,7 @@
             },
             "x-problem-codes": [
               "ASSET_STORAGE_UNCONFIGURED",
-              "ASSET_WORKER_NOT_STARTED"
+              "SERVICE_UNAVAILABLE"
             ]
           }
         },
@@ -3631,9 +3648,10 @@
                 }
               }
             },
-            "description": "ASSET_TOO_LARGE: ZIP exceeds the package limit",
+            "description": "ASSET_TOO_LARGE: ZIP exceeds the package limit; REQUEST_TOO_LARGE: Request body too large",
             "x-problem-codes": [
-              "ASSET_TOO_LARGE"
+              "ASSET_TOO_LARGE",
+              "REQUEST_TOO_LARGE"
             ]
           },
           "422": {
@@ -3658,7 +3676,7 @@
                 }
               }
             },
-            "description": "ASSET_STORAGE_UNCONFIGURED: Task package storage is not configured; ASSET_UPLOAD_UNAVAILABLE: Could not start the upload; retry",
+            "description": "ASSET_STORAGE_UNCONFIGURED: Task package storage is not configured; ASSET_UPLOAD_UNAVAILABLE: Could not start the upload; retry; SERVICE_UNAVAILABLE: Temporarily unavailable; retry",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before retrying the same request.",
@@ -3669,7 +3687,8 @@
             },
             "x-problem-codes": [
               "ASSET_STORAGE_UNCONFIGURED",
-              "ASSET_UPLOAD_UNAVAILABLE"
+              "ASSET_UPLOAD_UNAVAILABLE",
+              "SERVICE_UNAVAILABLE"
             ]
           }
         },
@@ -3724,6 +3743,27 @@
             "description": "INSUFFICIENT_SCOPE: API key lacks the required scope",
             "x-problem-codes": [
               "INSUFFICIENT_SCOPE"
+            ]
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE: Temporarily unavailable; retry",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the same request.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "x-problem-codes": [
+              "SERVICE_UNAVAILABLE"
             ]
           }
         },
@@ -3815,6 +3855,27 @@
             "description": "VALIDATION_FAILED: Request validation failed",
             "x-problem-codes": [
               "VALIDATION_FAILED"
+            ]
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE: Temporarily unavailable; retry",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the same request.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "x-problem-codes": [
+              "SERVICE_UNAVAILABLE"
             ]
           }
         },
@@ -3957,6 +4018,19 @@
               "EVENT_PURGED"
             ]
           },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "REQUEST_TOO_LARGE: Request body too large",
+            "x-problem-codes": [
+              "REQUEST_TOO_LARGE"
+            ]
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -3972,6 +4046,27 @@
               "IMAGE_UNKNOWN",
               "IMAGE_IS_PYTHON_BASE",
               "VALIDATION_FAILED"
+            ]
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE: Temporarily unavailable; retry",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the same request.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "x-problem-codes": [
+              "SERVICE_UNAVAILABLE"
             ]
           }
         },
@@ -4063,6 +4158,19 @@
               "EVENT_NOT_FOUND"
             ]
           },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "REQUEST_TOO_LARGE: Request body too large",
+            "x-problem-codes": [
+              "REQUEST_TOO_LARGE"
+            ]
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -4084,7 +4192,7 @@
                 }
               }
             },
-            "description": "EVENT_CANCEL_INCOMPLETE: Cancelled; some servers not stopped yet",
+            "description": "EVENT_CANCEL_INCOMPLETE: Cancelled; some servers not stopped yet; SERVICE_UNAVAILABLE: Temporarily unavailable; retry",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before retrying the same request.",
@@ -4094,7 +4202,8 @@
               }
             },
             "x-problem-codes": [
-              "EVENT_CANCEL_INCOMPLETE"
+              "EVENT_CANCEL_INCOMPLETE",
+              "SERVICE_UNAVAILABLE"
             ]
           }
         },
@@ -4187,6 +4296,27 @@
             "description": "VALIDATION_FAILED: Request validation failed",
             "x-problem-codes": [
               "VALIDATION_FAILED"
+            ]
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE: Temporarily unavailable; retry",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the same request.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "x-problem-codes": [
+              "SERVICE_UNAVAILABLE"
             ]
           }
         },
@@ -4311,6 +4441,27 @@
             "x-problem-codes": [
               "VALIDATION_FAILED"
             ]
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE: Temporarily unavailable; retry",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the same request.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "x-problem-codes": [
+              "SERVICE_UNAVAILABLE"
+            ]
           }
         },
         "security": [
@@ -4415,6 +4566,19 @@
               "ATTENDANCE_LIMIT_REACHED"
             ]
           },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "REQUEST_TOO_LARGE: Request body too large",
+            "x-problem-codes": [
+              "REQUEST_TOO_LARGE"
+            ]
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -4426,6 +4590,27 @@
             "description": "VALIDATION_FAILED: Request validation failed",
             "x-problem-codes": [
               "VALIDATION_FAILED"
+            ]
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE: Temporarily unavailable; retry",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the same request.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "x-problem-codes": [
+              "SERVICE_UNAVAILABLE"
             ]
           }
         },
@@ -4564,7 +4749,7 @@
                 }
               }
             },
-            "description": "NOTEBOOK_SERVICE_PREPARING: Notebook service is preparing",
+            "description": "NOTEBOOK_SERVICE_PREPARING: Notebook service is preparing; SERVICE_UNAVAILABLE: Temporarily unavailable; retry",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before retrying the same request.",
@@ -4574,7 +4759,8 @@
               }
             },
             "x-problem-codes": [
-              "NOTEBOOK_SERVICE_PREPARING"
+              "NOTEBOOK_SERVICE_PREPARING",
+              "SERVICE_UNAVAILABLE"
             ]
           }
         },
@@ -4629,6 +4815,27 @@
             "description": "INSUFFICIENT_SCOPE: API key lacks the required scope",
             "x-problem-codes": [
               "INSUFFICIENT_SCOPE"
+            ]
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE: Temporarily unavailable; retry",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the same request.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "x-problem-codes": [
+              "SERVICE_UNAVAILABLE"
             ]
           }
         },
@@ -4729,6 +4936,19 @@
               "IMAGE_OWNED_BY_OTHER_CLIENT"
             ]
           },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "REQUEST_TOO_LARGE: Request body too large",
+            "x-problem-codes": [
+              "REQUEST_TOO_LARGE"
+            ]
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -4771,6 +4991,27 @@
             },
             "x-problem-codes": [
               "IMAGE_BUILDS_BUSY"
+            ]
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE: Temporarily unavailable; retry",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the same request.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "x-problem-codes": [
+              "SERVICE_UNAVAILABLE"
             ]
           }
         },
@@ -4864,6 +5105,27 @@
             "x-problem-codes": [
               "VALIDATION_FAILED"
             ]
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE: Temporarily unavailable; retry",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the same request.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "x-problem-codes": [
+              "SERVICE_UNAVAILABLE"
+            ]
           }
         },
         "security": [
@@ -4908,6 +5170,27 @@
             "x-problem-codes": [
               "UNAUTHENTICATED"
             ]
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE: Temporarily unavailable; retry",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the same request.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "x-problem-codes": [
+              "SERVICE_UNAVAILABLE"
+            ]
           }
         },
         "security": [
@@ -4918,178 +5201,6 @@
         "summary": "Read every bound this API enforces",
         "tags": [
           "Limits"
-        ]
-      }
-    },
-    "/v1/objects/{token}": {
-      "get": {
-        "description": "Opaque link issued by nano-colab when the built-in object store is active. Do not build these URLs yourself.",
-        "operationId": "download_object_v1_objects__token__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "token",
-            "required": true,
-            "schema": {
-              "title": "Token",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/octet-stream": {}
-            },
-            "description": "Object content"
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "OBJECT_LINK_INVALID: Link is invalid or expired",
-            "x-problem-codes": [
-              "OBJECT_LINK_INVALID"
-            ]
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "OBJECT_NOT_FOUND: Object not found",
-            "x-problem-codes": [
-              "OBJECT_NOT_FOUND"
-            ]
-          },
-          "422": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "VALIDATION_FAILED: Request validation failed",
-            "x-problem-codes": [
-              "VALIDATION_FAILED"
-            ]
-          }
-        },
-        "security": [],
-        "summary": "Download through a signed link",
-        "tags": [
-          "Storage links"
-        ]
-      },
-      "put": {
-        "description": "Target of AssetResponse.upload.url when the built-in object store is active. The body must match the declared size and SHA-256. Repeating an identical upload is safe.",
-        "operationId": "upload_object_v1_objects__token__put",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "token",
-            "required": true,
-            "schema": {
-              "title": "Token",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/octet-stream": {
-              "schema": {
-                "format": "binary",
-                "type": "string"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "OBJECT_LINK_INVALID: Link is invalid or expired",
-            "x-problem-codes": [
-              "OBJECT_LINK_INVALID"
-            ]
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "OBJECT_NOT_FOUND: Object not found",
-            "x-problem-codes": [
-              "OBJECT_NOT_FOUND"
-            ]
-          },
-          "409": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "OBJECT_UPLOAD_SIZE_MISMATCH: Upload size does not match; OBJECT_UPLOAD_CONFLICT: A different upload was already received",
-            "x-problem-codes": [
-              "OBJECT_UPLOAD_SIZE_MISMATCH",
-              "OBJECT_UPLOAD_CONFLICT"
-            ]
-          },
-          "413": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "OBJECT_UPLOAD_TOO_LARGE: Upload larger than declared",
-            "x-problem-codes": [
-              "OBJECT_UPLOAD_TOO_LARGE"
-            ]
-          },
-          "422": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "OBJECT_UPLOAD_HASH_MISMATCH: Upload does not match its SHA-256; VALIDATION_FAILED: Request validation failed",
-            "x-problem-codes": [
-              "OBJECT_UPLOAD_HASH_MISMATCH",
-              "VALIDATION_FAILED"
-            ]
-          }
-        },
-        "security": [],
-        "summary": "Upload through a signed link",
-        "tags": [
-          "Storage links"
         ]
       }
     },
@@ -5187,6 +5298,27 @@
             "description": "VALIDATION_FAILED: Request validation failed",
             "x-problem-codes": [
               "VALIDATION_FAILED"
+            ]
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE: Temporarily unavailable; retry",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the same request.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "x-problem-codes": [
+              "SERVICE_UNAVAILABLE"
             ]
           }
         },
@@ -5335,6 +5467,19 @@
               "WORKSPACE_PURGED"
             ]
           },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "REQUEST_TOO_LARGE: Request body too large",
+            "x-problem-codes": [
+              "REQUEST_TOO_LARGE"
+            ]
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -5369,7 +5514,7 @@
                 }
               }
             },
-            "description": "ARCHIVE_STORAGE_UNAVAILABLE: Archive storage unavailable; EXPORTS_BUSY: Export capacity in use",
+            "description": "ARCHIVE_STORAGE_UNAVAILABLE: Archive storage unavailable; EXPORTS_BUSY: Export capacity in use; SERVICE_UNAVAILABLE: Temporarily unavailable; retry",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before retrying the same request.",
@@ -5380,7 +5525,8 @@
             },
             "x-problem-codes": [
               "ARCHIVE_STORAGE_UNAVAILABLE",
-              "EXPORTS_BUSY"
+              "EXPORTS_BUSY",
+              "SERVICE_UNAVAILABLE"
             ]
           }
         },
@@ -5512,6 +5658,19 @@
               "WORKSPACE_PURGED"
             ]
           },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "REQUEST_TOO_LARGE: Request body too large",
+            "x-problem-codes": [
+              "REQUEST_TOO_LARGE"
+            ]
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -5546,7 +5705,7 @@
                 }
               }
             },
-            "description": "ARCHIVE_STORAGE_UNAVAILABLE: Archive storage unavailable; EXPORTS_BUSY: Export capacity in use",
+            "description": "ARCHIVE_STORAGE_UNAVAILABLE: Archive storage unavailable; EXPORTS_BUSY: Export capacity in use; SERVICE_UNAVAILABLE: Temporarily unavailable; retry",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before retrying the same request.",
@@ -5557,7 +5716,8 @@
             },
             "x-problem-codes": [
               "ARCHIVE_STORAGE_UNAVAILABLE",
-              "EXPORTS_BUSY"
+              "EXPORTS_BUSY",
+              "SERVICE_UNAVAILABLE"
             ]
           }
         },
@@ -5706,6 +5866,19 @@
               "WORKSPACE_PURGED"
             ]
           },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "REQUEST_TOO_LARGE: Request body too large",
+            "x-problem-codes": [
+              "REQUEST_TOO_LARGE"
+            ]
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -5740,7 +5913,7 @@
                 }
               }
             },
-            "description": "ARCHIVE_STORAGE_UNAVAILABLE: Archive storage unavailable; EXPORTS_BUSY: Export capacity in use",
+            "description": "ARCHIVE_STORAGE_UNAVAILABLE: Archive storage unavailable; EXPORTS_BUSY: Export capacity in use; SERVICE_UNAVAILABLE: Temporarily unavailable; retry",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before retrying the same request.",
@@ -5751,7 +5924,8 @@
             },
             "x-problem-codes": [
               "ARCHIVE_STORAGE_UNAVAILABLE",
-              "EXPORTS_BUSY"
+              "EXPORTS_BUSY",
+              "SERVICE_UNAVAILABLE"
             ]
           }
         },
@@ -5913,9 +6087,10 @@
                 }
               }
             },
-            "description": "FILE_TOO_LARGE: File exceeds the raw export limit",
+            "description": "FILE_TOO_LARGE: File exceeds the raw export limit; REQUEST_TOO_LARGE: Request body too large",
             "x-problem-codes": [
-              "FILE_TOO_LARGE"
+              "FILE_TOO_LARGE",
+              "REQUEST_TOO_LARGE"
             ]
           },
           "422": {
@@ -5952,7 +6127,7 @@
                 }
               }
             },
-            "description": "ARCHIVE_STORAGE_UNAVAILABLE: Archive storage unavailable; EXPORTS_BUSY: Export capacity in use",
+            "description": "ARCHIVE_STORAGE_UNAVAILABLE: Archive storage unavailable; EXPORTS_BUSY: Export capacity in use; SERVICE_UNAVAILABLE: Temporarily unavailable; retry",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before retrying the same request.",
@@ -5963,7 +6138,8 @@
             },
             "x-problem-codes": [
               "ARCHIVE_STORAGE_UNAVAILABLE",
-              "EXPORTS_BUSY"
+              "EXPORTS_BUSY",
+              "SERVICE_UNAVAILABLE"
             ]
           }
         },
@@ -6071,6 +6247,19 @@
               "WORKSPACE_BLOCKED"
             ]
           },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "REQUEST_TOO_LARGE: Request body too large",
+            "x-problem-codes": [
+              "REQUEST_TOO_LARGE"
+            ]
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -6092,7 +6281,7 @@
                 }
               }
             },
-            "description": "NOTEBOOK_SERVICE_PREPARING: Notebook service is preparing",
+            "description": "NOTEBOOK_SERVICE_PREPARING: Notebook service is preparing; SERVICE_UNAVAILABLE: Temporarily unavailable; retry",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before retrying the same request.",
@@ -6102,7 +6291,8 @@
               }
             },
             "x-problem-codes": [
-              "NOTEBOOK_SERVICE_PREPARING"
+              "NOTEBOOK_SERVICE_PREPARING",
+              "SERVICE_UNAVAILABLE"
             ]
           }
         },
@@ -6194,6 +6384,19 @@
               "WORKSPACE_NOT_FOUND"
             ]
           },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "REQUEST_TOO_LARGE: Request body too large",
+            "x-problem-codes": [
+              "REQUEST_TOO_LARGE"
+            ]
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -6205,6 +6408,27 @@
             "description": "VALIDATION_FAILED: Request validation failed",
             "x-problem-codes": [
               "VALIDATION_FAILED"
+            ]
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE: Temporarily unavailable; retry",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the same request.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "x-problem-codes": [
+              "SERVICE_UNAVAILABLE"
             ]
           }
         },
@@ -6346,6 +6570,19 @@
               "IDEMPOTENCY_REQUEST_IN_PROGRESS"
             ]
           },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "REQUEST_TOO_LARGE: Request body too large",
+            "x-problem-codes": [
+              "REQUEST_TOO_LARGE"
+            ]
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -6381,7 +6618,7 @@
                 }
               }
             },
-            "description": "OPERATIONS_BUSY: Operation queue full",
+            "description": "OPERATIONS_BUSY: Operation queue full; SERVICE_UNAVAILABLE: Temporarily unavailable; retry",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before retrying the same request.",
@@ -6391,7 +6628,8 @@
               }
             },
             "x-problem-codes": [
-              "OPERATIONS_BUSY"
+              "OPERATIONS_BUSY",
+              "SERVICE_UNAVAILABLE"
             ]
           }
         },
@@ -6409,7 +6647,7 @@
     },
     "/v1/workspaces/{workspace_id}/staff-sessions": {
       "post": {
-        "description": "Gives one staff member access to the student's running server for duration_seconds, through the JupyterHub sharing API, and returns a single-use launch token for the staff member's browser (POST it to launch_url, as for a student launch). 201 creates a session; 200 renews the active session of the same staff member and workspace, extending expires_at and issuing a fresh token. A session ends at expires_at, at POST .../end, or when the student's server stops. Staff never start a server. Audited.",
+        "description": "Gives one staff member access to the student's running server for duration_seconds and returns a single-use launch token for the staff member's browser (POST it to launch_url, as for a student launch). Each session gets its own Hub user, staff_hub_username, which the JupyterHub sharing API lets into this student's server only; ending the session deletes that user with its tokens. A staff member holds one active session at a time (limits.staff_sessions.active_per_staff_max). 201 creates a session; 200 renews the active session of the same staff member and workspace, extending expires_at and issuing a fresh token. A session ends at expires_at, at POST .../end, or when the student's server stops. Staff never start a server. Audited.",
         "operationId": "create_staff_session_v1_workspaces__workspace_id__staff_sessions_post",
         "parameters": [
           {
@@ -6518,6 +6756,19 @@
               "STAFF_SESSION_LIMIT_REACHED"
             ]
           },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "REQUEST_TOO_LARGE: Request body too large",
+            "x-problem-codes": [
+              "REQUEST_TOO_LARGE"
+            ]
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -6544,6 +6795,27 @@
             "x-problem-codes": [
               "NOTEBOOK_SERVICE_UNAVAILABLE"
             ]
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE: Temporarily unavailable; retry",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the same request.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "x-problem-codes": [
+              "SERVICE_UNAVAILABLE"
+            ]
           }
         },
         "security": [
@@ -6560,7 +6832,7 @@
     },
     "/v1/workspaces/{workspace_id}/staff-sessions/{session_id}/end": {
       "post": {
-        "description": "Revokes the staff member's share and their tokens for the student's server; new requests from the staff tab fail within about a minute. Idempotent: ending an ended session returns the same body. Audited.",
+        "description": "Deletes the session's Hub user, which revokes its share, tokens and login; new requests from the staff tab fail within about a minute. Idempotent: ending an ended session returns the same body. Audited.",
         "operationId": "end_staff_session_v1_workspaces__workspace_id__staff_sessions__session_id__end_post",
         "parameters": [
           {
@@ -6645,6 +6917,19 @@
               "STAFF_SESSION_NOT_FOUND"
             ]
           },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "REQUEST_TOO_LARGE: Request body too large",
+            "x-problem-codes": [
+              "REQUEST_TOO_LARGE"
+            ]
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -6656,6 +6941,27 @@
             "description": "VALIDATION_FAILED: Request validation failed",
             "x-problem-codes": [
               "VALIDATION_FAILED"
+            ]
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE: Temporarily unavailable; retry",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the same request.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "x-problem-codes": [
+              "SERVICE_UNAVAILABLE"
             ]
           }
         },
@@ -6768,6 +7074,19 @@
               "SERVER_STARTING"
             ]
           },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "REQUEST_TOO_LARGE: Request body too large",
+            "x-problem-codes": [
+              "REQUEST_TOO_LARGE"
+            ]
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -6792,6 +7111,27 @@
             "description": "NOTEBOOK_SERVICE_UNAVAILABLE: Notebook service request failed",
             "x-problem-codes": [
               "NOTEBOOK_SERVICE_UNAVAILABLE"
+            ]
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE: Temporarily unavailable; retry",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the same request.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "x-problem-codes": [
+              "SERVICE_UNAVAILABLE"
             ]
           }
         },
@@ -6832,10 +7172,6 @@
     {
       "description": "Per-competitor workspaces, launch and export.",
       "name": "Workspaces"
-    },
-    {
-      "description": "Signed links for the built-in object store.",
-      "name": "Storage links"
     }
   ]
 }

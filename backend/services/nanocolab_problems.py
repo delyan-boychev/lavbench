@@ -124,6 +124,7 @@ PROBLEM_TO_ERR: dict[str, Builder] = {
     "ROUTE_NOT_FOUND": unavailable,
     "METHOD_NOT_ALLOWED": unavailable,
     "INTERNAL_ERROR": unavailable,
+    "SERVICE_UNAVAILABLE": unavailable,
     "CONCURRENT_UPDATE": unavailable,
     "IDEMPOTENCY_KEY_MISSING": unavailable,
     "IDEMPOTENCY_KEY_INVALID": unavailable,

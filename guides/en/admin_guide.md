@@ -221,7 +221,7 @@ Administrators and the jury can upload and remove the data. Once the task's work
 | Limit | Default | When it is exceeded |
 | :--- | :--- | :--- |
 | `HF_ZIP_MAX_BYTES` | 10 GiB | The upload fails with the limit in its message. |
-| Workspace package size | 10 GiB | With workspaces on, the public files, notebooks and every HF ZIP of the tasks that share the workspaces must fit together; the message gives the projected size and the limit. nanoColab publishes this limit, and LavBench follows it. |
+| Workspace package size | 10 GiB (5 GiB when nanoColab stores files in an S3-compatible store) | With workspaces on, the public files, notebooks and every HF ZIP of the tasks that share the workspaces must fit together; the message gives the projected size and the limit. nanoColab publishes this limit, and LavBench follows it. |
 | Files in the workspace package | 2,000 | Counted the same way; the message gives the projected count. |
 
 With workspaces on, two tasks that share workspaces may carry the same folder (for example `models/<org>/<name>`) only with identical content; otherwise the upload is refused and the message names the folder and the other task.

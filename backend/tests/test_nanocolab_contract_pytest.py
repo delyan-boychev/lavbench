@@ -39,9 +39,9 @@ from tests.helpers.nanocolab_fake import (
 )
 from utils import cache_utils
 
-# docs/api/nanocolab-v1.openapi.json of nano-colab dev after 4b merged (tree of 185bdfd)
-PINNED_COMMIT = "c4591ec7e2a048825f45d4192ceebddc56ad519b"
-PINNED_SHA256 = "909506a8a05d0c65fb2363bf78a041e7b41ea5350ed90b4fccda6a456bc962b8"
+# docs/api/nanocolab-v1.openapi.json of nano-colab dev after the platform alignment merged
+PINNED_COMMIT = "13c1f71e71d77775c157e6b1f0bccba7c968d8a1"
+PINNED_SHA256 = "1652c6814e81a6b029714c2a5203a99133b68b936b15ad19010107bf042db8b9"
 USER = "0192aaaa-bbbb-7ccc-8ddd-eeeeffff0000"
 READINESS = "/v1/events/{external_id}/readiness"
 LAUNCH = "/v1/workspaces/{workspace_id}/launch"
@@ -62,7 +62,7 @@ def client(fake):
 
 def test_vendored_spec_is_the_pinned_file():
     assert hashlib.sha256(SPEC_PATH.read_bytes()).hexdigest() == PINNED_SHA256
-    assert SPEC["info"]["version"] == "1.1.0"
+    assert SPEC["info"]["version"] == "1.1.1"
 
 
 def test_every_route_the_fake_serves_is_in_the_spec_and_current():
@@ -486,9 +486,9 @@ def test_redirects_are_errors(fake, client):
         ("https://storage.example/upload?sig=1", False, True),
         ("http://storage.example/upload", False, False),
         ("http://storage.example/upload", True, False),
-        ("http://localhost:8090/v1/objects/x", False, False),
-        ("http://localhost:8090/v1/objects/x", True, True),
-        ("http://127.0.0.1:8090/v1/objects/x", True, True),
+        ("http://localhost:9000/nanocolab-uploads/x?X-Amz-Signature=1", False, False),
+        ("http://localhost:9000/nanocolab-uploads/x?X-Amz-Signature=1", True, True),
+        ("http://127.0.0.1:9000/nanocolab-uploads/x", True, True),
         ("https://user:pw@storage.example/x", False, False),
         ("ftp://storage.example/x", True, False),
     ],
@@ -548,6 +548,21 @@ def test_problem_schema_accepts_extension_members():
     validator = schema_validator("/components/schemas/Problem")
     body = {"type": "t", "title": "T", "status": 409, "detail": "d", "code": "EVENT_ENDED"}
     validator.validate({**body, "fields": ["x"], "retry_after_seconds": 3})
+
+
+def test_upload_sends_the_signed_headers_and_accepts_a_stored_zip(fake, client, tmp_path):
+    package = tmp_path / "p.zip"
+    package.write_bytes(b"z" * 40)
+    sha = hashlib.sha256(package.read_bytes()).hexdigest()
+    target = client.start_asset_upload("lb-ghi-v1", 40, sha)["upload"]
+    assert target["headers"]["If-None-Match"] == "*"
+    client.upload_asset(target, str(package), lambda _n: None)
+    # A retry after a lost answer finds the ZIP stored and moves on to complete
+    client.upload_asset(target, str(package), lambda _n: None)
+    assert fake.uploads["lb-ghi-v1"] == package.read_bytes()
+    unsigned = {**target, "headers": {"Content-Type": "application/zip"}}
+    with pytest.raises(AssertionError):
+        client.upload_asset(unsigned, str(package), lambda _n: None)
 
 
 def test_fake_storage_checks_hash(fake, client, tmp_path):

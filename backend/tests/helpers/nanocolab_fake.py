@@ -318,6 +318,11 @@ class FakeNanoColab(requests.adapters.BaseAdapter):
 
     def _storage_put(self, request: requests.PreparedRequest, version: str) -> requests.Response:
         assert "Authorization" not in request.headers
+        # Like an S3 presigned PUT: every signed header must come unchanged, and a stored ZIP stays
+        for name, value in self._grant_headers(version).items():
+            assert request.headers.get(name) == value, name
+        if self.assets[version].get("uploaded"):
+            return self._response(request, 412, None, {})
         body = request.body
         if hasattr(body, "read"):
             data = b"".join(iter(lambda: body.read(1024 * 1024), b""))
@@ -330,6 +335,15 @@ class FakeNanoColab(requests.adapters.BaseAdapter):
         self.uploads[version] = data
         asset["uploaded"] = True
         return self._response(request, 204, None, {})
+
+    def _grant_headers(self, version: str) -> dict[str, str]:
+        sha256 = self.assets[version]["sha256"]
+        return {
+            "Content-Type": "application/zip",
+            "If-None-Match": "*",
+            "x-amz-checksum-sha256": base64.b64encode(bytes.fromhex(sha256)).decode(),
+            "x-amz-meta-sha256": sha256,
+        }
 
     def _asset(self, version: str) -> dict[str, Any]:
         asset = self.assets[version]
@@ -346,7 +360,7 @@ class FakeNanoColab(requests.adapters.BaseAdapter):
                 "url": f"{STORAGE_URL}/{version}",
                 "method": "PUT",
                 "auth": "none",
-                "headers": {"Content-Type": "application/zip"},
+                "headers": self._grant_headers(version),
                 "resumable": False,
             }
         return result
@@ -813,7 +827,7 @@ class FakeNanoColab(requests.adapters.BaseAdapter):
             {
                 "session_id": mine["session_id"],
                 "workspace_id": workspace_id,
-                "staff_hub_username": f"lbs-{staff}",
+                "staff_hub_username": f"lbs-{staff}.{mine['session_id'].replace('-', '')}",
                 "created_at": mine["created_at"],
                 "expires_at": mine["expires_at"],
                 "launch_url": "https://hub.nanocolab.test/hub/launch",

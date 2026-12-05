@@ -408,14 +408,14 @@ class NanoColabClient:
     def upload_asset(
         self, target: dict[str, Any], path: str, progress: Callable[[int], None]
     ) -> None:
-        """PUT the package to the signed URL; the URL carries the grant, so no API key."""
+        """PUT the package to the signed URL with the grant's headers, which the URL signs."""
         url = str(target.get("url") or "")
         if target.get("method", "PUT") != "PUT" or not url_allowed(url, self.allow_insecure_http):
             raise NanoColabError(502, "The storage upload URL is not an allowed HTTPS URL")
         headers = {str(k): str(v) for k, v in (target.get("headers") or {}).items()}
-        if any(name.lower() == "authorization" for name in headers):
+        names = {name.lower() for name in headers}
+        if "authorization" in names:
             raise NanoColabError(502, "The storage upload URL must not carry credentials")
-        headers.setdefault("Content-Type", "application/zip")
         size = os.path.getsize(path)
         try:
             with open(path, "rb") as handle:
@@ -429,6 +429,9 @@ class NanoColabClient:
         except requests.RequestException as exc:
             logger.warning("Environment package upload failed: %s", type(exc).__name__)
             raise NanoColabUnavailableError(503, "The package upload failed") from None
+        # A grant with If-None-Match: * answers 412 when an earlier attempt already stored the ZIP
+        if response.status_code == 412 and "if-none-match" in names:
+            return
         if response.status_code >= 300:
             logger.warning("Environment package upload returned %s", response.status_code)
             raise _error_from(response)
