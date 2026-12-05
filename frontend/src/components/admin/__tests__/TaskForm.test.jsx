@@ -164,6 +164,21 @@ describe('TaskForm', () => {
       );
     });
 
+    it('offers only file tasks on a platform without evaluation workers', () => {
+      renderTaskForm({
+        taskForm: fileForm,
+        challenges: [{ id: 7, notebook_runs_available: false }],
+        selectedChallenge: { id: 7 },
+      });
+      fireEvent.click(screen.getByRole('combobox', { name: /Evaluation mode/ }));
+      expect(screen.queryByRole('option', { name: 'Notebook' })).toBeNull();
+      expect(
+        screen.getByText(
+          'This platform has no evaluation workers, so only file tasks run: students submit the Parquet their notebook writes.',
+        ),
+      ).toBeInTheDocument();
+    });
+
     it('shows a locked mode as read-only with the reason', () => {
       renderTaskForm({
         modeLocked: true,
@@ -772,7 +787,7 @@ describe('TaskForm', () => {
     });
 
     it('shows upload area when no evaluator exists', () => {
-      renderTaskForm();
+      renderTaskForm({ isAdmin: true });
       fireEvent.click(screen.getByText('Evaluation'));
       expect(screen.getByText('.py')).toBeInTheDocument();
     });
@@ -780,7 +795,7 @@ describe('TaskForm', () => {
     it('hands a picked or dropped evaluator script to the form', () => {
       const setEvaluatorScript = vi.fn();
       const setEvaluatorDeleted = vi.fn();
-      renderTaskForm({ setEvaluatorScript, setEvaluatorDeleted });
+      renderTaskForm({ setEvaluatorScript, setEvaluatorDeleted, isAdmin: true });
       fireEvent.click(screen.getByText('Evaluation'));
 
       const input = screen.getByLabelText(/Click to upload evaluator script/);
@@ -805,10 +820,42 @@ describe('TaskForm', () => {
         evaluator_script_path: '/path/to/evaluator.py',
         evaluator_metric_name: 'my_metric',
       };
-      renderTaskForm({ editingTask, isCreatingTask: false });
+      renderTaskForm({ editingTask, isCreatingTask: false, isAdmin: true });
       fireEvent.click(screen.getByText('Evaluation'));
       expect(screen.getByText('evaluator.py')).toBeInTheDocument();
       expect(screen.getByTestId('icon-x')).toBeInTheDocument();
+    });
+
+    it('leaves the evaluator to admins, since it runs on the server', () => {
+      const editingTask = {
+        id: 1,
+        title: 'Edit Eval Task',
+        challenge_id: 1,
+        evaluator_script_path: '/path/to/evaluator.py',
+      };
+      renderTaskForm({ editingTask, isCreatingTask: false, isAdmin: false });
+      fireEvent.click(screen.getByText('Evaluation'));
+      expect(
+        screen.getByText(
+          'Only an administrator can upload, replace or remove the evaluator: it runs on the server.',
+        ),
+      ).toBeInTheDocument();
+      expect(screen.queryByTestId('icon-x')).not.toBeInTheDocument();
+      expect(screen.queryByLabelText(/Click to upload evaluator script/)).toBeNull();
+    });
+
+    it('opens the evaluation tab on a failed self-test and shows why', () => {
+      const { rerender } = renderTaskForm({ isAdmin: true });
+      rerender(
+        <TaskForm
+          {...defaultProps}
+          isAdmin
+          errors={{ evaluator_script: 'The evaluator failed its self-test: it timed out.' }}
+        />,
+      );
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'The evaluator failed its self-test: it timed out.',
+      );
     });
   });
 

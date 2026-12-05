@@ -374,7 +374,7 @@ describe('TaskManager file deletions', () => {
     expect(formData.get('gpu_required')).toBeNull();
   });
 
-  it('locks the evaluator for the jury after publish', async () => {
+  it('leaves the evaluator to admins', async () => {
     const user = userEvent.setup();
     renderEditor({
       ...fileTask,
@@ -385,7 +385,7 @@ describe('TaskManager file deletions', () => {
     await user.click(screen.getByRole('button', { name: /Evaluation/ }));
     expect(
       screen.getByText(
-        'The workspaces are published: only an administrator can replace hidden files or the evaluator now.',
+        'Only an administrator can upload, replace or remove the evaluator: it runs on the server.',
       ),
     ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Remove/ })).toBeNull();

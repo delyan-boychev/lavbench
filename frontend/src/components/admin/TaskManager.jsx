@@ -20,6 +20,8 @@ import { LABELS_FILE, parseTaskFiles, storedVisibility } from '../../utils/taskF
 // Server refusals that name no field but belong under one
 const CODE_FIELDS = {
   ERR_TASK_MODE_LOCKED: 'evaluation_mode',
+  ERR_NOTEBOOK_RUNS_UNAVAILABLE: 'evaluation_mode',
+  ERR_EVALUATOR_SCRIPT_INVALID: 'evaluator_script',
   ERR_REASON_REQUIRED: 'reason',
   ERR_TASK_FOLDER_TAKEN: 'folder_name',
   ERR_TASK_FOLDER_INVALID: 'folder_name',
@@ -64,7 +66,8 @@ function formOfTask(task, selectedChallenge) {
 function emptyForm(selectedChallenge) {
   return {
     title: '',
-    evaluation_mode: 'notebook',
+    // Without evaluation workers only file tasks run
+    evaluation_mode: selectedChallenge?.notebook_runs_available === false ? 'file' : 'notebook',
     folder_name: '',
     reason: '',
     description: '',
@@ -221,6 +224,7 @@ export default function TaskManager({
     }
     if (!published) ['files', 'baseline'].forEach((field) => fields.add(field));
     if (!published || isAdmin) fields.add('hidden_files');
+    if (isAdmin) fields.add('evaluator_script');
     if (published) fields.add('reason');
     return fields;
   };

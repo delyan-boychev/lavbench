@@ -10,7 +10,7 @@ import { FileText } from 'lucide-react';
 import { appendCappedLog } from '../../utils/logBuffer';
 import { formatScore } from '../../utils/formatScore';
 import Notice from '../ui/Notice';
-import { isPlatformFailure } from '../../utils/submissionStatus';
+import { isPlatformFailure, platformFailureNoteKey } from '../../utils/submissionStatus';
 import { formatBytes, formatDuration } from '../../utils/formatUnits';
 import { formatLocalizedDate } from '../../utils/formatDate';
 import { downloadName, saveBlob } from '../../utils/download';
@@ -214,7 +214,7 @@ function SubmissionViewer({
 
             {isPlatformFailure(submission) && (
               <Notice tone="warning" className="mb-2">
-                {t('submissions.failed_infra_note')}
+                {t(platformFailureNoteKey(submission))}
               </Notice>
             )}
 

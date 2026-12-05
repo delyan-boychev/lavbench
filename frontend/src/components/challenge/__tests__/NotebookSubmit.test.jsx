@@ -165,6 +165,29 @@ describe('NotebookSubmit', () => {
     expect(screen.queryByText('Upload Jupyter Notebook (.ipynb)')).toBeNull();
   });
 
+  it('says notebook runs are unavailable on a platform without evaluation workers', () => {
+    renderWithProviders(
+      <NotebookSubmit task={task} challenge={{ ...challenge, notebook_runs_available: false }} />,
+    );
+    expect(
+      screen.getByText(
+        'Notebook submissions are not available: this platform has no evaluation workers to run them. Ask the organisers.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Upload Jupyter Notebook (.ipynb)')).toBeNull();
+  });
+
+  it('still offers file submission without evaluation workers', () => {
+    withPaths(['workspace']);
+    renderWithProviders(
+      <NotebookSubmit
+        task={{ ...task, evaluation_mode: 'file' }}
+        challenge={{ ...challenge, notebook_runs_available: false }}
+      />,
+    );
+    expect(screen.getByTestId('file-submit')).toBeInTheDocument();
+  });
+
   describe('upload', () => {
     it('offers the upload without a workspace button', () => {
       renderWithProviders(<NotebookSubmit task={task} challenge={challenge} />);

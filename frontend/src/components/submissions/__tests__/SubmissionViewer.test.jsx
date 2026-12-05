@@ -205,6 +205,21 @@ describe('SubmissionViewer Component', () => {
       expect(screen.getByText('Platform error')).toBeInTheDocument();
     });
 
+    it('explains a failing evaluator as a fault of the task, not the student', () => {
+      render(
+        <SubmissionViewer
+          submission={{
+            ...failed,
+            failure_code: 'evaluator_error',
+            detailed_status: 'failed_infra',
+          }}
+          currentUser={{ role: 'competitor' }}
+        />,
+      );
+      expect(screen.queryByTestId('failure-verdict')).toBeNull();
+      expect(screen.getByText(/scoring script failed on this submission/)).toBeInTheDocument();
+    });
+
     it('shows nothing for a run without a failure code', () => {
       render(<SubmissionViewer submission={failed} currentUser={{ role: 'competitor' }} />);
       expect(screen.queryByTestId('failure-verdict')).toBeNull();
