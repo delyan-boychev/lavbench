@@ -483,7 +483,7 @@ export interface paths {
         /** Update the configuration of an existing challenge. */
         put: operations["put__api_challenges_{challenge_id}"];
         post?: never;
-        /** Permanently delete a challenge and all its tasks, submissions, and backups. */
+        /** Permanently delete a challenge and all its tasks and submissions. */
         delete: operations["delete__api_challenges_{challenge_id}"];
         options?: never;
         head?: never;
