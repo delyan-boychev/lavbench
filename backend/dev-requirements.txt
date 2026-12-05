@@ -59,7 +59,7 @@ execnet==2.1.2
     # via pytest-xdist
 faker==40.54.0
     # via -r dev-requirements.in
-filelock==4.2.10
+filelock==4.3.0
     # via cachecontrol
 google-auth[requests]==2.62.2
     # via google-genai
