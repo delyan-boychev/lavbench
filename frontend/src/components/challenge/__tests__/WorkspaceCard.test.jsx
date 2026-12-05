@@ -151,7 +151,7 @@ describe('WorkspaceCard', () => {
 
   it('opens the tab first, then hands the token to the Hub', async () => {
     const win = { closed: false, close: vi.fn() };
-    openWorkspaceWindow.mockReturnValue({ win, fresh: true });
+    openWorkspaceWindow.mockReturnValue(win);
     EnvironmentService.getForTask.mockResolvedValue({ ok: true, data: environment('ready') });
     EnvironmentService.launch.mockResolvedValue({ ok: true, status: 200, data: LAUNCH });
     renderCard();
@@ -159,14 +159,14 @@ describe('WorkspaceCard', () => {
       await screen.findByRole('button', { name: 'Open workspace (opens in a new tab)' }),
     );
     expect(openWorkspaceWindow).toHaveBeenCalledWith('Opening your workspace...');
-    await waitFor(() => expect(postLaunchForm).toHaveBeenCalledWith(LAUNCH));
+    await waitFor(() => expect(postLaunchForm).toHaveBeenCalledWith(win, LAUNCH));
     expect(EnvironmentService.launch).toHaveBeenCalledWith('t1');
     expect(win.close).not.toHaveBeenCalled();
   });
 
   it('closes its blank tab, explains the error and waits out Retry-After', async () => {
     const win = { closed: false, close: vi.fn() };
-    openWorkspaceWindow.mockReturnValue({ win, fresh: true });
+    openWorkspaceWindow.mockReturnValue(win);
     EnvironmentService.getForTask.mockResolvedValue({ ok: true, data: environment('ready') });
     EnvironmentService.launch.mockReturnValue(failure(503, 'ERR_ENVIRONMENT_PREPARING', 20));
     renderCard();
@@ -199,24 +199,6 @@ describe('WorkspaceCard', () => {
     }
   });
 
-  it('leaves a reused workspace tab open when the launch fails', async () => {
-    const win = { closed: false, close: vi.fn() };
-    openWorkspaceWindow.mockReturnValue({ win, fresh: false });
-    EnvironmentService.getForTask.mockResolvedValue({ ok: true, data: environment('ready') });
-    EnvironmentService.launch.mockReturnValue(failure(409, 'ERR_ENVIRONMENT_FULL'));
-    renderCard();
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Open workspace (opens in a new tab)' }),
-    );
-    await waitFor(() =>
-      expect(mockShowToast).toHaveBeenCalledWith(
-        'The workspaces have no free places left.',
-        'rose',
-      ),
-    );
-    expect(win.close).not.toHaveBeenCalled();
-  });
-
   it('disappears when a refetch says the environment was turned off', async () => {
     EnvironmentService.getForTask.mockResolvedValueOnce({ ok: true, data: environment('ready') });
     const client = createTestQueryClient();
@@ -234,7 +216,7 @@ describe('WorkspaceCard', () => {
   });
 
   it('stays on LavBench and asks to allow pop-ups when the tab is blocked', async () => {
-    openWorkspaceWindow.mockReturnValue({ win: null, fresh: false });
+    openWorkspaceWindow.mockReturnValue(null);
     EnvironmentService.getForTask.mockResolvedValue({ ok: true, data: environment('ready') });
     renderCard();
     const button = await screen.findByRole('button', {
@@ -249,10 +231,10 @@ describe('WorkspaceCard', () => {
     expect(button).toBeEnabled();
 
     const win = { closed: false, close: vi.fn() };
-    openWorkspaceWindow.mockReturnValue({ win, fresh: true });
+    openWorkspaceWindow.mockReturnValue(win);
     EnvironmentService.launch.mockResolvedValue({ ok: true, status: 200, data: LAUNCH });
     fireEvent.click(button);
-    await waitFor(() => expect(postLaunchForm).toHaveBeenCalledWith(LAUNCH));
+    await waitFor(() => expect(postLaunchForm).toHaveBeenCalledWith(win, LAUNCH));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
