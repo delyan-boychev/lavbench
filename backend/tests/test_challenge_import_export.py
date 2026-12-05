@@ -359,6 +359,23 @@ class TestImportChallenge:
         # An older export's memory default is ignored: each stage's compute sets it now
         assert "ram_limit_mb" not in data
 
+    def test_import_of_notebook_tasks_needs_notebook_mode(self, client, tokens, monkeypatch):
+        monkeypatch.setattr("routes.challenges.notebook_mode_available", lambda: False)
+        headers = {
+            "Authorization": f"Bearer {tokens.admin}",
+            "X-CSRF-Token": "test-csrf-token",
+            "Cookie": "csrf_token=test-csrf-token",
+        }
+        # An export without a mode holds notebook tasks
+        res = self._import_zip(client, headers)
+        assert (res.status_code, res.get_json()["code"]) == (422, "ERR_NOTEBOOK_MODE_UNAVAILABLE")
+        assert Challenge.query.filter_by(title="Imported Challenge").count() == 0
+        file_only = {
+            **self.EXPORT_PAYLOAD,
+            "tasks": [{**self.EXPORT_PAYLOAD["tasks"][0], "evaluation_mode": "file"}],
+        }
+        assert self._import_zip(client, headers, payload=file_only).status_code == 201
+
     def test_import_challenge_over_the_size_limit_is_413_with_the_limit(
         self, client, tokens, monkeypatch
     ):
