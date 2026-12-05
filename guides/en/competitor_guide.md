@@ -285,9 +285,14 @@ Click any submission to show it in the submission viewer, with its log. The page
 - **Public Score**: Calculated on a subset split of test labels (`public_eval_percentage`). Visible on the live leaderboard during the competition.
 - **Private Score**: Calculated on the remaining hidden test split. It stays hidden until the results are finalised and revealed. After finalisation, the leaderboard ranks competitors by the points the jury awards for each task.
 
-### Your Row
+### Pages and Your Row
 
-Your own row shows your name to you, with "Others see you as" and your pseudonym under it: that is how the other competitors see you until the results are published.
+The leaderboard shows 50 rows per page; the page buttons under the table move between pages, and every tab (general, stages and tasks) has its own pages. Ranks count every competitor, so rank 451 on page 10 is your place among everyone.
+
+Your own row shows your name to you, with "Others see you as" and your pseudonym under it: that is how the other competitors see you until the results are published. When your row is on another page, it is pinned at the top of the table with your rank on that tab:
+
+1. Read **Your row is on page N** above the table.
+2. Click **Jump to my row**. The table opens that page and scrolls to your row.
 
 ### Choosing Your Final Submission
 

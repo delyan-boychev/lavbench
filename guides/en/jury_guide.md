@@ -215,6 +215,7 @@ Custom evaluators run dynamic Python functions (`evaluate(predictions_df, labels
    - Displays the primary score key (`METRIC_NAME`) for each competitor's counted submission per task: the selected final one, else the best public score.
    - Columns dynamically update based on task configuration.
    - Ties: competitors with the same value share a rank, and the next rank is skipped (two at 1, then 3). Tied rows are listed alphabetically by the name you see, the alias while the competition is double-blind. Runtime and submission time never break a tie.
+   - Pages: the table shows 50 rows per page, on every tab; the page buttons under it move between pages. Ranks count every competitor, so a tie can continue on the next page with the same rank. The live update reloads only the page you are on.
 2. **Submission Viewer**:
    - Clicking any completed submission entry on the **Submissions** page shows it in the submission viewer, which scrolls into view.
    - The viewer shows the **Public Score** (and the **Private Score** once the scores are final), the execution log and the submitted code.
@@ -236,7 +237,7 @@ Jury members should verify custom evaluator scoring using organizer baseline run
 For tasks incorporating subjective or qualitative evaluation (e.g., code efficiency review, architecture analysis):
 
 1. Open the **Leaderboard** tab.
-2. Locate the competitor row and task column.
+2. Locate the competitor row and task column; use the page buttons under the table to reach rows past the first 50.
 3. Click the points (with a pencil icon, for example **0 pts**). The **Grading Competitor** dialog opens.
 4. Enter a point value between **0 and 100**, with up to 2 decimal places (e.g. `87.5` or `12.25`). An invalid value is shown under the field.
 5. Click **Save** or press Enter in the points field — the score will be weighted into the competitor's composite stage total according to task rules.
