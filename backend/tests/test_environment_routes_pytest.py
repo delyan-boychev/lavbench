@@ -2418,6 +2418,56 @@ def test_sync_builds_the_image_then_reruns_the_notebook_baselines(
     assert (len(fake.build_requests), len(reruns)) == (requests, 1)
 
 
+@pytest.mark.real_execution_environment
+@pytest.mark.parametrize("enabled", [False, True])
+def test_one_environment_path_whether_workspaces_are_on_or_off(
+    enabled,
+    client,
+    fake,
+    queued,
+    monkeypatch,
+    sample_challenge,
+    stage,
+    task,
+    tokens,
+    auth_headers,
+):
+    """Workspaces only add the event: the choice, the build and the run digest never branch."""
+    monkeypatch.setattr("services.baseline_service.schedule_baseline", lambda *a: None)
+    runs = []
+    monkeypatch.setattr("tasks.execute_submission.apply_async", lambda *a, **k: runs.append(k))
+    admin = auth_headers(tokens.admin)
+    response = _set_workspace(
+        client,
+        admin,
+        sample_challenge,
+        enabled=enabled,
+        python_version="3.13",
+        requirements="pandas==2.3.3",
+    )
+    assert response.status_code == 200, response.get_json()
+    env = Environment.query.filter_by(stage_id=stage.id).one()
+    assert env.enabled is enabled
+    assert (env.python_version, env.build_state, env.follows_default) == ("3.13", "WAITING", True)
+    assert "pandas==2.3.3" in env.lock
+    assert env.id in queued
+    assert environment_service.sync_environment(env.id) == "ok"
+    env = db.session.get(Environment, env.id)
+    assert fake.build_requests[-1]["base_image_id"] == "python-3.13"
+    assert env.build_state == "READY"
+    assert env.image_digest.startswith("registry.test/nanocolab/environments@sha256:")
+    assert (f"stage-{stage.id}" in fake.events) is enabled
+    submitted = client.post(
+        f"/api/tasks/{task.id}/submit",
+        json={"selected_cells": [{"source": "print(1)"}]},
+        headers=admin,
+    )
+    assert submitted.status_code == 202, submitted.get_json()
+    submission = db.session.get(Submission, submitted.get_json()["submission_id"])
+    assert submission.environment_digest == env.image_digest
+    assert runs[-1]["args"][1]["environment_image"] == env.image_digest
+
+
 def test_a_failed_build_refuses_publish_until_an_admin_retries(
     client,
     fake,
