@@ -2358,6 +2358,22 @@ def test_busy_builds_still_save_and_the_sync_asks_again(
     assert db.session.get(Environment, env_id).build_state == "READY"
 
 
+def test_a_passing_contact_failure_clears_while_the_image_builds(
+    client, fake, queued, sample_challenge, stage, task, tokens, auth_headers
+):
+    admin = auth_headers(tokens.admin)
+    fake.build_state = "BUILDING"
+    env_id = _save(client, admin, sample_challenge, stage).get_json()["id"]
+    assert environment_service.sync_environment(env_id) == "ok"
+    fake.fail("GET", "/v1/images/{image_id}", status=503)
+    assert environment_service.sync_environment(env_id) == "problem"
+    assert _get(client, admin, sample_challenge, stage).get_json()["status"]["state"] == "problem"
+    fake.failures.clear()
+    assert environment_service.sync_environment(env_id) == "ok"
+    body = _get(client, admin, sample_challenge, stage).get_json()
+    assert (body["build"]["state"], body["status"]["state"]) == ("BUILDING", "preparing")
+
+
 def test_a_draft_whose_image_is_rebuilding_is_not_ready(
     client, fake, queued, monkeypatch, sample_challenge, stage, task, tokens, auth_headers
 ):

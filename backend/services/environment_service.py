@@ -1248,6 +1248,8 @@ def sync_environment(environment_id: Any) -> str:
         unreachable: NanoColabUnavailableError | None = None
         built = False
         try:
+            # The error shown is this run's; a call that fails below sets it again
+            env.sync_error = None
             if not env.is_published:
                 built = builds.ensure_image(env, client, owner.name, SYNC_ACTOR)
                 # Releases the row ensure_image locked before the package and event calls
