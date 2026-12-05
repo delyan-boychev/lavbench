@@ -52,6 +52,7 @@ from utils.worker_utils import (
     DOWNLOAD_TEMP_PREFIX,
     HfCacheError,
     MockModel,
+    SandboxStartError,
     StreamingLogList,
     ensure_hf_cache,
     hf_sandbox_mounts,
@@ -100,6 +101,10 @@ GPU_LOCK_TTL = 2700  # 45 minutes — longer than max task timeout
 HF_FAILED_LINE = (
     "Error: The task's Hugging Face data could not be prepared. This is a platform problem, "
     "so the run does not count."
+)
+SANDBOX_FAILED_LINE = (
+    "Error: The platform could not start the sandbox, so your code did not run. This is a "
+    "platform problem, so the run does not count. Submit again."
 )
 
 
@@ -956,23 +961,32 @@ def run_eval_submission(
                 if metadata:
                     report_status_to_server(metadata, FAILED, INFRA_FAILURE, logs=logs)
                 return
-            retcode, stdout, stderr, process_timeout = run_sandbox(
-                docker_client,
-                image_tag,
-                command=["python", "-u", exec_file],
-                seed_dir=temp_dir,
-                collect_files=[("/app/submission.parquet", sub_parquet_path)],
-                logs_list=logs,
-                time_limit=time_limit,
-                mem_limit=f"{ram_limit}m",
-                cpu_count=cpu_limit,
-                working_dir="/app",
-                environment=environment,
-                gpu_required=gpu_required,
-                gpu_id=gpu_id,
-                mounts=hf_mounts,
-                attempt_id=attempt_id,
-            )
+            try:
+                retcode, stdout, stderr, process_timeout = run_sandbox(
+                    docker_client,
+                    image_tag,
+                    command=["python", "-u", exec_file],
+                    seed_dir=temp_dir,
+                    collect_files=[("/app/submission.parquet", sub_parquet_path)],
+                    logs_list=logs,
+                    time_limit=time_limit,
+                    mem_limit=f"{ram_limit}m",
+                    cpu_count=cpu_limit,
+                    working_dir="/app",
+                    environment=environment,
+                    gpu_required=gpu_required,
+                    gpu_id=gpu_id,
+                    mounts=hf_mounts,
+                    attempt_id=attempt_id,
+                )
+            except SandboxStartError as exc:
+                _note_problem("sandbox")
+                logger.error("Sandbox for submission %s did not start: %s", submission_id, exc)
+                logs.append(SANDBOX_FAILED_LINE)
+                update_status(FAILED, INFRA_FAILURE, logs_list=logs)
+                if metadata:
+                    report_status_to_server(metadata, FAILED, INFRA_FAILURE, logs=logs)
+                return
 
             end_wall_time = time.time()
 

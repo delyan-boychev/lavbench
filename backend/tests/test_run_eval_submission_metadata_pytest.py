@@ -240,6 +240,17 @@ class TestRunEvalSubmissionMetadataMode:
         failed = self._reports_with_status(mock_report, "failed")
         assert len(failed) >= 1
 
+    def test_a_sandbox_that_never_started_is_a_platform_failure(self, mocker, tmp_path):
+        mock_report = self._setup_happy(mocker, tmp_path)
+        mocker.patch.object(sr, "run_sandbox", side_effect=sr.SandboxStartError("Read timed out"))
+        result = self._run(_base_metadata())
+        assert result is None
+        failed = self._reports_with_status(mock_report, "failed")
+        assert failed and failed[-1].kwargs["detailed_status"] == "failed_infra"
+        logs = failed[-1].kwargs["logs"]
+        assert sr.SANDBOX_FAILED_LINE in logs
+        assert "did not generate" not in logs
+
     def test_time_limit_exceeded_marks_failed(self, mocker, tmp_path):
         mock_report = self._setup_happy(mocker, tmp_path)
         mocker.patch.object(sr, "run_sandbox", return_value=(0, "", "", True))

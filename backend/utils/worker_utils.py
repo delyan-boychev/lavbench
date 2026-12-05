@@ -123,6 +123,10 @@ class DownloadError(RuntimeError):
     """A worker download failed or did not match its recorded size or sha256."""
 
 
+class SandboxStartError(RuntimeError):
+    """Docker could not create, seed or start the sandbox, so the code never ran."""
+
+
 def _file_matches(path: str, size_bytes: int | None, sha256: str | None) -> bool:
     """Whether *path* holds exactly the recorded content (needs a recorded sha256)."""
     if not sha256 or not os.path.isfile(path):
@@ -451,7 +455,8 @@ def run_command_streaming(
     *host_path* (used to retrieve the submission output from a tmpfs-backed
     /app). Use :func:`run_sandbox` for the hardened entry point.
 
-    Returns ``(returncode, stdout_str, stderr_str, is_timeout)``.
+    Returns ``(returncode, stdout_str, stderr_str, is_timeout)``; raises
+    ``SandboxStartError`` when the container never started.
     """
     ulimits = [
         Ulimit(name="nofile", soft=256, hard=256),
@@ -536,8 +541,7 @@ def run_command_streaming(
             with contextlib.suppress(Exception):
                 seed_volume.remove()
         _clear_sandbox_live(attempt_id)
-        logs_list.append(f"Failed to start container: {exc}")
-        return -1, "", str(exc), False
+        raise SandboxStartError(str(exc)) from exc
 
     stdout_lines: deque[str] = deque()
     stdout_chars = 0

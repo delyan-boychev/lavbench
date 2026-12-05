@@ -148,7 +148,7 @@ TERMINOLOGY (mandatory; the same English term always maps to the same Bulgarian 
 - challenge = състезание; stage = етап; task = задача
 - submission = решение (a competitor's submitted notebook or file); to submit = изпращам решение; submitting = изпращане
 - run (one evaluation of a submission, as in "runs left today") = изпълнение; never "опит"
-- notebook (Jupyter) = бележник; cell = клетка; baseline notebook = базов бележник
+- notebook (Jupyter) = бележник; cell = клетка; baseline notebook = базово решение (never "базов бележник")
 - leaderboard = класация; public / private score = публичен / частен резултат
 - evaluation = оценяване; to evaluate = оценявам; custom evaluator = персонализиран оценител; metric = метрика
 - labels / ground truth = етикети / еталонни стойности
@@ -1233,6 +1233,7 @@ BANNED_TERMS = {
     r"ЛавБенч": "LavBench",
     r"шифрова\w*": "криптиран",
     r"[Дд]иректн\w* качван\w*": "аварийно качване",
+    r"[Бб]азов\w* бележни\w*": "базово решение",
 }
 ENGLISH_RUN = re.compile(r"(?:\b[A-Za-z][a-z'-]+\b[\s,]+){4,}")
 

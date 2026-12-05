@@ -216,6 +216,23 @@ def file_task_scenarios() -> list[tuple]:
     ]
 
 
+def notebook_task_scenarios() -> list[tuple]:
+    """The Files tab of a notebook task, where the baseline solution is picked."""
+    files_tab = ("button", "admin.tasks.tabs.files")
+    edit_task = [MGMT, ("button_in", SEED["task_title"], "admin.edit_config"), files_tab]
+    return [
+        (
+            "admin",
+            "task-create-notebook-files",
+            "/admin",
+            [MGMT, ("button", "admin.add_task"), files_tab],
+            {},
+        ),
+        ("admin", "task-edit-notebook-files", "/admin", edit_task, {}),
+        ("jury", "task-edit-notebook-files", "/admin", edit_task, {}),
+    ]
+
+
 def hf_scenarios() -> list[tuple]:
     """Hugging Face data: the task form section for admin and jury, and the competitor's list."""
     s = SEED
@@ -1060,7 +1077,14 @@ def scenarios(phase: str) -> list[tuple]:
             {"variants": PHONE, **VIEWPORT},
         ),
     ]
-    return out + file_task_scenarios() + workspace_scenarios() + hf_scenarios() + limit_scenarios()
+    return (
+        out
+        + file_task_scenarios()
+        + notebook_task_scenarios()
+        + workspace_scenarios()
+        + hf_scenarios()
+        + limit_scenarios()
+    )
 
 
 def creds(role: str) -> dict | None:
