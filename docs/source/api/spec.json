@@ -116,6 +116,7 @@
           },
           "notebook_runs_available": {
             "default": true,
+            "description": "Notebook tasks can run; without evaluation workers or nanoColab, file only",
             "title": "Notebook Runs Available",
             "type": "boolean"
           },
@@ -2297,6 +2298,7 @@
           },
           "notebook_runs_available": {
             "default": true,
+            "description": "Notebook tasks can run; without evaluation workers or nanoColab, file only",
             "title": "Notebook Runs Available",
             "type": "boolean"
           },
@@ -5191,6 +5193,7 @@
           },
           "notebook_runs_available": {
             "default": true,
+            "description": "Notebook tasks can run; without evaluation workers or nanoColab, file only",
             "title": "Notebook Runs Available",
             "type": "boolean"
           },
@@ -8690,6 +8693,7 @@
           },
           "notebook_runs_available": {
             "default": true,
+            "description": "Notebook tasks can run; without evaluation workers or nanoColab, file only",
             "title": "Notebook Runs Available",
             "type": "boolean"
           },
@@ -10544,6 +10548,7 @@
           },
           "notebook_runs_available": {
             "default": true,
+            "description": "Notebook tasks can run; without evaluation workers or nanoColab, file only",
             "title": "Notebook Runs Available",
             "type": "boolean"
           },

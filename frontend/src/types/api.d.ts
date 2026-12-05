@@ -1694,6 +1694,7 @@ export interface components {
             max_eval_requests: number | null;
             /**
              * Notebook Runs Available
+             * @description Notebook tasks can run; without evaluation workers or nanoColab, file only
              * @default true
              */
             notebook_runs_available: boolean;
@@ -2671,6 +2672,7 @@ export interface components {
             max_eval_requests: number | null;
             /**
              * Notebook Runs Available
+             * @description Notebook tasks can run; without evaluation workers or nanoColab, file only
              * @default true
              */
             notebook_runs_available: boolean;
@@ -3982,6 +3984,7 @@ export interface components {
             max_eval_requests: number | null;
             /**
              * Notebook Runs Available
+             * @description Notebook tasks can run; without evaluation workers or nanoColab, file only
              * @default true
              */
             notebook_runs_available: boolean;
@@ -5621,6 +5624,7 @@ export interface components {
             max_eval_requests: number | null;
             /**
              * Notebook Runs Available
+             * @description Notebook tasks can run; without evaluation workers or nanoColab, file only
              * @default true
              */
             notebook_runs_available: boolean;
@@ -6436,6 +6440,7 @@ export interface components {
             max_eval_requests: number | null;
             /**
              * Notebook Runs Available
+             * @description Notebook tasks can run; without evaluation workers or nanoColab, file only
              * @default true
              */
             notebook_runs_available: boolean;
