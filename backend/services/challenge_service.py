@@ -77,6 +77,19 @@ def generate_scores_csv(challenge: Challenge) -> str:
     return output.getvalue()
 
 
+def imported_mode(t_data: dict[str, Any]) -> str:
+    """An exported task's mode; exports from before file tasks hold notebook tasks."""
+    mode = t_data.get("evaluation_mode")
+    return mode if mode in EVALUATION_MODES else "notebook"
+
+
+def imports_notebook_tasks(data: dict[str, Any]) -> bool:
+    tasks = data.get("tasks")
+    return isinstance(tasks, list) and any(
+        isinstance(t, dict) and imported_mode(t) == "notebook" for t in tasks
+    )
+
+
 def import_challenge_from_dict(
     data: dict[str, Any], zip_ref: zipfile.ZipFile | None = None
 ) -> Challenge:
@@ -234,11 +247,7 @@ def import_challenge_from_dict(
             challenge_id=challenge.id,
             stage_id=stage_id,
             title=t_data["title"],
-            evaluation_mode=(
-                t_data["evaluation_mode"]
-                if t_data.get("evaluation_mode") in EVALUATION_MODES
-                else "notebook"
-            ),
+            evaluation_mode=imported_mode(t_data),
             folder_name=unique_folder_name(challenge.id, stage_id, folder_name),
             folder_name_custom=folder_name_custom,
             description=t_data.get("description"),

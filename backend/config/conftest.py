@@ -63,7 +63,7 @@ def ready_execution_environment(request, monkeypatch):
     from services.execution import notebook_runs_available
 
     # NanoColab counts as on; whether workers run notebooks stays NOTEBOOK_RUNNER's answer
-    for caller in ("routes.tasks", "services.submission_service"):
+    for caller in ("routes.tasks", "routes.challenges", "services.submission_service"):
         monkeypatch.setattr(f"{caller}.notebook_mode_available", notebook_runs_available)
 
 

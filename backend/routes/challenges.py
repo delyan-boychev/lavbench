@@ -49,6 +49,7 @@ from services.audit_service import challenge_audit_conditions
 from services.file_submission import labels_sha256, prune_label_cache
 from services.file_validation import validate_extension
 from services.leaderboard_service import record_result_snapshot
+from services.notebook_mode import notebook_mode_available, notebook_mode_unavailable
 from services.submission_service import my_status
 from services.task_data import export_files, remove_unreferenced_hf_zip
 from utils.access import ensure_registered
@@ -1366,7 +1367,11 @@ def import_challenge() -> tuple[dict[str, Any], int] | tuple[FlaskResponse, int]
         if not isinstance(import_data, dict):
             return err("ERR_INVALID_IMPORT_DATA", 400)
 
-        from services.challenge_service import import_challenge_from_dict
+        from services.challenge_service import import_challenge_from_dict, imports_notebook_tasks
+
+        # The same rule as creating a task: without workers or nanoColab only file tasks run
+        if imports_notebook_tasks(import_data) and not notebook_mode_available():
+            return notebook_mode_unavailable(422)
 
         try:
             challenge = import_challenge_from_dict(import_data, zip_ref=zip_ref)
