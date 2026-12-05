@@ -109,7 +109,7 @@ class TestRouteLevelLogic:
         assert res.status_code == 200
         assert "items" in res.get_json()
 
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
     def test_competition_schedule_boundaries(self, mock_celery):
         self.challenge.start_time = utcnow() + timedelta(hours=1)
         db.session.commit()
@@ -146,7 +146,7 @@ class TestRouteLevelLogic:
         assert res.status_code == 202
         assert "queued for execution" in res.get_json()["message"]
 
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
     def test_rate_limiting_daily_and_task_boundaries(self, mock_celery):
         self.challenge.max_eval_requests = 2
         db.session.commit()
@@ -198,7 +198,7 @@ class TestRouteLevelLogic:
         assert res.status_code == 429
         assert "Task limit reached" in res.get_json()["error"]
 
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
     def test_submit_dictionary_cells(self, mock_celery):
         payload = {
             "selected_cells": [
@@ -224,7 +224,7 @@ class TestRouteLevelLogic:
         assert "expires" not in enqueue
         assert enqueue["priority"] == 1
 
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
     def test_submit_signals_the_queue_but_leaves_the_leaderboard_clean(self, mock_celery):
         """The leaderboard counts completed submissions only; a queued one cannot move it."""
         from utils.cache_utils import DIRTY_LEADERBOARD_VERSIONS, get_coordination_client
@@ -247,7 +247,7 @@ class TestRouteLevelLogic:
         if r is not None:
             assert r.hget(DIRTY_LEADERBOARD_VERSIONS, str(self.challenge.id)) is None
 
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
     def test_submit_task_with_database_custom_eval(self, mock_celery):
         self.task.custom_eval_code = "print('custom evaluation code')"
         db.session.commit()
@@ -265,7 +265,10 @@ class TestRouteLevelLogic:
         args = called_kwargs.get("args") or called_args[0]
         assert len(args) == 2
         meta_dict = args[1]
-        assert meta_dict.get("is_custom_eval")
+        # The evaluator runs on the server; a worker learns nothing about it
+        assert "is_custom_eval" not in meta_dict
+        assert "metrics_config" not in meta_dict
+        assert "evaluation_split_key" not in meta_dict
         # Evaluator code is no longer shipped in the Celery message;
         # the worker fetches it on demand via the signed run-content endpoint
         assert "custom_eval_code" not in meta_dict
@@ -902,7 +905,7 @@ class TestRouteLevelLogic:
         mock_delete.assert_any_call("challenges:all")
         mock_delete.assert_any_call(f"challenge:{self.challenge.id}")
 
-    @patch("tasks.evaluate_submission.delay")
+    @patch("tasks.execute_submission.delay")
     def test_submission_route_and_ast_rule_engine(self, mock_celery):
         comp_header = self.get_auth_header(self.competitor_token)
 

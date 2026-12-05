@@ -106,6 +106,12 @@ start gunicorn micromamba run -n lavbench_backend \
   gunicorn -k gevent -w 2 --timeout 300 -b 127.0.0.1:5001 utils.wsgi:app
 start celery-internal env WORKER_ROLE=internal micromamba run -n lavbench_backend \
   celery -A tasks.celery worker -Q celery,internal,internal_long -c 2 --loglevel=info -n "internal@%h"
+# Every score is computed here; custom evaluators use their fixed environment (backend/Dockerfile)
+evaluator="${XDG_DATA_HOME:-$HOME/.local/share}/lavbench/evaluator"
+micromamba run -n lavbench_backend sh "$repo_root/backend/scripts/build-evaluator-env.sh" \
+  "$evaluator" "$repo_root/backend/evaluator-requirements.txt" >/dev/null
+start celery-score env WORKER_ROLE=score CUSTOM_EVALUATOR_PYTHON="$evaluator/bin/python" \
+  micromamba run -n lavbench_backend celery -A tasks.celery worker -Q score -c 2 --loglevel=info -n "score@%h"
 start celery-beat env WORKER_ROLE=scheduler micromamba run -n lavbench_backend \
   celery -A tasks.celery beat --loglevel=info --schedule "$state/celerybeat-schedule"
 [[ -d "$repo_root/frontend/node_modules" ]] || (cd "$repo_root/frontend" && npm ci --silent)
@@ -116,7 +122,7 @@ docker rm -f "$eval_worker" >/dev/null 2>&1 || true
 docker run -d --name "$eval_worker" --restart unless-stopped --network host \
   --group-add "$(stat -c %g /var/run/docker.sock)" \
   -e CELERY_BROKER_URL -e CACHE_REDIS_URL -e SECRET_KEY -e ENCRYPTION_KEY \
-  -e WORKER_CAPABILITY_SECRET -e EVALUATION_SPLIT_SECRET -e MAIN_SERVER_URL \
+  -e WORKER_CAPABILITY_SECRET -e MAIN_SERVER_URL \
   -e WORKER_PRIVATE_KEY="$worker_private" -e WORKER_ID="dev-eval-worker" -e WORKER_ROLE=eval \
   -e CPU_WORKER_CONCURRENCY=1 -e WORKER_SANDBOX_STORAGE_OPT="" \
   -e TASK_IMAGES_DIR=/var/lib/lavbench/task_images -e HF_CACHE_DIR=/var/lib/lavbench/hf_cache \

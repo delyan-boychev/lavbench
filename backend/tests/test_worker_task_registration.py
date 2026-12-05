@@ -16,7 +16,7 @@ INTERNAL_TASKS = {
     "tasks.watchdog_stuck_submissions",
 }
 EVALUATION_TASKS = {
-    "tasks.evaluate_submission",
+    "tasks.execute_submission",
     "tasks.prune_docker_images",
 }
 
@@ -137,7 +137,7 @@ def test_declared_queues_keep_every_existing_name():
     import tasks
 
     names = {queue.alias or queue.name for queue in tasks.celery.conf.task_queues}
-    assert names == {"celery", "internal", "internal_long", "cpu_queue", "gpu_queue"} | {
+    assert names == {"celery", "internal", "internal_long", "cpu_queue", "gpu_queue", "score"} | {
         tasks.HOST_MAINTENANCE_QUEUE
     }
     options = tasks.celery.conf.broker_transport_options

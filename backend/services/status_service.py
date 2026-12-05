@@ -21,9 +21,9 @@ from sqlalchemy import func
 from config import Config
 from models import Challenge, Environment, Submission, Task, db
 from services import status_checks as rules
+from services.execution import notebook_runs_available
 from services.status_checks import (
     CPU_QUEUE,
-    EVALUATION_QUEUES,
     BackupReading,
     DiskReading,
     EnvironmentReading,
@@ -46,6 +46,7 @@ from services.submission_status import (
 from services.task_data import problem_fields
 from utils.cache_utils import (
     EVALUATION_PRIORITY_STEPS,
+    SCORE_QUEUE,
     cache_lock,
     get_cached,
     get_coordination_client,
@@ -234,9 +235,10 @@ def _worker_entry(
 
 
 def _queue_entries(client: Any | None, workers: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """List the evaluation queues plus any queue a live worker reports."""
+    """List the score and evaluation queues plus any queue a live worker reports."""
     live_queues = {q for w in workers if w["online"] for q in w["queues"]}
-    names = list(EVALUATION_QUEUES) + sorted(live_queues - set(EVALUATION_QUEUES))
+    listed = rules.listed_queues(notebook_runs_available())
+    names = list(listed) + sorted(live_queues - set(listed))
     # With the broker down the depths are unknown, not zero
     depths: dict[str, int | None] = (
         dict(get_queue_depths(names)) if client is not None else dict.fromkeys(names)
@@ -545,7 +547,12 @@ def compute_system_status() -> dict[str, Any]:
                 "Worker %s runs other queue priorities than this server; update it", worker["name"]
             )
     queues = _queue_entries(client, workers)
-    slots = sum(w["concurrency"] or 0 for w in workers if w["online"] and CPU_QUEUE in w["queues"])
+    # Runs at once: notebook runs on CPU workers plus score jobs on the score service
+    slots = sum(
+        w["concurrency"] or 0
+        for w in workers
+        if w["online"] and {CPU_QUEUE, SCORE_QUEUE} & set(w["queues"])
+    )
     submissions = _submission_counts(now, slots) if database_ok else _empty_submission_counts(slots)
     markers = _markers(client) if client is not None else {}
     environments = _environments(now) if database_ok else []
@@ -568,6 +575,7 @@ def compute_system_status() -> dict[str, Any]:
         task_problems=_task_problems(now) if database_ok else [],
         dead_letters=_dead_letters(letters, now) if letters is not None else None,
         server_version=BUILD_VERSION,
+        uses_workers=notebook_runs_available(),
     )
     evaluation = rules.evaluate(readings)
     alerts = rules.sort_alerts(_track_alerts(client, evaluation.alerts, now))

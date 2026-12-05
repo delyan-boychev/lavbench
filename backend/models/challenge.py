@@ -83,6 +83,7 @@ class Challenge(db.Model):  # type: ignore[misc, name-defined]
         from config import Config
         from services.contest_rules import attach_windows
         from services.environment_service import workspaces_on
+        from services.execution import notebook_runs_available
 
         grace_period = Config.DEADLINE_GRACE_PERIOD_SECONDS
 
@@ -113,6 +114,8 @@ class Challenge(db.Model):  # type: ignore[misc, name-defined]
             "workspace": self.workspace_dict() if view_role in ("admin", "jury") else None,
             # Every role reads this, so students skip environment requests that would fail
             "workspaces_enabled": workspaces_on(self),
+            # False on a platform without evaluation workers: notebook tasks cannot run
+            "notebook_runs_available": notebook_runs_available(),
         }
         return attach_windows(payload, self, view_role)
 

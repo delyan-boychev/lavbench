@@ -232,7 +232,7 @@ def test_a_notebook_run_gets_extra_time_for_its_hf_zip(
     task.hf_zip_sha256 = "a" * 64
     task.hf_zip_size = 3 * 1024**3
     db_session.commit()
-    with patch("tasks.evaluate_submission.apply_async") as enqueued:
+    with patch("tasks.execute_submission.apply_async") as enqueued:
         run = baseline_service.queue_baseline(task, sample_challenge, sample_admin.id)
     extra = hf_prep_seconds(task.hf_zip_size)
     # 60 s plus two passes over 3 GiB at 20 MiB/s, rounded up
@@ -620,7 +620,7 @@ def test_runs_past_a_sync_step_clear_its_failure_without_a_rebuild(
     client, db_session, sample_challenge, sample_competitor
 ):
     task = _task(db_session, sample_challenge)
-    task.problem_codes = ["ERR_TASK_FILE_SYNC_FAILED", "ERR_TASK_LABELS_SYNC_FAILED"]
+    task.problem_codes = ["ERR_TASK_FILE_SYNC_FAILED"]
     run = Submission(
         user_id=sample_competitor.id,
         challenge_id=sample_challenge.id,
@@ -642,10 +642,9 @@ def test_runs_past_a_sync_step_clear_its_failure_without_a_rebuild(
                 headers={"X-Worker-Token": "valid-token"},
             )
 
+    assert report({"status": "running", "detailed_status": "building_env"}).status_code == 200
+    assert db.session.get(Task, task.id).problem_codes == ["ERR_TASK_FILE_SYNC_FAILED"]
     assert report({"status": "running", "detailed_status": "running_inference"}).status_code == 200
-    assert db.session.get(Task, task.id).problem_codes == ["ERR_TASK_LABELS_SYNC_FAILED"]
-    done = {"status": "completed", "detailed_status": "completed", "public_score": 0.5}
-    assert report(done).status_code == 200
     assert not db.session.get(Task, task.id).problem_codes
 
 
@@ -741,16 +740,34 @@ def test_an_unchanged_package_is_not_unzipped_by_the_sync(
 
 
 def test_a_dispatch_that_cannot_build_its_metadata_leaves_no_queued_row(
-    db_session, sample_challenge, sample_admin, tmp_path, monkeypatch
+    db_session, sample_challenge, sample_admin, tmp_path
 ):
     notebook = tmp_path / "baseline.ipynb"
     notebook.write_text(json.dumps(NOTEBOOK))
     task = _task(db_session, sample_challenge)
     task.baseline_notebook_path = str(notebook)
     db_session.commit()
-    monkeypatch.setattr(Config, "EVALUATION_SPLIT_SECRET", "")
-    with patch("tasks.evaluate_submission.apply_async") as enqueued:
+    with (
+        patch("utils.metadata.build_submission_metadata", side_effect=RuntimeError("no metadata")),
+        patch("tasks.execute_submission.apply_async") as enqueued,
+    ):
         assert baseline_service.queue_baseline(task, sample_challenge, sample_admin.id) is None
     enqueued.assert_not_called()
     run = Submission.query.filter_by(task_id=task.id).one()
     assert (run.status, run.detailed_status, run.celery_task_id) == ("failed", "failed_infra", None)
+
+
+def test_notebook_tasks_are_not_ready_without_a_notebook_runner(
+    client, admin, db_session, sample_challenge, monkeypatch
+):
+    from services.task_data import readiness_problems
+
+    notebook = _task(db_session, sample_challenge)
+    file_task = _task(db_session, sample_challenge, title="File", folder="file", mode="file")
+    assert "ERR_NOTEBOOK_RUNS_UNAVAILABLE" not in readiness_problems(notebook)
+    monkeypatch.setattr(Config, "NOTEBOOK_RUNNER", "none")
+    assert "ERR_NOTEBOOK_RUNS_UNAVAILABLE" in readiness_problems(notebook)
+    assert "ERR_NOTEBOOK_RUNS_UNAVAILABLE" in _view(client, admin, notebook)["problem_codes"]
+    assert "ERR_NOTEBOOK_RUNS_UNAVAILABLE" not in readiness_problems(file_task)
+    # Derived from the platform, never stored with the task
+    assert not db.session.get(Task, notebook.id).problem_codes

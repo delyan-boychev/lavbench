@@ -29,33 +29,34 @@ BUILDING_ENV = "building_env"
 RUNNING_INFERENCE = "running_inference"
 EVALUATING = "evaluating"
 # Why a run failed: stopped by a person, or by the platform (enqueue failure, never picked
-# up, lost worker, file sync, GPU, Docker or image build). A platform failure never counts
-# toward a quota (R16, R60, Q22)
+# up, lost worker, file sync, GPU, Docker, image build or a failing evaluator). A platform
+# failure never counts toward a quota (R16, R60, Q22)
 KILLED = "killed"
 INFRA_FAILURE = "failed_infra"
 FAILURE_DETAILS: tuple[str, ...] = (KILLED, INFRA_FAILURE)
 
 # ── Failure codes ──
-# Why a failed run failed, for a one-line verdict; the runner reports the first six
-FAILURE_CODES: tuple[str, ...] = (
-    "timeout",
-    "memory",
-    "runtime_error",
-    "missing_output",
-    "invalid_output",
-    "metric_missing",
-    "killed",
-    "platform",
-)
+# Why a failed run failed, for a one-line verdict: a worker reports WORKER_FAILURE_CODES, the
+# score step invalid_output, metric_missing or evaluator_error, and failure_code() adds
+# killed and platform
+EVALUATOR_ERROR = "evaluator_error"
+# What a worker may report: never a scoring verdict, which only the server reaches
+WORKER_FAILURE_CODES: tuple[str, ...] = ("timeout", "memory", "runtime_error", "missing_output")
 _DETAIL_FAILURE_CODES = {KILLED: "killed", INFRA_FAILURE: "platform"}
 
 
 def failure_code(
     status: str | None, detailed_status: str | None, reported: str | None
 ) -> str | None:
-    """The verdict of a failed run: a kill or platform failure, else what the runner reported."""
+    """The verdict of a failed run: a kill or platform failure, else what was reported.
+
+    A failing evaluator ends a run as ``failed_infra`` (it uses no quota) but keeps its
+    own verdict, so students and staff see that the task's evaluator failed.
+    """
     if status != FAILED:
         return None
+    if detailed_status == INFRA_FAILURE and reported == EVALUATOR_ERROR:
+        return EVALUATOR_ERROR
     return _DETAIL_FAILURE_CODES.get(detailed_status or "") or reported
 
 

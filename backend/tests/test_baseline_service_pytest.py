@@ -11,9 +11,18 @@ from celery.exceptions import SoftTimeLimitExceeded
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 import tasks
+from config import Config
 from models import Submission, Task, db
+from services import baseline_service
 from services.baseline_service import apply_baseline_outcome, current_baseline
-from services.submission_status import ACTIVE_STATUSES, FAILED, INFRA_FAILURE, transition
+from services.submission_status import (
+    ACTIVE_STATUSES,
+    COMPLETED,
+    FAILED,
+    INFRA_FAILURE,
+    RUNNING,
+    transition,
+)
 from utils.dates import utcnow
 from utils.sse_utils import get_submission_final_status
 from utils.worker_auth import issue_worker_capability, sign_worker_token
@@ -99,7 +108,7 @@ class TestApplyBaselineOutcome(_BaselineFixture):
         apply_baseline_outcome(sub)
         assert self._codes() == [BASELINE_FAILED, "ERR_TASK_BUILD_FAILED"]
 
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
     def test_infra_failure_reruns_as_a_new_row(self, mock_apply):
         old_created = utcnow() - timedelta(hours=3)
         ended = self._baseline(
@@ -133,7 +142,26 @@ class TestApplyBaselineOutcome(_BaselineFixture):
         assert ended.executed_at == old_created
         assert ended.logs == "worker log"
 
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
+    def test_a_failing_evaluator_is_not_rerun(self, mock_apply):
+        # The evaluator fails every run the same way until it is replaced
+        ended = self._baseline(
+            status="failed", detailed_status="failed_infra", failure_code="evaluator_error"
+        )
+        assert baseline_service._needs_rerun(ended, self.task) is False
+        apply_baseline_outcome(ended)
+        mock_apply.assert_not_called()
+        assert len(self._baselines()) == 1
+        assert self._codes() == [BASELINE_FAILED]
+
+    @patch("tasks.execute_submission.apply_async")
+    def test_no_notebook_baseline_without_a_notebook_runner(self, mock_apply, monkeypatch):
+        monkeypatch.setattr(Config, "NOTEBOOK_RUNNER", "none")
+        assert baseline_service.queue_baseline(self.task, self.challenge, self.admin.id) is None
+        mock_apply.assert_not_called()
+        assert self._baselines() == []
+
+    @patch("tasks.execute_submission.apply_async")
     def test_reruns_stop_at_two_then_set_the_code(self, mock_apply):
         run = self._baseline(status="failed", detailed_status="failed_infra")
         for expected_retries in (1, 2):
@@ -154,7 +182,7 @@ class TestApplyBaselineOutcome(_BaselineFixture):
         assert len(self._baselines()) == 3
         assert self._codes() == [BASELINE_FAILED]
 
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
     def test_infra_failure_reruns_despite_an_earlier_baseline_failure(self, mock_apply):
         self._set_codes([BASELINE_FAILED])
         ended = self._baseline(status="failed", detailed_status="failed_infra")
@@ -162,7 +190,7 @@ class TestApplyBaselineOutcome(_BaselineFixture):
         assert self._rerun_of(ended).infra_retry_count == 1
         assert self._codes() == [BASELINE_FAILED]
 
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
     def test_no_rerun_when_the_task_is_blocked(self, mock_apply):
         # The worker reports a build failure before the run's failed_infra status
         self._set_codes(["ERR_TASK_BUILD_FAILED"])
@@ -172,7 +200,7 @@ class TestApplyBaselineOutcome(_BaselineFixture):
         assert len(self._baselines()) == 1
         assert self._codes() == [BASELINE_FAILED, "ERR_TASK_BUILD_FAILED"]
 
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
     def test_no_rerun_after_a_refused_enqueue(self, mock_apply):
         ended = self._baseline(status="failed", detailed_status="failed_infra", celery_task_id=None)
         apply_baseline_outcome(ended)
@@ -180,7 +208,7 @@ class TestApplyBaselineOutcome(_BaselineFixture):
         assert len(self._baselines()) == 1
         assert self._codes() == [BASELINE_FAILED]
 
-    @patch("tasks.evaluate_submission.apply_async", side_effect=RuntimeError("broker down"))
+    @patch("tasks.execute_submission.apply_async", side_effect=RuntimeError("broker down"))
     def test_refused_rerun_sets_the_code(self, mock_apply):
         ended = self._baseline(status="failed", detailed_status="failed_infra")
         apply_baseline_outcome(ended)
@@ -201,7 +229,7 @@ class TestApplyBaselineOutcome(_BaselineFixture):
         assert len(self._baselines()) == 1
         assert self._codes() == [BASELINE_FAILED]
 
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
     def test_stale_update_on_a_superseded_run_changes_nothing(self, mock_apply):
         ended = self._baseline(status="failed", detailed_status="failed_infra")
         apply_baseline_outcome(ended)
@@ -226,7 +254,7 @@ class TestApplyBaselineOutcome(_BaselineFixture):
         apply_baseline_outcome(old)
         assert self._codes() == [BASELINE_FAILED]
 
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
     def test_non_current_infra_failure_is_not_rerun(self, mock_apply):
         old = self._baseline(status="failed", detailed_status="failed_infra")
         self._baseline(status="running")
@@ -305,11 +333,18 @@ class TestReportRoute(_BaselineFixture):
             },
         )
 
-    def test_completed_report_clears_the_code(self):
+    def test_only_the_score_step_completes_a_baseline_and_clears_the_code(self):
+        from services.scoring import settle_ended
+
         self._set_codes([BASELINE_FAILED])
         sub = self._baseline(status="running")
         resp = self._report(sub, {"status": "completed", "detailed_status": "completed"})
-        assert resp.status_code == 200
+        assert resp.status_code == 400
+        assert resp.get_json()["code"] == "ERR_INVALID_STATUS"
+        assert self._codes() == [BASELINE_FAILED]
+        assert transition(sub.id, COMPLETED, from_statuses=(RUNNING,), detailed_status=COMPLETED)
+        db.session.commit()
+        settle_ended(self._reload(sub.id))
         assert self._codes() is None
 
     def test_failed_report_sets_the_code(self):
@@ -318,7 +353,7 @@ class TestReportRoute(_BaselineFixture):
         assert resp.status_code == 200
         assert self._codes() == [BASELINE_FAILED]
 
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
     def test_platform_failure_report_reruns_instead_of_blocking(self, mock_apply):
         sub = self._baseline(status="running")
 
@@ -336,12 +371,12 @@ class TestReportRoute(_BaselineFixture):
         # A late report from the old attempt touches neither the task nor the new run
         late_failed = self._report(sub, {"status": "failed", "detailed_status": "failed"})
         assert late_failed.status_code == 200
-        assert self._report(sub, {"status": "completed"}).status_code == 409
+        assert self._report(sub, {"status": "running"}).status_code == 409
         assert self._reload(sub.id).detailed_status == "failed_infra"
         assert self._reload(rerun.id).status == "queued"
         assert self._codes() is None
 
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
     def test_platform_failure_after_a_build_failure_is_not_rerun(self, mock_apply):
         sub = self._baseline(status="running")
         # The worker reports the build failure while the run is still active
@@ -364,7 +399,7 @@ class TestWatchdogAndFallback(_BaselineFixture):
     def _app(self, app, app_ctx):
         tasks.app = app
 
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
     def test_never_picked_up_reruns_at_priority_zero(self, mock_apply):
         sub = self._baseline(
             status="queued",
@@ -395,7 +430,7 @@ class TestWatchdogAndFallback(_BaselineFixture):
         assert self._codes() == [BASELINE_FAILED]
         assert get_submission_final_status(sub.id) == "failed"
 
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
     def test_lost_worker_reruns(self, mock_apply):
         sub = self._baseline(status="running", executed_at=utcnow() - timedelta(seconds=1000))
         tasks.watchdog_stuck_submissions()
@@ -434,7 +469,8 @@ class TestWatchdogAndFallback(_BaselineFixture):
             ),
         )
 
-    def test_fallback_completed_clears_an_older_failure(self):
+    def test_a_fallback_never_completes_a_baseline(self):
+        # A worker never scores, so a stored "completed" is no score
         self._set_codes([BASELINE_FAILED])
         sub = self._baseline(status="running")
         self._store_fallback(sub, "completed", "completed")
@@ -442,9 +478,10 @@ class TestWatchdogAndFallback(_BaselineFixture):
         result = tasks.watchdog_stuck_submissions()
 
         assert result["recovered"] == 1
-        assert self._reload(sub.id).status == "completed"
-        assert self._codes() is None
-        assert get_submission_final_status(sub.id) == "completed"
+        ended = self._reload(sub.id)
+        assert (ended.status, ended.public_score) == ("failed", None)
+        assert self._codes() == [BASELINE_FAILED]
+        assert get_submission_final_status(sub.id) == "failed"
 
     def test_fallback_failed_sets_the_code(self):
         sub = self._baseline(status="running")
@@ -452,7 +489,7 @@ class TestWatchdogAndFallback(_BaselineFixture):
         tasks.watchdog_stuck_submissions()
         assert self._codes() == [BASELINE_FAILED]
 
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
     def test_fallback_platform_failure_reruns(self, mock_apply):
         sub = self._baseline(status="running")
         self._store_fallback(sub, "failed", "failed_infra")
@@ -468,23 +505,23 @@ class TestSoftTimeLimit(_BaselineFixture):
     def _app(self, app, app_ctx, mocker):
         mocker.patch.object(tasks, "app", app)
         mocker.patch.object(tasks, "HAS_APP", True)
-        mocker.patch.object(tasks, "run_eval_submission", side_effect=SoftTimeLimitExceeded())
+        mocker.patch.object(tasks, "run_notebook_submission", side_effect=SoftTimeLimitExceeded())
 
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
     def test_soft_limit_reruns_at_priority_zero(self, mock_apply):
         sub = self._baseline(status="running")
-        tasks.evaluate_submission(sub.id, None)
+        tasks.execute_submission(sub.id, None)
         assert self._reload(sub.id).detailed_status == "failed_infra"
         assert get_submission_final_status(sub.id) == "failed"
         assert self._rerun_of(sub).infra_retry_count == 1
         assert mock_apply.call_args.kwargs["priority"] == 0
         assert self._codes() is None
 
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
     def test_late_soft_limit_of_a_superseded_run_changes_nothing(self, mock_apply):
         ended = self._baseline(status="failed", detailed_status="failed_infra")
         rerun = self._baseline(status="running", retries=1)
-        tasks.evaluate_submission(ended.id, None)
+        tasks.execute_submission(ended.id, None)
         mock_apply.assert_not_called()
         assert self._reload(rerun.id).status == "running"
         assert len(self._baselines()) == 2
@@ -492,7 +529,7 @@ class TestSoftTimeLimit(_BaselineFixture):
 
     def test_soft_limit_after_retries_sets_the_code(self):
         sub = self._baseline(status="running", retries=2)
-        tasks.evaluate_submission(sub.id, None)
+        tasks.execute_submission(sub.id, None)
         failed = self._reload(sub.id)
         assert failed.detailed_status == "failed_infra"
         assert self._codes() == [BASELINE_FAILED]
@@ -514,14 +551,14 @@ class TestKillRoute(_BaselineFixture):
         assert self._reload(sub.id).detailed_status == "killed"
         assert self._codes() == [BASELINE_FAILED]
 
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
     def test_kill_is_never_rerun(self, mock_apply):
         sub = self._baseline(status="running")
         self.client.post(f"/api/submissions/{sub.id}/kill", headers=self.headers)
         mock_apply.assert_not_called()
         assert self._reload(sub.id).status == "failed"
 
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
     def test_admin_queue_clear_sets_the_code(self, mock_apply):
         sub = self._baseline(status="queued")
         resp = self.client.post("/api/admin/submissions/queue/clear", headers=self.headers)

@@ -143,6 +143,23 @@ WORKER_PRIVATE_KEY="${WORKER_PRIVATE_KEY:-$(grep "^WORKER_PRIVATE_KEY=" "$ENV_FI
 
 # ── Interative prompts ─────────────────────────────────────────────
 echo ""
+echo "  ── Evaluation workers ────────────────────────────────────"
+echo ""
+echo "  Will evaluation workers run the notebooks of notebook tasks?"
+echo "    1) Yes: notebook and file tasks (add workers with make setup-worker)"
+echo "    2) No:  file tasks only; this server scores every submission itself"
+RUNNER_DEFAULT=1
+[ "$(read_env "NOTEBOOK_RUNNER")" = "none" ] && RUNNER_DEFAULT=2
+read -p "  Choose [${RUNNER_DEFAULT}]: " RUNNER_CHOICE
+RUNNER_CHOICE="${RUNNER_CHOICE:-$RUNNER_DEFAULT}"
+if [ "$RUNNER_CHOICE" = "2" ]; then
+  set_env "NOTEBOOK_RUNNER" "none"
+  echo "  → NOTEBOOK_RUNNER=none: notebook tasks are unavailable"
+else
+  set_env "NOTEBOOK_RUNNER" "workers"
+  echo "  → NOTEBOOK_RUNNER=workers"
+fi
+echo ""
 echo "  ── Remote worker configuration ──────────────────────────"
 echo ""
 

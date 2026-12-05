@@ -130,13 +130,11 @@ DEFAULT_ERROR_MESSAGES = {
     "ERR_CANNOT_MOVE_HAS_MANUAL_POINTS": "Cannot move task -- submissions have manual points assigned",
     # tasks.py — worker routes
     "ERR_EVALUATOR_SCRIPT_INVALID": "Evaluator script validation failed.",
-    "ERR_EVALUATOR_LOAD_FAILED": "Failed to load evaluator script.",
+    "ERR_EVALUATOR_SELF_TEST_FAILED": "The evaluator failed its self-test.",
     "ERR_UNAUTHORIZED": "Unauthorized",
     "ERR_INVALID_REQUEST_BODY": "Request must be JSON",
     "ERR_PAYLOAD_TOO_LARGE": "Request payload too large",
     "ERR_INVALID_STATUS": "Invalid status value.",
-    "ERR_INVALID_PUBLIC_SCORE": "public_score must be numeric or null",
-    "ERR_INVALID_PRIVATE_SCORE": "private_score must be numeric or null",
     "ERR_INVALID_EXECUTION_TIME": "execution_time_ms must be a finite non-negative number",
     "ERR_SUBMISSION_KILLED": "Submission was killed and can no longer be updated by worker reports.",
     "ERR_STALE_WORKER_ATTEMPT": "Worker report does not match the active submission attempt.",
@@ -153,7 +151,6 @@ DEFAULT_ERROR_MESSAGES = {
     "ERR_TASK_NOT_FOUND": "Task not found.",
     # tasks.py — problem registry (strict evaluation-readiness blocking)
     "ERR_TASK_FILE_SYNC_FAILED": "Task resource files could not be synchronized to the evaluation worker.",
-    "ERR_TASK_LABELS_SYNC_FAILED": "Task ground-truth labels could not be synchronized to the evaluation worker.",
     "ERR_TASK_BUILD_FAILED": "The task execution environment could not be built.",
     "ERR_BASELINE_FAILED": "The baseline evaluation failed. The task is not ready.",
     "ERR_TASK_NOT_READY": "This task is not ready for submissions yet.",
@@ -198,6 +195,7 @@ DEFAULT_ERROR_MESSAGES = {
     "ERR_IDLE_SHUTDOWN_TEST_STAGE_ONLY": "Only the test stage stops idle workspaces; contest workspaces stay open until the contest ends.",
     # Task evaluation modes and workspace submissions
     "ERR_TASK_MODE_LOCKED": "The evaluation mode cannot change once a competitor has submitted.",
+    "ERR_NOTEBOOK_RUNS_UNAVAILABLE": "This platform has no evaluation workers, so notebook tasks cannot run; only file tasks are available.",
     "ERR_TASK_MODE_MISMATCH": "This task does not accept this kind of submission.",
     "ERR_WORKSPACE_FILE_MISSING": "No {file} in {folder}/ of your workspace. Save it from solution.ipynb, then Submit again.",
     "ERR_WORKSPACE_NOTEBOOK_MISSING": "No solution.ipynb in {folder}/ of your workspace.",

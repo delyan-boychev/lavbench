@@ -258,7 +258,7 @@ def test_a_platform_failure_never_overwrites_a_completed_run(app, make_run):
     with (
         patch.object(tasks, "app", app),
         patch.object(tasks, "HAS_APP", True),
-        patch("utils.sse_utils.publish_submission_status") as published,
+        patch("services.scoring.publish_submission_status") as published,
     ):
         tasks._fail_as_platform_failure(run.id, None, "[TIMEOUT] soft limit", None)
     row = _reload(run.id)

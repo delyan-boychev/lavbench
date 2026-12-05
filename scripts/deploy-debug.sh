@@ -119,6 +119,20 @@ cd ..
 echo "    Logs: backend/celery.log"
 echo ""
 
+# ── Start the score worker ─────────────────────────────────────────
+# Scores every submission on this machine; custom evaluators use their own fixed environment
+EVALUATOR_PREFIX="${XDG_DATA_HOME:-$HOME/.local/share}/lavbench/evaluator"
+echo "  → Building the custom evaluator environment..."
+sh backend/scripts/build-evaluator-env.sh "$EVALUATOR_PREFIX" backend/evaluator-requirements.txt
+echo "  → Starting the score worker..."
+cd backend
+CUSTOM_EVALUATOR_PYTHON="$EVALUATOR_PREFIX/bin/python" WORKER_ROLE="score" \
+  celery -A tasks.celery worker --loglevel=info -c "${SCORE_WORKER_CONCURRENCY:-2}" -Q score \
+  -n "score@%h" > celery_score.log 2>&1 &
+cd ..
+echo "    Logs: backend/celery_score.log"
+echo ""
+
 # ── Start Celery beat ──────────────────────────────────────────────
 echo "  → Starting Celery beat..."
 cd backend

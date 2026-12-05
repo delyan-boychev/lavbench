@@ -119,7 +119,7 @@ class TestCreateBaselineSubmission:
         db.session.add(self.admin)
         db.session.commit()
 
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
     @patch("routes.tasks.extract_code_from_cells")
     def test_creates_baseline_submission(self, mock_extract, mock_apply):
         mock_extract.return_value = ["print('hello')"]
@@ -138,7 +138,7 @@ class TestCreateBaselineSubmission:
         assert sub.user_id == self.admin.id
         mock_apply.assert_called_once()
 
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
     def test_gpu_queue_when_required(self, mock_apply):
         self.task.gpu_required = True
         db.session.commit()
@@ -153,7 +153,7 @@ class TestCreateBaselineSubmission:
         )
         assert mock_apply.call_args[1]["queue"] == "gpu_queue"
 
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
     def test_celery_queue_by_default(self, mock_apply):
         self.task.gpu_required = False
         db.session.commit()
@@ -168,10 +168,18 @@ class TestCreateBaselineSubmission:
         )
         assert mock_apply.call_args[1]["queue"] == "cpu_queue"
 
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
     @patch("routes.tasks.extract_code_from_cells")
     def test_metadata_contents(self, mock_extract, mock_apply):
         mock_extract.return_value = ["print('hi')"]
+        self.task.files = json.dumps(
+            [
+                {"filename": "train.csv", "saved_name": "train.csv"},
+                {"filename": "labels.parquet", "saved_name": "labels.parquet"},
+                {"filename": "answers.csv", "saved_name": "a.csv", "visibility": "hidden"},
+            ]
+        )
+        db.session.commit()
         create_submission(
             self.task,
             self.challenge,
@@ -185,10 +193,11 @@ class TestCreateBaselineSubmission:
         assert metadata["time_limit"] == 300
         assert metadata["ram_limit"] == 512
         assert metadata["gpu_required"] is False
-        assert metadata["public_eval_percentage"] == 50
         assert metadata["base_docker_image"] == "python:3.10-slim"
+        # Hidden files never reach a worker
+        assert [entry["filename"] for entry in metadata["task_files"]] == ["train.csv"]
 
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
     @patch("routes.tasks.extract_code_from_cells")
     def test_gen_worker_token_in_metadata(self, mock_extract, mock_apply):
         mock_extract.return_value = []
@@ -205,13 +214,10 @@ class TestCreateBaselineSubmission:
         assert "submission_id" in metadata
         assert "main_server_url" in metadata
 
-    @patch("tasks.evaluate_submission.apply_async")
-    @patch("routes.tasks.os.path.exists")
-    @patch("builtins.open")
-    def test_custom_eval_from_script(self, mock_open, mock_exists, mock_apply):
-        mock_exists.return_value = True
-        mock_open.return_value.__enter__.return_value.read.return_value = "def evaluate(): pass"
+    @patch("tasks.execute_submission.apply_async")
+    def test_metadata_never_says_how_to_score(self, mock_apply):
         self.task.evaluator_script_path = "/tmp/evaluator.py"
+        self.task.custom_eval_code = "def evaluate(submission, labels, options): return {}"
         db.session.commit()
         create_submission(
             self.task,
@@ -223,12 +229,19 @@ class TestCreateBaselineSubmission:
             origin="baseline",
         )
         metadata = mock_apply.call_args[1]["args"][1]
-        assert metadata["is_custom_eval"]
-        # The evaluator script is fetched by the worker via the signed
-        # run-content endpoint; it is no longer embedded in the message
-        assert "custom_eval_code" not in metadata
+        # Workers only run notebooks; the server scores them
+        scoring = {
+            "is_custom_eval",
+            "custom_eval_code",
+            "metrics_config",
+            "public_eval_percentage",
+            "evaluation_split_key",
+            "artifact_sha256",
+            "celery_broker_url",
+        }
+        assert scoring.isdisjoint(metadata)
 
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
     def test_custom_eval_code_direct(self, mock_apply):
         self.task.custom_eval_code = "def custom(): pass"
         db.session.commit()
@@ -245,7 +258,7 @@ class TestCreateBaselineSubmission:
         assert "custom_eval_code" not in metadata
 
     @patch("utils.cache_utils.get_queue_depth", return_value=10_000)
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
     def test_baseline_is_queued_even_when_the_queue_is_full(self, mock_apply, mock_depth):
         # The old baseline is already gone, so dropping the new one would block the task
         result = create_submission(
@@ -261,7 +274,7 @@ class TestCreateBaselineSubmission:
         assert result.is_baseline is True
         mock_apply.assert_called_once()
 
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
     def test_baselines_get_the_staff_priority(self, mock_apply):
         create_submission(
             self.task,
@@ -274,7 +287,7 @@ class TestCreateBaselineSubmission:
         )
         assert mock_apply.call_args[1]["priority"] == 0
 
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
     @patch("routes.tasks.extract_code_from_cells")
     def test_time_limit_fallsback_to_challenge(self, mock_extract, mock_apply):
         mock_extract.return_value = [""]
@@ -381,7 +394,7 @@ class TestMaybeQueueBaseline:
         self.task.baseline_notebook_path = str(notebook)
         db.session.commit()
 
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
     def test_dispatches_at_priority_zero(self, mock_apply, tmp_path):
         # Baselines decide readiness: they tie with staff (0) and run ahead of competitor (1) jobs
         self._write_baseline_notebook(tmp_path)
@@ -394,7 +407,7 @@ class TestMaybeQueueBaseline:
         sub = Submission.query.filter_by(task_id=self.task.id, is_baseline=True).one()
         assert sub.status == "queued"
 
-    @patch("tasks.evaluate_submission.apply_async", side_effect=RuntimeError("broker down"))
+    @patch("tasks.execute_submission.apply_async", side_effect=RuntimeError("broker down"))
     def test_refused_enqueue_blocks_the_task_without_a_retry(self, mock_apply, tmp_path):
         # The broker is down, so an immediate retry cannot help; saving the task queues it again
         self._write_baseline_notebook(tmp_path)
@@ -410,7 +423,7 @@ class TestMaybeQueueBaseline:
         assert sub.infra_retry_count == 0
         assert db.session.get(Task, self.task.id).problem_codes == ["ERR_BASELINE_FAILED"]
 
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
     def test_saving_the_task_replaces_failed_baseline_runs(self, mock_apply, tmp_path):
         self._write_baseline_notebook(tmp_path)
         for retries in (0, 1):
@@ -983,7 +996,7 @@ class TestGetSubmissionRunContent:
         assert resp.status_code == 404
 
     @patch("routes.tasks._worker_capability")
-    def test_returns_user_code_and_evaluator(self, mock_verify):
+    def test_returns_only_the_user_code(self, mock_verify):
         mock_verify.return_value = {"attempt_id": "attempt"}
         resp = self.client.get(
             f"/api/worker/submission-run-content/{self.submission.id}",
@@ -992,19 +1005,5 @@ class TestGetSubmissionRunContent:
         assert resp.status_code == 200
         data = resp.get_json()
         assert data["user_code"] == "x=1y=2\n\nprint(y)"
-        assert data["custom_eval_code"] == "def evaluate(): pass"
-
-    @patch("routes.tasks._worker_capability")
-    @patch("routes.tasks.open")
-    def test_reads_evaluator_script_file_when_code_is_null(self, mock_open, mock_verify):
-        self.task.custom_eval_code = None
-        self.task.evaluator_script_path = "/tmp/evaluator.py"
-        db.session.commit()
-        mock_verify.return_value = {"attempt_id": "attempt"}
-        mock_open.return_value.__enter__.return_value.read.return_value = "def ev(): pass"
-        resp = self.client.get(
-            f"/api/worker/submission-run-content/{self.submission.id}",
-            headers={"X-Worker-Token": "valid"},
-        )
-        assert resp.status_code == 200
-        assert resp.get_json()["custom_eval_code"] == "def ev(): pass"
+        # The task's evaluator runs on the server only
+        assert "custom_eval_code" not in data

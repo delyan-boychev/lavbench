@@ -682,6 +682,8 @@ class TestUpdateTask:
             b'METRIC_NAME = "smape"\n'
             b'SUBMISSION_COLUMNS = [{"name": "id", "type": "string"}]\n'
             b'LABELS_COLUMNS = [{"name": "id", "type": "string"}]\n'
+            b"def evaluate(submission, labels, options):\n"
+            b'    return {"smape": 0.0}\n'
         )
         response = client.put(
             f"/api/tasks/{task.id}",

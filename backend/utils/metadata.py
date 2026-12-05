@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
-import json
 import math
-import os
 from typing import Any
 
 from config import Config
-from utils.split_key import derive_task_split_key
+from utils.files import task_file_visibility
 
-# Syncing the labels, reading the predictions and the built-in metrics, in either mode
+# Reading the predictions and the labels and the built-in metrics, in either mode
 SCORING_BASE_SECONDS = 120
+# Collecting a notebook run's Parquet and handing it to the server
+HANDOFF_SECONDS = 120
 # Fetching and extracting a Hugging Face ZIP: a base plus two passes at a pessimistic rate
 HF_PREP_BASE_SECONDS = 60
 HF_PREP_BYTES_PER_SECOND = 20 * 1024 * 1024
@@ -33,20 +33,17 @@ def run_hf_zip(task: Any) -> str | None:
 
 
 def scoring_time_budget(task: Any) -> int:
-    """Seconds the scoring step may take: a base plus one evaluator run per option set."""
-    from services.evaluation import AVAILABLE_METRICS
+    """Seconds the score step may take: a base plus one evaluator run per option set."""
+    from services.evaluator_check import custom_option_sets
+    from utils.json_utils import safe_json_loads
 
-    runs: set[str] = set()
+    if not task.custom_eval_code:
+        return SCORING_BASE_SECONDS
     metrics = task.metrics_config
     if isinstance(metrics, str):
-        metrics = json.loads(metrics or "{}")
-    if task.custom_eval_code and isinstance(metrics, dict):
-        for name, cfg in metrics.items():
-            if name.startswith("_") or name.lower().strip() in AVAILABLE_METRICS:
-                continue
-            options = cfg.get("options", {}) if isinstance(cfg, dict) else {}
-            runs.add(json.dumps(options, sort_keys=True, default=str))
-    return SCORING_BASE_SECONDS + len(runs) * Config.CUSTOM_EVALUATOR_TIME_LIMIT_SECONDS
+        metrics = safe_json_loads(metrics, {})
+    runs = len(custom_option_sets(metrics))
+    return SCORING_BASE_SECONDS + runs * Config.CUSTOM_EVALUATOR_TIME_LIMIT_SECONDS
 
 
 def build_submission_metadata(
@@ -63,38 +60,24 @@ def build_submission_metadata(
     submission.time_limit_snapshot = time_limit
     hf_sha256 = run_hf_zip(task)
     submission.hf_zip_sha256 = hf_sha256
+    # What a worker needs to run the notebook: never labels, the evaluator or how to score
     return {
         "submission_id": submission.id,
         "attempt_id": submission.celery_task_id,
         "task_id": task.id,
         "challenge_id": challenge.id,
         "evaluation_mode": task.evaluation_mode,
-        "artifact_sha256": submission.artifact_sha256,
-        "artifact_size": submission.artifact_size,
         "time_limit": time_limit,
         "ram_limit": task.ram_limit_mb or challenge.ram_limit_mb or Config.DEFAULT_RAM_LIMIT_MB,
         "gpu_required": gpu_required,
         "base_docker_image": task.base_docker_image,
         "apt_packages": task.apt_packages,
         "pip_requirements": task.pip_requirements,
-        "is_custom_eval": bool(
-            task.custom_eval_code
-            or (task.evaluator_script_path and os.path.exists(task.evaluator_script_path))
-        ),
-        # User_code and custom_eval_code are NOT embedded here — the
-        # worker fetches them on demand via a signed request right before
-        # execution, keeping Celery messages small
-        "metrics_config": task.metrics_config,
+        # The user's code is not embedded: the worker fetches it with a signed request
         "hf_zip_sha256": hf_sha256,
         "hf_zip_size": task.hf_zip_size if hf_sha256 else None,
         "hf_unpacked_bytes": task.hf_unpacked_bytes if hf_sha256 else None,
-        "public_eval_percentage": (
-            task.public_eval_percentage
-            if task.public_eval_percentage is not None
-            else Config.DEFAULT_PUBLIC_EVAL_PERCENTAGE
-        ),
-        "evaluation_split_key": derive_task_split_key(Config.EVALUATION_SPLIT_SECRET, task.id),
-        "task_files": task_files_list,
+        # Hidden files (labels, the baseline submission) never reach a worker
+        "task_files": [f for f in task_files_list if task_file_visibility(f) == "public"],
         "main_server_url": (main_server_url or Config.MAIN_SERVER_URL),
-        "celery_broker_url": Config.CELERY_BROKER_URL,
     }

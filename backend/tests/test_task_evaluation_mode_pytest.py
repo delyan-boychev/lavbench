@@ -34,8 +34,15 @@ def _clean_redis(redis_flush, baseline_now):
 
 
 @pytest.fixture
-def enqueued():
-    with patch("tasks.evaluate_submission.apply_async") as mocked:
+def executed():
+    with patch("tasks.execute_submission.apply_async") as mocked:
+        yield mocked
+
+
+@pytest.fixture
+def enqueued(executed):
+    # File submissions skip the workers: they go straight to the score service
+    with patch("tasks.score_submission.apply_async") as mocked:
         yield mocked
 
 
@@ -94,7 +101,9 @@ def test_a_file_task_scores_its_hidden_baseline(
     }
     baseline = Submission.query.filter_by(is_baseline=True).one()
     assert baseline.artifact_sha256
-    assert enqueued.call_args.kwargs["queue"] == "cpu_queue"
+    assert baseline.queue_name == "score"
+    assert enqueued.call_args.kwargs["queue"] == "score"
+    assert enqueued.call_args.kwargs["args"] == [str(baseline.id)]
 
 
 def test_a_baseline_submission_must_match_the_labels(
@@ -232,6 +241,121 @@ def test_the_mode_locks_after_a_competitor_submission_but_not_a_baseline(
     locked = _update(client, admin, task, evaluation_mode="file")
     assert locked.status_code == 409
     assert locked.get_json()["code"] == "ERR_TASK_MODE_LOCKED"
+
+
+# ── A platform without notebook runs ──
+
+
+@pytest.fixture
+def no_notebook_runner(monkeypatch):
+    monkeypatch.setattr(Config, "NOTEBOOK_RUNNER", "none")
+
+
+def test_a_notebook_task_is_refused_without_a_notebook_runner(
+    client, tokens, csrf_headers, sample_challenge, no_notebook_runner, enqueued
+):
+    admin = csrf_headers(tokens.admin)
+    refused = _create(
+        client,
+        admin,
+        sample_challenge,
+        evaluation_mode="notebook",
+        baseline_notebook=_file(NOTEBOOK, "baseline.ipynb"),
+    )
+    assert refused.status_code == 409
+    assert refused.get_json()["code"] == "ERR_NOTEBOOK_RUNS_UNAVAILABLE"
+    assert Task.query.count() == 0
+    assert _file_task(client, admin, sample_challenge).status_code == 200
+    assert enqueued.call_args.kwargs["queue"] == "score"
+
+
+def test_a_task_cannot_switch_to_notebook_without_a_notebook_runner(
+    client,
+    tokens,
+    csrf_headers,
+    sample_challenge,
+    db_session,
+    uploads_in_config,
+    no_notebook_runner,
+    enqueued,
+):
+    task = _task_with_files(db_session, sample_challenge)
+    refused = _update(client, csrf_headers(tokens.admin), task, evaluation_mode="notebook")
+    assert refused.status_code == 409
+    assert refused.get_json()["code"] == "ERR_NOTEBOOK_RUNS_UNAVAILABLE"
+    db_session.expire_all()
+    assert db_session.get(Task, task.id).evaluation_mode == "file"
+
+
+# ── Who may upload an evaluator, and only one that passes its self-test ──
+
+EVALUATOR_HEADER = (
+    b'METRIC_NAME = "my_eval"\n'
+    b'SUBMISSION_COLUMNS = [{"name": "id", "type": "int"}]\n'
+    b'LABELS_COLUMNS = [{"name": "id", "type": "int"}]\n'
+)
+WORKING_EVALUATOR = EVALUATOR_HEADER + (
+    b"def evaluate(submission, labels, options):\n    return {'my_eval': 1.0}\n"
+)
+BROKEN_EVALUATOR = EVALUATOR_HEADER + b"raise RuntimeError('broken on load')\n"
+
+
+@pytest.fixture
+def assigned_jury(create_user, sample_challenge, db_session, csrf_headers):
+    jury = create_user(username="jury_eval", role="jury", jury_challenges=[sample_challenge])
+    db_session.commit()
+    return csrf_headers(generate_token(jury.id, "jury"))
+
+
+def test_only_admins_upload_or_delete_an_evaluator(
+    client, sample_challenge, db_session, uploads_in_config, assigned_jury, enqueued
+):
+    created = _create(
+        client,
+        assigned_jury,
+        sample_challenge,
+        evaluation_mode="file",
+        evaluator_script=_file(WORKING_EVALUATOR, "eval.py"),
+    )
+    assert created.status_code == 403
+    assert created.get_json()["code"] == "ERR_FORBIDDEN"
+    assert Task.query.count() == 0
+    task = _task_with_files(db_session, sample_challenge)
+    for change in (
+        {"evaluator_script": _file(WORKING_EVALUATOR, "eval.py")},
+        {"delete_evaluator": "true"},
+    ):
+        refused = _update(client, assigned_jury, task, **change)
+        assert refused.status_code == 403
+        assert refused.get_json()["code"] == "ERR_FORBIDDEN"
+    db_session.expire_all()
+    assert db_session.get(Task, task.id).evaluator_script_path is None
+
+
+def test_an_evaluator_that_fails_its_self_test_is_refused(
+    client, tokens, csrf_headers, sample_challenge, db_session, uploads_in_config, enqueued
+):
+    admin = csrf_headers(tokens.admin)
+    created = _create(
+        client,
+        admin,
+        sample_challenge,
+        evaluation_mode="file",
+        evaluator_script=_file(BROKEN_EVALUATOR, "eval.py"),
+    )
+    assert created.status_code == 422
+    body = created.get_json()
+    assert (body["code"], body["field"]) == ("ERR_EVALUATOR_SELF_TEST_FAILED", "evaluator_script")
+    assert body["reason"] == "evaluator_crashed"
+    assert Task.query.count() == 0
+    task = _task_with_files(db_session, sample_challenge)
+    updated = _update(client, admin, task, evaluator_script=_file(BROKEN_EVALUATOR, "eval.py"))
+    assert updated.status_code == 422
+    assert updated.get_json()["code"] == "ERR_EVALUATOR_SELF_TEST_FAILED"
+    db_session.expire_all()
+    assert db_session.get(Task, task.id).custom_eval_code is None
+    working = _update(client, admin, task, evaluator_script=_file(WORKING_EVALUATOR, "eval.py"))
+    assert working.status_code == 200, working.get_json()
 
 
 @pytest.fixture

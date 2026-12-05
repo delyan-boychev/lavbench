@@ -29,6 +29,5 @@ class WorkerLogsResponse(BaseModel):
 
 class WorkerRunContentResponse(BaseModel):
     user_code: str | None = None
-    custom_eval_code: str | None = None
 
     model_config = RESPONSE_CONFIG

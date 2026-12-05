@@ -55,15 +55,50 @@ x-internal-env: &internal-env
   NANOCOLAB_ROSTER_LEAD_HOURS: "${NANOCOLAB_ROSTER_LEAD_HOURS:-24}"
   NANOCOLAB_ATTENDANCE_HEADROOM_PERCENT: "${NANOCOLAB_ATTENDANCE_HEADROOM_PERCENT:-5}"
 
-# Only the short-job worker dispatches runs, so only it gets the split secret
+# Only the short-job worker dispatches runs, so only it gets the dispatch settings
 x-dispatch-env: &dispatch-env
-  EVALUATION_SPLIT_SECRET: "${EVALUATION_SPLIT_SECRET:?EVALUATION_SPLIT_SECRET must be set in .env}"
+  NOTEBOOK_RUNNER: "${NOTEBOOK_RUNNER:-workers}"
   DEFAULT_TIME_LIMIT_SEC:
   DEFAULT_RAM_LIMIT_MB:
-  DEFAULT_PUBLIC_EVAL_PERCENTAGE:
   CUSTOM_EVALUATOR_TIME_LIMIT_SECONDS:
   CELERY_TASK_SOFT_TIME_LIMIT:
   CELERY_TASK_TIME_LIMIT:
+  SCORE_SOFT_TIME_LIMIT:
+  SCORE_TIME_LIMIT:
+
+# The score worker's allowlist: the database, the broker, the upload volume and the
+# scoring settings. Only it and the web server hold the split secret; no worker does
+x-score-env: &score-env
+  DATABASE_URL: "postgresql://${POSTGRES_USER:-lavbench_user}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-lavbench_db}"
+  CELERY_BROKER_URL: "redis://:${REDIS_PASSWORD}@redis:6379/0"
+  CACHE_REDIS_URL: "redis://:${REDIS_PASSWORD}@redis-cache:6379/1"
+  WORKER_ENCRYPTION_KEY: "${WORKER_ENCRYPTION_KEY:-${ENCRYPTION_KEY}}"
+  EVALUATION_SPLIT_SECRET: "${EVALUATION_SPLIT_SECRET:?EVALUATION_SPLIT_SECRET must be set in .env}"
+  UPLOAD_FOLDER: "/app/uploads"
+  REDIS_SSL_CA_CERTS: "${REDIS_SSL_CA_CERTS:-}"
+  REDIS_SSL_CERTFILE: "${REDIS_SSL_CERTFILE:-}"
+  REDIS_SSL_KEYFILE: "${REDIS_SSL_KEYFILE:-}"
+  REDIS_SSL_CERT_REQS: "${REDIS_SSL_CERT_REQS:-required}"
+  WORKER_ROLE: "score"
+  # One CPU per slot: scoring and its Parquet reads stay single-threaded
+  OMP_NUM_THREADS: "1"
+  DB_POOL_SIZE: "${DB_POOL_SIZE:-10}"
+  DB_MAX_OVERFLOW: "${DB_MAX_OVERFLOW:-10}"
+  DEFAULT_PUBLIC_EVAL_PERCENTAGE:
+  CUSTOM_EVALUATOR_TIME_LIMIT_SECONDS:
+  CUSTOM_EVALUATOR_MEMORY_MB:
+  CUSTOM_EVALUATOR_OUTPUT_BYTES:
+  SCORE_SOFT_TIME_LIMIT:
+  SCORE_TIME_LIMIT:
+  MAX_PARQUET_FILE_BYTES:
+  MAX_PARQUET_UNCOMPRESSED_BYTES:
+  MAX_PARQUET_ROWS:
+  MAX_PARQUET_COLUMNS:
+  MAX_PARQUET_DECODED_BYTES:
+  SUBMISSION_CHECK_TIME_LIMIT_SECONDS:
+  SUBMISSION_CHECK_MEMORY_MB:
+  SUBMISSION_CHECK_MAX_MEMORY_MB:
+  MAX_EVALUATOR_RESULT_BYTES:
 
 # Both internal workers share this definition; only the queues they consume differ
 x-internal-worker: &internal-worker
@@ -280,6 +315,7 @@ services:
       - WORKER_PUBLIC_KEYS_JSON=${WORKER_PUBLIC_KEYS_JSON:?WORKER_PUBLIC_KEYS_JSON must be set in .env}
       - WORKER_CAPABILITY_SECRET=${WORKER_CAPABILITY_SECRET:?WORKER_CAPABILITY_SECRET must be set in .env}
       - EVALUATION_SPLIT_SECRET=${EVALUATION_SPLIT_SECRET:?EVALUATION_SPLIT_SECRET must be set in .env}
+      - NOTEBOOK_RUNNER=${NOTEBOOK_RUNNER:-workers}
       - REDIS_SSL_CA_CERTS=${REDIS_SSL_CA_CERTS:-}
       - REDIS_SSL_CERTFILE=${REDIS_SSL_CERTFILE:-}
       - REDIS_SSL_KEYFILE=${REDIS_SSL_KEYFILE:-}
@@ -392,6 +428,52 @@ services:
     <<: *internal-worker
     container_name: lavbench_worker_long
     command: sh -c 'celery -A tasks.celery worker --loglevel=info -Q internal_long -c $${CELERY_WORKER_CONCURRENCY:-2}'
+
+  # 6c. Score worker: scores every submission and baseline, custom evaluators included
+  # (each in a sandboxed subprocess); it never runs a notebook and needs no Docker socket
+  celery_score:
+    build: *backend-build
+    container_name: lavbench_score
+    restart: always
+    init: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    # Bounds every process and thread of the container, evaluators included
+    pids_limit: 512
+    # One CPU per slot
+    cpu_period: 100000
+    cpu_quota: ${SCORE_WORKER_CONCURRENCY:-6}00000
+    mem_limit: ${SCORE_WORKER_MEMORY:-6g}
+    environment: *score-env
+    command: celery -A tasks.celery worker --loglevel=info -Q score -c ${SCORE_WORKER_CONCURRENCY:-6} -n score@%h
+    depends_on:
+      redis:
+        condition: service_healthy
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      redis-cache:
+        condition: service_healthy
+    volumes:
+      - uploads_data:/app/uploads
+      - logs_data:/app/logs
+      - ./certs:/etc/ssl/certs/redis:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "celery -A tasks.celery inspect ping --timeout 5 || exit 1",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
 
   # 7. React Frontend & Nginx Router
   frontend:

@@ -1,15 +1,18 @@
 """Tests for the watchdog task."""
 
 import json
+import time
 from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
 
-from config import Config
 from models import Challenge, Submission, Task, User, db
-from tasks import LOST_MESSAGE_CHECK_SECONDS, watchdog_stuck_submissions
+from services.scoring import score_time_limits
+from tasks import CLAIM_OVERRUN_SECONDS, LOST_MESSAGE_CHECK_SECONDS, watchdog_stuck_submissions
+from utils.cache_utils import attempt_claimed_key, get_coordination_client, mark_attempt_pending
 from utils.dates import utcnow
+from utils.metadata import HANDOFF_SECONDS
 
 
 class TestWatchdogStuckSubmissions:
@@ -135,16 +138,8 @@ class TestWatchdogStuckSubmissions:
         result = watchdog_stuck_submissions()
         assert result.get("timed_out", 0) >= 1
 
-    def _scoring_task(self):
-
-        self.task.custom_eval_code = "def evaluate(a, b, c):\n    return {}\n"
-        self.task.metrics_config = {"custom_score": {"weight": 1.0}}
-        db.session.commit()
-        # Run allowance 1.5 * 300 s, plus 120 s base and one evaluator run
-        return 450 + 120 + Config.CUSTOM_EVALUATOR_TIME_LIMIT_SECONDS
-
-    def test_spares_a_notebook_submission_that_is_still_scoring(self):
-        allowance = self._scoring_task()
+    def test_spares_a_run_within_its_time_and_hand_off(self):
+        allowance = int(300 * 1.5) + HANDOFF_SECONDS
         sub = self._create_submission(
             "running", executed_at=utcnow() - timedelta(seconds=allowance - 30)
         )
@@ -152,17 +147,20 @@ class TestWatchdogStuckSubmissions:
         db.session.commit()
         assert watchdog_stuck_submissions().get("timed_out", 0) == 0
 
-    def test_catches_a_notebook_submission_past_run_and_scoring_time(self):
-        allowance = self._scoring_task()
+    def test_catches_a_run_past_its_time_and_hand_off_whatever_its_scoring(self):
+        # Scoring is the score service's own job, so an evaluator adds no time here
+        self.task.custom_eval_code = "def evaluate(a, b, c):\n    return {}\n"
+        self.task.metrics_config = {"custom_score": {"weight": 1.0}}
+        allowance = int(300 * 1.5) + HANDOFF_SECONDS
         sub = self._create_submission(
             "running", executed_at=utcnow() - timedelta(seconds=allowance + 30)
         )
         sub.time_limit_snapshot = 300
         db.session.commit()
         assert watchdog_stuck_submissions().get("timed_out", 0) >= 1
-        assert "scoring time" in Submission.query.first().logs
+        assert "worker lost" in Submission.query.first().logs
 
-    def test_recovered_from_fallback(self):
+    def test_a_fallback_never_writes_a_score(self):
         from utils.cache_utils import get_redis_client
 
         r = get_redis_client()
@@ -178,6 +176,7 @@ class TestWatchdogStuckSubmissions:
             "detailed_status": "done",
             "public_score": 0.9,
             "private_score": 0.8,
+            "metrics_payload_pub": {"accuracy": 0.9},
             "logs": "recovered via fallback",
         }
         r.set(f"worker:attempt:{sub.celery_task_id}", "worker-watchdog", ex=3600)
@@ -190,11 +189,24 @@ class TestWatchdogStuckSubmissions:
 
         db.session.expire_all()
         updated = db.session.get(Submission, sub.id)
-        assert updated.status == "completed"
-        assert updated.public_score == 0.9
-        assert updated.private_score == 0.8
+        # Only the server's score step completes a run
+        assert updated.status == "failed"
+        assert (updated.public_score, updated.private_score) == (None, None)
+        assert updated.metrics_payload_public is None
 
-    def test_fallback_keeps_the_failure_code_and_evaluator_environment(self):
+    @pytest.mark.parametrize(
+        ("detailed", "reported", "expected_detailed", "expected_code"),
+        [
+            ("failed", "runtime_error", "failed", "runtime_error"),
+            # Scoring verdicts come only from the server
+            ("failed", "metric_missing", "failed", None),
+            # A platform failure carries no verdict of the student's code
+            ("failed_infra", "timeout", "failed_infra", None),
+        ],
+    )
+    def test_fallback_keeps_only_a_worker_failure_code(
+        self, detailed, reported, expected_detailed, expected_code
+    ):
         from utils.cache_utils import get_redis_client
 
         r = get_redis_client()
@@ -206,8 +218,8 @@ class TestWatchdogStuckSubmissions:
             "attempt_id": sub.celery_task_id,
             "worker_id": "worker-watchdog",
             "status": "failed",
-            "detailed_status": "failed",
-            "failure_code": "metric_missing",
+            "detailed_status": detailed,
+            "failure_code": reported,
             "evaluator_env_sha256": "a" * 64,
         }
         r.set(f"worker:attempt:{sub.celery_task_id}", "worker-watchdog", ex=3600)
@@ -218,8 +230,12 @@ class TestWatchdogStuckSubmissions:
 
         db.session.expire_all()
         updated = db.session.get(Submission, sub.id)
-        assert (updated.status, updated.failure_code) == ("failed", "metric_missing")
-        assert updated.evaluator_env_sha256 == "a" * 64
+        assert (updated.status, updated.detailed_status, updated.failure_code) == (
+            "failed",
+            expected_detailed,
+            expected_code,
+        )
+        assert updated.evaluator_env_sha256 is None
 
     def test_fallback_clears_redis_key(self):
         from utils.cache_utils import get_redis_client
@@ -275,11 +291,11 @@ class TestWatchdogStuckSubmissions:
     def _fallback(self, sub, worker_id):
         return json.dumps(
             {
-                "status": "completed",
-                "detailed_status": "done",
+                "status": "failed",
+                "detailed_status": "failed",
+                "failure_code": "runtime_error",
                 "attempt_id": sub.celery_task_id,
                 "worker_id": worker_id,
-                "public_score": 0.7,
             }
         )
 
@@ -300,8 +316,7 @@ class TestWatchdogStuckSubmissions:
         assert result["recovered"] == 1
         db.session.expire_all()
         updated = db.session.get(Submission, sub.id)
-        assert updated.status == "completed"
-        assert updated.public_score == 0.7
+        assert (updated.status, updated.failure_code) == ("failed", "runtime_error")
 
     def test_fallback_rejected_while_another_worker_holds_the_lease(self):
         from utils.cache_utils import get_coordination_client
@@ -374,3 +389,55 @@ class TestWatchdogStuckSubmissions:
         mocker.patch.object(tasks.celery.control, "revoke", side_effect=Exception("broker down"))
         result = watchdog_stuck_submissions()
         assert result.get("timed_out", 0) >= 1
+
+    # ── Runs in their score job ──
+
+    def _score_row(self, status="running", sent_ago=LOST_MESSAGE_CHECK_SECONDS + 60, **fields):
+        sub = self._create_submission(status, **fields)
+        sub.queue_name = "score"
+        sub.detailed_status = "evaluating" if status == "running" else status
+        sent = (utcnow() - timedelta(seconds=sent_ago)).timestamp()
+        sub.celery_task_id = f"score_{int(sent * 1000):016d}_{sub.id}"
+        db.session.commit()
+        return sub
+
+    def _claim(self, sub, seconds_ago):
+        get_coordination_client().set(
+            attempt_claimed_key(sub.celery_task_id), str(time.time() - seconds_ago)
+        )
+
+    def _reload(self, sub):
+        db.session.expire_all()
+        return db.session.get(Submission, sub.id)
+
+    @pytest.mark.parametrize("status", ["queued", "running"])
+    def test_an_unclaimed_score_job_whose_message_is_lost_fails_as_platform(self, status):
+        sub = self._score_row(status)
+        assert watchdog_stuck_submissions()["timed_out"] == 1
+        ended = self._reload(sub)
+        assert (ended.status, ended.detailed_status) == ("failed", "failed_infra")
+        assert "scoring message was lost" in ended.logs
+
+    def test_an_unclaimed_score_job_waits_while_its_message_is_pending(self):
+        sub = self._score_row()
+        mark_attempt_pending(sub.celery_task_id)
+        recent = self._score_row(sent_ago=60)
+        assert watchdog_stuck_submissions()["timed_out"] == 0
+        assert self._reload(sub).status == "running"
+        assert self._reload(recent).status == "running"
+
+    def test_a_claimed_score_job_past_its_limit_fails(self):
+        sub = self._score_row()
+        _soft, hard = score_time_limits(self.task)
+        self._claim(sub, hard + CLAIM_OVERRUN_SECONDS + 60)
+        assert watchdog_stuck_submissions()["timed_out"] == 1
+        ended = self._reload(sub)
+        assert (ended.status, ended.detailed_status) == ("failed", "failed_infra")
+        assert "score service lost" in ended.logs
+
+    def test_a_claimed_score_job_within_its_limit_stays(self):
+        # A notebook run executed long ago; its score job has its own limit
+        sub = self._score_row(executed_at=utcnow() - timedelta(seconds=5000))
+        self._claim(sub, 60)
+        assert watchdog_stuck_submissions()["timed_out"] == 0
+        assert self._reload(sub).status == "running"

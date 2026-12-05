@@ -20,23 +20,20 @@ from kombu.common import Broadcast
 
 from config import Config
 from config.log_config import RemoteShipHandler, setup_logging
-from services.hf_zip import SHA256_RE
 from services.submission_status import (
     ACTIVE_STATUSES,
     FAILED,
-    FAILURE_CODES,
-    FAILURE_DETAILS,
     INFRA_FAILURE,
     QUEUED,
     RUNNING,
-    TERMINAL_STATUSES,
+    WORKER_FAILURE_CODES,
     predecessors,
     transition,
 )
-from utils.cache_utils import EVALUATION_PRIORITY_STEPS
+from utils.cache_utils import EVALUATION_PRIORITY_STEPS, EVALUATION_QUEUES, SCORE_QUEUE
 from utils.dates import utcnow
 
-from .task_modules.submission_runner import run_eval_submission
+from .task_modules.submission_runner import run_notebook_submission
 from .task_modules.system import (
     BACKUP_DISPATCH_KEY,
     LAST_AUTO_BACKUP_KEY,
@@ -68,13 +65,20 @@ DISPATCH_ONLY = has_app_context()
 if not DISPATCH_ONLY:
     setup_logging("celery")
 
-# Worker role capabilities (see Config._worker_role). Only 'server' and
-# 'internal' boot a full app; 'eval' and 'scheduler' run a bare Celery
-# instance (eval publishes results over HTTP, scheduler only dispatches)
+# Worker role capabilities (see Config._worker_role). 'server', 'internal' and 'score'
+# boot a full app; 'eval' and 'scheduler' run a bare Celery instance (eval reports over
+# HTTP, scheduler only dispatches)
 HAS_APP = Config.HAS_APP
 IS_EVAL_WORKER = Config.IS_EVAL_WORKER
 RUNS_EVALUATION = Config.RUNS_EVALUATION
 RUNS_INTERNAL = Config.RUNS_INTERNAL
+RUNS_SCORING = Config.RUNS_SCORING
+
+if RUNS_SCORING and not DISPATCH_ONLY:
+    from utils.limited_process import make_non_dumpable
+
+    # Evaluators run as this user: they must not read this process's memory or environment
+    make_non_dumpable()
 
 if IS_EVAL_WORKER and Config.WORKER_LOG_SHIP_URL:
     ship_url = Config.WORKER_LOG_SHIP_URL
@@ -144,7 +148,7 @@ configure_celery_ssl(celery)
 
 # Jobs that can run for most of an hour, kept off "internal" so the leaderboard never waits
 INTERNAL_LONG_QUEUE = "internal_long"
-EVALUATION_QUEUES = ("cpu_queue", "gpu_queue")
+
 # Per-host upkeep reaches every evaluation host through a fanout exchange, so the
 # evaluation queues carry only evaluations (Celery "Routing Tasks > Broadcast")
 HOST_MAINTENANCE_QUEUE = "host_maintenance"
@@ -171,7 +175,7 @@ celery.conf.update(
     task_queues=(
         *(
             Queue(name)  # type: ignore[no-untyped-call]
-            for name in ("celery", "internal", INTERNAL_LONG_QUEUE, *EVALUATION_QUEUES)
+            for name in ("celery", "internal", INTERNAL_LONG_QUEUE, *EVALUATION_QUEUES, SCORE_QUEUE)
         ),
         Broadcast(HOST_MAINTENANCE_QUEUE),  # type: ignore[no-untyped-call]
     ),
@@ -347,24 +351,10 @@ def _fail_as_platform_failure(
 ) -> None:
     """End a run as ``failed_infra``: through the database here, or reported by a worker."""
     if HAS_APP and app:
-        with app.app_context():
-            if not transition(
-                submission_id,
-                FAILED,
-                from_statuses=ACTIVE_STATUSES,
-                detailed_status=INFRA_FAILURE,
-                attempt_id=attempt_id,
-            ):
-                db.session.rollback()
-                return
-            sub = db.session.get(Submission, submission_id)
-            sub.logs = (sub.logs or "") + f"\n{message}"
-            db.session.commit()
-            from services.baseline_service import apply_baseline_outcome
-            from utils.sse_utils import publish_submission_status
+        from services.scoring import end_as_platform_failure
 
-            apply_baseline_outcome(sub)
-            publish_submission_status(submission_id, FAILED)
+        with app.app_context():
+            end_as_platform_failure(submission_id, attempt_id, message)
     elif IS_EVAL_WORKER and metadata:
         from utils.worker_auth import WorkerCapabilityClaimError, fetch_submission_capabilities
         from utils.worker_utils import report_status_to_server
@@ -387,10 +377,10 @@ def _fail_as_platform_failure(
     acks_late=True,
     reject_on_worker_lost=True,
 )
-def evaluate_submission(
+def execute_submission(
     self: CeleryTask, submission_id: Any, metadata: dict[str, Any] | None = None
 ) -> Any:
-    """Celery task: run a competitor submission through the evaluation pipeline in Docker."""
+    """Celery task: run a notebook submission in the sandbox and hand its Parquet to the server."""
     if metadata:
         from utils.worker_utils import use_worker_server_url
 
@@ -410,7 +400,9 @@ def evaluate_submission(
         return None
     retrying = False
     try:
-        return run_eval_submission(self, submission_id, metadata, app, db, Submission, Challenge)
+        return run_notebook_submission(
+            self, submission_id, metadata, app, db, Submission, Challenge
+        )
     except Retry:
         retrying = True
         raise
@@ -435,6 +427,50 @@ def evaluate_submission(
         # Not reached when the process is killed, which is what the count records; a retry is
         # the same run again, so its count carries over
         if not retrying:
+            _end_delivery(attempt_id)
+
+
+@celery.task(
+    bind=True,
+    soft_time_limit=Config.SCORE_SOFT_TIME_LIMIT,
+    time_limit=Config.SCORE_TIME_LIMIT,
+    acks_late=True,
+    reject_on_worker_lost=True,
+)
+def score_submission(self: CeleryTask, submission_id: str) -> Any:
+    """Celery task: score one submission on the server, in either mode."""
+    if not RUNS_SCORING or app is None:
+        return {"skipped": "role_not_score"}
+    from services.scoring import end_as_platform_failure, run_score_step
+
+    attempt_id = self.request.id
+    deliveries = _start_delivery(attempt_id)
+    with app.app_context():
+        try:
+            if deliveries > Config.EVALUATION_MAX_DELIVERIES:
+                # Acknowledging ends the redelivery loop of a job that keeps killing its process
+                end_as_platform_failure(
+                    submission_id,
+                    attempt_id,
+                    f"[SCORER LOST] The scoring process ended {deliveries - 1} times while "
+                    "scoring this run (for example out of memory), so it was stopped.",
+                )
+                return None
+            return run_score_step(submission_id, attempt_id)
+        except SoftTimeLimitExceeded:
+            db.session.rollback()
+            end_as_platform_failure(
+                submission_id, attempt_id, "[TIMEOUT] Scoring exceeded its time limit."
+            )
+            return None
+        except Exception:
+            db.session.rollback()
+            logger.exception("Score job of submission %s failed", submission_id)
+            end_as_platform_failure(
+                submission_id, attempt_id, "[PLATFORM] Scoring failed on the server."
+            )
+            return None
+        finally:
             _end_delivery(attempt_id)
 
 
@@ -538,7 +574,7 @@ def watchdog_stuck_submissions() -> dict[str, Any]:
         return {"skipped": "role_not_internal"}
     if not app:
         return {"skipped": "no_app_context"}
-    from utils.metadata import SCORING_BASE_SECONDS, scoring_time_budget
+    from utils.metadata import HANDOFF_SECONDS
 
     mark_scheduler_tick()
     with app.app_context():
@@ -565,7 +601,7 @@ def watchdog_stuck_submissions() -> dict[str, Any]:
                 ended.append((sub_id, fb["status"], is_baseline))
 
         # 2. Time out stuck submissions with dynamic per-task timeout
-        lost = _lost_queued_submissions()
+        lost = _lost_messages()
         timed_out_candidates = Submission.query.filter(
             Submission.status.in_(ACTIVE_STATUSES),
             Submission.executed_at.is_(None),
@@ -589,16 +625,16 @@ def watchdog_stuck_submissions() -> dict[str, Any]:
             # The runner enforces the time limit inside the sandbox, so a run still
             # going at 1.5x the limit means its worker was lost; like a submission no
             # worker ever took, that is the platform's failure and costs no quota
-            if sub.executed_at:
-                # The scoring step runs after the code, with its own budget in both modes
-                scoring = scoring_time_budget(sub.task) if sub.task else SCORING_BASE_SECONDS
-                max_runtime = timedelta(seconds=int(task_time_limit * 1.5) + scoring)
+            if sub.queue_name == SCORE_QUEUE:
+                score_reason = _score_overdue(sub, now, lost)
+                if score_reason is None:
+                    continue
+                reason = score_reason
+            elif sub.executed_at:
+                max_runtime = timedelta(seconds=int(task_time_limit * 1.5) + HANDOFF_SECONDS)
                 if now - sub.executed_at <= max_runtime:
                     continue
-                reason = (
-                    f"worker lost, run time limit ({task_time_limit}s) "
-                    f"plus scoring time ({scoring}s) exceeded"
-                )
+                reason = f"worker lost, run time limit ({task_time_limit}s) exceeded"
             elif sub.status == QUEUED:
                 # A queued run waits however long the queue is, unless its message is gone
                 if sub.id not in lost:
@@ -708,40 +744,26 @@ def _owned_fallbacks(r: Any) -> list[tuple[Any, Any, bool, dict[str, Any]]]:
 
 
 def _apply_fallback(submission_id: Any, fb: dict[str, Any]) -> bool:
-    """Write a worker's stored final result if the run is still waiting for it."""
+    """Write a worker's stored end of a run if the run is still waiting for it.
+
+    A worker only ever ends a run as failed: a run that produced its Parquet is scored
+    on the server, so a stored result never carries a score.
+    """
     from utils.cache_utils import get_coordination_client, submission_fallback_key
 
-    status = fb.get("status")
-    if status not in TERMINAL_STATUSES:
-        status = FAILED
-    fb["status"] = status
-    detailed = fb.get("detailed_status")
-    valid = isinstance(detailed, str) and len(detailed) <= 100
-    if not valid or (detailed in FAILURE_DETAILS and status != FAILED):
-        detailed = status
+    fb["status"] = FAILED
+    # Only a platform failure keeps its detail; any other stored end is a plain failure
+    detailed = INFRA_FAILURE if fb.get("detailed_status") == INFRA_FAILURE else FAILED
     fields: dict[str, Any] = {}
     try:
-        if fb.get("public_score") is not None:
-            fields["public_score"] = float(fb["public_score"])
-        if fb.get("private_score") is not None:
-            fields["private_score"] = float(fb["private_score"])
         if fb.get("execution_time_ms") is not None:
             fields["execution_time_ms"] = int(fb["execution_time_ms"])
-        if fb.get("evaluation_time_ms") is not None:
-            fields["evaluation_time_ms"] = int(fb["evaluation_time_ms"])
-        if fb.get("metrics_payload_pub"):
-            fields["metrics_payload_public"] = fb["metrics_payload_pub"]
-        if fb.get("metrics_payload_priv"):
-            fields["metrics_payload_private"] = fb["metrics_payload_priv"]
-        if status == FAILED and fb.get("failure_code") in FAILURE_CODES:
+        if detailed != INFRA_FAILURE and fb.get("failure_code") in WORKER_FAILURE_CODES:
             fields["failure_code"] = fb["failure_code"]
-        env_hash = fb.get("evaluator_env_sha256")
-        if isinstance(env_hash, str) and SHA256_RE.fullmatch(env_hash):
-            fields["evaluator_env_sha256"] = env_hash
         applied = transition(
             submission_id,
-            status,
-            from_statuses=predecessors(status),
+            FAILED,
+            from_statuses=predecessors(FAILED),
             detailed_status=detailed,
             attempt_id=fb["attempt_id"],
             fields=fields,
@@ -770,53 +792,96 @@ CLAIM_OVERRUN_SECONDS = 300
 UNKNOWN_CLAIM_LIMIT = timedelta(days=1)
 
 
-def _lost_queued_submissions() -> set[Any]:
-    """Queued runs older than ten minutes whose message is neither pending nor in the broker."""
-    from utils.cache_utils import EVAL_PENDING_SET, broker_message_ids, get_coordination_client
+def _lost_messages() -> set[Any]:
+    """Unclaimed runs sent over ten minutes ago whose message is neither pending nor in the broker.
+
+    Queued runs of either step, and notebook runs whose Parquet waits for the score service.
+    """
+    from services.scoring import attempt_sent_at
+    from utils.cache_utils import (
+        EVAL_PENDING_SET,
+        attempt_claimed_key,
+        broker_message_ids,
+        get_coordination_client,
+    )
 
     cutoff = utcnow() - timedelta(seconds=LOST_MESSAGE_CHECK_SECONDS)
     rows = (
-        db.session.query(Submission.id, Submission.celery_task_id)
-        .filter(Submission.status == QUEUED, Submission.created_at < cutoff)
+        db.session.query(Submission.id, Submission.celery_task_id, Submission.created_at)
+        .filter(
+            (Submission.status == QUEUED)
+            | ((Submission.status == RUNNING) & (Submission.queue_name == SCORE_QUEUE))
+        )
         .all()
     )
+    sent = [
+        (sid, attempt)
+        for sid, attempt, created in rows
+        if (attempt_sent_at(attempt) or created) < cutoff
+    ]
     # A queued row without an attempt id was never sent, so no worker can take it
-    unsent = {sid for sid, attempt in rows if not attempt}
-    rows = [(sid, attempt) for sid, attempt in rows if attempt]
+    unsent = {sid for sid, attempt in sent if not attempt}
+    sent = [(sid, attempt) for sid, attempt in sent if attempt]
     r = get_coordination_client()
-    if not rows or r is None:
+    if not sent or r is None:
         return unsent
     try:
         pipe = r.pipeline(transaction=False)
-        for _sid, attempt in rows:
+        for _sid, attempt in sent:
             pipe.sismember(EVAL_PENDING_SET, attempt)
+            pipe.exists(attempt_claimed_key(attempt))
+        answers = pipe.execute()
         suspects = [
             (sid, attempt)
-            for (sid, attempt), pending in zip(rows, pipe.execute(), strict=True)
-            if not pending
+            for index, (sid, attempt) in enumerate(sent)
+            if not answers[2 * index] and not answers[2 * index + 1]
         ]
         if not suspects:
             return unsent
-        from services.status_service import EVALUATION_QUEUES
-
-        in_broker = broker_message_ids(EVALUATION_QUEUES)
+        in_broker = broker_message_ids((*EVALUATION_QUEUES, SCORE_QUEUE))
     except Exception as e:
         logger.warning("Watchdog: could not check queued messages: %s", e)
         return unsent
     return unsent | {sid for sid, attempt in suspects if attempt not in in_broker}
 
 
+def _claimed_at(attempt_id: str | None) -> float | None:
+    from utils.cache_utils import attempt_claimed_key, get_coordination_client
+
+    r = get_coordination_client()
+    if r is None or not attempt_id:
+        return None
+    with contextlib.suppress(Exception):
+        raw = r.get(attempt_claimed_key(attempt_id))
+        return float(raw) if raw else None
+    return None
+
+
+def _score_overdue(sub: Any, now: datetime, lost: set[Any]) -> str | None:
+    """Why a run waiting for or in its score job has failed, or None while it may go on.
+
+    A job waits in the score queue however long the queue is, unless its message is gone;
+    once the score service took it, it ends within its own hard time limit.
+    """
+    from services.scoring import score_time_limits
+
+    # The claim moves a row to running, so a queued one needs no Redis lookup per scan
+    claimed_at = None if sub.status == QUEUED else _claimed_at(sub.celery_task_id)
+    if claimed_at is None:
+        if sub.id in lost:
+            return "its scoring message was lost before the score service took it"
+        return None
+    _soft, hard = score_time_limits(sub.task)
+    if now.timestamp() - claimed_at <= hard + CLAIM_OVERRUN_SECONDS:
+        return None
+    return f"score service lost, scoring time limit ({hard}s) exceeded"
+
+
 def _claimed_run_overdue(sub: Any, now: datetime) -> bool:
     """A claimed run whose container never started within its hard time limit."""
-    from utils.cache_utils import attempt_claimed_key, get_coordination_client
     from utils.metadata import hf_prep_seconds
 
-    claimed_at = None
-    r = get_coordination_client()
-    if r is not None and sub.celery_task_id:
-        with contextlib.suppress(Exception):
-            raw = r.get(attempt_claimed_key(sub.celery_task_id))
-            claimed_at = float(raw) if raw else None
+    claimed_at = _claimed_at(sub.celery_task_id)
     if claimed_at is None:
         return bool(now - sub.created_at > UNKNOWN_CLAIM_LIMIT)
     hf_size = sub.task.hf_zip_size if sub.task else None
@@ -1065,8 +1130,8 @@ celery.conf.beat_schedule = {
     ),
 }
 
-# Role-gated task registration. 'internal' workers handle only system tasks;
-# 'eval' workers handle only evaluation/image tasks; the main server runs all
+# Role-gated task registration. 'internal' workers handle only system tasks, 'eval'
+# workers only notebook runs, 'score' workers only score jobs; the main server runs all
 INTERNAL_TASKS = {
     "tasks.check_and_backup",
     "tasks.recalculate_dirty_leaderboards",
@@ -1079,10 +1144,15 @@ INTERNAL_TASKS = {
     "tasks.watchdog_stuck_submissions",
 }
 EVALUATION_TASKS = {
-    "tasks.evaluate_submission",
+    "tasks.execute_submission",
     "tasks.prune_docker_images",
 }
+SCORING_TASKS = {"tasks.score_submission"}
 
+if not RUNS_SCORING:
+    for tname in SCORING_TASKS:
+        with contextlib.suppress(KeyError):
+            celery.tasks.unregister(tname)
 if not RUNS_EVALUATION:
     for tname in EVALUATION_TASKS:
         with contextlib.suppress(KeyError):

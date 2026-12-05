@@ -133,14 +133,19 @@ def sweep_task_dirs(now: float | None = None) -> int:
 
 
 def readiness_problems(task: Task) -> list[str]:
-    """Codes that refuse submissions: the stored ones, and the scoring files a task lacks
-    (labels.parquet, and a file task's baseline_submission.parquet), never stored."""
+    """Codes that refuse submissions: the stored ones, the scoring files a task lacks
+    (labels.parquet, and a file task's baseline_submission.parquet), and a notebook task
+    on a platform that runs no notebooks; the derived ones are never stored."""
+    from services.execution import notebook_runs_available
+
     codes = {c for c in task.problem_codes or [] if isinstance(c, str)}
     names = {entry.get("filename") for entry in _entries(task)}
     if LABELS_FILE not in names:
         codes.add("ERR_TASK_LABELS_MISSING")
     if task.is_file_mode and BASELINE_SUBMISSION_FILE not in names:
         codes.add("ERR_BASELINE_SUBMISSION_MISSING")
+    if not task.is_file_mode and not notebook_runs_available():
+        codes.add("ERR_NOTEBOOK_RUNS_UNAVAILABLE")
     return sorted(codes)
 
 

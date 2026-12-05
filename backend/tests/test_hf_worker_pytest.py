@@ -138,8 +138,6 @@ def _metadata(**overrides):
         "ram_limit": 4096,
         "gpu_required": False,
         "base_docker_image": "python:3.10-slim",
-        "metrics_config": {"accuracy": {"weight": 1.0}},
-        "public_eval_percentage": 100,
         "challenge_id": 789,
         "user_code": "print('hello')",
         "submission_id": "sub_hf_1",
@@ -157,7 +155,7 @@ def runner(mocker):
     mocker.patch.object(sr, "fetch_submission_capabilities", return_value=None)
     mocker.patch(
         "utils.worker_utils.fetch_submission_run_content",
-        side_effect=lambda metadata: (metadata.get("user_code"), None),
+        side_effect=lambda metadata: metadata.get("user_code"),
     )
     mocker.patch.object(sr, "check_docker_available", return_value=True)
     mocker.patch.object(sr, "_get_client", return_value=MagicMock())
@@ -170,7 +168,7 @@ def runner(mocker):
 
 
 def _run(metadata):
-    return sr.run_eval_submission(
+    return sr.run_notebook_submission(
         self_task=None,
         submission_id="sub_hf_1",
         metadata=metadata,

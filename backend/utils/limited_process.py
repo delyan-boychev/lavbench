@@ -3,32 +3,33 @@
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import json
 import os
+import shutil
 import signal
 import subprocess
 from dataclasses import dataclass
 
+from utils.limited_launcher import SANDBOX_UNAVAILABLE_EXIT
+
 _OUTPUT_TAIL_BYTES = 4000
 
-# Applies the limits before the script's own code runs, then runs the script as __main__
-_LAUNCHER = '''\
-"""Trusted launcher: limit this process, then run the script named in argv."""
-import json
-import resource
-import runpy
-import sys
+# Applies the limits (and the sandbox) before the script's own code runs, then runs it
+_LAUNCHER_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "limited_launcher.py")
+_PR_SET_DUMPABLE = 4
 
-for name, (soft, hard) in json.loads(sys.argv[1]).items():
-    kind = getattr(resource, name)
-    current_hard = resource.getrlimit(kind)[1]
-    if current_hard != resource.RLIM_INFINITY:
-        hard = min(hard, current_hard)
-        soft = min(soft, hard)
-    resource.setrlimit(kind, (soft, hard))
-sys.argv = sys.argv[2:]
-runpy.run_path(sys.argv[0], run_name="__main__")
-'''
+
+@dataclass(frozen=True)
+class Sandbox:
+    """What a sandboxed child may touch: read these paths, write these existing files.
+
+    Everything else on the filesystem is out of reach (Landlock), and it cannot open
+    sockets, start processes or programs, or trace other processes (seccomp).
+    """
+
+    read: tuple[str, ...]
+    write: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -36,6 +37,23 @@ class LimitedResult:
     returncode: int
     timed_out: bool
     output_tail: str
+
+    @property
+    def sandbox_failed(self) -> bool:
+        """The kernel refused the sandbox, so the script never ran."""
+        return self.returncode == SANDBOX_UNAVAILABLE_EXIT
+
+
+def make_non_dumpable() -> bool:
+    """Keep other processes of this user from reading this one's memory and /proc/<pid>/environ.
+
+    Inherited by forked children (Celery's pool) but reset by every execve.
+    """
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        return bool(libc.prctl(_PR_SET_DUMPABLE, 0, 0, 0, 0) == 0)
+    except (OSError, AttributeError):
+        return False
 
 
 def child_env(workdir: str, python: str) -> dict[str, str]:
@@ -54,6 +72,8 @@ def child_env(workdir: str, python: str) -> dict[str, str]:
         # Arrow's default allocator and glibc arenas reserve address space that RLIMIT_AS counts
         "ARROW_DEFAULT_MEMORY_POOL": "system",
         "MALLOC_ARENA_MAX": "2",
+        # Children start no processes, so joblib need not probe for multiprocessing
+        "JOBLIB_MULTIPROCESSING": "0",
     }
 
 
@@ -93,29 +113,32 @@ def run_limited(
     memory_mb: int,
     time_limit: int,
     max_file_bytes: int,
+    sandbox: Sandbox | None = None,
 ) -> LimitedResult:
     """Run *script* with the *python* interpreter in *workdir* under the limits.
 
-    The whole process group dies at the end.
+    With a *sandbox* the child also runs under ``Sandbox``'s rules; a kernel that cannot
+    apply them ends the child before the script runs (``sandbox_failed``). The whole
+    process group dies at the end, and the child dies with its parent.
 
     Raises ``OSError`` when the child cannot start.
     """
     launcher = os.path.join(workdir, "launcher.py")
     target = os.path.join(workdir, "script.py")
     output = os.path.join(workdir, "output.log")
-    with open(launcher, "w", encoding="utf-8") as f:
-        f.write(_LAUNCHER)
+    shutil.copyfile(_LAUNCHER_PATH, launcher)
     with open(target, "w", encoding="utf-8") as f:
         f.write(script)
-    command = [
-        python,
-        "-I",
-        "-B",
-        launcher,
-        json.dumps(limits(memory_mb, time_limit, max_file_bytes)),
-        target,
-        *args,
-    ]
+    config: dict[str, object] = {
+        "parent": os.getpid(),
+        "limits": limits(memory_mb, time_limit, max_file_bytes),
+    }
+    if sandbox is not None:
+        config["sandbox"] = {
+            "read": [workdir, *sandbox.read],
+            "write": list(sandbox.write),
+        }
+    command = [python, "-I", "-B", launcher, json.dumps(config), target, *args]
     timed_out = False
     with open(output, "wb") as log_file:
         proc = subprocess.Popen(  # noqa: S603 - fixed interpreter and trusted script

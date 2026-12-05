@@ -295,6 +295,16 @@ def _label_stats(rules: ParquetRules) -> dict[str, Any] | Problem:
     return dict(built["stats"])
 
 
+def parquet_read_limits() -> dict[str, int]:
+    """The size limits of every read of a submitted Parquet or of a task's labels."""
+    return {
+        "max_file_bytes": Config.MAX_PARQUET_FILE_BYTES,
+        "max_rows": Config.MAX_PARQUET_ROWS,
+        "max_columns": Config.MAX_PARQUET_COLUMNS,
+        "max_uncompressed_bytes": Config.MAX_PARQUET_UNCOMPRESSED_BYTES,
+    }
+
+
 def check_parquet(path: str, rules: ParquetRules) -> Problem | None:
     """Why *path* cannot be scored, with its reason and values; every read happens in the child."""
     stats = _label_stats(rules)
@@ -308,10 +318,7 @@ def check_parquet(path: str, rules: ParquetRules) -> Problem | None:
             "cache_path": label_cache_path(rules),
             "required_columns": list(rules.required_columns),
             "limits": {
-                "max_file_bytes": Config.MAX_PARQUET_FILE_BYTES,
-                "max_rows": Config.MAX_PARQUET_ROWS,
-                "max_columns": Config.MAX_PARQUET_COLUMNS,
-                "max_uncompressed_bytes": Config.MAX_PARQUET_UNCOMPRESSED_BYTES,
+                **parquet_read_limits(),
                 "max_decoded_bytes": Config.MAX_PARQUET_DECODED_BYTES,
                 "batch_rows": _BATCH_ROWS,
             },

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+from collections import OrderedDict
 from datetime import date, datetime
 from typing import Any
 
@@ -66,6 +67,33 @@ def _public_identifiers(values: list[Any], percentage: int, task_split_key: str)
     return set(ordered[:count])
 
 
+# The split depends only on the label ids, the key and the percentage, so each task's
+# HMAC ordering (most of the scoring time) is computed once per scoring process
+_PUBLIC_IDS_CACHE: OrderedDict[tuple[str, int, str], set[Any]] = OrderedDict()
+_PUBLIC_IDS_CACHE_SIZE = 4
+
+
+def _ids_digest(identifiers: pd.Series) -> str:
+    hashed = pd.util.hash_pandas_object(identifiers, index=False).to_numpy().tobytes()
+    kind = f"{identifiers.dtype}:{pd.api.types.infer_dtype(identifiers, skipna=True)}"
+    return hashlib.sha256(kind.encode() + hashed).hexdigest()
+
+
+def _cached_public_identifiers(
+    identifiers: pd.Series, percentage: int, task_split_key: str
+) -> set[Any]:
+    cache_key = (task_split_key, percentage, _ids_digest(identifiers))
+    cached = _PUBLIC_IDS_CACHE.get(cache_key)
+    if cached is not None:
+        _PUBLIC_IDS_CACHE.move_to_end(cache_key)
+        return cached
+    public = _public_identifiers(identifiers.tolist(), percentage, task_split_key)
+    _PUBLIC_IDS_CACHE[cache_key] = public
+    while len(_PUBLIC_IDS_CACHE) > _PUBLIC_IDS_CACHE_SIZE:
+        _PUBLIC_IDS_CACHE.popitem(last=False)
+    return public
+
+
 def split_evaluation_frames(
     df_sub: pd.DataFrame,
     df_labels: pd.DataFrame,
@@ -76,8 +104,8 @@ def split_evaluation_frames(
     df_sub, df_labels = validate_evaluation_frames(df_sub, df_labels)
     retrieval = "query_id" in df_labels.columns
     split_column = "query_id" if retrieval else "id"
-    identifiers = df_labels[split_column].drop_duplicates().tolist()
-    public_ids = _public_identifiers(identifiers, public_percentage, task_split_key)
+    identifiers = df_labels[split_column].drop_duplicates()
+    public_ids = _cached_public_identifiers(identifiers, public_percentage, task_split_key)
     labels_public = df_labels[df_labels[split_column].isin(public_ids)].copy()
     labels_private = df_labels[~df_labels[split_column].isin(public_ids)].copy()
     sub_public = df_sub[df_sub[split_column].isin(public_ids)].copy()

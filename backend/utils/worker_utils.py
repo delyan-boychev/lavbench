@@ -32,12 +32,11 @@ from utils.worker_auth import worker_request_headers
 logger = logging.getLogger(__name__)
 
 
-def fetch_submission_run_content(metadata: dict[str, Any]) -> tuple[str | None, str | None]:
-    """Fetch user code + evaluator script for a submission from the server.
+def fetch_submission_run_content(metadata: dict[str, Any]) -> str | None:
+    """Fetch the code a worker runs for a submission from the server.
 
-    Messages no longer embed the (potentially large) user code and evaluator
-    script; the worker fetches them on demand with a signed token bound to the
-    submission just before execution. Returns ``(user_code, custom_eval_code)``.
+    Messages do not embed the (potentially large) user code; the worker fetches it on
+    demand with a signed token bound to the submission just before execution.
     """
     submission_id = metadata.get("submission_id", "unknown")
     main_url = metadata.get("main_server_url")
@@ -57,31 +56,54 @@ def fetch_submission_run_content(metadata: dict[str, Any]) -> tuple[str | None, 
     if resp.status_code != 200:
         raise RuntimeError(f"Server returned {resp.status_code} for run-content fetch")
     data = resp.json()
-    return data.get("user_code"), data.get("custom_eval_code")
+    code = data.get("user_code")
+    return code if isinstance(code, str) else None
 
 
-def fetch_submission_artifact(metadata: dict[str, Any], dest: str, logs: list[str]) -> bool:
-    """Download a file task's submitted Parquet, verified against its recorded size and sha256."""
+# Server answers that end the hand-off for good: the server already ended the run
+_OUTPUT_FINAL_STATUSES = frozenset({400, 404, 409, 413})
+
+
+def upload_submission_output(metadata: dict[str, Any], path: str) -> bool:
+    """Send a run's Parquet to the server, which keeps it and queues its score job.
+
+    True once the server has the run: it took the file, or refused it and ended the run or
+    no longer owns it. False when the server could not be reached.
+    """
     submission_id = metadata.get("submission_id", "unknown")
-    sha256 = metadata.get("artifact_sha256")
-    if not sha256:
-        logs.append("Error: The submission has no recorded file hash.")
-        return False
-    url = f"{metadata.get('main_server_url')}/api/worker/submission-artifact/{submission_id}"
-    try:
-        download_file(
-            url,
-            worker_request_headers(metadata, "submission_artifact"),
-            dest,
-            size_bytes=metadata.get("artifact_size"),
-            sha256=str(sha256),
-            mode=0o600,
-        )
-    except Exception as exc:
-        logs.append(f"Error downloading the submitted file: {exc!s}")
-        return False
-    logs.append("Fetched the submitted file and checked its sha256.")
-    return True
+    url = f"{metadata.get('main_server_url')}/api/worker/submission-output/{submission_id}"
+    sha256 = file_sha256(path)
+    size = os.path.getsize(path)
+    for attempt in range(Config.WORKER_REPORT_MAX_RETRIES):
+        try:
+            headers = worker_request_headers(metadata, "submission_output")
+            headers["Content-Type"] = "application/octet-stream"
+            headers["X-Content-SHA256"] = sha256
+            headers["Content-Length"] = str(size)
+            with open(path, "rb") as body:
+                res = requests.post(
+                    url,
+                    data=body,
+                    headers=headers,
+                    timeout=(Config.WORKER_REPORT_TIMEOUT, max(60, Config.WORKER_DOWNLOAD_TIMEOUT)),
+                )
+            if res.status_code == 200:
+                return True
+            if res.status_code in _OUTPUT_FINAL_STATUSES:
+                logger.warning(
+                    "Server refused the output of submission %s (%s)",
+                    submission_id,
+                    res.status_code,
+                )
+                return True
+            logger.warning("Output upload of %s got %s", submission_id, res.status_code)
+        except (OSError, requests.RequestException) as e:
+            logger.warning(
+                "Output upload of %s failed (attempt %s): %s", submission_id, attempt + 1, e
+            )
+        if attempt < Config.WORKER_REPORT_MAX_RETRIES - 1:
+            time.sleep(2**attempt)
+    return False
 
 
 SANDBOX_UID = 65534
@@ -810,20 +832,14 @@ def report_status_to_server(
     status: str,
     detailed_status: str,
     logs: str | list[str] | None = None,
-    public_score: float | None = None,
-    private_score: float | None = None,
     execution_time_ms: int | None = None,
-    metrics_payload_pub: dict[str, Any] | None = None,
-    metrics_payload_priv: dict[str, Any] | None = None,
     gpu_node: str | None = None,
-    evaluation_time_ms: int | None = None,
     hf_ready: bool = False,
     failure_code: str | None = None,
-    evaluator_env_sha256: str | None = None,
     max_retries: int = Config.WORKER_REPORT_MAX_RETRIES,
     backoff_factor: int = 2,
 ) -> bool:
-    """POST submission status/scores back to the main server with exponential backoff retry."""
+    """POST a run's progress or failure to the main server with exponential backoff retry."""
     if not metadata or "main_server_url" not in metadata:
         return False
 
@@ -836,26 +852,14 @@ def report_status_to_server(
             payload["logs"] = joined_log(logs)
         else:
             payload["logs"] = str(logs)
-    if public_score is not None:
-        payload["public_score"] = public_score
-    if private_score is not None:
-        payload["private_score"] = private_score
     if execution_time_ms is not None:
         payload["execution_time_ms"] = execution_time_ms
-    if metrics_payload_pub is not None:
-        payload["metrics_payload_pub"] = metrics_payload_pub
-    if metrics_payload_priv is not None:
-        payload["metrics_payload_priv"] = metrics_payload_priv
     if gpu_node is not None:
         payload["gpu_node"] = gpu_node
     if hf_ready:
         payload["hf_ready"] = True
-    if evaluation_time_ms is not None:
-        payload["evaluation_time_ms"] = evaluation_time_ms
     if failure_code is not None:
         payload["failure_code"] = failure_code
-    if evaluator_env_sha256 is not None:
-        payload["evaluator_env_sha256"] = evaluator_env_sha256
 
     for attempt in range(max_retries):
         try:
@@ -1022,65 +1026,6 @@ def sync_task_files_to_assets_cache(metadata: dict[str, Any] | None, logs: list[
 
     logs.append(f"Task files up-to-date in cache (task_{task_id}: {len(expected)} file(s))")
     return True
-
-
-def sync_labels_parquet_to_cache(metadata: dict[str, Any] | None, logs: list[str]) -> str | None:
-    """Ensure the host-only labels.parquet cache is present and current.
-
-    Returns the path of the cached labels file, or None when the task has no
-    labels file or the download failed. The cache dir is chmod 0700 and the
-    file 0600 — it is never mounted into the sandbox.
-    """
-    if not metadata or not metadata.get("main_server_url"):
-        return None
-    task_id = metadata.get("task_id")
-    if not task_id:
-        return None
-    label_meta = next(
-        (f for f in metadata.get("task_files", []) if f.get("filename") == "labels.parquet"),
-        None,
-    )
-    if not label_meta:
-        return None
-
-    labels_dir = os.path.join(Config.TASK_IMAGES_DIR, f"task_{task_id}", "labels")
-    os.makedirs(labels_dir, exist_ok=True)
-    os.chmod(labels_dir, 0o700)
-    dest_file = os.path.join(labels_dir, "labels.parquet")
-
-    saved_name = label_meta.get("saved_name", "labels.parquet")
-    cached_labels = _read_assets_manifest(task_id).get("labels")
-    if (
-        cached_labels
-        and cached_labels.get("saved_name") == saved_name
-        and os.path.isfile(dest_file)
-    ):
-        logs.append("Labels.parquet up-to-date in host-only cache.")
-        return dest_file
-
-    main_server_url = metadata["main_server_url"]
-    headers = worker_request_headers(metadata, "task_file")
-    url = f"{main_server_url}/api/worker/tasks/{task_id}/files/labels.parquet"
-    try:
-        logs.append("Downloading labels.parquet securely (host-only cache)...")
-        download_file(
-            url,
-            headers,
-            dest_file,
-            size_bytes=entry_size(label_meta),
-            sha256=label_meta.get("sha256"),
-            mode=0o600,
-            lock=True,
-            reuse=not cached_labels,
-        )
-        os.chmod(labels_dir, 0o700)
-        labels_entry = {"saved_name": saved_name, "size": os.path.getsize(dest_file)}
-        _update_assets_manifest(task_id, lambda manifest: manifest.update(labels=labels_entry))
-        logs.append("Downloaded labels.parquet securely.")
-        return dest_file
-    except Exception as e:
-        logs.append(f"Error downloading labels.parquet: {e!s}")
-        return None
 
 
 def run_stale_dir_sweep(max_age_hours: int = 24, logs: list[str] | None = None) -> int:

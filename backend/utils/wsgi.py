@@ -20,3 +20,7 @@ from config import Config  # noqa: E402
 Config.use_web_process_engine_options()
 
 from app import app as app  # noqa: E402  (gunicorn target `utils.wsgi:app`)
+from utils.limited_process import make_non_dumpable  # noqa: E402
+
+# Evaluator self-tests run as this user: they must not read this process's memory or env
+make_non_dumpable()

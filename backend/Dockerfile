@@ -24,6 +24,11 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-reco
 
 COPY --from=builder /usr/local /usr/local
 
+# Custom evaluators run on the server in this fixed environment, never with the backend's packages
+COPY evaluator-requirements.txt scripts/build-evaluator-env.sh /tmp/evaluator/
+RUN sh /tmp/evaluator/build-evaluator-env.sh /opt/evaluator /tmp/evaluator/evaluator-requirements.txt \
+    && rm -rf /tmp/evaluator
+
 COPY --chown=nobody:nogroup . .
 
 # The git commit this image was built from; heartbeats and the status page compare it

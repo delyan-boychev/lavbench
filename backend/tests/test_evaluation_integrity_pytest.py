@@ -15,7 +15,7 @@ from services.evaluation import (
     read_parquet_bounded,
     split_evaluation_frames,
 )
-from tasks.task_modules.submission_runner import calculate_weighted_score
+from services.scoring import calculate_weighted_score
 
 
 def _classification_frames() -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -157,7 +157,22 @@ def test_custom_evaluator_crash_fails() -> None:
     assert exc_info.value.code == "EVALUATOR_EXECUTION_FAILED"
 
 
-def test_custom_evaluator_never_falls_back_to_the_worker_interpreter(tmp_path) -> None:
+def test_a_participant_visible_error_carries_its_message() -> None:
+    submission, labels = _classification_frames()
+    code = (
+        "def evaluate(df_sub, df_labels, options):\n"
+        "    raise ParticipantVisibleError('bad   ids\\nin row 3')\n"
+    )
+
+    with pytest.raises(EvaluationError) as exc_info:
+        evaluate_predictions(submission, labels, {"required": {"weight": 1.0}}, code)
+
+    assert exc_info.value.code == "EVALUATOR_PARTICIPANT_ERROR"
+    # The student sees the message on one line
+    assert str(exc_info.value) == "bad ids in row 3"
+
+
+def test_custom_evaluator_never_falls_back_to_the_server_interpreter(tmp_path) -> None:
     submission, labels = _classification_frames()
     code = "def evaluate(df_sub, df_labels, options):\n    return {'required': 1.0}\n"
 

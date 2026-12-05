@@ -272,7 +272,7 @@ class TestServerAndProxySettings:
         if ok:
             assert f"worker_processes {value};" in result.stdout
 
-    def test_only_the_dispatching_internal_worker_gets_the_split_secret(self):
+    def test_only_the_score_worker_gets_the_split_secret(self):
         compose = _read("docker-compose.yml")
 
         def block(start):
@@ -281,10 +281,20 @@ class TestServerAndProxySettings:
         shared = block("x-internal-env: &internal-env\n")
         dispatch = block("x-dispatch-env: &dispatch-env\n")
         assert "EVALUATION_SPLIT_SECRET" not in shared and "DATABASE_URL" in shared
-        assert "EVALUATION_SPLIT_SECRET" in dispatch
+        assert "EVALUATION_SPLIT_SECRET" not in dispatch
+        assert "EVALUATION_SPLIT_SECRET" in block("x-score-env: &score-env\n")
         assert "environment: *internal-env" in block("x-internal-worker: &internal-worker\n")
         assert "<<: [*internal-env, *dispatch-env]" in block("  celery_worker:\n")
         assert "environment" not in block("  celery_worker_long:\n")
+        score = block("  celery_score:\n")
+        assert "environment: *score-env" in score and "-Q score" in score
+
+    def test_nginx_streams_a_notebook_output_to_the_backend(self):
+        for name in ("nginx.conf", "ssl.conf.disabled"):
+            site = _read("frontend", name)
+            output = site.split("/api/worker/submission-output/", 1)[1].split("proxy_pass", 1)[0]
+            assert "client_max_body_size 0;" in output
+            assert "proxy_request_buffering off;" in output
 
     def test_proxy_buffers_and_the_dev_worker_queues(self):
         assert "proxy_buffers 16 16k;" in _read("frontend", "nginx.conf")

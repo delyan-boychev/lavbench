@@ -191,7 +191,7 @@ class TestBackendExceptionAndErrorCases:
         assert res.status_code == 400
         assert "Invalid notebook file" in res.json["error"]
 
-    @patch("tasks.evaluate_submission.delay")
+    @patch("tasks.execute_submission.delay")
     def test_submit_code_missing_cells_and_rate_limits(self, mock_celery):
         headers = self._auth(self.competitor)
 
@@ -303,7 +303,7 @@ class TestBackendExceptionAndErrorCases:
 
     @patch(
         "utils.worker_utils.fetch_submission_run_content",
-        return_value=("def predict(x): return 1", None),
+        return_value="def predict(x): return 1",
     )
     @patch("time.sleep")
     @patch("requests.post")
@@ -312,7 +312,7 @@ class TestBackendExceptionAndErrorCases:
     @patch("tasks.task_modules.submission_runner.check_docker_available")
     @patch("tasks.task_modules.image_builder.ensure_task_image")
     @patch("utils.cache_utils.get_redis_client")
-    def test_evaluate_submission_callback_failure_raises_runtime_error(
+    def test_execute_submission_callback_failure_raises_runtime_error(
         self,
         mock_get_redis,
         mock_img_exists,
@@ -329,7 +329,7 @@ class TestBackendExceptionAndErrorCases:
         mock_post.return_value = MagicMock(status_code=500)
         mock_stream.return_value = (0, "", "", False)
 
-        from tasks import evaluate_submission
+        from tasks import execute_submission
 
         metadata = {
             "main_server_url": "http://localhost:5001",
@@ -338,16 +338,11 @@ class TestBackendExceptionAndErrorCases:
             "attempt_id": "attempt-callback-failure",
             "task_id": 2,
             "user_code": "def predict(x): return 1",
-            "is_custom_eval": True,
-            "custom_eval_code": (
-                'print(\'{"status": "success", "public_score": '
-                '0.85, "private_score": 0.85, "execution_time_ms": 5}\')'
-            ),
         }
 
         with patch(
             "tasks.task_modules.submission_runner.fetch_submission_capabilities",
             return_value=None,
         ):
-            result = evaluate_submission(submission_id=1, metadata=metadata)
+            result = execute_submission(submission_id=1, metadata=metadata)
         assert "evaluated with status failed" in result

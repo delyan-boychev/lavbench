@@ -7,7 +7,6 @@ import gzip
 import io
 import json
 import logging
-import math
 import os
 import shutil
 import uuid
@@ -54,7 +53,9 @@ from services.environment_package import (
     PackageError,
     check_projected,
 )
+from services.evaluator_check import self_test_refusal
 from services.evaluator_script import parse_evaluator_script
+from services.execution import notebook_runs_available
 from services.file_submission import (
     ParquetRules,
     SubmissionFiles,
@@ -69,6 +70,7 @@ from services.file_submission import (
     read_notebook,
     task_file_path,
 )
+from services.scoring import end_as_too_large, receive_output
 from services.submission_service import (
     UPLOAD_PATH,
     create_submission,
@@ -84,7 +86,6 @@ from services.submission_status import (
     BUILDING_ENV,
     COMPLETED,
     FAILED,
-    FAILURE_CODES,
     FAILURE_DETAILS,
     KILLED,
     QUEUED,
@@ -92,6 +93,7 @@ from services.submission_status import (
     RUNNING_INFERENCE,
     STATUSES,
     TERMINAL_STATUSES,
+    WORKER_FAILURE_CODES,
     is_allowed,
     transition,
 )
@@ -107,6 +109,7 @@ from utils.auth_utils import (
 )
 from utils.cache import invalidate_entity_cache
 from utils.cache_utils import (
+    SCORE_QUEUE,
     LockUnavailableError,
     get_coordination_client,
     record_attempt_claimed,
@@ -123,7 +126,7 @@ from utils.files import (
 from utils.identity import resolve_competitor
 from utils.ipynb import notebook_cells, sanitize_filename_part
 from utils.json_utils import safe_json_loads
-from utils.request_helpers import release_db_before_body
+from utils.request_helpers import end_db_transaction, release_db_before_body
 from utils.spec import api
 from utils.sse_utils import publish_queue_update
 from utils.streaming import stream_file_response
@@ -240,6 +243,21 @@ def _task_capability(operation: str, task_id: Any) -> dict[str, Any] | None:
 
 
 MAX_LOG_SIZE = 100 * 1024
+# What a worker may not report: scores come only from the server's score step
+_SCORE_REPORT_FIELDS = frozenset(
+    {
+        "public_score",
+        "private_score",
+        "final_weighted_score_public",
+        "final_weighted_score_private",
+        "metrics_payload_public",
+        "metrics_payload_private",
+        "metrics_payload_pub",
+        "metrics_payload_priv",
+        "evaluation_time_ms",
+        "evaluator_env_sha256",
+    }
+)
 
 
 def check_task_started(task: Any, user_role: str, user_id: Any) -> bool:
@@ -293,6 +311,10 @@ def create_task(
     title = form.title
     description = form.description
     file_mode = form.evaluation_mode == "file"
+    if not file_mode and not notebook_runs_available():
+        return err("ERR_NOTEBOOK_RUNS_UNAVAILABLE", 409)
+    if _evaluator_uploaded() and request.user.get("role") != "admin":
+        return err("ERR_FORBIDDEN", 403)
 
     # A file task's baseline is its hidden baseline_submission.parquet, checked once saved
     if not file_mode and (
@@ -340,6 +362,11 @@ def create_task(
     refused = _unknown_metric_refusal(metrics_config, evaluator_metric_name)
     if refused:
         return refused
+    if evaluator_code is not None:
+        # The task does not exist yet, so the self-test only loads the evaluator
+        refused = self_test_refusal(evaluator_code, None, metrics_config)
+        if refused:
+            return refused
 
     public_eval_percentage = form.public_eval_percentage
     max_submissions_per_period = form.max_submissions_per_period
@@ -467,6 +494,37 @@ def create_task(
     invalidate_entity_cache(challenge_id)
 
     return task.to_dict(view_role=request.user["role"]), 201
+
+
+def _evaluator_uploaded() -> bool:
+    evaluator = request.files.get("evaluator_script")
+    return bool(evaluator and evaluator.filename)
+
+
+def _evaluator_self_test(
+    task: Task, form: UpdateTaskMetaSchema, fields: set[str]
+) -> ErrorResult | None:
+    """Load an uploaded evaluator and score the task's sample with it; refuse one that fails.
+
+    Runs before the update's savepoint, so no transaction waits on the evaluator.
+    """
+    upload = request.files.get("evaluator_script")
+    if not upload or not upload.filename:
+        return None
+    try:
+        code = upload.read().decode("utf-8")
+    except UnicodeDecodeError:
+        return err("ERR_EVALUATOR_SCRIPT_INVALID", 400)
+    finally:
+        upload.seek(0)
+    if parse_evaluator_script(code)[0] is None:
+        # The update's own parse reports why
+        return None
+    metrics = form.metrics_config if "metrics_config" in fields else task.metrics_config
+    if isinstance(metrics, str):
+        metrics = safe_json_loads(metrics, {})
+    refused: ErrorResult | None = self_test_refusal(code, task, metrics)
+    return refused
 
 
 def _changes_public_files(form: UpdateTaskMetaSchema) -> bool:
@@ -672,6 +730,10 @@ def _update_task(
     mode_changes = bool(form.evaluation_mode) and form.evaluation_mode != task.evaluation_mode
     if mode_changes and mode_locked(task):
         return err("ERR_TASK_MODE_LOCKED", 409)
+    if mode_changes and form.evaluation_mode != "file" and not notebook_runs_available():
+        return err("ERR_NOTEBOOK_RUNS_UNAVAILABLE", 409)
+    if (_evaluator_uploaded() or form.delete_evaluator) and request.user.get("role") != "admin":
+        return err("ERR_FORBIDDEN", 403)
     scoring_change = _scoring_change(task, form, fields)
     if scoring_change:
         refused = scoring_refusal(task, scoring_change)
@@ -683,6 +745,9 @@ def _update_task(
     blocked = _environment_change_blocked(task, form, fields)
     if blocked:
         return blocked
+    refused = _evaluator_self_test(task, form, fields)
+    if refused:
+        return refused
     hidden_fix = _hidden_fix_after_publish(task, form)
 
     update_savepoint = db.session.begin_nested()
@@ -1099,6 +1164,7 @@ def download_task_file(
         HTTP_202=SubmitResponse,
         HTTP_400=ErrorResponse,
         HTTP_403=ErrorResponse,
+        HTTP_409=ErrorResponse,
         HTTP_500=ErrorResponse,
         HTTP_503=ErrorResponse,
     ),
@@ -1599,7 +1665,8 @@ def claim_worker_capabilities(
     submission = Submission.query.filter_by(id=submission_id).with_for_update().first()
     if not submission or submission.celery_task_id != attempt_id:
         return err("ERR_STALE_WORKER_ATTEMPT", 409)
-    if submission.status not in ACTIVE_STATUSES:
+    # A score job belongs to the server's score service, never to a worker
+    if submission.status not in ACTIVE_STATUSES or submission.queue_name == SCORE_QUEUE:
         return err("ERR_STALE_WORKER_ATTEMPT", 409)
 
     coordination = get_coordination_client()
@@ -1667,9 +1734,6 @@ def _clear_sync_failures(submission: Submission) -> None:
     # Workers report running_inference only after the task files synced
     if submission.detailed_status == RUNNING_INFERENCE:
         cleared.append("ERR_TASK_FILE_SYNC_FAILED")
-    # A scored run has read the labels from the worker's cache
-    if submission.status == COMPLETED and submission.public_score is not None:
-        cleared.append("ERR_TASK_LABELS_SYNC_FAILED")
     present = [code for code in cleared if code in task.problem_codes]
     if present:
         set_problems(task, problem_codes=present, present=False)
@@ -1689,11 +1753,15 @@ def _clear_sync_failures(submission: Submission) -> None:
 def report_worker_progress(
     submission_id: Any,
 ) -> tuple[dict[str, str], int] | tuple[FlaskResponse, int]:
-    """Worker callback to report submission status and scores."""
+    """Worker callback to report a notebook run's progress or failure.
+
+    A worker never scores: a run that produced its Parquet hands it over through
+    ``/worker/submission-output``, and the score service completes it.
+    """
     if not request.is_json:
         return err("ERR_INVALID_REQUEST_BODY", 400)
     data = request.get_json()
-    if not isinstance(data, dict):
+    if not isinstance(data, dict) or _SCORE_REPORT_FIELDS & data.keys():
         return err("ERR_INVALID_REQUEST_BODY", 400)
     submission = Submission.query.filter_by(id=submission_id).with_for_update().first()
     if not submission:
@@ -1713,12 +1781,15 @@ def report_worker_progress(
     # A killed submission is terminal; a stale in-flight report must not resurrect it
     if submission.detailed_status == KILLED:
         return err("ERR_SUBMISSION_KILLED", 409)
+    if submission.queue_name == SCORE_QUEUE:
+        return err("ERR_STALE_WORKER_ATTEMPT", 409)
 
     current_status = submission.status
     status_val = current_status
     if "status" in data:
         status_val = data["status"]
-        if not isinstance(status_val, str) or status_val not in STATUSES:
+        # Only the score service completes a run
+        if not isinstance(status_val, str) or status_val not in STATUSES or status_val == COMPLETED:
             return err("ERR_INVALID_STATUS", 400, message=f"Invalid status value: {status_val}")
         if current_status in TERMINAL_STATUSES and status_val == current_status:
             return {"message": "Status already applied"}, 200
@@ -1752,26 +1823,6 @@ def report_worker_progress(
             logs_val = logs_val.encode("utf-8")[:MAX_LOG_SIZE].decode("utf-8", errors="ignore")
         if logs_val is not None and not isinstance(logs_val, str):
             return err("ERR_INVALID_REQUEST_BODY", 400)
-    if "public_score" in data:
-        val = data["public_score"]
-        if val is not None and (
-            not isinstance(val, (int, float))
-            or isinstance(val, bool)
-            or (isinstance(val, float) and (math.isnan(val) or math.isinf(val)))
-        ):
-            return err("ERR_INVALID_PUBLIC_SCORE", 400)
-        values["public_score"] = val
-        values["final_weighted_score_public"] = val
-    if "private_score" in data:
-        val = data["private_score"]
-        if val is not None and (
-            not isinstance(val, (int, float))
-            or isinstance(val, bool)
-            or (isinstance(val, float) and (math.isnan(val) or math.isinf(val)))
-        ):
-            return err("ERR_INVALID_PRIVATE_SCORE", 400)
-        values["private_score"] = val
-        values["final_weighted_score_private"] = val
     if "execution_time_ms" in data:
         try:
             exec_time = (
@@ -1784,59 +1835,15 @@ def report_worker_progress(
         if exec_time < 0 or exec_time > Config.MAX_EXECUTION_TIME_MS:
             return err("ERR_INVALID_EXECUTION_TIME", 400)
         values["execution_time_ms"] = exec_time
-    if "evaluation_time_ms" in data:
-        try:
-            scoring_ms = (
-                -1
-                if isinstance(data["evaluation_time_ms"], bool)
-                else int(data["evaluation_time_ms"])
-            )
-        except (TypeError, ValueError, OverflowError):
-            scoring_ms = -1
-        if scoring_ms < 0 or scoring_ms > Config.MAX_EXECUTION_TIME_MS:
-            return err("ERR_INVALID_EXECUTION_TIME", 400)
-        values["evaluation_time_ms"] = scoring_ms
-    if "metrics_payload_public" in data:
-        values["metrics_payload_public"] = data["metrics_payload_public"]
-    elif "metrics_payload_pub" in data:
-        values["metrics_payload_public"] = data["metrics_payload_pub"]
-    if "metrics_payload_private" in data:
-        values["metrics_payload_private"] = data["metrics_payload_private"]
-    elif "metrics_payload_priv" in data:
-        values["metrics_payload_private"] = data["metrics_payload_priv"]
     if "failure_code" in data:
-        if data["failure_code"] not in FAILURE_CODES or status_val != FAILED:
+        if data["failure_code"] not in WORKER_FAILURE_CODES or status_val != FAILED:
             return err("ERR_INVALID_REQUEST_BODY", 400)
         values["failure_code"] = data["failure_code"]
-    if "evaluator_env_sha256" in data:
-        env_hash = data["evaluator_env_sha256"]
-        if not isinstance(env_hash, str) or not hf_zip.SHA256_RE.fullmatch(env_hash):
-            return err("ERR_INVALID_REQUEST_BODY", 400)
-        values["evaluator_env_sha256"] = env_hash
     if "gpu_node" in data:
         gpu_node = data["gpu_node"]
         if gpu_node is not None and (not isinstance(gpu_node, str) or len(gpu_node) > 255):
             return err("ERR_INVALID_REQUEST_BODY", 400)
         values["gpu_node"] = gpu_node
-    if "final_weighted_score_public" in data:
-        val = data["final_weighted_score_public"]
-        if val is not None and (
-            not isinstance(val, (int, float))
-            or isinstance(val, bool)
-            or (isinstance(val, float) and not math.isfinite(val))
-        ):
-            return err("ERR_INVALID_PUBLIC_SCORE", 400)
-        values["final_weighted_score_public"] = val
-    if "final_weighted_score_private" in data:
-        val = data["final_weighted_score_private"]
-        if val is not None and (
-            not isinstance(val, (int, float))
-            or isinstance(val, bool)
-            or (isinstance(val, float) and not math.isfinite(val))
-        ):
-            return err("ERR_INVALID_PRIVATE_SCORE", 400)
-        values["final_weighted_score_private"] = val
-
     if not transition(
         submission.id,
         status_val,
@@ -1893,7 +1900,8 @@ def worker_download_task_file(
         files_meta = []
 
     entry = next((f for f in files_meta if f["filename"] == filename), None)
-    saved_name = entry["saved_name"] if entry else None
+    # Hidden files (labels, the baseline submission) stay on the server
+    saved_name = entry["saved_name"] if entry and task_file_visibility(entry) == "public" else None
 
     if not saved_name:
         return err("ERR_FILE_NOT_FOUND", 404)
@@ -1982,7 +1990,6 @@ def report_build_error(
         # A successful build clears build problems; ERR_BASELINE_FAILED waits for a baseline
         build_codes = {
             "ERR_TASK_FILE_SYNC_FAILED",
-            "ERR_TASK_LABELS_SYNC_FAILED",
             "ERR_TASK_BUILD_FAILED",
             "ERR_HF_DATA_SYNC_FAILED",
         }
@@ -2058,10 +2065,9 @@ def receive_worker_logs() -> tuple[WorkerLogsResponse, int] | tuple[FlaskRespons
 def get_submission_run_content(submission_id: Any) -> tuple[WorkerRunContentResponse, int]:
     """Return the code a worker must execute for a submission.
 
-    The submission's code and evaluator script are fetched on demand with a
-    signed worker token bound to this exact submission_id — they are never
-    embedded in the Celery message. ``user_code`` is reconstructed from the
-    stored ``code_cells`` exactly as the submission runner consumes it.
+    The code is fetched on demand with a signed worker token bound to this exact
+    submission_id; it is never embedded in the Celery message. ``user_code`` is
+    reconstructed from the stored ``code_cells`` exactly as the runner consumes it.
     """
     submission = db.session.get(Submission, submission_id)
     if not submission:
@@ -2079,47 +2085,68 @@ def get_submission_run_content(submission_id: Any) -> tuple[WorkerRunContentResp
     except Exception:
         cells_list = []
     user_code = "\n\n".join(extract_code_from_cells(cells_list))
-
-    custom_eval_code = None
-    task = submission.task
-    if task:
-        custom_eval_code = task.custom_eval_code
-        if not custom_eval_code and task.evaluator_script_path:
-            try:
-                with open(task.evaluator_script_path) as ef:
-                    custom_eval_code = ef.read()
-            except OSError as e:
-                logger.error("Failed to read evaluator script for task %s: %s", task.id, e)
-                return err("ERR_EVALUATOR_LOAD_FAILED", 500)
-
-    return WorkerRunContentResponse(
-        user_code=user_code or None, custom_eval_code=custom_eval_code
-    ), 200
+    return WorkerRunContentResponse(user_code=user_code or None), 200
 
 
-@tasks_bp.route("/worker/submission-artifact/<uuid:submission_id>", methods=["GET"])
-@rate_limit(max_requests=120, window_seconds=60, per_user=False, identity=_worker_token_identity)
+@tasks_bp.route("/worker/submission-output/<uuid:submission_id>", methods=["POST"])
+@rate_limit(max_requests=60, window_seconds=60, per_user=False, identity=_worker_token_identity)
 @api.validate(
-    resp=Response(HTTP_200=None, HTTP_401=ErrorResponse, HTTP_404=ErrorResponse),
+    resp=Response(
+        HTTP_200=MessageResponse,
+        HTTP_400=ErrorResponse,
+        HTTP_401=ErrorResponse,
+        HTTP_404=ErrorResponse,
+        HTTP_409=ErrorResponse,
+        HTTP_411=ErrorResponse,
+        HTTP_413=ErrorResponse,
+    ),
     tags=["Tasks"],
 )
-def get_submission_artifact(
+def receive_submission_output(
     submission_id: Any,
-) -> tuple[Generator[bytes, None, None], int, dict[str, str]] | tuple[FlaskResponse, int]:
-    """Stream the Parquet of a file-task submission to the worker scoring it."""
+) -> tuple[dict[str, str], int] | tuple[FlaskResponse, int]:
+    """Take the Parquet a notebook run produced, keep it and queue its score job.
+
+    The body is the file itself, with its sha256 in ``X-Content-SHA256``. The server
+    checks and scores it; the worker's part of the run ends here.
+    """
+    identity = check_worker_auth(request.headers.get("X-Worker-Token"))
+    if not identity:
+        return err("ERR_UNAUTHORIZED", 401)
     submission = db.session.get(Submission, submission_id)
     if not submission:
         return err("ERR_NOT_FOUND", 404)
-    if not _worker_capability(
-        "submission_artifact",
+    attempt_id = submission.celery_task_id
+    if not attempt_id or not _worker_capability(
+        "submission_output",
         "submission",
         submission_id,
-        attempt_id=submission.celery_task_id,
+        attempt_id=attempt_id,
+        identity=identity,
     ):
-        return err("ERR_UNAUTHORIZED", 401)
-    path = submission.artifact_path
-    if not path or not os.path.isfile(path):
-        return err("ERR_FILE_NOT_FOUND", 404)
-    return stream_file_response(
-        path, "application/octet-stream", "submission.parquet", sha256=submission.artifact_sha256
-    )
+        return err("ERR_STALE_WORKER_ATTEMPT", 409)
+    if submission.status != RUNNING or submission.queue_name == SCORE_QUEUE:
+        return err("ERR_STALE_WORKER_ATTEMPT", 409)
+    sha256 = request.headers.get("X-Content-SHA256", "")
+    if not hf_zip.SHA256_RE.fullmatch(sha256):
+        return err("ERR_INVALID_REQUEST_BODY", 400)
+    length = request.content_length
+    if length is None:
+        return err("ERR_UPLOAD_LENGTH_REQUIRED", 411)
+    limit = Config.MAX_PARQUET_FILE_BYTES
+    if length > limit:
+        # The run's output is too large to score: the student's run ends here
+        end_as_too_large(submission.id, attempt_id)
+        return err(
+            "ERR_FILE_TOO_LARGE",
+            413,
+            message=f"The produced file exceeds {format_size(limit)}.",
+            limit=format_size(limit),
+        )
+    end_db_transaction()
+    accepted = receive_output(submission_id, attempt_id, request.stream, expected=(length, sha256))
+    if accepted is None:
+        return err("ERR_UPLOAD_INTERRUPTED", 400)
+    if not accepted:
+        return err("ERR_STALE_WORKER_ATTEMPT", 409)
+    return {"message": "accepted"}, 200

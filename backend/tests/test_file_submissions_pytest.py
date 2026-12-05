@@ -63,8 +63,15 @@ def fake(monkeypatch, tmp_path, app):
 
 
 @pytest.fixture
-def enqueued():
-    with patch("tasks.evaluate_submission.apply_async") as mocked:
+def executed():
+    with patch("tasks.execute_submission.apply_async") as mocked:
+        yield mocked
+
+
+@pytest.fixture
+def enqueued(executed):
+    # File submissions skip the workers: they go straight to the score service
+    with patch("tasks.score_submission.apply_async") as mocked:
         yield mocked
 
 
@@ -190,7 +197,10 @@ def test_submit_workspace_uses_only_the_students_own_workspace(
     assert [body.get("paths") for _id, body in fake.export_requests[:1]] == [paths]
     assert {body.get("path") for _id, body in fake.export_requests[1:]} == set(paths)
     assert submission.workspace_meta["source"] == "LIVE"
-    assert enqueued.call_args.kwargs["queue"] == "cpu_queue"
+    assert submission.queue_name == "score"
+    assert enqueued.call_args.kwargs["queue"] == "score"
+    assert enqueued.call_args.kwargs["args"] == [str(submission.id)]
+    assert enqueued.call_args.kwargs["task_id"] == submission.celery_task_id
     assert AuditLog.query.filter_by(action_type="export").count() == 2
     assert _incoming_files() == []
 
@@ -519,11 +529,21 @@ def test_quota_is_per_task_shared_across_routes_and_skips_baselines_and_platform
     assert upload.get_json()["code"] == "ERR_DAILY_LIMIT_REACHED"
 
 
-def test_file_tasks_always_use_the_cpu_queue(file_task, sample_challenge, db_session):
+def test_file_tasks_never_need_a_gpu(file_task, sample_challenge, db_session):
     file_task.gpu_required = True
     sample_challenge.gpu_required = True
     db_session.commit()
     assert resolve_gpu_required(file_task, sample_challenge) is False
+
+
+def test_file_tasks_still_run_without_a_notebook_runner(
+    client, tokens, csrf_headers, file_task, workspace, enqueued, executed, monkeypatch
+):
+    monkeypatch.setattr(Config, "NOTEBOOK_RUNNER", "none")
+    response = _submit(client, _student(tokens, csrf_headers), file_task)
+    assert response.status_code == 202, response.get_json()
+    assert enqueued.call_args.kwargs["queue"] == "score"
+    executed.assert_not_called()
 
 
 # ── Emergency upload ──
@@ -597,7 +617,7 @@ def _not_ready_codes(response):
 
 
 def test_a_notebook_task_without_labels_refuses_with_no_row_and_no_quota(
-    client, tokens, csrf_headers, sample_challenge, db_session, enqueued
+    client, tokens, csrf_headers, sample_challenge, db_session, executed
 ):
     sample_challenge.max_eval_requests = 1
     task = Task(challenge_id=sample_challenge.id, title="Cells", folder_name="cells")
@@ -608,7 +628,7 @@ def test_a_notebook_task_without_labels_refuses_with_no_row_and_no_quota(
     refused = client.post(f"/api/tasks/{task.id}/submit", headers=student, json=body)
     assert _not_ready_codes(refused) == ["ERR_TASK_LABELS_MISSING"]
     assert Submission.query.filter_by(task_id=task.id).count() == 0
-    enqueued.assert_not_called()
+    executed.assert_not_called()
     task.files = LABELLED
     db_session.commit()
     accepted = client.post(f"/api/tasks/{task.id}/submit", headers=student, json=body)
@@ -839,10 +859,12 @@ def test_baseline_of_a_file_task_scores_its_hidden_parquet(file_task, sample_adm
         file_task, "baseline_submission.parquet"
     )
     assert baseline.origin == "baseline"
-    assert enqueued.call_args.kwargs["queue"] == "cpu_queue"
-    metadata = enqueued.call_args.kwargs["args"][1]
-    assert metadata["evaluation_mode"] == "file"
-    assert metadata["artifact_sha256"] == baseline.artifact_sha256
+    assert baseline.artifact_sha256 == hashlib.sha256(GOOD).hexdigest()
+    assert baseline.queue_name == "score"
+    assert baseline.celery_task_id.startswith("submission_")
+    assert enqueued.call_args.kwargs["queue"] == "score"
+    # The score job reads everything from the row; no worker metadata travels
+    assert enqueued.call_args.kwargs["args"] == [str(baseline.id)]
 
 
 # ── Review round: origins, ordering, locks and the limited id check ──
@@ -1216,16 +1238,23 @@ def test_file_tasks_get_a_scoring_budget_for_the_watchdog(file_task, db_session)
 def test_the_watchdog_spares_a_file_task_inside_its_scoring_budget(
     client, tokens, csrf_headers, file_task, workspace, enqueued, db_session
 ):
+    import time
+
+    from utils.cache_utils import attempt_claimed_key, get_coordination_client
+
     file_task.time_limit_sec = 10
     db_session.commit()
     created = _submit(client, _student(tokens, csrf_headers), file_task)
     submission = db_session.get(Submission, created.get_json()["submission_id"])
-    # Past 1.5 x the 10 s run limit, inside it plus the 120 s scoring budget
-    started = utcnow() - timedelta(seconds=60)
+    # Past 1.5 x the 10 s run limit plus the hand-off: a score job keeps its own limit
+    started = utcnow() - timedelta(seconds=200)
     assert transition(
         submission.id, RUNNING, from_statuses=(QUEUED,), fields={"executed_at": started}
     )
     db_session.commit()
+    get_coordination_client().set(
+        attempt_claimed_key(submission.celery_task_id), str(time.time() - 200)
+    )
     import tasks
 
     with patch.object(tasks, "app", client.application):

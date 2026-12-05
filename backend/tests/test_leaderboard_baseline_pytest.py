@@ -6,7 +6,7 @@ import pytest
 
 from config import Config
 from models import Challenge, JuryChallenge, Stage, Submission, Task, User
-from tasks.task_modules.submission_runner import calculate_weighted_score
+from services.scoring import calculate_weighted_score
 from utils.auth_utils import generate_token
 from utils.cache_utils import invalidate_leaderboard_cache
 from utils.dates import utcnow

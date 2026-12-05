@@ -1,6 +1,6 @@
 #!/bin/sh
 # Build the fixed custom-evaluator environment: build-evaluator-env.sh PREFIX REQUIREMENTS
-# Used by Dockerfile.worker and by scripts/deploy-worker.sh in local mode.
+# Used by the backend Dockerfile and by scripts/deploy-debug.sh.
 set -eu
 
 prefix="$1"

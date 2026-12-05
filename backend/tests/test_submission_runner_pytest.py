@@ -14,7 +14,8 @@ from services.evaluation import (
     evaluate_predictions,
     validate_parquet_schema,
 )
-from tasks.task_modules.submission_runner import calculate_weighted_score
+from services.scoring import calculate_weighted_score
+from services.submission_status import WORKER_FAILURE_CODES
 
 
 @pytest.fixture(autouse=True)
@@ -22,10 +23,7 @@ def _mock_worker_callbacks(mocker):
     mocker.patch("tasks.task_modules.submission_runner.fetch_submission_capabilities")
     mocker.patch(
         "utils.worker_utils.fetch_submission_run_content",
-        side_effect=lambda metadata: (
-            metadata.get("user_code"),
-            metadata.get("custom_eval_code"),
-        ),
+        side_effect=lambda metadata: metadata.get("user_code"),
     )
 
 
@@ -184,7 +182,7 @@ class TestSubmissionRunnerDocker:
         )
 
     def test_unconditional_sandbox_args(self):
-        from tasks.task_modules.submission_runner import run_eval_submission
+        from tasks.task_modules.submission_runner import run_notebook_submission
 
         metadata = {
             "task_id": 456,
@@ -194,21 +192,14 @@ class TestSubmissionRunnerDocker:
             "base_docker_image": "python:3.10-slim",
             "apt_packages": "",
             "pip_requirements": "",
-            "metrics_config": {},
-            "public_eval_percentage": 100,
-            "hf_datasets": "[]",
-            "hf_models": "[]",
-            "custom_eval_code": "print('hello')",
             "challenge_id": 789,
-            "metric_name": "accuracy",
-            "hf_dataset_split": "test",
             "user_code": "print('user code')",
             "submission_id": "sub_123",
             "main_server_url": "http://localhost:5000",
         }
 
         with pytest.raises(CommandInterruptedError):
-            run_eval_submission(
+            run_notebook_submission(
                 self_task=None,
                 submission_id="sub_123",
                 metadata=metadata,
@@ -245,7 +236,7 @@ class TestSubmissionRunnerDocker:
         ],
     )
     def test_sandbox_outcome_sets_the_failure_code(self, mocker, outcome, expected):
-        from tasks.task_modules.submission_runner import run_eval_submission
+        from tasks.task_modules.submission_runner import run_notebook_submission
 
         mocker.patch("tasks.task_modules.submission_runner.run_sandbox", return_value=outcome)
         report = mocker.patch(
@@ -257,12 +248,11 @@ class TestSubmissionRunnerDocker:
             "ram_limit": 4096,
             "gpu_required": False,
             "base_docker_image": "python:3.10-slim",
-            "metrics_config": {},
             "user_code": "print('user code')",
             "submission_id": "sub_fail",
             "main_server_url": "http://localhost:5000",
         }
-        run_eval_submission(
+        run_notebook_submission(
             self_task=None,
             submission_id="sub_fail",
             metadata=metadata,
@@ -273,9 +263,12 @@ class TestSubmissionRunnerDocker:
         )
         final = report.call_args_list[-1].kwargs
         assert (final["status"], final["failure_code"]) == ("failed", expected)
+        # A worker reports only how the notebook run ended, never a scoring verdict
+        reported = {c.kwargs.get("failure_code") for c in report.call_args_list} - {None}
+        assert reported <= set(WORKER_FAILURE_CODES)
 
     def test_asset_cache_snapshotted_into_sandbox(self, mocker, tmp_path):
-        from tasks.task_modules.submission_runner import run_eval_submission
+        from tasks.task_modules.submission_runner import run_notebook_submission
 
         mocker.patch.object(Config, "TASK_IMAGES_DIR", str(tmp_path))
         copy2_mock = mocker.patch("shutil.copy2", wraps=shutil.copy2)
@@ -291,20 +284,14 @@ class TestSubmissionRunnerDocker:
             "base_docker_image": "python:3.10-slim",
             "apt_packages": "",
             "pip_requirements": "",
-            "metrics_config": {},
-            "public_eval_percentage": 100,
-            "hf_datasets": "[]",
-            "hf_models": "[]",
-            "custom_eval_code": "print('hello')",
             "challenge_id": 789,
-            "metric_name": "accuracy",
             "user_code": "print('user code')",
             "submission_id": "sub_mount",
             "main_server_url": "http://localhost:5000",
         }
 
         with pytest.raises(CommandInterruptedError):
-            run_eval_submission(
+            run_notebook_submission(
                 self_task=None,
                 submission_id="sub_mount",
                 metadata=metadata,
@@ -331,7 +318,7 @@ class TestSubmissionRunnerDocker:
             assert dst.endswith(os.path.join("data", "features.csv"))
 
     def test_ram_limit_2048(self):
-        from tasks.task_modules.submission_runner import run_eval_submission
+        from tasks.task_modules.submission_runner import run_notebook_submission
 
         metadata = {
             "task_id": 456,
@@ -341,21 +328,14 @@ class TestSubmissionRunnerDocker:
             "base_docker_image": "python:3.10-slim",
             "apt_packages": "",
             "pip_requirements": "",
-            "metrics_config": {},
-            "public_eval_percentage": 100,
-            "hf_datasets": "[]",
-            "hf_models": "[]",
-            "custom_eval_code": "print('hello')",
             "challenge_id": 789,
-            "metric_name": "accuracy",
-            "hf_dataset_split": "test",
             "user_code": "print('user code')",
             "submission_id": "sub_123",
             "main_server_url": "http://localhost:5000",
         }
 
         with pytest.raises(CommandInterruptedError):
-            run_eval_submission(
+            run_notebook_submission(
                 self_task=None,
                 submission_id="sub_123",
                 metadata=metadata,
@@ -368,7 +348,7 @@ class TestSubmissionRunnerDocker:
         assert captured_run_kwargs.get("mem_limit") == "2048m"
 
     def test_gpu_routing_all(self):
-        from tasks.task_modules.submission_runner import run_eval_submission
+        from tasks.task_modules.submission_runner import run_notebook_submission
 
         # Config.WORKER_GPU_ID defaults to "" (falsy), so gpu_id = None
 
@@ -380,21 +360,14 @@ class TestSubmissionRunnerDocker:
             "base_docker_image": "python:3.10-slim",
             "apt_packages": "",
             "pip_requirements": "",
-            "metrics_config": {},
-            "public_eval_percentage": 100,
-            "hf_datasets": "[]",
-            "hf_models": "[]",
-            "custom_eval_code": "print('hello')",
             "challenge_id": 789,
-            "metric_name": "accuracy",
-            "hf_dataset_split": "test",
             "user_code": "print('user code')",
             "submission_id": "sub_123",
             "main_server_url": "http://localhost:5000",
         }
 
         with pytest.raises(CommandInterruptedError):
-            run_eval_submission(
+            run_notebook_submission(
                 self_task=None,
                 submission_id="sub_123",
                 metadata=metadata,
@@ -409,7 +382,7 @@ class TestSubmissionRunnerDocker:
         assert "CUDA_VISIBLE_DEVICES" not in captured_run_kwargs.get("environment", {})
 
     def test_gpu_routing_specific_device(self):
-        from tasks.task_modules.submission_runner import run_eval_submission
+        from tasks.task_modules.submission_runner import run_notebook_submission
 
         metadata = {
             "task_id": 456,
@@ -419,21 +392,14 @@ class TestSubmissionRunnerDocker:
             "base_docker_image": "python:3.10-slim",
             "apt_packages": "",
             "pip_requirements": "",
-            "metrics_config": {},
-            "public_eval_percentage": 100,
-            "hf_datasets": "[]",
-            "hf_models": "[]",
-            "custom_eval_code": "print('hello')",
             "challenge_id": 789,
-            "metric_name": "accuracy",
-            "hf_dataset_split": "test",
             "user_code": "print('user code')",
             "submission_id": "sub_123",
             "main_server_url": "http://localhost:5000",
         }
 
         with patch.object(Config, "WORKER_GPU_ID", "2"), pytest.raises(CommandInterruptedError):
-            run_eval_submission(
+            run_notebook_submission(
                 self_task=None,
                 submission_id="sub_123",
                 metadata=metadata,
@@ -448,7 +414,7 @@ class TestSubmissionRunnerDocker:
         assert "CUDA_VISIBLE_DEVICES" not in captured_run_kwargs.get("environment", {})
 
     def test_gpu_routing_none(self):
-        from tasks.task_modules.submission_runner import run_eval_submission
+        from tasks.task_modules.submission_runner import run_notebook_submission
 
         metadata = {
             "task_id": 456,
@@ -458,21 +424,14 @@ class TestSubmissionRunnerDocker:
             "base_docker_image": "python:3.10-slim",
             "apt_packages": "",
             "pip_requirements": "",
-            "metrics_config": {},
-            "public_eval_percentage": 100,
-            "hf_datasets": "[]",
-            "hf_models": "[]",
-            "custom_eval_code": "print('hello')",
             "challenge_id": 789,
-            "metric_name": "accuracy",
-            "hf_dataset_split": "test",
             "user_code": "print('user code')",
             "submission_id": "sub_123",
             "main_server_url": "http://localhost:5000",
         }
 
         with pytest.raises(CommandInterruptedError):
-            run_eval_submission(
+            run_notebook_submission(
                 self_task=None,
                 submission_id="sub_123",
                 metadata=metadata,
@@ -561,7 +520,7 @@ class TestImageExists:
 
 
 class TestDockerNotAvailable:
-    """Test that run_eval_submission fails gracefully when Docker is unavailable."""
+    """Test that run_notebook_submission fails gracefully when Docker is unavailable."""
 
     def _metadata(self):
         return {
@@ -572,14 +531,7 @@ class TestDockerNotAvailable:
             "base_docker_image": "python:3.10-slim",
             "apt_packages": "",
             "pip_requirements": "",
-            "metrics_config": {},
-            "public_eval_percentage": 50,
-            "hf_datasets": "[]",
-            "hf_models": "[]",
-            "custom_eval_code": None,
             "challenge_id": 1,
-            "metric_name": "accuracy",
-            "hf_dataset_split": "test",
             "user_code": "print('hi')",
             "submission_id": "sub_docker_test",
             "main_server_url": "http://localhost:5000",
@@ -614,13 +566,13 @@ class TestDockerNotAvailable:
         )
 
     def test_docker_not_available_returns_early(self, mocker):
-        from tasks.task_modules.submission_runner import run_eval_submission
+        from tasks.task_modules.submission_runner import run_notebook_submission
 
         self._setup_mocks(mocker, docker_available=False)
         report = mocker.patch(
             "tasks.task_modules.submission_runner.report_status_to_server", return_value=True
         )
-        result = run_eval_submission(
+        result = run_notebook_submission(
             self_task=None,
             submission_id="sub_docker_test",
             metadata=self._metadata(),
@@ -635,7 +587,7 @@ class TestDockerNotAvailable:
         assert ("failed", "failed_infra") in reported
 
     def test_task_file_sync_failure_is_an_infrastructure_failure(self, mocker):
-        from tasks.task_modules.submission_runner import run_eval_submission
+        from tasks.task_modules.submission_runner import run_notebook_submission
 
         self._setup_mocks(mocker)
         mocker.patch(
@@ -645,7 +597,7 @@ class TestDockerNotAvailable:
         report = mocker.patch(
             "tasks.task_modules.submission_runner.report_status_to_server", return_value=True
         )
-        run_eval_submission(
+        run_notebook_submission(
             self_task=None,
             submission_id="sub_docker_test",
             metadata=self._metadata(),
@@ -664,7 +616,7 @@ class TestCodeCellsParseError:
     def test_malformed_code_cells_json_returns_none(self, mocker):
         import json as _json
 
-        from tasks.task_modules.submission_runner import run_eval_submission
+        from tasks.task_modules.submission_runner import run_notebook_submission
 
         mock_docker_client = mocker.MagicMock()
 
@@ -713,20 +665,13 @@ class TestCodeCellsParseError:
             "base_docker_image": "python:3.10-slim",
             "apt_packages": "",
             "pip_requirements": "",
-            "metrics_config": {},
-            "public_eval_percentage": 50,
-            "hf_datasets": "[]",
-            "hf_models": "[]",
-            "custom_eval_code": None,
             "challenge_id": 1,
-            "metric_name": "accuracy",
-            "hf_dataset_split": "test",
             "user_code": "print('hi')",
             "submission_id": "sub_json_err",
             "main_server_url": "http://localhost:5000",
         }
 
-        result = run_eval_submission(
+        result = run_notebook_submission(
             self_task=None,
             submission_id="sub_json_err",
             metadata=metadata,
@@ -769,7 +714,7 @@ class TestReportRuntimeSyncFailure:
             "submission_id": "sub-9",
             "worker_capabilities": {"report_build_error": "scoped-capability"},
         }
-        _report_runtime_sync_failure(7, metadata, ["ERR_TASK_LABELS_SYNC_FAILED"])
+        _report_runtime_sync_failure(7, metadata, ["ERR_HF_DATA_SYNC_FAILED"])
         block_msg = (
             "Task resource synchronization failed; submissions are blocked until the task is fixed."
         )
@@ -778,11 +723,11 @@ class TestReportRuntimeSyncFailure:
             block_msg,
             "http://server:5000",
             metadata,
-            problem_codes=["ERR_TASK_LABELS_SYNC_FAILED"],
+            problem_codes=["ERR_HF_DATA_SYNC_FAILED"],
         )
 
     def test_file_sync_failure_arms_code_through_run(self, mocker):
-        from tasks.task_modules.submission_runner import run_eval_submission
+        from tasks.task_modules.submission_runner import run_notebook_submission
 
         mocker.patch(
             "tasks.task_modules.submission_runner.check_docker_available", return_value=True
@@ -818,19 +763,13 @@ class TestReportRuntimeSyncFailure:
             "base_docker_image": "python:3.10-slim",
             "apt_packages": "",
             "pip_requirements": "",
-            "metrics_config": {},
-            "public_eval_percentage": 50,
-            "hf_datasets": "[]",
-            "hf_models": "[]",
-            "custom_eval_code": None,
             "challenge_id": 1,
-            "metric_name": "accuracy",
             "user_code": "print('hi')",
             "submission_id": "sub_sync_fail",
             "main_server_url": "http://localhost:5000",
         }
 
-        result = run_eval_submission(
+        result = run_notebook_submission(
             self_task=None,
             submission_id="sub_sync_fail",
             metadata=metadata,

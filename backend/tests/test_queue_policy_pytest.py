@@ -13,7 +13,7 @@ from utils.dates import utcnow
 
 @pytest.fixture
 def enqueued():
-    with patch("tasks.evaluate_submission.apply_async") as mocked:
+    with patch("tasks.execute_submission.apply_async") as mocked:
         yield mocked
 
 
@@ -167,7 +167,8 @@ class TestPriorityAtDispatch:
         with (
             patch("services.file_submission.is_duplicate", return_value=False),
             patch("services.submission_service.validate_submission_allowed", return_value=None),
-            patch("utils.metadata.build_submission_metadata", return_value={}),
+            # A file goes straight to the score queue with the same priority
+            patch("tasks.score_submission.apply_async") as scored,
         ):
             result = create_submission(
                 task,
@@ -179,7 +180,9 @@ class TestPriorityAtDispatch:
                 origin="workspace",
             )
         assert isinstance(result, Submission)
-        assert enqueued.call_args.kwargs["priority"] == 3
+        assert scored.call_args.kwargs["priority"] == 3
+        assert scored.call_args.kwargs["queue"] == "score"
+        enqueued.assert_not_called()
 
 
 class TestNoRefusalForLoad:
