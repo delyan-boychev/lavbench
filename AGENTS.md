@@ -103,7 +103,7 @@ The backend is packaged: **no top-level `*_utils.py`, `config.py`, or `task_modu
 | Notebook runner (`NOTEBOOK_RUNNER`) | `backend/services/execution.py` | `from services.execution import notebook_runner` |
 | Admin bootstrap | `backend/scripts/setup-admin.py` | `python scripts/setup-admin.py` (or `/app/scripts/setup-admin.py` in Docker) |
 
-`backend/utils/` also holds small helpers: `access.py`, `audit.py`, `cache.py`, `cache_helpers.py`, `client_ip.py`, `competitor.py`, `dates.py`, `files.py`, `ipynb.py`, `json_utils.py`, `metadata.py`, `pagination.py`, `request_helpers.py`, `sse.py`, `streaming.py`, `text.py` (transliteration, task folder names, download file names), `version.py`.
+`backend/utils/` also holds small helpers: `access.py`, `audit.py`, `cache.py`, `cache_helpers.py`, `client_ip.py`, `competitor.py`, `dates.py`, `files.py`, `image_digest.py` (the digest-pinned image reference), `ipynb.py`, `json_utils.py`, `metadata.py`, `pagination.py`, `request_helpers.py`, `sse.py`, `streaming.py`, `text.py` (transliteration, task folder names, download file names), `version.py`.
 
 ### Forbidden legacy patterns
 

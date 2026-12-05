@@ -9,7 +9,7 @@ import time
 from typing import Any
 
 from config import Config
-from services.environment_build import pins_a_digest
+from utils.image_digest import pins_a_digest
 
 logger = logging.getLogger(__name__)
 
