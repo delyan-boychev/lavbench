@@ -21,10 +21,10 @@ def test_challenge_payload_reports_the_configured_grace(sample_challenge):
 
 
 def test_celery_limits_bound_the_task_time_limit():
-    from tasks import evaluate_submission
+    from tasks import execute_submission
 
-    assert evaluate_submission.soft_time_limit == Config.CELERY_TASK_SOFT_TIME_LIMIT
-    assert evaluate_submission.time_limit == Config.CELERY_TASK_TIME_LIMIT
+    assert execute_submission.soft_time_limit == Config.CELERY_TASK_SOFT_TIME_LIMIT
+    assert execute_submission.time_limit == Config.CELERY_TASK_TIME_LIMIT
     assert Config.CELERY_TASK_TIME_LIMIT > Config.CELERY_TASK_SOFT_TIME_LIMIT
     assert Config.MAX_TASK_TIME_LIMIT_SEC == Config.CELERY_TASK_SOFT_TIME_LIMIT - 60
 

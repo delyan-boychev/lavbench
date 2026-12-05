@@ -3,6 +3,7 @@
 # Called by make setup. Prompts for server address, HTTP/HTTPS, Redis TLS.
 set -euo pipefail
 umask 077
+source "$(dirname "${BASH_SOURCE[0]}")/notebook-runner.sh"
 
 ENV_FILE=".env"
 WORKER_ENV="worker.env"
@@ -142,6 +143,11 @@ WORKER_ENCRYPTION_KEY=$(read_env "WORKER_ENCRYPTION_KEY")
 WORKER_PRIVATE_KEY="${WORKER_PRIVATE_KEY:-$(grep "^WORKER_PRIVATE_KEY=" "$ENV_FILE" 2>/dev/null | tail -1 | cut -d= -f2-)}" || true
 
 # ── Interative prompts ─────────────────────────────────────────────
+echo ""
+echo "  ── Evaluation workers ────────────────────────────────────"
+echo ""
+ask_notebook_runner "$(read_env "NOTEBOOK_RUNNER")"
+set_env "NOTEBOOK_RUNNER" "$NOTEBOOK_RUNNER_CHOICE"
 echo ""
 echo "  ── Remote worker configuration ──────────────────────────"
 echo ""

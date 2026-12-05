@@ -20,6 +20,8 @@ from models import Challenge, Stage, Submission, Task, db
 from models.base import uuid7
 from models.submission import ORIGINS
 from services.contest_rules import CLOSED, FROZEN, NOT_STARTED, is_selectable, window_state
+from services.execution import notebook_runner, notebook_runs_available
+from services.scoring import new_attempt_id, send_score_job
 from services.submission_status import (
     ACTIVE_STATUSES,
     FAILED,
@@ -30,6 +32,7 @@ from services.submission_status import (
 )
 from services.task_data import problem_fields, readiness_problems
 from utils.access import ensure_registered
+from utils.cache_utils import SCORE_QUEUE
 from utils.dates import iso_z, local_day_start_utc, next_local_midnight_utc, utcnow
 from utils.error_utils import (
     DEFAULT_ERROR_MESSAGES,
@@ -87,6 +90,9 @@ def validate_submission_allowed(
                 return err("ERR_COMPETITION_NOT_STARTED", 400)
             if window.state == CLOSED:
                 return err("ERR_COMPETITION_ENDED", 400)
+
+    if task and not task.is_file_mode and not notebook_runs_available():
+        return err("ERR_NOTEBOOK_RUNS_UNAVAILABLE", 409)
 
     codes = readiness_problems(task) if task else []
     if codes:
@@ -418,8 +424,12 @@ def create_submission(
                     detail=rule_error.detail,
                 )
 
+    runner = None if task.is_file_mode else notebook_runner()
+    if not task.is_file_mode and runner is None:
+        return err("ERR_NOTEBOOK_RUNS_UNAVAILABLE", 409)
     gpu_required = resolve_gpu_required(task, challenge)
-    queue_name = "gpu_queue" if gpu_required else "cpu_queue"
+    # A file goes straight to the score service; a notebook first to its runner
+    queue_name = SCORE_QUEUE if runner is None else runner.queue_for(gpu_required)
     priority = STAFF_PRIORITY
     if is_baseline:
         submission = _add_queued_submission(
@@ -463,36 +473,30 @@ def create_submission(
     # submissions only; the results path invalidates it when the score arrives
     publish_queue_update()
 
-    attempt_id = f"submission_{int(utcnow().timestamp() * 1000):016d}_{submission.id}"
+    attempt_id = new_attempt_id("submission", submission.id)
     submission.celery_task_id = attempt_id
     submission.queue_name = queue_name
     submission.queue_priority = priority
     db.session.commit()
-    from tasks import evaluate_submission
-    from utils.metadata import hf_prep_seconds
 
     try:
-        metadata = build_submission_metadata(
-            task,
-            challenge,
-            submission,
-            task_files_list=safe_json_loads(task.files, []),
-            gpu_required=gpu_required,
-        )
-        # The dispatch-time limit and HF ZIP are read back by the watchdog and the worker routes
-        db.session.commit()
-        # Fetching and extracting HF data happens before the sandbox's own time limit starts
-        hf_extra = hf_prep_seconds(metadata.get("hf_zip_size"))
-        # Marked before sending, so a worker's claim can never come before it
-        mark_attempt_pending(attempt_id)
-        evaluate_submission.apply_async(
-            args=[submission.id, metadata],
-            soft_time_limit=Config.CELERY_TASK_SOFT_TIME_LIMIT + hf_extra,
-            time_limit=Config.CELERY_TASK_TIME_LIMIT + hf_extra,
-            priority=priority,
-            queue=queue_name,
-            task_id=attempt_id,
-        )
+        if runner is None:
+            problem = send_score_job(submission)
+            if problem is not None:
+                raise RuntimeError(problem)
+        else:
+            metadata = build_submission_metadata(
+                task,
+                challenge,
+                submission,
+                task_files_list=safe_json_loads(task.files, []),
+                gpu_required=gpu_required,
+            )
+            # The dispatch-time limit and HF ZIP are read back by the watchdog and the routes
+            db.session.commit()
+            # Marked before sending, so a worker's claim can never come before it
+            mark_attempt_pending(attempt_id)
+            runner.dispatch(submission, metadata, priority)
     except Exception as e:
         clear_attempt_pending(attempt_id)
         # No message was sent, so the row keeps no attempt id

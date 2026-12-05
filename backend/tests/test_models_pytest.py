@@ -407,7 +407,6 @@ class TestSubmissionStatusGroups:
             routes.submissions,
             routes.tasks,
             services.status_service,
-            tasks,
             tasks.task_modules.submission_runner,
             utils.sse_utils,
         ):

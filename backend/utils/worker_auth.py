@@ -282,11 +282,11 @@ def build_submission_capabilities(metadata: dict[str, Any], worker_id: str) -> d
             resource_type="task",
             resource_id=task_id,
         ),
-        "submission_artifact": issue_worker_capability(
+        "submission_output": issue_worker_capability(
             worker_id=worker_id,
             attempt_id=attempt_id,
-            method="GET",
-            operation="submission_artifact",
+            method="POST",
+            operation="submission_output",
             resource_type="submission",
             resource_id=submission_id,
         ),

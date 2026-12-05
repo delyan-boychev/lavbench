@@ -44,6 +44,7 @@ const FIELD_TABS = {
   submission_period_hours: 'general',
   public_eval_percentage: 'evaluation',
   metrics_config: 'evaluation',
+  evaluator_script: 'evaluation',
   ram_limit_mb: 'sandbox',
   time_limit_sec: 'sandbox',
   banned_imports: 'sandbox',
@@ -213,14 +214,15 @@ export default function TaskForm({
   const problemText = useTaskProblemText();
   const [activeTab, setActiveTab] = useState('general');
   const fileMode = taskForm.evaluation_mode === 'file';
-  // After publish only an admin may replace the evaluator, as with the hidden files
-  const evaluatorLocked = published && !isAdmin;
+  // Evaluators run on the server, so only an admin may upload, replace or remove one
+  const evaluatorLocked = !isAdmin;
   // The server reports when competitor runs lock the scoring of this task
   const scoringLocked = Boolean(editingTask?.scoring_locked);
   const taskChallengeId = editingTask ? editingTask.challenge_id : selectedChallenge?.id;
-  const workspacesOn = Boolean(
-    (challenges || []).find((c) => c.id === taskChallengeId)?.workspaces_enabled,
-  );
+  const taskChallenge = (challenges || []).find((c) => c.id === taskChallengeId);
+  const workspacesOn = Boolean(taskChallenge?.workspaces_enabled);
+  // A platform set up without evaluation workers runs only file tasks
+  const notebookRuns = taskChallenge?.notebook_runs_available !== false;
   const visibleTabs = MODE_TABS[fileMode ? 'file' : 'notebook'];
   const shownTab = visibleTabs.includes(activeTab) ? activeTab : 'general';
   // Switch tabs during render, so the field is on screen when FormView focuses it
@@ -886,7 +888,9 @@ export default function TaskForm({
         value={taskForm.evaluation_mode}
         onChange={(val) => setTaskForm({ ...taskForm, evaluation_mode: val })}
         options={[
-          { value: 'notebook', label: t('admin.tasks.mode.notebook') },
+          ...(notebookRuns || !fileMode
+            ? [{ value: 'notebook', label: t('admin.tasks.mode.notebook') }]
+            : []),
           { value: 'file', label: t('admin.tasks.mode.file') },
         ]}
         disabled={modeLocked}
@@ -894,7 +898,9 @@ export default function TaskForm({
         hint={
           modeLocked
             ? t('admin.tasks.mode.locked_hint')
-            : t(fileMode ? 'admin.tasks.mode.file_hint' : 'admin.tasks.mode.notebook_hint')
+            : !notebookRuns
+              ? t('admin.tasks.mode.no_workers_hint')
+              : t(fileMode ? 'admin.tasks.mode.file_hint' : 'admin.tasks.mode.notebook_hint')
         }
       />
 
@@ -1091,7 +1097,12 @@ export default function TaskForm({
                 </div>
                 <p className="text-xs text-slate-400">{t('admin.tasks.custom_evaluator_desc')}</p>
                 {evaluatorLocked && (
-                  <Notice tone="info">{t('admin.tasks.hidden_files_admin_only')}</Notice>
+                  <Notice tone="info">{t('admin.tasks.evaluator_admin_only')}</Notice>
+                )}
+                {errors.evaluator_script && (
+                  <Notice tone="error" role="alert">
+                    {errors.evaluator_script}
+                  </Notice>
                 )}
 
                 {/* Existing Evaluator (editing) */}

@@ -496,7 +496,7 @@ class TestSubmitCode:
 
         self.valid_cells = [{"source": "print('hello')", "cell_type": "code"}]
 
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
     def test_successful_submit(self, mock_apply):
         mock_apply.return_value = None
         resp = self.client.post(
@@ -508,6 +508,23 @@ class TestSubmitCode:
         body = resp.get_json()
         assert "submission_id" in body
         assert body["status"] == "queued"
+
+    @patch("tasks.execute_submission.apply_async")
+    def test_notebook_submit_refused_without_a_notebook_runner(self, mock_apply, monkeypatch):
+        from config import Config
+
+        monkeypatch.setattr(Config, "NOTEBOOK_RUNNER", "none")
+        for token in (self.comp_token, self.admin_token):
+            resp = self.client.post(
+                f"/api/tasks/{self.task.id}/submit",
+                json={"selected_cells": self.valid_cells},
+                headers=self._auth(token),
+            )
+            assert resp.status_code == 409
+            assert resp.get_json()["code"] == "ERR_NOTEBOOK_RUNS_UNAVAILABLE"
+        # Refused before any row exists, so it costs no quota
+        assert Submission.query.filter_by(task_id=self.task.id).count() == 0
+        mock_apply.assert_not_called()
 
     @patch("utils.cache_utils.get_queue_depth", return_value=5000)
     def test_submit_rejected_at_the_safety_ceiling(self, mock_depth):
@@ -704,7 +721,7 @@ class TestSubmitCode:
         # A rejected notebook creates no row (Q21)
         assert Submission.query.filter_by(task_id=self.task.id).count() == 0
 
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
     def test_rule_rejection_uses_no_quota(self, mock_apply):
         self.challenge.max_eval_requests = 1
         self.task.banned_imports = "os"
@@ -736,7 +753,7 @@ class TestSubmitCode:
         db.session.commit()
         return sub
 
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
     def test_infrastructure_failures_do_not_count_toward_the_quota(self, mock_apply):
         self.challenge.max_eval_requests = 2
         db.session.commit()
@@ -762,7 +779,7 @@ class TestSubmitCode:
         assert resp.status_code == 429
         assert resp.get_json()["code"] == "ERR_DAILY_LIMIT_REACHED"
 
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
     def test_baselines_do_not_count_toward_the_admin_quota(self, mock_apply):
         self.challenge.max_eval_requests = 1
         db.session.commit()
@@ -791,7 +808,7 @@ class TestSubmitCode:
         assert resp.status_code == 429
         assert resp.get_json()["code"] == "ERR_DAILY_LIMIT_REACHED"
 
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
     def test_submission_from_before_the_local_midnight_does_not_count(self, mock_apply):
         self.challenge.timezone = "Europe/Sofia"
         self.challenge.max_eval_requests = 1
@@ -821,7 +838,7 @@ class TestSubmitCode:
         assert body["limit"] == 0
         assert body["error"] == "Daily limit for this task reached. Max 0 runs per task per day."
 
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
     def test_each_task_gets_the_full_daily_limit(self, mock_apply):
         self.challenge.max_eval_requests = 1
         other = Task(
@@ -892,7 +909,7 @@ class TestSubmitCode:
         assert body["resets_at"] == (sent + timedelta(hours=2)).isoformat() + "Z"
         assert 5390 <= int(resp.headers["Retry-After"]) <= 5401
 
-    @patch("tasks.evaluate_submission.apply_async")
+    @patch("tasks.execute_submission.apply_async")
     def test_admin_submit_skips_time_checks(self, mock_apply):
         mock_apply.return_value = None
         self.challenge.start_time = utcnow() + timedelta(hours=24)
@@ -904,7 +921,7 @@ class TestSubmitCode:
         )
         assert resp.status_code == 202
 
-    @patch("tasks.evaluate_submission.apply_async", side_effect=Exception("Queue down"))
+    @patch("tasks.execute_submission.apply_async", side_effect=Exception("Queue down"))
     def test_submission_queue_unavailable(self, mock_apply):
         resp = self.client.post(
             f"/api/tasks/{self.task.id}/submit",

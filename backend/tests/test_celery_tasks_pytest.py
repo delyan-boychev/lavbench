@@ -8,12 +8,12 @@ from celery.exceptions import SoftTimeLimitExceeded
 import tasks
 
 
-class TestEvaluateSubmissionDispatch:
-    def test_metadata_mode_dispatches_to_run_eval_submission(self, mocker):
+class TestExecuteSubmissionDispatch:
+    def test_metadata_mode_dispatches_to_run_notebook_submission(self, mocker):
         metadata = {"task_id": 5, "challenge_id": 9}
         mocker.patch.object(tasks, "app", None)
-        mock_run = mocker.patch.object(tasks, "run_eval_submission", return_value="done")
-        result = tasks.evaluate_submission("sub_dispatch", metadata)
+        mock_run = mocker.patch.object(tasks, "run_notebook_submission", return_value="done")
+        result = tasks.execute_submission("sub_dispatch", metadata)
         assert result == "done"
         args = mock_run.call_args[0]
         assert args[1] == "sub_dispatch"
@@ -23,23 +23,21 @@ class TestEvaluateSubmissionDispatch:
     def test_non_metadata_mode_passes_app_and_models(self, mocker):
         mocker.patch.object(tasks, "app", "fake-app")
         mocker.patch.object(tasks, "Submission", "fake-submission")
-        mocker.patch.object(tasks, "Challenge", "fake-challenge")
-        mock_run = mocker.patch.object(tasks, "run_eval_submission", return_value="done")
-        result = tasks.evaluate_submission("sub_db")
+        mock_run = mocker.patch.object(tasks, "run_notebook_submission", return_value="done")
+        result = tasks.execute_submission("sub_db")
         assert result == "done"
         args = mock_run.call_args[0]
         assert args[1] == "sub_db"
         assert args[2] is None
         assert args[3] == "fake-app"
-        assert args[5] == "fake-submission"
-        assert args[6] == "fake-challenge"
+        assert args[5:] == ("fake-submission",)
 
     def test_exception_logs_dead_letter_and_reraises(self, mocker):
         metadata = {"task_id": 7, "challenge_id": 3}
-        mocker.patch.object(tasks, "run_eval_submission", side_effect=ValueError("boom"))
+        mocker.patch.object(tasks, "run_notebook_submission", side_effect=ValueError("boom"))
         mock_dead = mocker.patch("utils.cache_utils.log_dead_letter")
         with pytest.raises(ValueError, match="boom"):
-            tasks.evaluate_submission("sub_dead", metadata)
+            tasks.execute_submission("sub_dead", metadata)
         mock_dead.assert_called_once()
         args, kwargs = mock_dead.call_args
         assert args[0] == "sub_dead"
@@ -51,10 +49,10 @@ class TestEvaluateSubmissionDispatch:
         metadata = {"task_id": 7, "challenge_id": 3, "main_server_url": "http://localhost:5000"}
         mocker.patch.object(tasks, "IS_EVAL_WORKER", True)
         mocker.patch.object(tasks, "app", None)
-        mocker.patch.object(tasks, "run_eval_submission", side_effect=SoftTimeLimitExceeded())
+        mocker.patch.object(tasks, "run_notebook_submission", side_effect=SoftTimeLimitExceeded())
         mock_report = mocker.patch("utils.worker_utils.report_status_to_server", return_value=True)
         mocker.patch("utils.worker_auth.fetch_submission_capabilities")
-        result = tasks.evaluate_submission("sub_soft", metadata)
+        result = tasks.execute_submission("sub_soft", metadata)
         assert result is None
         mock_report.assert_called_once()
         assert mock_report.call_args.kwargs["status"] == "failed"
@@ -77,7 +75,7 @@ class TestDeliveryBound:
         mocker.patch.object(tasks, "app", None)
         mocker.patch("utils.worker_auth.fetch_submission_capabilities")
         self.report = mocker.patch("utils.worker_utils.report_status_to_server", return_value=True)
-        self.run = mocker.patch.object(tasks, "run_eval_submission", return_value="done")
+        self.run = mocker.patch.object(tasks, "run_notebook_submission", return_value="done")
 
     def _deliveries_that_died(self, attempt, count):
         from utils.cache_utils import get_coordination_client
@@ -85,7 +83,7 @@ class TestDeliveryBound:
         get_coordination_client().set(tasks._delivery_key(attempt), count)
 
     def _deliver(self, attempt):
-        return tasks.evaluate_submission.apply(
+        return tasks.execute_submission.apply(
             args=["sub_oom", dict(self.METADATA)], task_id=attempt
         )
 
@@ -145,12 +143,78 @@ class TestDeliveryBound:
         assert reported["main_server_url"] == "https://lavbench.example.org"
 
 
-class TestBuildWaitBudget:
-    def test_the_wait_leaves_room_for_the_run_and_its_scoring(self):
-        from tasks.task_modules.submission_runner import build_wait_budget
-        from utils.metadata import SCORING_BASE_SECONDS
+class TestScoreSubmission:
+    """The server's score job ends a run it cannot finish as a platform failure."""
 
-        assert build_wait_budget(1200, 0, 300) == min(900, 1200 - 300 - SCORING_BASE_SECONDS)
+    ATTEMPT = "score_0000000000000001_job"
+
+    @pytest.fixture(autouse=True)
+    def _score_role(self, mocker, app, db_session, redis_flush):
+        mocker.patch.object(tasks, "app", app)
+        mocker.patch.object(tasks, "RUNS_SCORING", True)
+
+    @pytest.fixture
+    def scoring(self, db_session, sample_challenge, sample_task, sample_competitor):
+        from models import Submission
+
+        sub = Submission(
+            user_id=sample_competitor.id,
+            challenge_id=sample_challenge.id,
+            task_id=sample_task.id,
+            status="running",
+            detailed_status="evaluating",
+            queue_name="score",
+            celery_task_id=self.ATTEMPT,
+        )
+        db_session.add(sub)
+        db_session.commit()
+        return sub
+
+    def _ended(self, sub):
+        from models import Submission, db
+
+        db.session.expire_all()
+        return db.session.get(Submission, sub.id)
+
+    @pytest.mark.parametrize(
+        ("error", "line"),
+        [(SoftTimeLimitExceeded(), "[TIMEOUT]"), (RuntimeError("bug"), "[PLATFORM]")],
+    )
+    def test_a_score_job_that_cannot_finish_fails_as_platform(self, mocker, scoring, error, line):
+        mocker.patch("services.scoring.run_score_step", side_effect=error)
+        tasks.score_submission.apply(args=[str(scoring.id)], task_id=self.ATTEMPT)
+        ended = self._ended(scoring)
+        assert (ended.status, ended.detailed_status) == ("failed", "failed_infra")
+        assert line in ended.logs
+
+    def test_past_the_delivery_bound_the_job_is_not_scored_again(self, mocker, scoring):
+        from config import Config
+        from utils.cache_utils import get_coordination_client
+
+        step = mocker.patch("services.scoring.run_score_step")
+        get_coordination_client().set(
+            tasks._delivery_key(self.ATTEMPT), Config.EVALUATION_MAX_DELIVERIES
+        )
+        tasks.score_submission.apply(args=[str(scoring.id)], task_id=self.ATTEMPT)
+        step.assert_not_called()
+        ended = self._ended(scoring)
+        assert (ended.status, ended.detailed_status) == ("failed", "failed_infra")
+        assert "[SCORER LOST]" in ended.logs
+        assert get_coordination_client().get(tasks._delivery_key(self.ATTEMPT)) is None
+
+    def test_a_normal_job_runs_the_score_step_for_its_attempt(self, mocker, scoring):
+        step = mocker.patch("services.scoring.run_score_step", return_value="completed")
+        result = tasks.score_submission.apply(args=[str(scoring.id)], task_id=self.ATTEMPT)
+        assert result.result == "completed"
+        step.assert_called_once_with(str(scoring.id), self.ATTEMPT)
+
+
+class TestBuildWaitBudget:
+    def test_the_wait_leaves_room_for_the_run_and_its_hand_off(self):
+        from tasks.task_modules.submission_runner import build_wait_budget
+        from utils.metadata import HANDOFF_SECONDS
+
+        assert build_wait_budget(1200, 0, 300) == min(900, 1200 - 300 - HANDOFF_SECONDS)
         # A long task gets only what is left of the soft limit
         assert build_wait_budget(1200, 100, 1000) == 0
         assert build_wait_budget(5000, 0, 60) == 900

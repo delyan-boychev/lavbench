@@ -59,6 +59,7 @@ class ChallengeResponse(BaseModel):
     deadline_grace_period_seconds: int = 180
     workspace: WorkspaceSettingResponse | None = None
     workspaces_enabled: bool = False
+    notebook_runs_available: bool = True
     window: WindowState | None = None
 
     model_config = RESPONSE_CONFIG

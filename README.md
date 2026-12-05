@@ -36,7 +36,7 @@ The guides are also available in Bulgarian under [`guides/bg/`](guides/bg/).
 - **Live leaderboards:** scores, build status and run logs reach the browser as they happen.
 - **Stages and deadlines:** multi-stage competitions with their own windows, grace periods, daily quotas and final-submission selection.
 - **44 built-in metrics and custom evaluators** for tasks the built-in metrics do not cover.
-- **Remote workers:** evaluation runs on separate CPU and GPU machines that authenticate with their own keys.
+- **Remote workers:** notebooks run on separate CPU and GPU machines that authenticate with their own keys; every score is computed on the server.
 - **Backups and audit log:** scheduled database and full backups, and a log of every administrative change with the reason for it.
 
 ## How It Works
@@ -78,7 +78,8 @@ flowchart TD
 
 - A Linux server with Docker Engine and Docker Compose 2.24 or later.
 - [micromamba](https://mamba.readthedocs.io/en/latest/installation/micromamba-installation.html), Python 3.12 and Node.js 26 for the setup scripts (`.python-version`, `.nvmrc`).
-- One or more evaluation workers: Linux machines with Docker; GPU workers also need the NVIDIA driver and the NVIDIA Container Toolkit.
+- A Linux kernel with Landlock (5.13 or newer) on the server, for custom evaluators and the check of submitted Parquet files.
+- For notebook tasks, one or more evaluation workers: Linux machines with Docker; GPU workers also need the NVIDIA driver and the NVIDIA Container Toolkit. A platform with file tasks only needs none (`make setup` asks).
 
 ## Deploy
 

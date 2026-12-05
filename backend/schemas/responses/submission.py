@@ -35,6 +35,12 @@ class SubmissionResponse(BaseModel):
             "admin and jury only."
         ),
     )
+    evaluator_sha256: str | None = Field(
+        default=None,
+        description=(
+            "sha256 of the custom evaluator source that scored the run; admin and jury only."
+        ),
+    )
     artifact_size: int | None = None
     has_notebook: bool = False
     artifact_sha256: str | None = None
@@ -55,7 +61,12 @@ class SubmissionResponse(BaseModel):
     final_weighted_score_private: float | None = None
     is_final_selection: bool = False
     failure_code: str | None = Field(
-        None, description="Why a failed run failed (FAILURE_CODES); null otherwise or unknown"
+        None,
+        description=(
+            "Why a failed run failed: timeout, memory, runtime_error, missing_output,"
+            " invalid_output, metric_missing, evaluator_error, killed or platform;"
+            " null otherwise or unknown"
+        ),
     )
     selectable: bool | None = Field(
         None, description="Own runs only: whether the final-selection switch may choose it"

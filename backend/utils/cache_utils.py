@@ -31,6 +31,9 @@ DIRTY_LEADERBOARD_VERSIONS = "leaderboard:dirty_versions"
 # name, the others are "{queue}\x06\x16{step}"; the Celery app sets these steps (tests pin both)
 KOMBU_PRIORITY_SEP = "\x06\x16"
 EVALUATION_PRIORITY_STEPS = (0, 1, 2, 3, 4)
+# Broker queues of the two steps: notebook runs on evaluation workers, score jobs on the server
+EVALUATION_QUEUES = ("cpu_queue", "gpu_queue")
+SCORE_QUEUE = "score"
 
 _DELETE_IF_VALUE_SCRIPT = """
 if redis.call('get', KEYS[1]) == ARGV[1] then

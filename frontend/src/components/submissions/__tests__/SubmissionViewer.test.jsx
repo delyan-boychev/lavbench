@@ -205,6 +205,21 @@ describe('SubmissionViewer Component', () => {
       expect(screen.getByText('Platform error')).toBeInTheDocument();
     });
 
+    it('explains a failing evaluator as a fault of the task, not the student', () => {
+      render(
+        <SubmissionViewer
+          submission={{
+            ...failed,
+            failure_code: 'evaluator_error',
+            detailed_status: 'failed_infra',
+          }}
+          currentUser={{ role: 'competitor' }}
+        />,
+      );
+      expect(screen.queryByTestId('failure-verdict')).toBeNull();
+      expect(screen.getByText(/scoring script failed on this submission/)).toBeInTheDocument();
+    });
+
     it('shows nothing for a run without a failure code', () => {
       render(<SubmissionViewer submission={failed} currentUser={{ role: 'competitor' }} />);
       expect(screen.queryByTestId('failure-verdict')).toBeNull();
@@ -413,6 +428,23 @@ describe('SubmissionViewer Component', () => {
       expect(timing).toHaveTextContent('Execution: 2 min');
       expect(timing).toHaveTextContent('Evaluation: 450 ms');
       expect(screen.getByText('Cells')).toBeInTheDocument();
+    });
+
+    it('shows staff the evaluator a score came from, and nobody else', () => {
+      const scored = {
+        ...notebookRun,
+        evaluator_sha256: 'c'.repeat(64),
+        evaluator_env_sha256: 'd'.repeat(64),
+      };
+      const { unmount } = render(
+        <SubmissionViewer submission={scored} currentUser={{ role: 'jury' }} />,
+      );
+      expect(screen.getByText('Evaluator SHA-256:')).toBeInTheDocument();
+      expect(screen.getByText('c'.repeat(64))).toBeInTheDocument();
+      expect(screen.getByText('d'.repeat(64))).toBeInTheDocument();
+      unmount();
+      render(<SubmissionViewer submission={scored} currentUser={{ role: 'competitor' }} />);
+      expect(screen.queryByText('c'.repeat(64))).toBeNull();
     });
 
     it('labels a baseline once, without an origin badge', () => {

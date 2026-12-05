@@ -97,7 +97,7 @@ Clicking a task displays full details (on a narrow screen such as a phone, the p
 - **Hugging Face data**: models and datasets the organisers prepared for the task, listed with the path your notebook opens them by (see [Hugging Face Models and Datasets](#hugging-face-models-and-datasets)).
 
 > [!NOTE]
-> `labels.parquet` contains hidden ground-truth target values and is strictly kept server-side inside evaluation nodes.
+> `labels.parquet` contains hidden ground-truth target values. It stays on the LavBench server, which scores every submission; it never reaches your code or the machines that run it.
 
 ### Runs Left
 
@@ -233,13 +233,13 @@ Track your submission progress on the **Submissions** tab:
 
 | Status | Meaning |
 | :--- | :--- |
-| **Queued** | Waiting for a free evaluation worker. The list and the viewer show your place: "About N runs ahead of you" or "Next in the queue". A submission sent before the deadline is scored even if its turn comes after the deadline. |
+| **Queued** | Waiting for its turn: a notebook for a free evaluation worker, a file for scoring. The list and the viewer show your place: "About N runs ahead of you" or "Next in the queue". A submission sent before the deadline is scored even if its turn comes after the deadline. |
 | **Running** | Code executing inside the isolated Docker sandbox environment. |
 | **Evaluating** | `submission.parquet` generated; server evaluating public & private metrics against ground-truth labels. |
 | **Completed** | Pipeline finished successfully; public score calculated and displayed. |
 | **Failed** | The run failed. The viewer shows a one-line verdict above the log (see below). |
 | **Stopped** | You or an organiser stopped the run with **Stop run**. It counts toward your limits. |
-| **Platform error** | The platform could not run the submission (for example, no worker took it or the environment could not be prepared). It is shown as failed but does not count toward your submission limits; submit again. |
+| **Platform error** | The platform could not run or score the submission (for example, no worker took it, the environment could not be prepared, or the task's scoring script failed). It is shown as failed but does not count toward your submission limits; submit again. |
 
 ### Why a Run Failed
 
@@ -254,7 +254,7 @@ A failed run shows one line that says why:
 | The output file does not have the expected format | Compare its columns and ids with the task description. |
 | A required metric could not be computed | Check the prediction columns the task asks for. |
 
-A platform failure has its own notice and does not count.
+When the task's scoring script finds a problem in your file, the log below gives its message. A platform failure has its own notice and does not count. If the task's own scoring script failed, the notice says so: "The task's scoring script failed on this submission. This is not a problem with your submission, and it does not count toward your submission limits." Tell an organiser.
 
 ### Stopping a Run
 
@@ -344,7 +344,7 @@ When a stage closes, its state turns to **Results pending** while the jury check
 | `ERR_QUEUE_FULL` | Too many evaluations are waiting. | Try again in a few minutes. |
 | `ERR_SERVICE_BUSY` | The server is busy for a moment. Nothing is created. | Try again in a few seconds. |
 | `ERR_STAGE_DEADLINE_PASSED` / `ERR_COMPETITION_ENDED` | The deadline and its grace period are over. | Submissions are closed for this stage or competition. The **Submit Solution** panel says so before you try. |
-| **Platform error** (failed) | The platform could not run the submission. | Submit again; it did not count toward your limits. |
+| **Platform error** (failed) | The platform could not run or score the submission. | Submit again; it did not count toward your limits. |
 | "The workspace is being prepared. Please try again shortly." | Your workspace is still starting. | Wait until **Open workspace** is available again, then click it. |
 | "The workspaces have no free places left." | Every workspace place is taken. | Tell an organiser. |
 | "The workspace service is unavailable. Please try again shortly." | nanoColab did not answer. | Try again in a minute; tell an organiser if it keeps failing. |

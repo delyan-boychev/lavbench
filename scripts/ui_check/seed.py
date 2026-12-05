@@ -66,6 +66,17 @@ LIMIT_RUNS_PER_DAY = 2
 WORKSPACE_WAIT_SEC = 600
 # The multipart task request takes only these; data files stream one by one after it
 FORM_FILE_FIELDS = {"baseline_notebook", "evaluator_script"}
+# The emergency task is scored by this evaluator, so staff see the hash of a real score
+EVALUATOR_METRIC = "custom_accuracy"
+EVALUATOR_SOURCE = (
+    f'METRIC_NAME = "{EVALUATOR_METRIC}"\n'
+    'SUBMISSION_COLUMNS = [{"name": "label", "type": "int64"}]\n'
+    'LABELS_COLUMNS = [{"name": "label", "type": "int64"}]\n'
+    "def evaluate(df_sub, df_labels, options=None):\n"
+    "    merged = df_sub.merge(df_labels, on='id', suffixes=('_sub', '_true'))\n"
+    "    hits = merged['label_sub'] == merged['label_true']\n"
+    f"    return {{'{EVALUATOR_METRIC}': float(hits.mean())}}\n"
+)
 
 
 def login(base: str, user: str, password: str) -> smoke.Api:
@@ -202,7 +213,9 @@ def create_task(
     return task["id"]
 
 
-def create_file_task(api: smoke.Api, cid: str, stage_id: str, title: str, files: dict) -> str:
+def create_file_task(
+    api: smoke.Api, cid: str, stage_id: str, title: str, files: dict, metric: str = "accuracy"
+) -> str:
     """A file-mode task: scored from a submitted Parquet, with hidden labels and baseline."""
     code, task = api.multipart(
         "POST",
@@ -212,7 +225,7 @@ def create_file_task(api: smoke.Api, cid: str, stage_id: str, title: str, files:
             "evaluation_mode": "file",
             "description": "Run your notebook in the workspace and submit submission.parquet.",
             "stage_id": stage_id,
-            "metrics_config": json.dumps({"accuracy": {"weight": 1.0, "higher_is_better": True}}),
+            "metrics_config": json.dumps({metric: {"weight": 1.0, "higher_is_better": True}}),
             "public_eval_percentage": "50",
         },
         {field: f for field, f in files.items() if field in FORM_FILE_FIELDS},
@@ -524,7 +537,12 @@ def main() -> None:
         cid,
         stage_id,
         EMERGENCY_TASK_TITLE,
-        {**file_task_files, "baseline_notebook": ("solution.ipynb", baseline)},
+        {
+            **file_task_files,
+            "baseline_notebook": ("solution.ipynb", baseline),
+            "evaluator_script": ("evaluator.py", EVALUATOR_SOURCE.encode()),
+        },
+        metric=EVALUATOR_METRIC,
     )
     code, data = api.send(
         "PUT",
@@ -591,7 +609,8 @@ def main() -> None:
         every=2,
     )
 
-    # A platform failure, recorded the way the watchdog records one
+    # A platform failure, recorded the way the watchdog records one, and a failing evaluator,
+    # recorded the way the score step records one
     infra_py = (
         "from app import create_app\nfrom models import Submission, db\n"
         "from utils.dates import utcnow\napp = create_app()\nwith app.app_context():\n"
@@ -599,7 +618,13 @@ def main() -> None:
         "        status='failed', detailed_status='failed_infra', code_cells='[]',\n"
         "        logs='[WATCHDOG] Submission timed out - never picked up by a worker"
         " (1h+ queued).',\n"
-        "        created_at=utcnow())\n    db.session.add(s); db.session.commit(); print(s.id)\n"
+        "        created_at=utcnow())\n"
+        f"    e = Submission(user_id='{comps[0]['id']}', challenge_id='{cid}', task_id='{tid}',\n"
+        "        status='failed', detailed_status='failed_infra', code_cells='[]',\n"
+        "        failure_code='evaluator_error',\n"
+        '        logs="Error: The task\'s evaluator failed (EVALUATOR_EXECUTION_FAILED).",\n'
+        "        created_at=utcnow())\n"
+        "    db.session.add_all([s, e]); db.session.commit(); print(s.id); print(e.id)\n"
     )
     # No shell: UI_CHECK_BACKEND_EXEC (set by the operator) replaces docker exec on a host-run backend
     backend_exec = os.environ.get("UI_CHECK_BACKEND_EXEC", "")
@@ -618,7 +643,7 @@ def main() -> None:
         text=True,
         check=True,
     )
-    infra_id = out_proc.stdout.strip().splitlines()[-1]
+    infra_id, evaluator_id = out_proc.stdout.strip().splitlines()[-2:]
 
     # An empty challenge with its own competitor, for the empty states
     code, empty = api.send(
@@ -702,6 +727,7 @@ def main() -> None:
         "multi_jury": multi_jury,
         "submissions": sub_ids,
         "infra_submission": infra_id,
+        "evaluator_submission": evaluator_id,
         "aliases": [c["alias"] for c in comps],
         "challenge_title": CHALLENGE_TITLE,
         "task_title": TASK_TITLE,

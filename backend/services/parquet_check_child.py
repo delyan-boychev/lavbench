@@ -1,11 +1,10 @@
-"""Child-process Parquet checks: run only under utils.limited_process, never in the web process."""
+"""Child-process Parquet checks: run only in the limited_process sandbox, never on the web."""
 
 from __future__ import annotations
 
 import json
 import os
 import sys
-import tempfile
 from typing import Any
 
 import pyarrow as pa  # type: ignore[import-untyped]
@@ -68,17 +67,6 @@ def id_columns(names: list[str]) -> list[str]:
     return ["query_id", "doc_id"] if "query_id" in names else ["id"]
 
 
-def write_atomically(path: str, write: Any) -> None:
-    handle, temporary = tempfile.mkstemp(dir=os.path.dirname(path), suffix=".tmp")
-    os.close(handle)
-    try:
-        write(temporary)
-        os.replace(temporary, path)
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
-
-
 def build_labels(config: dict[str, Any]) -> dict[str, Any]:
     """Read the labels once: their columns, id statistics and the id set for later checks."""
     try:
@@ -115,15 +103,9 @@ def build_labels(config: dict[str, Any]) -> dict[str, Any]:
         else (NUMBER_WIDTH)
     )
     stats["id_bytes"] = stats["ids"] * width
-    cache = config["cache_path"]
-    write_atomically(
-        cache,
-        lambda path: _write_ids(path, columns[0], key),
-    )
-    write_atomically(
-        os.path.splitext(cache)[0] + ".json",
-        lambda path: _write_json(path, stats),
-    )
+    # The server moves both files into the label cache once this run succeeds
+    _write_ids(config["ids_path"], columns[0], key)
+    _write_json(config["stats_path"], stats)
     return {"columns": names, "stats": stats}
 
 
@@ -175,7 +157,9 @@ def _cheap_checks(parquet: Any, path: str, columns: list[str], stats: dict[str, 
                 rows=rows,
                 ids=stats["ids"],
             )
-        bound = stats["id_bytes"] + stats["id_bytes"] // 8 + ID_BYTES_SLACK
+        # A dictionary-encoded column also stores one bit-packed index per row
+        index_bytes = rows * max(1, int(stats["ids"]).bit_length()) // 8
+        bound = stats["id_bytes"] + stats["id_bytes"] // 8 + index_bytes + ID_BYTES_SLACK
         if _column_bytes(parquet, key) > bound:
             raise RefusedError("The id column is far larger than the task's ids.", "ids_too_large")
     if stats["longest"] is not None:
@@ -210,7 +194,7 @@ def _read_bounded(parquet: Any, columns: list[str], limits: dict[str, int]) -> A
 
 def _load_labels(config: dict[str, Any]) -> tuple[dict[str, Any], Any]:
     """The cached label stats and ids; the web process rebuilds them before a check."""
-    with open(os.path.splitext(config["cache_path"])[0] + ".json", encoding="utf-8") as handle:
+    with open(config["stats_path"], encoding="utf-8") as handle:
         stats: dict[str, Any] = json.load(handle)
     if stats.get("format") != config["cache_format"]:
         raise RuntimeError("The label cache has another format")

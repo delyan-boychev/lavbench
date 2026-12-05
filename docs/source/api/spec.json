@@ -126,6 +126,11 @@
             "default": null,
             "title": "Max Eval Requests"
           },
+          "notebook_runs_available": {
+            "default": true,
+            "title": "Notebook Runs Available",
+            "type": "boolean"
+          },
           "num_tasks": {
             "default": 0,
             "title": "Num Tasks",
@@ -1499,6 +1504,19 @@
             "description": "sha256 of the evaluator-requirements.txt a custom evaluator scored with; admin and jury only.",
             "title": "Evaluator Env Sha256"
           },
+          "evaluator_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "sha256 of the custom evaluator source that scored the run; admin and jury only.",
+            "title": "Evaluator Sha256"
+          },
           "executed_at": {
             "anyOf": [
               {
@@ -1533,7 +1551,7 @@
               }
             ],
             "default": null,
-            "description": "Why a failed run failed (FAILURE_CODES); null otherwise or unknown",
+            "description": "Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, killed or platform; null otherwise or unknown",
             "title": "Failure Code"
           },
           "final_weighted_score_private": {
@@ -2327,6 +2345,11 @@
             ],
             "default": null,
             "title": "Max Eval Requests"
+          },
+          "notebook_runs_available": {
+            "default": true,
+            "title": "Notebook Runs Available",
+            "type": "boolean"
           },
           "num_tasks": {
             "default": 0,
@@ -5169,6 +5192,11 @@
             "default": null,
             "title": "Max Eval Requests"
           },
+          "notebook_runs_available": {
+            "default": true,
+            "title": "Notebook Runs Available",
+            "type": "boolean"
+          },
           "num_tasks": {
             "default": 0,
             "title": "Num Tasks",
@@ -6649,7 +6677,7 @@
             "type": "integer"
           },
           "slots": {
-            "description": "Concurrency of the online cpu_queue workers",
+            "description": "Concurrency of the online workers on cpu_queue or the score queue",
             "title": "Slots",
             "type": "integer"
           }
@@ -8679,6 +8707,11 @@
             "default": null,
             "title": "Max Eval Requests"
           },
+          "notebook_runs_available": {
+            "default": true,
+            "title": "Notebook Runs Available",
+            "type": "boolean"
+          },
           "num_tasks": {
             "default": 0,
             "title": "Num Tasks",
@@ -10580,6 +10613,11 @@
             "default": null,
             "title": "Max Eval Requests"
           },
+          "notebook_runs_available": {
+            "default": true,
+            "title": "Notebook Runs Available",
+            "type": "boolean"
+          },
           "num_tasks": {
             "default": 0,
             "title": "Num Tasks",
@@ -11634,6 +11672,19 @@
             "description": "sha256 of the evaluator-requirements.txt a custom evaluator scored with; admin and jury only.",
             "title": "Evaluator Env Sha256"
           },
+          "evaluator_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "sha256 of the custom evaluator source that scored the run; admin and jury only.",
+            "title": "Evaluator Sha256"
+          },
           "executed_at": {
             "anyOf": [
               {
@@ -11668,7 +11719,7 @@
               }
             ],
             "default": null,
-            "description": "Why a failed run failed (FAILURE_CODES); null otherwise or unknown",
+            "description": "Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, killed or platform; null otherwise or unknown",
             "title": "Failure Code"
           },
           "final_weighted_score_private": {
@@ -13076,6 +13127,19 @@
             "description": "sha256 of the evaluator-requirements.txt a custom evaluator scored with; admin and jury only.",
             "title": "Evaluator Env Sha256"
           },
+          "evaluator_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "sha256 of the custom evaluator source that scored the run; admin and jury only.",
+            "title": "Evaluator Sha256"
+          },
           "executed_at": {
             "anyOf": [
               {
@@ -13110,7 +13174,7 @@
               }
             ],
             "default": null,
-            "description": "Why a failed run failed (FAILURE_CODES); null otherwise or unknown",
+            "description": "Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, killed or platform; null otherwise or unknown",
             "title": "Failure Code"
           },
           "final_weighted_score_private": {
@@ -13791,6 +13855,19 @@
             "description": "sha256 of the evaluator-requirements.txt a custom evaluator scored with; admin and jury only.",
             "title": "Evaluator Env Sha256"
           },
+          "evaluator_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "sha256 of the custom evaluator source that scored the run; admin and jury only.",
+            "title": "Evaluator Sha256"
+          },
           "executed_at": {
             "anyOf": [
               {
@@ -13825,7 +13902,7 @@
               }
             ],
             "default": null,
-            "description": "Why a failed run failed (FAILURE_CODES); null otherwise or unknown",
+            "description": "Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, killed or platform; null otherwise or unknown",
             "title": "Failure Code"
           },
           "final_weighted_score_private": {
@@ -14801,7 +14878,7 @@
             "type": "integer"
           },
           "slots": {
-            "description": "Concurrency of the online cpu_queue workers",
+            "description": "Concurrency of the online workers on cpu_queue or the score queue",
             "title": "Slots",
             "type": "integer"
           }
@@ -16068,6 +16145,19 @@
             "description": "sha256 of the evaluator-requirements.txt a custom evaluator scored with; admin and jury only.",
             "title": "Evaluator Env Sha256"
           },
+          "evaluator_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "sha256 of the custom evaluator source that scored the run; admin and jury only.",
+            "title": "Evaluator Sha256"
+          },
           "executed_at": {
             "anyOf": [
               {
@@ -16102,7 +16192,7 @@
               }
             ],
             "default": null,
-            "description": "Why a failed run failed (FAILURE_CODES); null otherwise or unknown",
+            "description": "Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, killed or platform; null otherwise or unknown",
             "title": "Failure Code"
           },
           "final_weighted_score_private": {
@@ -17643,18 +17733,6 @@
       },
       "WorkerRunContentResponse.6bc6f68": {
         "properties": {
-          "custom_eval_code": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Custom Eval Code"
-          },
           "user_code": {
             "anyOf": [
               {
@@ -24906,6 +24984,16 @@
             },
             "description": "Forbidden"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -25553,7 +25641,7 @@
     },
     "/api/worker/report/{submission_id}": {
       "post": {
-        "description": "",
+        "description": "A worker never scores: a run that produced its Parquet hands it over through ``/worker/submission-output``, and the score service completes it.",
         "operationId": "post__api_worker_report_{submission_id}",
         "parameters": [
           {
@@ -25619,16 +25707,16 @@
             "description": "Unprocessable Content"
           }
         },
-        "summary": "Worker callback to report submission status and scores.",
+        "summary": "Worker callback to report a notebook run's progress or failure.",
         "tags": [
           "Tasks"
         ]
       }
     },
-    "/api/worker/submission-artifact/{submission_id}": {
-      "get": {
-        "description": "",
-        "operationId": "get__api_worker_submission-artifact_{submission_id}",
+    "/api/worker/submission-output/{submission_id}": {
+      "post": {
+        "description": "The body is the file itself, with its sha256 in ``X-Content-SHA256``. The server checks and scores it; the worker's part of the run ends here.",
+        "operationId": "post__api_worker_submission-output_{submission_id}",
         "parameters": [
           {
             "description": "",
@@ -25643,7 +25731,24 @@
         ],
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse.c6e31f5"
+                }
+              }
+            },
             "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "401": {
             "content": {
@@ -25665,6 +25770,36 @@
             },
             "description": "Not Found"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "411": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Length Required"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -25676,7 +25811,7 @@
             "description": "Unprocessable Content"
           }
         },
-        "summary": "Stream the Parquet of a file-task submission to the worker scoring it.",
+        "summary": "Take the Parquet a notebook run produced, keep it and queue its score job.",
         "tags": [
           "Tasks"
         ]
@@ -25684,7 +25819,7 @@
     },
     "/api/worker/submission-run-content/{submission_id}": {
       "get": {
-        "description": "The submission's code and evaluator script are fetched on demand with a signed worker token bound to this exact submission_id \u2014 they are never embedded in the Celery message. ``user_code`` is reconstructed from the stored ``code_cells`` exactly as the submission runner consumes it.",
+        "description": "The code is fetched on demand with a signed worker token bound to this exact submission_id; it is never embedded in the Celery message. ``user_code`` is reconstructed from the stored ``code_cells`` exactly as the runner consumes it.",
         "operationId": "get__api_worker_submission-run-content_{submission_id}",
         "parameters": [
           {

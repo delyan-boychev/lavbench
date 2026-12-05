@@ -137,7 +137,9 @@ class SubmissionCounts(BaseModel):
     completed_last_15m: int
     failed_last_15m: int
     failed_infra_last_15m: int = Field(..., description="Platform failures, part of failed")
-    slots: int = Field(..., description="Concurrency of the online cpu_queue workers")
+    slots: int = Field(
+        ..., description="Concurrency of the online workers on cpu_queue or the score queue"
+    )
 
     model_config = RESPONSE_CONFIG
 

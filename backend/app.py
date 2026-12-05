@@ -42,6 +42,9 @@ from utils.migrations import verify_database_revision  # noqa: E402
 from utils.spec import api  # noqa: E402
 from utils.version import __version__  # noqa: E402
 
+# Multipart boundaries and part headers on top of the files themselves
+MULTIPART_FRAMING_BYTES = 1024 * 1024
+
 
 class _LavBenchJSONProvider(DefaultJSONProvider):
     """Handles FileStorage in Pydantic validation errors for file-upload forms."""
@@ -137,7 +140,10 @@ def create_app() -> Flask:
             )
         )
         limit = Config.MAX_SUBMISSION_REQUEST_BYTES if is_submission else None
-        if request.path.startswith("/api/worker/report/"):
+        if request.method == "POST" and request.path.endswith("/submit-file"):
+            # Two exported files plus the framing; nginx caps a little above this
+            limit = 2 * Config.NANOCOLAB_EXPORT_MAX_BYTES + MULTIPART_FRAMING_BYTES
+        elif request.path.startswith("/api/worker/report/"):
             limit = Config.MAX_WORKER_REPORT_BYTES
         elif request.path.startswith("/api/worker/capabilities/"):
             limit = Config.MAX_WORKER_AUTH_BODY_BYTES

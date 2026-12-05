@@ -28,9 +28,9 @@ ORIGINS = frozenset({ORIGIN_CELLS, ORIGIN_WORKSPACE, ORIGIN_EMERGENCY_UPLOAD, OR
 
 def submission_files_dir(submission_id: Any) -> str:
     """Folder holding a submission's own Parquet and notebook."""
-    from utils.files import upload_root
+    from utils.files import path_under, upload_root
 
-    return os.path.join(upload_root(), SUBMISSION_FILES_DIR, str(submission_id))
+    return path_under(upload_root(), SUBMISSION_FILES_DIR, str(submission_id))
 
 
 def remove_submission_files(submission_id: Any) -> None:
@@ -109,10 +109,12 @@ class Submission(db.Model):  # type: ignore[misc, name-defined]
     # The broker queue and priority at dispatch, for the competitor's queue position
     queue_name = db.Column(db.String(16), nullable=True)
     queue_priority = db.Column(db.SmallInteger, nullable=True)
-    # One of FAILURE_CODES on a failed run, for a one-line verdict
+    # Why a failed run failed (services.submission_status), for a one-line verdict
     failure_code = db.Column(db.String(32), nullable=True)
     # The sha256 of evaluator-requirements.txt a custom evaluator scored this run with
     evaluator_env_sha256 = db.Column(db.String(64), nullable=True)
+    # The sha256 of the custom evaluator's source that scored this run
+    evaluator_sha256 = db.Column(db.String(64), nullable=True)
 
     @property
     def code_cells(self) -> str:
@@ -273,6 +275,7 @@ class Submission(db.Model):  # type: ignore[misc, name-defined]
             "workspace_meta": self.workspace_meta if staff else None,
             "evaluation_time_ms": self.evaluation_time_ms if staff else None,
             "evaluator_env_sha256": self.evaluator_env_sha256 if staff else None,
+            "evaluator_sha256": self.evaluator_sha256 if staff else None,
             "code_cells": self.code_cells if include_large_fields else "[]",
             "public_score": self.public_score,
             "private_score": self.private_score if show_private_score else None,

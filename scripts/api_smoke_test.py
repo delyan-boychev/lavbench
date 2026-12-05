@@ -11,13 +11,20 @@ Usage:
     python3 scripts/api_smoke_test.py [--base http://localhost:80]
         [--admin-user NAME --admin-pass KEY | --admin-credentials admin_credentials.txt]
 
-Set SMOKE_EVALUATE=1 to enable the worker-backed evaluation section
-(requires an evaluation worker consuming cpu_queue on the broker).
+Set SMOKE_EVALUATE=1 to enable the evaluation section: notebook runs need an
+evaluation worker consuming cpu_queue on the broker; every score (file tasks,
+notebook outputs, custom evaluators) comes from the score service on the server
+(celery_score, queue "score").
+Set SMOKE_NO_WORKERS=1 against a stack started with NOTEBOOK_RUNNER=none and no
+evaluation worker: notebook tasks must be refused (409 ERR_NOTEBOOK_RUNS_UNAVAILABLE),
+the early sections use a file task, the evaluation section runs only the file-task
+checks (scored without any worker) and the notebook and worker sections are skipped.
 Set SMOKE_PIXEL_ACCURACY=1 (with SMOKE_EVALUATE=1) to additionally run the
 pixel-mask metric E2E.
 Set SMOKE_WORKER_KEY=<base64 ed25519 private key> (or SMOKE_WORKER_ENV pointing
 at a worker.env containing WORKER_PRIVATE_KEY) to enable the worker API
-contract section (run-content, report, logs, kill-with-409 replay guard).
+contract section (run-content, report, submission-output, logs, kill-with-409
+replay guard).
 Set SMOKE_GUARD_CAPS=1 (worker.env with MAX_EXTRACT_MEMBER_BYTES /
 MAX_COLLECT_BUFFER_BYTES tuned small) to run the oversized-archive resilience
 E2E.
@@ -30,6 +37,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import gzip
+import hashlib
 import http.cookiejar
 import io
 import json
@@ -45,6 +53,10 @@ import zipfile
 PASS: list[str] = []
 FAIL: list[str] = []
 WARN: list[str] = []
+
+EVALUATE = os.environ.get("SMOKE_EVALUATE") == "1"
+# The stack runs with NOTEBOOK_RUNNER=none and no evaluation worker: file tasks only
+NO_WORKERS = os.environ.get("SMOKE_NO_WORKERS") == "1"
 
 
 class Api:
@@ -425,6 +437,22 @@ SCORED_BASELINE_IPYNB = {
     "nbformat_minor": 5,
 }
 ACCURACY_METRICS = json.dumps({"accuracy": {"weight": 1.0, "higher_is_better": True}})
+CUSTOM_METRICS = json.dumps({"custom_score": {"weight": 1.0, "higher_is_better": True}})
+CE_META = (
+    'METRIC_NAME = "custom_score"\n'
+    'SUBMISSION_COLUMNS = [{"name": "prediction", "type": "int64"}]\n'
+    'LABELS_COLUMNS = [{"name": "label", "type": "int64"}]\n'
+    'EVALUATOR_OPTIONS = {"scale": 1.0}\n'
+)
+# Accuracy of the predictions against the labels, merged on id
+CE_OK_EVALUATOR = CE_META + (
+    "def evaluate(df_sub, df_labels, options):\n"
+    "    import pandas as pd\n"
+    "    merged = pd.merge(df_sub, df_labels, on='id', how='inner', "
+    "suffixes=('_s', '_l'))\n"
+    "    acc = float((merged['prediction'] == merged['label']).mean())\n"
+    "    return {'custom_score': acc * options.get('scale', 1.0)}\n"
+)
 
 
 def matrix_run(label: str, method: str, path: str, payload, expect: dict[str, tuple],
@@ -554,6 +582,9 @@ def main() -> int:
     check("PUT /api/challenges/<id> 200", code == 200 and isinstance(data, dict) and data.get("id") == cid)
     code, data = api.send("GET", f"/api/challenges/{cid}")
     check("GET /api/challenges/<id> 200", code == 200 and isinstance(data, dict) and data.get("id") == cid)
+    runs = data.get("notebook_runs_available") if isinstance(data, dict) else None
+    check(f"challenge payload notebook_runs_available {str(not NO_WORKERS).lower()}",
+          runs is (not NO_WORKERS), f"notebook_runs_available={runs}")
 
     # ── 4. Stages ──────────────────────────────────────────────────────
     section("4. Stages")
@@ -568,13 +599,30 @@ def main() -> int:
     # ── 5. Tasks: multipart create, get, download, parse-notebook ─────
     section("5. Tasks")
     ipynb = json.dumps(MIN_IPYNB).encode()
-    # Labels are required before competitors may submit, and the baseline must score against them
-    code, data = api.create_task(
-        cid,
-        {"title": "smoke-task", "stage_id": stage_id, "gpu_required": "false",
-         "base_docker_image": "python:3.12-slim", "metrics_config": ACCURACY_METRICS},
-        {"baseline_notebook": ("baseline.ipynb", json.dumps(SCORED_BASELINE_IPYNB).encode())},
-        [("labels.parquet", TINY_LABELS, "hidden"), ("data.csv", b"id,x\n1,2\n", "public")])
+    if NO_WORKERS:
+        code, data = api.create_task(
+            cid,
+            {"title": "smoke-notebook-task", "stage_id": stage_id, "metrics_config": ACCURACY_METRICS},
+            {"baseline_notebook": ("baseline.ipynb", json.dumps(SCORED_BASELINE_IPYNB).encode())})
+        check("notebook task without workers → 409 ERR_NOTEBOOK_RUNS_UNAVAILABLE",
+              code == 409 and expect_error(data, "ERR_NOTEBOOK_RUNS_UNAVAILABLE"), f"got {code}")
+        # The early sections use a file task instead; its labels double as its baseline
+        code, data = api.create_task(
+            cid,
+            {"title": "smoke-task", "stage_id": stage_id, "evaluation_mode": "file",
+             "metrics_config": ACCURACY_METRICS},
+            {},
+            [("labels.parquet", TINY_LABELS, "hidden"),
+             ("baseline_submission.parquet", TINY_LABELS, "hidden"),
+             ("data.csv", b"id,x\n1,2\n", "public")])
+    else:
+        # Labels are required before competitors may submit, and the baseline must score against them
+        code, data = api.create_task(
+            cid,
+            {"title": "smoke-task", "stage_id": stage_id, "gpu_required": "false",
+             "base_docker_image": "python:3.12-slim", "metrics_config": ACCURACY_METRICS},
+            {"baseline_notebook": ("baseline.ipynb", json.dumps(SCORED_BASELINE_IPYNB).encode())},
+            [("labels.parquet", TINY_LABELS, "hidden"), ("data.csv", b"id,x\n1,2\n", "public")])
     if code == 201 and isinstance(data, dict) and data.get("id"):
         tid = data["id"]
     check("POST tasks 201 (multipart)", code == 201 and bool(tid))
@@ -634,7 +682,15 @@ def main() -> int:
     code, data = comp.send("POST", "/api/tasks/00000000-0000-0000-0000-000000000000/submit",
                            {"selected_cells": cells})
     check("unknown task → 404", code == 404)
-    code, data = submit_cells(comp, tid, {"selected_cells": cells})
+    if NO_WORKERS:
+        # Without nanoColab a competitor reaches a file task through the emergency upload
+        api.send("PUT", f"/api/tasks/{tid}/emergency-upload",
+                 {"enabled": True, "reason": "smoke outage drill"})
+        code, data = comp.multipart("POST", f"/api/tasks/{tid}/submit-file", {},
+                                    {"submission": ("submission.parquet", TINY_LABELS),
+                                     "notebook": ("solution.ipynb", ipynb)})
+    else:
+        code, data = submit_cells(comp, tid, {"selected_cells": cells})
     if code == 202 and isinstance(data, dict) and data.get("submission_id"):
         sid = data["submission_id"]
     check("competitor submit 202 queued", code == 202 and bool(sid) and data.get("status") == "queued")
@@ -652,13 +708,16 @@ def main() -> int:
     check("competitor select-final of an unfinished run → 400 ERR_SUBMISSION_NOT_SELECTABLE",
           (code == 400 and expect_error(data, "ERR_SUBMISSION_NOT_SELECTABLE"))
           or (code == 200 and finished), f"got {code}")
-    code, data = submit_cells(comp, tid, {"selected_cells": cells})
-    sid2 = data.get("submission_id", "") if code == 202 and isinstance(data, dict) else ""
-    code, data = submit_cells(comp, tid, {"selected_cells": cells})
-    check("3rd submit → 429 ERR_DAILY_LIMIT_REACHED (max_eval_requests=2, failed excluded)",
-          code == 429 and expect_error(data, "ERR_DAILY_LIMIT_REACHED"))
-    code, data = api.send("POST", f"/api/submissions/{sid2}/kill")
-    check("admin kill queued submission 200", code == 200 and isinstance(data, dict) and "killed" in str(data.get("message", "")))
+    if NO_WORKERS:
+        print("  (daily limit and kill of a queued run use notebook runs: skipped, SMOKE_NO_WORKERS=1)")
+    else:
+        code, data = submit_cells(comp, tid, {"selected_cells": cells})
+        sid2 = data.get("submission_id", "") if code == 202 and isinstance(data, dict) else ""
+        code, data = submit_cells(comp, tid, {"selected_cells": cells})
+        check("3rd submit → 429 ERR_DAILY_LIMIT_REACHED (max_eval_requests=2, failed excluded)",
+              code == 429 and expect_error(data, "ERR_DAILY_LIMIT_REACHED"))
+        code, data = api.send("POST", f"/api/submissions/{sid2}/kill")
+        check("admin kill queued submission 200", code == 200 and isinstance(data, dict) and "killed" in str(data.get("message", "")))
     code, data = comp.send("POST", "/api/admin/register-user",
                            {"name": "X", "surname": "Y", "role": "competitor", "challenge_id": cid})
     check("competitor on admin endpoint → 403", code == 403 and expect_error(data, "ERR_ROLE_REQUIRED"))
@@ -705,20 +764,39 @@ def main() -> int:
           and isinstance(sstatus.get("checks"), dict) and isinstance(sstatus.get("alerts"), list),
           f"keys={sorted(sstatus.keys())[:8]}")
     queue_names = [q.get("name") for q in sstatus.get("queues", []) if isinstance(q, dict)]
-    check("system-status lists cpu_queue and gpu_queue first",
-          queue_names[:2] == ["cpu_queue", "gpu_queue"], f"queues={queue_names}")
+    if NO_WORKERS:
+        check("system-status always lists only the score queue without workers",
+              queue_names[:1] == ["score"] and not {"cpu_queue", "gpu_queue"} & set(queue_names),
+              f"queues={queue_names}")
+    else:
+        check("system-status lists score, cpu_queue and gpu_queue first",
+              queue_names[:3] == ["score", "cpu_queue", "gpu_queue"], f"queues={queue_names}")
     wlist = sstatus.get("workers", [])
     spec_keys = ("name", "type", "queues", "online", "last_seen")
     if wlist:
         check("worker heartbeats carry name/type/queues/online/last_seen",
               all(isinstance(w, dict) and all(k in w for k in spec_keys) for w in wlist),
               f"workers={len(wlist)}")
-        check("a CPU worker heartbeat reports cpu_queue",
-              any(w.get("type") == "cpu" and "cpu_queue" in (w.get("queues") or []) for w in wlist),
-              f"types={sorted({w.get('type') for w in wlist if isinstance(w, dict)})}")
+        if not NO_WORKERS:
+            check("a CPU worker heartbeat reports cpu_queue",
+                  any(w.get("type") == "cpu" and "cpu_queue" in (w.get("queues") or []) for w in wlist),
+                  f"types={sorted({w.get('type') for w in wlist if isinstance(w, dict)})}")
     else:
         warn("worker heartbeats",
              "no worker heartbeats (external machines absent) — verified endpoint shape only")
+    if EVALUATE or NO_WORKERS:
+        scorers = [w.get("name") for w in wlist if isinstance(w, dict) and w.get("online")
+                   and "score" in (w.get("queues") or [])]
+        check("an online worker consumes the score queue (score service heartbeat)",
+              bool(scorers), f"scorers={scorers}")
+    if NO_WORKERS:
+        alert_codes = {a.get("code") for a in sstatus.get("alerts", []) if isinstance(a, dict)}
+        check("no worker alerts without workers (SCORING_NO_CPU_WORKER, QUEUE_NO_CONSUMER)",
+              not {"SCORING_NO_CPU_WORKER", "QUEUE_NO_CONSUMER"} & alert_codes,
+              f"alerts={sorted(c for c in alert_codes if c)}")
+        scoring = sstatus.get("components", {}).get("scoring")
+        check("scoring component operational without workers", scoring == "operational",
+              f"scoring={scoring} reasons={sstatus.get('reasons', {}).get('scoring')}")
     code, data = api.send("GET", "/api/admin/backups")
     known_backups = data.get("backups", []) if isinstance(data, dict) else []
     check("GET /api/admin/backups 200", code == 200 and isinstance(known_backups, list))
@@ -911,7 +989,9 @@ def main() -> int:
          {"a": (200, None), "c": (403, "ERR_ROLE_REQUIRED"), "n": (401, "ERR_TOKEN_INVALID")}),
         ("POST submit (jury)", "POST", f"/api/tasks/{tid}/submit",
          {"selected_cells": [{"id": 0, "type": "code", "source": "print(1)"}]},
-         {"j": (202, None), "n": (401, "ERR_TOKEN_INVALID")}),
+         # Without workers tid is a file task, which takes no cells
+         {"j": (409, "ERR_TASK_MODE_MISMATCH") if NO_WORKERS else (202, None),
+          "n": (401, "ERR_TOKEN_INVALID")}),
         ("POST parse-notebook (multipart)", "POST", f"/api/challenges/{cid}/parse-notebook",
          {}, {"j": (200, None), "c": (200, None), "n": (401, "ERR_TOKEN_INVALID")},
          {"file": ("cells.ipynb", ipynb)}),
@@ -999,9 +1079,10 @@ def main() -> int:
     code, data = api.send("GET", "/api/docs/jury?lang=en")
     check("GET /api/docs/jury 200", code == 200 and isinstance(data, dict) and data.get("title"))
 
-    # ── 15. Evaluation worker E2E (SMOKE_EVALUATE=1) ──────────────────
-    if os.environ.get("SMOKE_EVALUATE") == "1":
-        section("15. Evaluation (worker)")
+    # ── 15. Evaluation E2E (SMOKE_EVALUATE=1 or SMOKE_NO_WORKERS=1) ───
+    if EVALUATE or NO_WORKERS:
+        section("15. Scoring without workers (file tasks)" if NO_WORKERS
+                else "15. Evaluation (notebooks on a worker, scores on the server)")
         try:
             import pandas as pd
             import pyarrow  # noqa: F401
@@ -1012,41 +1093,46 @@ def main() -> int:
             warn("eval worker E2E",
                  f"pandas/pyarrow not importable on smoke host ({e}) — skipped")
         if have_parquet:
-            code, live = live_cpu_workers(api)
-            worker_ok = bool(live)
-            check("eval: live CPU worker heartbeat on cpu_queue (system-status)",
-                  worker_ok, f"status={code} live={[w.get('name') for w in live]}")
-            if not worker_ok:
-                warn("eval worker E2E",
-                     "no CPU worker registered — submission E2E skipped (SMOKE_EVALUATE=1 requires one)")
+            code, data = api.send("POST", "/api/admin/register-competitor",
+                                  {"name": "Eval", "surname": "Probe", "middle_name": "M",
+                                   "birth_date": "2006-02-02", "grade": "10",
+                                   "school": "Eval HS", "city": "Plovdiv", "challenge_id": cid})
+            ecomp_user = data.get("generated_username", "") if code == 201 and isinstance(data, dict) else ""
+            ecomp_pass = data.get("generated_password", "") if code == 201 and isinstance(data, dict) else ""
+            ecomp_id = data.get("user", {}).get("id", "") if code == 201 and isinstance(data, dict) else ""
+            check("eval: register fresh competitor 201", code == 201 and bool(ecomp_user))
+            ecomp = Api(args.base)
+            code, data = ecomp.send("POST", "/api/auth/login",
+                                    {"username": ecomp_user, "password": ecomp_pass})
+            check("eval: competitor login 200", code == 200 and isinstance(data, dict)
+                  and data.get("user", {}).get("role") == "competitor")
+            code, data = ecomp.send("GET", "/api/auth/csrf-token")
+            ecomp.csrf = data.get("csrf_token", "") if isinstance(data, dict) else ""
+
+            # cid was created with max_eval_requests=2 for the earlier daily-limit
+            # test. Failed submissions now count toward that quota too, and this
+            # section submits 3 evaluations (boom-ci, good, no-parquet) for a
+            # fresh competitor — raise the cap so none are quota-rejected.
+            code, data = api.send("PUT", f"/api/challenges/{cid}",
+                                  {"max_eval_requests": 20})
+            check("eval: raise max_eval_requests for eval section 200", code == 200)
+
+            labels_df = pd.DataFrame({"id": [1, 2, 3, 4, 5], "label": [0, 1, 0, 1, 0]})
+            labels_buf = io.BytesIO()
+            labels_df.to_parquet(labels_buf, index=False)
+            worker_ok = False
+            if NO_WORKERS:
+                print("  (notebook sections 15, 15b-15d and 15g skipped: SMOKE_NO_WORKERS=1)")
             else:
-                code, data = api.send("POST", "/api/admin/register-competitor",
-                                      {"name": "Eval", "surname": "Probe", "middle_name": "M",
-                                       "birth_date": "2006-02-02", "grade": "10",
-                                       "school": "Eval HS", "city": "Plovdiv", "challenge_id": cid})
-                ecomp_user = data.get("generated_username", "") if code == 201 and isinstance(data, dict) else ""
-                ecomp_pass = data.get("generated_password", "") if code == 201 and isinstance(data, dict) else ""
-                ecomp_id = data.get("user", {}).get("id", "") if code == 201 and isinstance(data, dict) else ""
-                check("eval: register fresh competitor 201", code == 201 and bool(ecomp_user))
-                ecomp = Api(args.base)
-                code, data = ecomp.send("POST", "/api/auth/login",
-                                        {"username": ecomp_user, "password": ecomp_pass})
-                check("eval: competitor login 200", code == 200 and isinstance(data, dict)
-                      and data.get("user", {}).get("role") == "competitor")
-                code, data = ecomp.send("GET", "/api/auth/csrf-token")
-                ecomp.csrf = data.get("csrf_token", "") if isinstance(data, dict) else ""
-
-                # cid was created with max_eval_requests=2 for the earlier daily-limit
-                # test. Failed submissions now count toward that quota too, and this
-                # section submits 3 evaluations (boom-ci, good, no-parquet) for a
-                # fresh competitor — raise the cap so none are quota-rejected.
-                code, data = api.send("PUT", f"/api/challenges/{cid}",
-                                      {"max_eval_requests": 20})
-                check("eval: raise max_eval_requests for eval section 200", code == 200)
-
-                labels_df = pd.DataFrame({"id": [1, 2, 3, 4, 5], "label": [0, 1, 0, 1, 0]})
-                labels_buf = io.BytesIO()
-                labels_df.to_parquet(labels_buf, index=False)
+                code, live = live_cpu_workers(api)
+                worker_ok = bool(live)
+                check("eval: live CPU worker heartbeat on cpu_queue (system-status)",
+                      worker_ok, f"status={code} live={[w.get('name') for w in live]}")
+                if not worker_ok:
+                    warn("eval worker E2E",
+                         "no CPU worker registered — notebook E2E skipped, file tasks still run "
+                         "(SMOKE_EVALUATE=1 requires one)")
+            if worker_ok:
                 # The auto-baseline must WRITE submission.parquet matching the
                 # labels, otherwise it fails and arms ERR_BASELINE_FAILED, which
                 # gates the whole task (strict readiness gate) and blocks the
@@ -1137,104 +1223,144 @@ def main() -> int:
                 code, data = api.send("DELETE", f"/api/tasks/{eval_tid}")
                 check("eval: delete task 200", code == 200 and isinstance(data, dict))
 
-                # ── 15a. File task: hidden baseline, emergency upload, checks ──
-                section("15a. File task (emergency upload)")
-                ids = [1, 2, 3, 4, 5]
+            # ── 15a. File task: hidden baseline, emergency upload, checks ──
+            # Runs without a CPU worker: file tasks go straight to the score service
+            section("15a. File task (emergency upload)")
+            ids = [1, 2, 3, 4, 5]
 
-                def _pq(frame) -> bytes:
-                    buf = io.BytesIO()
-                    frame.to_parquet(buf, index=False)
-                    return buf.getvalue()
+            def _pq(frame) -> bytes:
+                buf = io.BytesIO()
+                frame.to_parquet(buf, index=False)
+                return buf.getvalue()
 
-                good_pq = _pq(pd.DataFrame({"id": ids, "prediction": [0, 1, 0, 1, 0]}))
-                half_pq = _pq(pd.DataFrame({"id": ids, "prediction": [1, 1, 1, 1, 1]}))
-                bad_pq = _pq(pd.DataFrame({"id": [1, 2, 3, 4, 99], "prediction": [0, 1, 0, 1, 0]}))
-                nb_bytes_file = json.dumps({"cells": [], "metadata": {}, "nbformat": 4,
-                                            "nbformat_minor": 5}).encode()
-                code, data = api.create_task(
-                    cid,
-                    {"title": "smoke-file-task", "stage_id": stage_id, "evaluation_mode": "file",
-                     "gpu_required": "true",
-                     "metrics_config": json.dumps(
-                         {"accuracy": {"weight": 1.0, "higher_is_better": True}}),
-                     "public_eval_percentage": "50"},
-                    {},
-                    [("train.csv", b"id,x\n1,2\n", "public"),
-                     ("labels.parquet", labels_buf.getvalue(), "hidden"),
-                     ("baseline_submission.parquet", good_pq, "hidden")])
-                file_tid = data.get("id", "") if code == 201 and isinstance(data, dict) else ""
-                check("file: create file task 201", code == 201 and bool(file_tid),
+            good_pq = _pq(pd.DataFrame({"id": ids, "prediction": [0, 1, 0, 1, 0]}))
+            # Every prediction wrong, so the score is 0.0 whichever ids the public split holds
+            wrong_pq = _pq(pd.DataFrame({"id": ids, "prediction": [1, 0, 1, 0, 1]}))
+            bad_pq = _pq(pd.DataFrame({"id": [1, 2, 3, 4, 99], "prediction": [0, 1, 0, 1, 0]}))
+            nb_bytes_file = json.dumps({"cells": [], "metadata": {}, "nbformat": 4,
+                                        "nbformat_minor": 5}).encode()
+            code, data = api.create_task(
+                cid,
+                {"title": "smoke-file-task", "stage_id": stage_id, "evaluation_mode": "file",
+                 "gpu_required": "true",
+                 "metrics_config": json.dumps(
+                     {"accuracy": {"weight": 1.0, "higher_is_better": True}}),
+                 "public_eval_percentage": "50"},
+                {},
+                [("train.csv", b"id,x\n1,2\n", "public"),
+                 ("labels.parquet", labels_buf.getvalue(), "hidden"),
+                 ("baseline_submission.parquet", good_pq, "hidden")])
+            file_tid = data.get("id", "") if code == 201 and isinstance(data, dict) else ""
+            check("file: create file task 201", code == 201 and bool(file_tid),
+                  f"status={code} body={str(data)[:200]}")
+            check("file: labels and baseline are hidden",
+                  isinstance(data, dict) and {f.get("filename"): f.get("visibility")
+                                              for f in data.get("files", [])}
+                  == {"train.csv": "public", "labels.parquet": "hidden",
+                      "baseline_submission.parquet": "hidden"})
+            code, data = api.create_task(
+                cid,
+                {"title": "smoke-file-bad-baseline", "stage_id": stage_id,
+                 "evaluation_mode": "file"},
+                {},
+                [("labels.parquet", labels_buf.getvalue(), "hidden"),
+                 ("baseline_submission.parquet", bad_pq, "hidden")])
+            check("file: mismatched baseline → 422 ERR_BASELINE_SUBMISSION_INVALID",
+                  code == 422 and expect_error(data, "ERR_BASELINE_SUBMISSION_INVALID"))
+            if file_tid:
+                reached, base = poll_baseline(api, file_tid, poll_timeout=300)
+                check("file: baseline scored on the server",
+                      reached and base.get("status") == "completed"
+                      and abs(float(base.get("public_score") or 0) - 1.0) < 1e-6,
+                      f"status={base.get('status')} score={base.get('public_score')}")
+                files = {"submission": ("submission.parquet", wrong_pq),
+                         "notebook": ("solution.ipynb", nb_bytes_file)}
+                code, data = ecomp.multipart(
+                    "POST", f"/api/tasks/{file_tid}/submit-file", {}, files)
+                check("file: upload while the switch is off → 403 ERR_EMERGENCY_UPLOAD_DISABLED",
+                      code == 403 and expect_error(data, "ERR_EMERGENCY_UPLOAD_DISABLED"))
+                code, data = api.send("PUT", f"/api/tasks/{file_tid}/emergency-upload",
+                                      {"enabled": True})
+                check("file: switch without a reason → 400 ERR_REASON_REQUIRED",
+                      code == 400 and expect_error(data, "ERR_REASON_REQUIRED"))
+                code, data = api.send("PUT", f"/api/tasks/{file_tid}/emergency-upload",
+                                      {"enabled": True, "reason": "smoke outage drill"})
+                check("file: admin turns the emergency upload on 200",
+                      code == 200 and isinstance(data, dict)
+                      and data.get("emergency_upload_enabled") is True)
+                code, data = ecomp.multipart(
+                    "POST", f"/api/tasks/{file_tid}/submit-file", {},
+                    {"submission": ("submission.parquet", bad_pq),
+                     "notebook": ("solution.ipynb", nb_bytes_file)})
+                check("file: wrong ids → 422 ERR_SUBMISSION_FILE_INVALID",
+                      code == 422 and expect_error(data, "ERR_SUBMISSION_FILE_INVALID")
+                      and isinstance(data, dict) and data.get("missing_ids") == 1)
+                code, data = ecomp.multipart(
+                    "POST", f"/api/tasks/{file_tid}/submit-file", {}, files)
+                file_sid = data.get("submission_id", "") if code == 202 and isinstance(data, dict) else ""
+                check("file: emergency upload accepted 202", bool(file_sid),
                       f"status={code} body={str(data)[:200]}")
-                check("file: labels and baseline are hidden",
-                      isinstance(data, dict) and {f.get("filename"): f.get("visibility")
-                                                  for f in data.get("files", [])}
-                      == {"train.csv": "public", "labels.parquet": "hidden",
-                          "baseline_submission.parquet": "hidden"})
-                code, data = api.create_task(
-                    cid,
-                    {"title": "smoke-file-bad-baseline", "stage_id": stage_id,
-                     "evaluation_mode": "file"},
-                    {},
-                    [("labels.parquet", labels_buf.getvalue(), "hidden"),
-                     ("baseline_submission.parquet", bad_pq, "hidden")])
-                check("file: mismatched baseline → 422 ERR_BASELINE_SUBMISSION_INVALID",
-                      code == 422 and expect_error(data, "ERR_BASELINE_SUBMISSION_INVALID"))
-                if file_tid:
-                    reached, base = poll_baseline(api, file_tid, poll_timeout=300)
-                    check("file: baseline scored through the file path",
-                          reached and base.get("status") == "completed"
-                          and abs(float(base.get("public_score") or 0) - 1.0) < 1e-6,
-                          f"status={base.get('status')} score={base.get('public_score')}")
-                    files = {"submission": ("submission.parquet", half_pq),
-                             "notebook": ("solution.ipynb", nb_bytes_file)}
-                    code, data = ecomp.multipart(
-                        "POST", f"/api/tasks/{file_tid}/submit-file", {}, files)
-                    check("file: upload while the switch is off → 403 ERR_EMERGENCY_UPLOAD_DISABLED",
-                          code == 403 and expect_error(data, "ERR_EMERGENCY_UPLOAD_DISABLED"))
-                    code, data = api.send("PUT", f"/api/tasks/{file_tid}/emergency-upload",
-                                          {"enabled": True})
-                    check("file: switch without a reason → 400 ERR_REASON_REQUIRED",
-                          code == 400 and expect_error(data, "ERR_REASON_REQUIRED"))
-                    code, data = api.send("PUT", f"/api/tasks/{file_tid}/emergency-upload",
-                                          {"enabled": True, "reason": "smoke outage drill"})
-                    check("file: admin turns the emergency upload on 200",
-                          code == 200 and isinstance(data, dict)
-                          and data.get("emergency_upload_enabled") is True)
-                    code, data = ecomp.multipart(
-                        "POST", f"/api/tasks/{file_tid}/submit-file", {},
-                        {"submission": ("submission.parquet", bad_pq),
-                         "notebook": ("solution.ipynb", nb_bytes_file)})
-                    check("file: wrong ids → 422 ERR_SUBMISSION_FILE_INVALID",
-                          code == 422 and expect_error(data, "ERR_SUBMISSION_FILE_INVALID")
-                          and isinstance(data, dict) and data.get("missing_ids") == 1)
-                    code, data = ecomp.multipart(
-                        "POST", f"/api/tasks/{file_tid}/submit-file", {}, files)
-                    file_sid = data.get("submission_id", "") if code == 202 and isinstance(data, dict) else ""
-                    check("file: emergency upload accepted 202", bool(file_sid),
-                          f"status={code} body={str(data)[:200]}")
-                    code, data = ecomp.multipart(
-                        "POST", f"/api/tasks/{file_tid}/submit-file", {}, files)
-                    check("file: same file again → 409 ERR_SUBMISSION_DUPLICATE",
-                          code == 409 and expect_error(data, "ERR_SUBMISSION_DUPLICATE"))
-                    if file_sid:
-                        reached, sub = poll_submission(api, file_sid, poll_timeout=300)
-                        check("file: submission scored on the CPU worker",
-                              reached and sub.get("status") == "completed"
-                              and isinstance(sub.get("public_score"), (int, float)),
-                              f"status={sub.get('status')} logs={str(sub.get('logs', ''))[:200]}")
-                        check("file: origin and size recorded",
-                              sub.get("origin") == "emergency_upload"
-                              and sub.get("artifact_size") == len(half_pq))
-                        code, _data = api.send("GET", f"/api/submissions/{file_sid}/files/parquet")
-                        check("file: admin downloads the Parquet 200", code == 200
-                              and ".parquet" in api.last_headers.get("Content-Disposition", ""))
-                        code, _data = api.send("GET", f"/api/submissions/{file_sid}/files/notebook")
-                        check("file: admin downloads the notebook 200", code == 200)
-                        code, _data = ecomp.send("GET", f"/api/submissions/{file_sid}/files/parquet")
-                        check("file: competitor cannot use the jury download (403)", code == 403)
-                    code, data = api.send("DELETE", f"/api/tasks/{file_tid}")
-                    check("file: delete file task 200", code == 200)
+                code, data = ecomp.multipart(
+                    "POST", f"/api/tasks/{file_tid}/submit-file", {}, files)
+                check("file: same file again → 409 ERR_SUBMISSION_DUPLICATE",
+                      code == 409 and expect_error(data, "ERR_SUBMISSION_DUPLICATE"))
+                if file_sid:
+                    reached, sub = poll_submission(api, file_sid, poll_timeout=300)
+                    score = sub.get("public_score")
+                    check("file: submission scored on the server (all wrong → 0.0)",
+                          reached and sub.get("status") == "completed"
+                          and isinstance(score, (int, float)) and abs(float(score)) < 1e-6,
+                          f"status={sub.get('status')} score={score} "
+                          f"logs={str(sub.get('logs', ''))[:200]}")
+                    check("file: origin and size recorded",
+                          sub.get("origin") == "emergency_upload"
+                          and sub.get("artifact_size") == len(wrong_pq))
+                    code, _data = api.send("GET", f"/api/submissions/{file_sid}/files/parquet")
+                    check("file: admin downloads the Parquet 200", code == 200
+                          and ".parquet" in api.last_headers.get("Content-Disposition", ""))
+                    code, _data = api.send("GET", f"/api/submissions/{file_sid}/files/notebook")
+                    check("file: admin downloads the notebook 200", code == 200)
+                    code, _data = ecomp.send("GET", f"/api/submissions/{file_sid}/files/parquet")
+                    check("file: competitor cannot use the jury download (403)", code == 403)
+                code, data = api.send("DELETE", f"/api/tasks/{file_tid}")
+                check("file: delete file task 200", code == 200)
 
+            # ── 15a-ce. File task with a custom evaluator (scored on the server) ──
+            section("15a-ce. File task with a custom evaluator (server)")
+            code, data = api.create_task(
+                cid,
+                {"title": "smoke-ce-file", "stage_id": stage_id, "evaluation_mode": "file",
+                 "metrics_config": CUSTOM_METRICS, "public_eval_percentage": "50"},
+                {"evaluator_script": ("evaluator.py", CE_OK_EVALUATOR.encode())},
+                [("labels.parquet", labels_buf.getvalue(), "hidden"),
+                 ("baseline_submission.parquet", good_pq, "hidden")])
+            ce_file_tid = data.get("id", "") if code == 201 and isinstance(data, dict) else ""
+            check("15a-ce: file task with a working evaluator 201", bool(ce_file_tid),
+                  f"status={code} body={str(data)[:200]}")
+            if ce_file_tid:
+                # With labels and baseline_submission.parquet in place the self-test scores them
+                raising = CE_META + ("def evaluate(df_sub, df_labels, options):\n"
+                                     "    raise RuntimeError('boom-file-eval')\n")
+                code, data = api.multipart("PUT", f"/api/tasks/{ce_file_tid}", {},
+                                           {"evaluator_script": ("evaluator.py", raising.encode())})
+                reason = data.get("reason") if isinstance(data, dict) else None
+                check("15a-ce: evaluator failing on the task's sample → 422 "
+                      "ERR_EVALUATOR_SELF_TEST_FAILED (evaluator_crashed)",
+                      code == 422 and expect_error(data, "ERR_EVALUATOR_SELF_TEST_FAILED")
+                      and reason == "evaluator_crashed", f"got {code} reason={reason}")
+                reached, base = poll_baseline(api, ce_file_tid, poll_timeout=300)
+                mpub = base.get("metrics_payload_public")
+                cev = mpub.get("custom_score") if isinstance(mpub, dict) else None
+                check("15a-ce: baseline scored by the custom evaluator "
+                      "(custom_score 1.0, evaluator_sha256)",
+                      reached and base.get("status") == "completed"
+                      and isinstance(cev, (int, float)) and abs(float(cev) - 1.0) < 1e-6
+                      and bool(base.get("evaluator_sha256")),
+                      f"status={base.get('status')} payload={mpub} "
+                      f"sha={base.get('evaluator_sha256')}")
+                api.send("DELETE", f"/api/tasks/{ce_file_tid}")
+
+            if worker_ok:
                 # ── 15b. Asset pipeline (cache, problem registry, rebuild) ──
                 section("15b. Asset pipeline (worker-backed)")
                 code, data = api.send("POST", "/api/challenges",
@@ -1655,8 +1781,8 @@ def main() -> int:
                               f"status={sub.get('status')} score={score}")
                         api.send("DELETE", f"/api/tasks/{mask_tid}")
 
-                # ── 15g. Custom evaluator E2E (worker-backed) ───────────
-                section("15g. Custom evaluator (worker-backed)")
+                # ── 15g. Custom evaluator E2E (notebook task, scored on the server) ──
+                section("15g. Custom evaluator (notebook on a worker, scored on the server)")
                 ce_labels = pd.DataFrame({"id": [1, 2, 3, 4, 5], "label": [0, 1, 0, 1, 0]})
                 ce_labels_buf = io.BytesIO()
                 ce_labels.to_parquet(ce_labels_buf, index=False)
@@ -1670,12 +1796,7 @@ def main() -> int:
                                                 "name": "python3"}},
                     "nbformat": 4, "nbformat_minor": 5,
                 }
-                ce_meta = (
-                    'METRIC_NAME = "custom_score"\n'
-                    'SUBMISSION_COLUMNS = [{"name": "prediction", "type": "int64"}]\n'
-                    'LABELS_COLUMNS = [{"name": "label", "type": "int64"}]\n'
-                    'EVALUATOR_OPTIONS = {"scale": 1.0}\n'
-                )
+                ce_meta = CE_META
                 ce_pred_source = ("import pandas as pd\n"
                                   "pd.DataFrame({'id': [1, 2, 3, 4, 5], "
                                   "'prediction': [0, 1, 0, 1, 0]})"
@@ -1684,9 +1805,7 @@ def main() -> int:
                 def ce_create(ce_title: str, eval_code: str):
                     return api.create_task(
                         pipe_cid,
-                        {"title": ce_title, **pipe_fields,
-                         "metrics_config": json.dumps(
-                             {"custom_score": {"weight": 1.0, "higher_is_better": True}})},
+                        {"title": ce_title, **pipe_fields, "metrics_config": CUSTOM_METRICS},
                         {"baseline_notebook": ("baseline.ipynb", json.dumps(ce_baseline_nb).encode()),
                          "evaluator_script": ("evaluator.py", eval_code.encode())},
                         [("labels.parquet", ce_labels_buf.getvalue(), "hidden")])
@@ -1712,28 +1831,35 @@ def main() -> int:
                 check("15g: bad SUBMISSION_COLUMNS shape rejected at upload",
                       code == 400 and expect_error(data, "ERR_EVALUATOR_SCRIPT_INVALID"), f"got {code}")
 
-                # Runtime fail-closed edge cases: the task is accepted, but the
-                # sandboxed evaluator cannot produce a trustworthy score. The task's
-                # own baseline run exercises the broken evaluator: it must fail without
+                # The upload self-test loads the evaluator in the scoring sandbox, so one that
+                # cannot load is refused before a task exists
+                code, data = ce_create("smoke-ce-noeval", ce_meta)
+                reason = data.get("reason") if isinstance(data, dict) else None
+                check("15g: evaluator without evaluate() → 422 ERR_EVALUATOR_SELF_TEST_FAILED "
+                      "(evaluator_invalid_script)",
+                      code == 422 and expect_error(data, "ERR_EVALUATOR_SELF_TEST_FAILED")
+                      and reason == "evaluator_invalid_script", f"got {code} reason={reason}")
+
+                # Runtime fail-closed edge cases: a new task has no sample to self-test, so the
+                # upload accepts these, but the evaluator cannot produce a trustworthy score. The
+                # task's own baseline run exercises the broken evaluator: it must fail without
                 # a fabricated score, and the readiness gate must then block competitors.
                 # (Submitting as a competitor would race the baseline.)
                 ce_fail_cases = [
-                    ("smoke-ce-noeval", ce_meta,
-                     "15g: missing 'evaluate' fails evaluation"),
                     ("smoke-ce-raise",
                      ce_meta + "def evaluate(df_sub, df_labels, options):\n    raise RuntimeError('boom-eval')\n",
-                     "15g: evaluate() raising fails evaluation"),
+                     "15g: evaluate() raising fails evaluation", "boom-eval"),
                     ("smoke-ce-nondict",
                      ce_meta + "def evaluate(df_sub, df_labels, options):\n    return ['not-a-dict']\n",
-                     "15g: non-dict evaluate() return fails evaluation"),
+                     "15g: non-dict evaluate() return fails evaluation", ""),
                     ("smoke-ce-nonnum",
                      ce_meta + "def evaluate(df_sub, df_labels, options):\n    return {'custom_score': 'abc'}\n",
-                     "15g: non-numeric metric value fails evaluation"),
+                     "15g: non-numeric metric value fails evaluation", ""),
                     ("smoke-ce-mismatch",
                      ce_meta + "def evaluate(df_sub, df_labels, options):\n    return {'other_metric': 1.0}\n",
-                     "15g: metric-key mismatch fails evaluation"),
+                     "15g: metric-key mismatch fails evaluation", ""),
                 ]
-                for ce_title, ce_code, ce_label in ce_fail_cases:
+                for ce_title, ce_code, ce_label, ce_secret in ce_fail_cases:
                     code, data = ce_create(ce_title, ce_code)
                     ce_tid = data.get("id", "") if code == 201 and isinstance(data, dict) else ""
                     check(f"{ce_label} — task 201", code == 201 and bool(ce_tid), f"got {code}")
@@ -1745,9 +1871,18 @@ def main() -> int:
                         check(f"{ce_label}: baseline run failed without a score",
                               reached and sub.get("status") == "failed" and score is None,
                               f"status={sub.get('status')} score={score}")
+                        check(f"{ce_label}: failed_infra with failure_code evaluator_error",
+                              sub.get("detailed_status") == "failed_infra"
+                              and sub.get("failure_code") == "evaluator_error",
+                              f"detail={sub.get('detailed_status')} "
+                              f"failure_code={sub.get('failure_code')}")
                         check(f"{ce_label}: metrics payload has no fabricated score",
                               cev is None,
                               f"custom_score={cev}")
+                        if ce_secret:
+                            logs = str(sub.get("logs") or "")
+                            check(f"{ce_label}: run logs never carry the evaluator's exception text",
+                                  reached and ce_secret not in logs, logs[-200:])
                         code, data = submit_cells(
                             pipe, ce_tid,
                             {"selected_cells": [{"id": 0, "type": "code", "source": ce_pred_source}]})
@@ -1760,17 +1895,7 @@ def main() -> int:
                         api.send("DELETE", f"/api/tasks/{ce_tid}")
 
                 # Success path: the evaluator merges predictions vs labels.
-                code, data = ce_create(
-                    "smoke-ce-ok",
-                    ce_meta + (
-                        "def evaluate(df_sub, df_labels, options):\n"
-                        "    import pandas as pd\n"
-                        "    merged = pd.merge(df_sub, df_labels, on='id', how='inner', "
-                        "suffixes=('_s', '_l'))\n"
-                        "    acc = float((merged['prediction'] == merged['label']).mean())\n"
-                        "    return {'custom_score': acc * options.get('scale', 1.0)}\n"
-                    ),
-                )
+                code, data = ce_create("smoke-ce-ok", CE_OK_EVALUATOR)
                 ce_ok_tid = data.get("id", "") if code == 201 and isinstance(data, dict) else ""
                 check("15g: success evaluator task 201", code == 201 and bool(ce_ok_tid), f"got {code}")
                 if ce_ok_tid:
@@ -1804,7 +1929,9 @@ def main() -> int:
     wpriv = _load_worker_private_key()
     worker_id = _load_worker_id()
     wc_cid = ""
-    if not wpriv or not worker_id:
+    if NO_WORKERS:
+        print("  (skipped: SMOKE_NO_WORKERS=1, this platform has no evaluation workers)")
+    elif not wpriv or not worker_id:
         warn(
             "worker-contract",
             "no worker ID/private key in worker.env — skipped",
@@ -1899,33 +2026,61 @@ def main() -> int:
                 check("negative execution_time_ms rejected",
                       code == 400 and expect_error(data, "ERR_INVALID_EXECUTION_TIME"), f"got {code}")
                 code, data = api.send("POST", f"/api/worker/report/{ksid}",
-                                      {"status": "running", "public_score": "abc"},
+                                      {"status": "running", "public_score": 0.5},
                                       headers=worker_headers("report_submission"))
-                check("non-numeric public_score rejected",
-                      code == 400 and expect_error(data, "ERR_INVALID_PUBLIC_SCORE"), f"got {code}")
+                check("report carrying a score → 400 ERR_INVALID_REQUEST_BODY (only the server scores)",
+                      code == 400 and expect_error(data, "ERR_INVALID_REQUEST_BODY"), f"got {code}")
                 code, data = api.send("POST", f"/api/worker/report/{ksid}",
                                       {"status": "not-a-status"},
                                       headers=worker_headers("report_submission"))
                 check("unknown status rejected",
                       code == 400 and expect_error(data, "ERR_INVALID_STATUS"), f"got {code}")
                 code, data = api.send("POST", f"/api/worker/report/{ksid}",
+                                      {"status": "completed"},
+                                      headers=worker_headers("report_submission"))
+                check("report status completed → 400 ERR_INVALID_STATUS (only the server completes)",
+                      code == 400 and expect_error(data, "ERR_INVALID_STATUS"), f"got {code}")
+                code, data = api.send("POST", f"/api/worker/report/{ksid}",
                                       {"status": "running"},
                                       headers=worker_headers("submission_run_content"))
                 check("wrong-scope report rejected",
                       code == 409 and expect_error(data, "ERR_STALE_WORKER_ATTEMPT"), f"got {code}")
+                code, data = api.send("GET", f"/api/worker/tasks/{wc_tid}/files/labels.parquet",
+                                      headers=worker_headers("task_file"))
+                check("worker file route keeps labels.parquet on the server → 404 ERR_FILE_NOT_FOUND",
+                      code == 404 and expect_error(data, "ERR_FILE_NOT_FOUND"), f"got {code}")
+                # Output hand-over probes that leave the run untouched
+                output_path = f"/api/worker/submission-output/{ksid}"
+                probe = b"not a parquet"
+                code, data = api.send("POST", output_path, probe, "application/octet-stream")
+                check("submission-output without a worker token → 401 ERR_UNAUTHORIZED",
+                      code == 401 and expect_error(data, "ERR_UNAUTHORIZED"), f"got {code}")
+                code, data = api.send("POST", output_path, probe, "application/octet-stream",
+                                      headers={"X-Worker-Token": _sign_worker_token(worker_id, wpriv)})
+                check("submission-output without a capability → 409 ERR_STALE_WORKER_ATTEMPT",
+                      code == 409 and expect_error(data, "ERR_STALE_WORKER_ATTEMPT"), f"got {code}")
+                code, data = api.send("POST", output_path, probe, "application/octet-stream",
+                                      headers={**worker_headers("submission_output"),
+                                               "X-Content-SHA256": hashlib.sha256(b"other").hexdigest()})
+                check("submission-output body not matching its hash → 400 ERR_UPLOAD_INTERRUPTED",
+                      code == 400 and expect_error(data, "ERR_UPLOAD_INTERRUPTED"), f"got {code}")
                 code, data = api.send("POST", f"/api/worker/report/{ksid}",
-                                      {"status": "running", "execution_time_ms": 123,
-                                       "public_score": 0.5},
+                                      {"status": "running", "execution_time_ms": 123},
                                       headers=worker_headers("report_submission"))
                 check("worker-contract: valid running report accepted",
                       code == 200, f"got {code}")
                 code, data = api.send("POST", f"/api/submissions/{ksid}/kill")
                 check("worker-contract: admin kill 200", code == 200 and isinstance(data, dict), f"got {code}")
                 code, data = api.send("POST", f"/api/worker/report/{ksid}",
-                                      {"status": "running", "public_score": 1.0},
+                                      {"status": "running"},
                                       headers=worker_headers("report_submission"))
                 check("stale report on killed submission → 409 ERR_SUBMISSION_KILLED",
                       code == 409 and expect_error(data, "ERR_SUBMISSION_KILLED"), f"got {code}")
+                code, data = api.send("POST", output_path, probe, "application/octet-stream",
+                                      headers={**worker_headers("submission_output"),
+                                               "X-Content-SHA256": hashlib.sha256(probe).hexdigest()})
+                check("submission-output after the kill → 409 ERR_STALE_WORKER_ATTEMPT",
+                      code == 409 and expect_error(data, "ERR_STALE_WORKER_ATTEMPT"), f"got {code}")
                 code, data = api.send("POST", f"/api/submissions/{ksid}/kill")
                 check("re-kill → 400 ERR_SUBMISSION_NOT_KILLABLE",
                       code == 400 and expect_error(data, "ERR_SUBMISSION_NOT_KILLABLE"), f"got {code}")

@@ -13,7 +13,12 @@ from models import Challenge, Submission, Task, db
 from models.submission import ORIGIN_BASELINE
 from services.file_submission import SubmissionFiles, baseline_files
 from services.submission_service import create_submission, extract_code_from_notebook
-from services.submission_status import COMPLETED, INFRA_FAILURE, TERMINAL_STATUSES
+from services.submission_status import (
+    COMPLETED,
+    EVALUATOR_ERROR,
+    INFRA_FAILURE,
+    TERMINAL_STATUSES,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +59,11 @@ def queue_baseline(
         if files is None:
             return None
     else:
+        from services.execution import notebook_runs_available
+
+        # Without a notebook runner the task is refused anyway (ERR_NOTEBOOK_RUNS_UNAVAILABLE)
+        if not notebook_runs_available():
+            return None
         path = task.baseline_notebook_path
         sources = extract_code_from_notebook(path) if path and os.path.exists(path) else []
         if not sources:
@@ -204,6 +214,8 @@ def _needs_rerun(submission: Submission, task: Task) -> bool:
     """Whether a failed baseline run was a platform failure that a new run may avoid."""
     return (
         submission.detailed_status == INFRA_FAILURE
+        # A failing evaluator fails every run the same way until it is replaced
+        and submission.failure_code != EVALUATOR_ERROR
         and submission.infra_retry_count < MAX_BASELINE_INFRA_RETRIES
         # A refused enqueue sent nothing: the broker is down; saving the task queues it again
         and submission.celery_task_id is not None

@@ -22,11 +22,13 @@ def _worker_role() -> str:
       - ``internal``  system-tasks worker (backups, leaderboard recalc, watchdog).
                       Boots the app (DB/Redis) for system tasks; never runs
                       submission/evaluation code.
-      - ``eval``      remote evaluation worker. No DB access; reports results over
-                      HTTP; runs only evaluation/image-build tasks.
+      - ``eval``      remote evaluation worker. No DB access; reports over HTTP;
+                      runs only the execute step of notebook submissions.
+      - ``score``     server-side scoring worker. Boots the app (DB); runs only the
+                      score step of every submission, never student code.
     """
     role = os.environ.get("WORKER_ROLE", "").strip().lower()
-    return role if role in ("server", "scheduler", "internal", "eval") else "server"
+    return role if role in ("server", "scheduler", "internal", "eval", "score") else "server"
 
 
 _WORKER_ROLE = _worker_role()
@@ -36,12 +38,12 @@ def _role_required_env(role: str) -> set[str]:
     """Env vars a role needs to boot (everything else is left empty).
 
     - server: full API server — all secrets + the database.
-    - internal: app boots for system tasks — the database only.
+    - internal / score: app boots for system or scoring tasks — the database only.
     - scheduler / eval: no app — no server secrets.
     """
     if role == "server":
         return {"SECRET_KEY", "DATABASE_URL", "ENCRYPTION_KEY"}
-    if role == "internal":
+    if role in ("internal", "score"):
         return {"DATABASE_URL"}
     return set()
 
@@ -114,6 +116,15 @@ def _require_env(key: str, message: str | None = None) -> str:
         sys.stderr.write(f"FATAL: {msg}\n")
         sys.exit(1)
     return val
+
+
+def _notebook_runner(value: str) -> str:
+    """The NOTEBOOK_RUNNER setting; a typo must not silently turn notebook tasks off."""
+    runner = value.strip().lower() or "workers"
+    if runner not in ("workers", "none"):
+        sys.stderr.write(f"FATAL: NOTEBOOK_RUNNER must be 'workers' or 'none', not '{value}'.\n")
+        sys.exit(1)
+    return runner
 
 
 class Config:
@@ -324,8 +335,24 @@ class Config:
         os.environ.get("CUSTOM_EVALUATOR_TIME_LIMIT_SECONDS", 300)
     )
     CUSTOM_EVALUATOR_MEMORY_MB = int(os.environ.get("CUSTOM_EVALUATOR_MEMORY_MB", 1024))
-    # Interpreter of the fixed evaluator environment built into the worker image
+    # What an evaluator may print; past it, writes fail and the log keeps only the tail
+    CUSTOM_EVALUATOR_OUTPUT_BYTES = int(
+        os.environ.get("CUSTOM_EVALUATOR_OUTPUT_BYTES", 16 * 1024 * 1024)
+    )
+    # The upload self-test scores a sample, so it gets a shorter limit than a scoring run
+    EVALUATOR_SELF_TEST_TIME_LIMIT_SECONDS = int(
+        os.environ.get("EVALUATOR_SELF_TEST_TIME_LIMIT_SECONDS", 60)
+    )
+    EVALUATOR_SELF_TEST_ROWS = int(os.environ.get("EVALUATOR_SELF_TEST_ROWS", 1000))
+    # Interpreter of the fixed evaluator environment built into the backend image
     CUSTOM_EVALUATOR_PYTHON = os.environ.get("CUSTOM_EVALUATOR_PYTHON", "/opt/evaluator/bin/python")
+
+    # Who runs the notebooks of notebook tasks, chosen at platform setup: "workers"
+    # (evaluation workers) or "none", where only file tasks are available
+    NOTEBOOK_RUNNER = _notebook_runner(os.environ.get("NOTEBOOK_RUNNER", "workers"))
+    # Celery limits of one score job; the custom evaluator's own limit fits inside them
+    SCORE_SOFT_TIME_LIMIT = int(os.environ.get("SCORE_SOFT_TIME_LIMIT", 900))
+    SCORE_TIME_LIMIT = int(os.environ.get("SCORE_TIME_LIMIT", 960))
     # Mandatory --storage-opt size cap for sandbox containers
     WORKER_SANDBOX_STORAGE_OPT = os.environ.get("WORKER_SANDBOX_STORAGE_OPT", "8g")
 
@@ -400,10 +427,11 @@ class Config:
 
     # Unified worker role + derived capabilities (see _worker_role)
     WORKER_ROLE = _WORKER_ROLE
-    HAS_APP = WORKER_ROLE in ("server", "internal")
+    HAS_APP = WORKER_ROLE in ("server", "internal", "score")
     IS_EVAL_WORKER = WORKER_ROLE == "eval"
     RUNS_EVALUATION = WORKER_ROLE in ("server", "eval")
     RUNS_INTERNAL = WORKER_ROLE in ("server", "internal")
+    RUNS_SCORING = WORKER_ROLE in ("server", "score")
     CELERY_WORKER_CONCURRENCY = int(os.environ.get("CELERY_WORKER_CONCURRENCY", 2))
     WORKER_GPU_ID = os.environ.get("WORKER_GPU_ID", "")
     GPU_ACQUISITION_TIMEOUT = int(os.environ.get("GPU_ACQUISITION_TIMEOUT", 600))

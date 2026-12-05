@@ -83,6 +83,22 @@ describe('StatusAlerts', () => {
     expect(item.textContent).not.toContain('{{');
   });
 
+  it('names the task whose evaluator fails', () => {
+    renderAlerts([
+      {
+        key: 'EVALUATOR_FAILING:t-1',
+        severity: 'error',
+        code: 'EVALUATOR_FAILING',
+        params: { task: 'Sentiment', challenge: 'Spring round', count: 3 },
+        since: null,
+        link: { section: 'competition-mgmt', challenge_id: 'c-1', task_id: 't-1' },
+      },
+    ]);
+    expect(
+      screen.getByText(/^The evaluator of task Sentiment in Spring round failed on 3 runs/),
+    ).toBeInTheDocument();
+  });
+
   it('links to the section to act in, but not to this page', () => {
     const onOpenLink = renderAlerts();
     const [task, scheduler] = screen.getAllByRole('listitem');

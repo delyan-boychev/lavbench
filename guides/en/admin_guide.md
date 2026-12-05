@@ -309,6 +309,9 @@ The same rules apply to notebook and file tasks:
 
 Watch the queue on the **System status** page (section 8). Waiting times depend on the
 number of worker slots: with S slots and runs of T minutes, the queue drains S/T runs per minute.
+Scoring has its own slots on the server (`SCORE_WORKER_CONCURRENCY`, see
+[Scoring and Evaluation Workers](#scoring-and-evaluation-workers)); file submissions wait only for
+those.
 
 ### Dynamic Metrics Schema
 
@@ -399,12 +402,14 @@ def evaluate(df_sub, df_labels, options=None):
 - `evaluate()`: `function` — Main evaluation logic receiving DataFrames and returning `dict[str, float]`. All returned metric scores are treated as **higher-is-better**.
 
 #### Rules for Results:
-- **Complete results:** every configured metric must be present and finite. A crash, a timeout, a malformed result or a missing metric fails the evaluation; a failed metric is never replaced with zero or dropped while the remaining weights are renormalized.
+- **Complete results:** every configured metric must be present and finite. A crash, a timeout, a malformed result or a missing metric fails the run as an evaluator error (see "When the Evaluator Fails on a Submission" below); a failed metric is never replaced with zero or dropped while the remaining weights are renormalized.
 - **Identifiers:** ordinary submissions need unique, non-null IDs whose set and type match the labels exactly. Retrieval submissions need unique `(query_id, doc_id)` pairs and exactly the ground-truth query set.
 - **Options:** `options` is the metric's `options` object from the task's metrics configuration, empty when there is none; the evaluator falls back to its own `EVALUATOR_OPTIONS`, as in the example above.
 
 #### Where Evaluators Run:
-Custom evaluators run on the CPU evaluation worker as a limited process, for notebook and file tasks alike, after any competitor code has finished; the script is never copied into the contestant image. The process uses the fixed evaluator environment described below, not the worker's own packages. It starts in a temporary folder holding only the predictions, the labels and the options, with an environment that carries no worker keys or other secrets, at most 1024 MiB of memory and 300 seconds (`CUSTOM_EVALUATOR_MEMORY_MB`, `CUSTOM_EVALUATOR_TIME_LIMIT_SECONDS`); at the limit the evaluator and every process it started are stopped. A failure gives the competitor a generic message, and the evaluator's output goes only to the worker log. The process is not isolated from the network or the worker's files and runs with the worker's own privileges, so only admins and the jury may upload evaluators, and every upload is audited.
+Custom evaluators run on the server, in the score worker (`celery_score`), for notebook and file tasks alike; never on an evaluation worker or in the contestant image. Each run is an isolated process of the fixed evaluator environment below: it sees only the predictions, the labels and the options, gets at most 1024 MiB of memory, 300 seconds and 16 MiB of output (`CUSTOM_EVALUATOR_MEMORY_MB`, `CUSTOM_EVALUATOR_TIME_LIMIT_SECONDS`, `CUSTOM_EVALUATOR_OUTPUT_BYTES`), and can neither use the network nor start another program (section 6 of the architecture document). This needs a Linux kernel 5.13 or newer with Landlock on the server: `cat /sys/kernel/security/lsm` must list `landlock`. The check of submitted Parquet files and of uploaded labels runs in the same sandbox, so without Landlock file submissions fail as well.
+
+Only the administrator can upload, replace or remove an evaluator, because it runs on the server; the jury sees a note instead of the upload. Every change is recorded in the audit log.
 
 #### The Evaluator Environment:
 `evaluate()` can import the Python standard library and only these libraries, at these versions:
@@ -417,20 +422,49 @@ Custom evaluators run on the CPU evaluation worker as a limited process, for not
 | SciPy (`scipy`) | 1.18.1 |
 | scikit-learn (`sklearn`) | 1.9.1 |
 
-Their own dependencies are installed as well, but an evaluator should import only the libraries above. The environment is built once into the worker image and does not change when the platform's own packages are updated, so a score does not move because of an unrelated upgrade.
+Their own dependencies are installed as well, but an evaluator should import only the libraries above. The environment is built once into the backend image, which the score worker uses, and does not change when the platform's own packages are updated, so a score does not move because of an unrelated upgrade.
 
 To add or upgrade a library:
 1. Edit `backend/evaluator-requirements.in` in a reviewed pull request.
 2. Recompile `backend/evaluator-requirements.txt` with the command in its header (`pip-compile --generate-hashes`).
-3. Rebuild the worker image. The build installs the environment with `--require-hashes` and imports every installed package, so a broken environment fails the build, never a scoring run. CI also checks the file with `pip-audit`.
+3. Rebuild the backend image (`make deploy-server`). The build installs the environment with `--require-hashes` and imports every installed package, so a broken environment fails the build, never a scoring run. CI also checks the file with `pip-audit`.
 
-Every run scored with a custom evaluator records the sha256 of `evaluator-requirements.txt` it was scored with; admins and the jury see it as `evaluator_env_sha256` in the submission's API details, so scores from different environments can be told apart. A worker that lacks the environment (`CUSTOM_EVALUATOR_PYTHON`, default `/opt/evaluator/bin/python`) never falls back to its own Python: the run ends as a platform failure (`failed_infra`), which does not count toward the competitor's limit, and the worker log names the missing interpreter.
+Every run scored with a custom evaluator records the sha256 of the evaluator (`evaluator_sha256`) and of the `evaluator-requirements.txt` it was scored with (`evaluator_env_sha256`); admins and the jury see both in the submission viewer under **Integrity & Execution Audit** (and in the API), so scores from different evaluators or environments can be told apart. A server that lacks the environment (`CUSTOM_EVALUATOR_PYTHON`, default `/opt/evaluator/bin/python`) never falls back to its own Python: the run ends as a platform failure (`failed_infra`), which does not count toward the competitor's limit, an upload is refused with "the evaluator libraries are not installed on this server.", and the server log names the missing interpreter.
+
+#### The Upload Self-Test:
+When you save a task with a new evaluator file, LavBench tests the evaluator before it saves anything:
+
+1. It loads the evaluator in the same isolated process that scoring uses.
+2. If the task already has `labels.parquet` and predictions to score (a file task's `baseline_submission.parquet`, or the output of a notebook task's latest baseline run), it scores up to 1000 of their ids (`EVALUATOR_SELF_TEST_ROWS`) once for each set of options of your custom metrics, and checks that every custom metric of the metrics configuration comes back. Each run gets 60 seconds (`EVALUATOR_SELF_TEST_TIME_LIMIT_SECONDS`).
+
+When a task is created, the test only loads the evaluator; the baseline run then scores the whole baseline with it (see [Baseline Solution Testing](#baseline-solution-testing-is_baseline)).
+
+If the test fails, nothing is saved and the **Evaluation** tab shows the reason under **Custom Evaluator Script**, starting with "The evaluator failed its self-test:":
+
+| Reason | What to do |
+| :--- | :--- |
+| "it does not compile or does not define evaluate(submission, labels, options)." | Fix the syntax error, or define `evaluate` at the top level of the script. |
+| "it stopped with an error: ..." | The message is the last line of the evaluator's output, usually the exception. Run the evaluator on your own computer with the labels and the baseline predictions, fix it and upload it again. |
+| "it did not finish within 60 seconds." | Make it faster. A scoring run of the full data has 300 seconds per set of options (`CUSTOM_EVALUATOR_TIME_LIMIT_SECONDS`). |
+| "it must return a dictionary that maps metric names to finite numbers." | Return `{name: float(value)}` for every metric, with no NaN or infinite values. |
+| "it did not return the metric(s) ..." | Return every custom metric that the task's metrics configuration names, or remove it from the configuration. |
+| "it rejected the baseline predictions: ..." | The evaluator raised `ParticipantVisibleError` on the baseline. Check the baseline file, or the check in the evaluator that refused it. |
+| "this server cannot isolate evaluators; it needs a Linux kernel with Landlock (5.13 or newer)." | Run the server on a kernel with Landlock (see "Where Evaluators Run" above). |
+| "the evaluator libraries are not installed on this server." | Rebuild and restart the server with `make deploy-server`. |
 
 #### Writing a Robust Evaluator:
-1. **Check the required columns** in `df_sub`. If one is missing, raise a `ValueError` with a clear message; the submission fails without showing worker paths or tracebacks.
-2. **Reject invalid numbers:** check for `NaN` and infinite values explicitly instead of turning malformed predictions into a favourable score.
-3. **Return plain floats:** cast every score with `float(score)`, since `numpy.float64` values can break JSON serialization.
-4. **Test with the baseline** before the contest opens (see [Baseline Solution Testing](#baseline-solution-testing-is_baseline) below).
+1. **Report problems of the submission with `ParticipantVisibleError`.** Check the required columns and values in `df_sub`; when something is wrong, `raise ParticipantVisibleError("Column 'prediction' is missing.")`. The student sees the message (up to 1000 characters) and the run counts as an invalid submission. `ParticipantVisibleError` needs no import; a script that defines its own class with that name, as Kaggle metric scripts do, works too.
+2. **Let no other exception escape for a bad submission.** Any other exception, a timeout, an invalid result or a missing metric is treated as a fault of the evaluator (see below): the run does not count, and the student learns nothing about what was wrong with the file.
+3. **Reject invalid numbers:** check for `NaN` and infinite values explicitly instead of turning malformed predictions into a favourable score.
+4. **Return plain floats:** cast every score with `float(score)`, since `numpy.float64` values can break JSON serialization.
+5. **Test with the baseline** before the contest opens (see [Baseline Solution Testing](#baseline-solution-testing-is_baseline) below), and in a test stage.
+
+#### When the Evaluator Fails on a Submission:
+If the evaluator crashes, runs out of time, returns an invalid result or misses a configured metric while scoring a student's submission, the run ends as failed with the verdict `evaluator_error` and the **Platform error** badge. The student sees "The task's scoring script failed on this submission. This is not a problem with your submission, and it does not count toward your submission limits." The student's log names only the error code; the evaluator's output goes to the server log, because it could quote the labels. **System status** names the task in the error alert "The evaluator of task ... in ... failed on ... runs in the last 15 min.", which the jury of that competition sees too.
+
+1. Read the cause in the score worker's log: `docker compose logs celery_score | grep "Custom evaluator"`.
+2. Fix the evaluator and upload it again. This works until the first competitor has submitted to the task; after that the scoring is locked ([Scoring Lock](#scoring-lock)), so test every evaluator in a test stage before the contest.
+3. A baseline that fails this way is not retried automatically, because every run would fail the same way: the task gets `ERR_BASELINE_FAILED` until a fixed evaluator is saved, which queues a new baseline.
 
 #### Templates:
 | Template | Use |
@@ -440,10 +474,10 @@ Every run scored with a custom evaluator records the sha256 of `evaluator-requir
 | [`evaluator_ht2_delivery.py`](https://github.com/delyan-boychev/lavbench/blob/main/docs/evaluator_templates/evaluator_ht2_delivery.py) | Grid delivery path (IOAI home task 2): multi-step navigation against walls, depots and destinations. |
 | [`evaluator_ht3_animal.py`](https://github.com/delyan-boychev/lavbench/blob/main/docs/evaluator_templates/evaluator_ht3_animal.py) | Animal deduction (IOAI home task 3): categorization accuracy. |
 
-Through the API, send the script as the `evaluator_script` file when creating (`POST /api/challenges/{id}/tasks`) or updating (`PUT /api/tasks/{id}`) a task, and `delete_evaluator=true` to remove it; the task then reports `evaluator_metric_name` and `evaluator_script_path`.
+Through the API, an administrator sends the script as the `evaluator_script` file when creating (`POST /api/challenges/{id}/tasks`) or updating (`PUT /api/tasks/{id}`) a task, and `delete_evaluator=true` to remove it; the task then reports `evaluator_metric_name` and `evaluator_script_path`. A jury member gets 403 `ERR_FORBIDDEN`.
 
 > [!IMPORTANT]
-> Custom evaluator scripts are validated via AST on upload. If required variables (`METRIC_NAME`, `SUBMISSION_COLUMNS`, `LABELS_COLUMNS`, or `evaluate`) are missing, upload returns HTTP 400 with an error description.
+> Custom evaluator scripts are validated via AST on upload. If required variables (`METRIC_NAME`, `SUBMISSION_COLUMNS`, `LABELS_COLUMNS`, or `evaluate`) are missing, upload returns HTTP 400 with an error description. A script that passes this check but fails the self-test returns HTTP 422 `ERR_EVALUATOR_SELF_TEST_FAILED` with the `reason` from the table above.
 
 ### Baseline Solution Testing (`is_baseline`)
 
@@ -451,9 +485,9 @@ Each task's baseline notebook is evaluated automatically to verify the task:
 - A baseline run is queued when the task is created and whenever its environment, files or scoring change; there is no manual toggle. Several changes in a row (a save, then its file uploads) give one run, about 60 seconds after the last change.
 - Baseline runs are queued at priority 0, like admin and jury test runs, ahead of every competitor submission.
 - Baseline runs never count toward any quota.
-- Every way a baseline run ends settles the task the same way: the worker report, a run no worker picked up, a lost worker, the Celery time limit, **Kill**, or **Clear Queue** while it waits. A completed baseline removes `ERR_BASELINE_FAILED` from the task. A failed, killed or cleared baseline sets it, which blocks competitor submissions; saving the task queues a new baseline run.
+- Every way a baseline run ends settles the task the same way: the worker report, the score on the server, a run no worker picked up, a lost worker, the Celery time limit, **Kill**, or **Clear Queue** while it waits. A completed baseline removes `ERR_BASELINE_FAILED` from the task. A failed, killed or cleared baseline sets it, which blocks competitor submissions; saving the task queues a new baseline run.
 - A baseline that ends with a platform failure (`detailed_status` `failed_infra`: never picked up, lost worker, GPU, Docker or the Celery time limit) is retried automatically as a new baseline run, at most 2 times (3 attempts in total). Each attempt stays in the submission list with its own logs. After the last retry fails, the task gets `ERR_BASELINE_FAILED`.
-- There is no retry when the task already has another problem code, such as an image build or file sync failure, because every run would fail the same way: fix the task and save it to queue a new baseline. There is no retry either when the queue refused the run (the broker was unavailable): save the task again once the queue is back.
+- There is no retry when the task already has another problem code, such as an image build or file sync failure, or when the task's evaluator failed (`evaluator_error`), because every run would fail the same way: fix the task and save it to queue a new baseline. There is no retry either when the queue refused the run (the broker was unavailable): save the task again once the queue is back.
 - Successfully evaluated baseline solutions populate the downloadable **starter baseline notebook** for competitors and appear as a **Baseline** row on that task's leaderboard tab only, never on the general or stage tabs. The row shows the fixed label "Baseline" and its scores, never the staff account that ran it. It is an unranked reference line placed where its score falls in the task's metric direction (lower-is-better tasks too), so the best competitor is #1 on every tab. It is hidden once the challenge is finalized and results are revealed, because tabs are then ordered by manual points.
 
 ---
@@ -532,6 +566,25 @@ A backup is skipped unless the disk has at least twice the size of the previous 
 
 ## 8. Worker Authentication, CLI Setup and SSE Telemetry
 
+### Scoring and Evaluation Workers
+
+Every score is computed on the server, by the score worker `celery_score`, a service of the Docker Compose stack. Evaluation workers only run the notebooks of notebook tasks: they send the `submission.parquet` a notebook writes back to the server and never receive the labels, the evaluator or how a task is scored, so a worker holds no scoring secret and no evaluator libraries. File tasks need no evaluation worker at all.
+
+`make setup` asks whether you will use evaluation workers:
+
+```text
+  Will evaluation workers run the notebooks of notebook tasks?
+    1) Yes: notebook and file tasks (add workers with make setup-worker)
+    2) No:  file tasks only; this server scores every submission itself
+```
+
+- **Yes** (`NOTEBOOK_RUNNER=workers`, the default): both task modes are available. Add at least one evaluation worker (below). File tasks are still scored while no worker is online; notebook submissions wait for one.
+- **No** (`NOTEBOOK_RUNNER=none`): only file tasks can be created. The task editor offers only **File**, an existing notebook task shows a problem under **Task Problems** and takes no submissions, and the **System status** page does not watch for evaluation workers.
+
+To change the answer later, run `make edit` and choose **Evaluation workers** (or set `NOTEBOOK_RUNNER` in `.env`), then run `make deploy-server`.
+
+**Sizing the score worker.** `celery_score` scores `SCORE_WORKER_CONCURRENCY` submissions at once (default 6), with one CPU per slot and `SCORE_WORKER_MEMORY` (`6g`) in all. Size it with the rule and the measured times in the architecture document (section 11, "Capacity settings"), set the values in `.env` and run `make deploy-server`.
+
 ### Ed25519 Asymmetric Worker Authentication
 
 Worker nodes communicate securely with the backend API using asymmetric Ed25519 signature keys:
@@ -553,7 +606,7 @@ make setup-worker
 
 Update every evaluation worker together with the server: workers on another version do not take every priority of the queue, and the **System status** page marks them **Update needed**.
 
-External workers are **evaluation-only**. The former `internal` and `both` worker types no longer exist — the internal workers are two services inside Docker Compose: `celery_worker` (`-Q celery,internal`) handles the short system tasks (watchdog, leaderboard recalculation), and `celery_worker_long` (`-Q internal_long`) the long ones (backups, nanoColab syncs), so a backup never delays the leaderboard. Every evaluation worker must run the same LavBench version as the server, because the queue priorities are part of the code. Every evaluation worker consumes `cpu_queue`; a host set up with GPUs (`GPU_WORKER_CONCURRENCY` above 0) also runs a second worker on `gpu_queue`. The weekly Docker image prune and the daily task-directory sweep go to the `host_maintenance` broadcast queue, which only the CPU worker of each host consumes (`-Q cpu_queue,host_maintenance`), so each host cleans up after itself once and `cpu_queue` and `gpu_queue` carry only evaluations. A host that is offline when a run is sent misses that run; the next daily or weekly run catches up.
+External workers only run notebooks; they never score. The former `internal` and `both` worker types no longer exist — the internal workers are two services inside Docker Compose: `celery_worker` (`-Q celery,internal`) handles the short system tasks (watchdog, leaderboard recalculation), and `celery_worker_long` (`-Q internal_long`) the long ones (backups, nanoColab syncs), so a backup never delays the leaderboard. Every evaluation worker must run the same LavBench version as the server, because the queue priorities are part of the code. Every evaluation worker consumes `cpu_queue`; a host set up with GPUs (`GPU_WORKER_CONCURRENCY` above 0) also runs a second worker on `gpu_queue`. The weekly Docker image prune and the daily task-directory sweep go to the `host_maintenance` broadcast queue, which only the CPU worker of each host consumes (`-Q cpu_queue,host_maintenance`), so each host cleans up after itself once and `cpu_queue` and `gpu_queue` carry only evaluations. A host that is offline when a run is sent misses that run; the next daily or weekly run catches up.
 
 The `make setup-worker` wizard guides you through:
 1. **Execution Engine Mode**: Docker sandbox container (recommended) or local environment.
@@ -571,7 +624,7 @@ Workers are configured **individually** in `worker.env` — there is no server-s
 | `WORKER_SANDBOX_STORAGE_OPT`, `MAX_COLLECT_BUFFER_BYTES`, `MAX_EXTRACT_MEMBER_BYTES` | Per-worker task-execution caps mirroring the server defaults. All are hard limits; the Docker storage driver must enforce `storage-opt`. |
 | `MAX_WORKER_LOG_BYTES` | Rotation threshold for the worker remote log (`worker_remote.log` shipped to the server via `/api/workers/logs`). Default 10 MB. |
 
-The compose `celery_worker` service (system tasks only) runs with `init`, `cap-drop: ALL` plus the minimal `CHOWN`/`SETUID`/`SETGID` capabilities needed to drop privileges to `nobody`, `no-new-privileges`, and memory/CPU caps set via `WORKER_MEM_LIMIT`/`WORKER_CPU_LIMIT`. It never executes untrusted submission code — evaluation runs in the separate eval-worker sandboxes.
+The compose `celery_worker` service (system tasks only) runs with `init`, `cap-drop: ALL` plus the minimal `CHOWN`/`SETUID`/`SETGID` capabilities needed to drop privileges to `nobody`, `no-new-privileges`, and memory/CPU caps set via `WORKER_MEM_LIMIT`/`WORKER_CPU_LIMIT`. It never executes untrusted submission code: notebooks run in the eval-worker sandboxes, and custom evaluators in the isolated processes of `celery_score`, which runs with no capabilities, `no-new-privileges` and no Docker socket.
 
 > [!NOTE]
 > Workers need no Hugging Face access: they download each task's Hugging Face ZIP from the server (see [section 3](#3-hugging-face-data-one-zip-per-task)).
@@ -599,7 +652,7 @@ The page has three levels:
 - **Components** say what users feel: **Website and API**, **Scoring** and **Workspaces (nanoColab)**, each **Operational**, **Degraded performance**, **Partial outage** or **Major outage**, with the reasons. Workspaces have no status, and the page says why, while nanoColab is not set up (`NANOCOLAB_API_URL` is empty) or no competition or stage with workspaces is open or within `NANOCOLAB_AUTO_PUBLISH_LEAD_HOURS` of its start.
 - **Checks** say whether each part is healthy: **Database**, **Broker Redis**, **Cache Redis**, **Scheduler**, **Backups**, **Server disk**, **Workers** and **nanoColab** (only when nanoColab is connected). Each shows **OK**, **Warning**, **Error** or **Unknown**, the values read (for example "Last tick 30 seconds ago") and "Reading from ...", the time of that reading: the last scheduler tick, the last database backup, the last nanoColab contact, or the moment of the check. **No reading** means the value could not be read.
 
-Below them are the **Submissions** counts (queued, running of the worker slots, the oldest wait, and completions, failures and platform failures in the last 15 minutes), the **Queues** (consumers and waiting runs of each queue), the **Workers** (one card per worker with its status, type, queues, version, free disk, last heartbeat, concurrency, CPU cores, RAM, GPU and the last problem) and the **Workspaces** of the competitions. Workers send a heartbeat every 30 seconds (`WORKER_HEARTBEAT_SECONDS`) and count as stale after 90 seconds (`WORKER_HEARTBEAT_STALE_SECONDS`); a worker that stops cleanly removes itself from the list.
+Below them are the **Submissions** counts (queued, running of the slots of the evaluation workers and the score worker, the oldest wait, and completions, failures and platform failures in the last 15 minutes), the **Queues** (consumers and waiting runs of `score`, `cpu_queue` and `gpu_queue`, only `score` without evaluation workers, and any other queue a worker reports), the **Workers** (one card per worker with its status, type, queues, version, free disk, last heartbeat, concurrency, CPU cores, RAM, GPU and the last problem) and the **Workspaces** of the competitions. Workers send a heartbeat every 30 seconds (`WORKER_HEARTBEAT_SECONDS`) and count as stale after 90 seconds (`WORKER_HEARTBEAT_STALE_SECONDS`); a worker that stops cleanly removes itself from the list.
 
 #### Alerts
 
@@ -610,11 +663,12 @@ A link under an alert opens the section to act in: **Open the submission queue**
 | "The database does not answer." | Error | Check the `db` container and its disk. The website and scoring are down. |
 | "The broker Redis is down or cannot write." | Error | Check the `redis` container, its memory and its disk. Submissions cannot be queued. |
 | "The cache Redis does not answer." | Warning | Restart `redis-cache`. Pages are slower; nothing is lost. |
-| "No evaluation worker is online." | Error | Start or reconnect an evaluation worker. Submissions wait until one reports in. |
+| "The scoring worker is down: submissions wait in the queue without a score." | Error | No live worker consumes the `score` queue, so nothing is scored. Check `docker compose ps celery_score` and `docker compose logs celery_score`, then restart it with `docker compose up -d celery_score`. Waiting submissions are scored once it is back. |
+| "No evaluation worker is online. Notebook submissions wait in the queue until one reports in; file submissions are still scored." | Error | Start or reconnect an evaluation worker. Raised only with evaluation workers (`NOTEBOOK_RUNNER=workers`). |
 | "gpu_queue has waiting submissions, but no worker consumes it." | Error | Start a GPU worker. On a stack without GPUs, see the purge note below. |
-| "Scoring is stuck" | Error | Submissions wait, the oldest for over 15 minutes, and none finished in 15 minutes. Check the worker logs; **Kill** a stuck run in the queue. |
+| "Scoring is stuck" | Error | Submissions wait, the oldest for over 15 minutes, and none finished in 15 minutes. Check the score worker's log (`docker compose logs celery_score`) and the evaluation workers' logs; **Kill** a stuck run in the queue. |
 | "Scoring is delayed" | Warning | The oldest run has waited over 10 minutes (`STATUS_QUEUE_DEGRADED_SECONDS`); the alert estimates when the queue clears. Add workers or wait. |
-| "... runs failed for platform reasons in the last 15 min." | Warning | At least 3 runs and 20 % of the finished ones (`STATUS_PLATFORM_FAILURE_MIN`, `STATUS_PLATFORM_FAILURE_RATIO`). Read their logs and the workers' last problems. They do not count against the students. |
+| "... runs failed for platform reasons in the last 15 min." | Warning | At least 3 runs and 20 % of the finished ones (`STATUS_PLATFORM_FAILURE_MIN`, `STATUS_PLATFORM_FAILURE_RATIO`). Read their logs and the workers' last problems. They do not count against the students. A failing custom evaluator has its own alert below. |
 | "No periodic job has run for ... min." | Warning, error after five times as long | No tick for 2 minutes (`STATUS_SCHEDULER_STALE_SECONDS`). Check `celery_beat` and the internal worker. |
 | "The internal worker is down" | Error | Restart `celery_worker`. Leaderboards and periodic checks stop. |
 | "The long-task worker is down" | Warning | Restart `celery_worker_long`. Backups and nanoColab syncs wait. |
@@ -632,6 +686,7 @@ A link under an alert opens the section to act in: **Open the submission queue**
 | "Worker ... has ... GiB of disk free." | Warning below 2 GiB (`STATUS_WORKER_DISK_WARN_GIB`), error below 1 GiB | Free space on that worker (Hugging Face cache, task images). |
 | "Worker ... recently failed a run" | Warning | Its last run failed on the platform: the Hugging Face cache, a file sync, or another platform failure. It clears after the worker's next normal run or after an hour. |
 | "Task ... in ...: ..." | Error while the competition runs, warning before | The task has a problem under **Task Problems** (section 2). Fix the task. |
+| "The evaluator of task ... in ... failed on ... runs in the last 15 min." | Error | The task's custom evaluator stopped with an error, ran out of time or memory, or returned no valid metric; each run's log says which. Correct the evaluator on the task's **Evaluation** tab, where the self-test checks it before saving. These runs have no score and do not count against the students. The jury of that competition sees this alert too. |
 | "... messages could not be delivered and wait in the dead-letter list." | Warning | Celery tasks that failed for good in the last 24 hours. Read them with `GET /api/admin/dead-letters`. |
 
 #### Version and Build
@@ -787,10 +842,10 @@ Every task is scored in one of two modes, chosen first in the task editor (**Eva
 
 | Mode | What the student submits | What LavBench runs |
 | :--- | :--- | :--- |
-| **Notebook** | Selected cells of a notebook: uploaded, or, in a competition with workspaces, the `solution.ipynb` of the task folder in the workspace | The cells in the sandbox; the `submission.parquet` they write is scored |
-| **File** | `submission.parquet` and `solution.ipynb` from the task folder of the workspace | Nothing: the Parquet is checked and scored directly |
+| **Notebook** | Selected cells of a notebook: uploaded, or, in a competition with workspaces, the `solution.ipynb` of the task folder in the workspace | The cells in the sandbox of an evaluation worker; the server scores the `submission.parquet` they write |
+| **File** | `submission.parquet` and `solution.ipynb` from the task folder of the workspace | No student code: the server checks and scores the Parquet |
 
-The mode is locked once a competitor has submitted to the task: the editor then shows it read-only with "Locked: competitors have already submitted to this task."
+The mode is locked once a competitor has submitted to the task: the editor then shows it read-only with "Locked: competitors have already submitted to this task." On a platform without evaluation workers only **File** is offered ([Scoring and Evaluation Workers](#scoring-and-evaluation-workers)).
 
 ### Scoring Lock
 
@@ -866,3 +921,4 @@ In a submission's details, administrators and the jury see:
 | "The file exceeds the 20 MB limit." | `NANOCOLAB_EXPORT_MAX_BYTES` (`ERR_WORKSPACE_FILE_TOO_LARGE`). |
 | "Your workspace files cannot be read right now. Please try again shortly." | The workspace server is stopped or its archive is not ready; the button waits for the time the server asks, then can be pressed again. |
 | "The file could not be checked because of a platform problem. Please try again shortly." | The check of the file failed on the server, not because of the file (`ERR_SUBMISSION_CHECK_FAILED`); nothing is submitted and no attempt is used. If it repeats, check the backend logs. |
+| "The task's scoring script failed on this submission. This is not a problem with your submission, and it does not count toward your submission limits." | The task's custom evaluator failed (`evaluator_error`). See "When the Evaluator Fails on a Submission" in [section 5](#5-custom-evaluator-scripts-logic-and-baseline-verification). |

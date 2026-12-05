@@ -7,7 +7,8 @@
 #
 # Environment: UI_CHECK_OUT (default ui-check-output), UI_CHECK_BASE (default
 # http://localhost:80), UI_CHECK_WORKERS (parallel browsers, default 6), PYTHON (a Python
-# with pandas and pyarrow for the host-side scripts).
+# with pandas and pyarrow for the host-side scripts), NOTEBOOK_RUNNER (none adds the
+# no-workers scenarios; the stack must run with the same value).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 ROOT=$(pwd)
@@ -19,7 +20,7 @@ TOOL="scripts/ui_check"
 
 capture() {
   docker run --rm --network host --user "$(id -u):$(id -g)" -e HOME=/tmp \
-    -e UI_CHECK_WORKERS="${UI_CHECK_WORKERS:-6}" \
+    -e UI_CHECK_WORKERS="${UI_CHECK_WORKERS:-6}" -e NOTEBOOK_RUNNER="${NOTEBOOK_RUNNER:-workers}" \
     -v "$ROOT/$TOOL:/tool:ro" -v "$ROOT/frontend/public/locales:/locales:ro" -v "$OUT:/out" \
     "$IMAGE" python /tool/capture.py "$1"
 }

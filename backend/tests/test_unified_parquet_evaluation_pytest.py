@@ -85,7 +85,7 @@ class TestUnifiedParquetEvaluation:
         }
 
     def test_local_run_copies_only_public_files_into_the_sandbox(self):
-        from tasks import evaluate_submission
+        from tasks import execute_submission
 
         task = Task(challenge_id=self.challenge.id, title="Local Task")
         db.session.add(task)
@@ -128,92 +128,86 @@ class TestUnifiedParquetEvaluation:
             patch("tasks.task_modules.submission_runner.run_sandbox", side_effect=sandbox),
             patch("tasks.app", self.app),
         ):
-            evaluate_submission(sub.id)
+            execute_submission(sub.id)
         assert seen == ["train.csv"]
 
-    def test_celery_evaluate_submission_unified_parquet(self):
-        from tasks import evaluate_submission
+    def _execute(self, sub, frame):
+        """Run a submission's notebook locally; its sandbox writes *frame* as its Parquet."""
+        from tasks import execute_submission
 
-        task = Task(
-            id="00000000-0000-0000-0000-00003ade68b1",
-            challenge_id=self.challenge.id,
-            title="Class Task",
-            metrics_config=json.dumps({"accuracy": {"weight": 1.0, "higher_is_better": True}}),
-            public_eval_percentage=50,
-        )
+        def sandbox(*_args, **kwargs):
+            frame.to_parquet(os.path.join(kwargs["seed_dir"], "submission.parquet"))
+            return (0, "", "", False)
+
+        with (
+            patch(
+                "tasks.task_modules.submission_runner.check_docker_available",
+                return_value=True,
+            ),
+            patch("tasks.task_modules.submission_runner._get_client", return_value=MagicMock()),
+            patch("tasks.task_modules.image_builder.ensure_task_image", return_value=True),
+            patch("tasks.task_modules.submission_runner.run_sandbox", side_effect=sandbox),
+            patch("tasks.score_submission.apply_async") as score_job,
+            patch("tasks.app", self.app),
+        ):
+            result = execute_submission.apply(args=[sub.id], task_id=sub.celery_task_id).get()
+        db.session.expire_all()
+        return result, score_job, db.session.get(Submission, sub.id)
+
+    def _labelled_task(self, **fields):
+        task = Task(challenge_id=self.challenge.id, title="Class Task", **fields)
         db.session.add(task)
         db.session.commit()
-
         task_dir = os.path.join(self._upload_dir, f"task_{task.id}")
         os.makedirs(task_dir, exist_ok=True)
-        labels_parquet_path = os.path.join(task_dir, "labels.parquet")
-
         df_labels = pd.DataFrame({"id": [1, 2, 3, 4], "label": [0, 1, 0, 1]})
-        df_labels.to_parquet(labels_parquet_path)
-
+        df_labels.to_parquet(os.path.join(task_dir, "labels.parquet"))
         task.files = json.dumps(
-            [
-                {
-                    "filename": "labels.parquet",
-                    "saved_name": "labels.parquet",
-                    "size_bytes": 1000,
-                }
-            ]
+            [{"filename": "labels.parquet", "saved_name": "labels.parquet", "size_bytes": 1000}]
         )
         db.session.commit()
+        return task
 
+    def _queued(self, task, attempt):
         sub = Submission(
             user_id=self.competitor.id,
             challenge_id=self.challenge.id,
             task_id=task.id,
             status="queued",
+            celery_task_id=attempt,
         )
         sub.code_cells = json.dumps(["# Write output\nprint('Done!')"])
         db.session.add(sub)
         db.session.commit()
+        return sub
 
-        original_mkdtemp = tempfile.mkdtemp
-        temp_dir_holder = []
+    def test_celery_execute_submission_unified_parquet(self):
+        from services.scoring import run_score_step
 
-        def mock_mkdtemp(*args, **kwargs):
-            td = original_mkdtemp(*args, **kwargs)
-            temp_dir_holder.append(td)
-            df_sub = pd.DataFrame({"id": [1, 2, 3, 4], "label": [0, 1, 0, 0]})
-            df_sub.to_parquet(os.path.join(td, "submission.parquet"))
-            return td
+        task = self._labelled_task(
+            id="00000000-0000-0000-0000-00003ade68b1",
+            metrics_config=json.dumps({"accuracy": {"weight": 1.0, "higher_is_better": True}}),
+            public_eval_percentage=50,
+        )
+        sub = self._queued(task, "execute-attempt-1")
+        frame = pd.DataFrame({"id": [1, 2, 3, 4], "label": [0, 1, 0, 0]})
+        res, score_job, sub = self._execute(sub, frame)
+        assert "evaluated with status evaluating" in res
+        # The worker part ends with the Parquet stored on the server and a score job sent
+        assert (sub.status, sub.detailed_status, sub.queue_name) == (
+            "running",
+            "evaluating",
+            "score",
+        )
+        assert sub.celery_task_id.startswith("score_")
+        assert os.path.isfile(sub.artifact_path)
+        assert sub.public_score is None
+        score_job.assert_called_once()
+        assert score_job.call_args.kwargs["task_id"] == sub.celery_task_id
 
-        with (
-            patch("tempfile.mkdtemp", side_effect=mock_mkdtemp),
-            patch(
-                "tasks.task_modules.submission_runner.check_docker_available",
-                return_value=True,
-            ),
-            patch(
-                "tasks.task_modules.submission_runner._get_client",
-                return_value=MagicMock(),
-            ),
-            patch(
-                "tasks.task_modules.image_builder.ensure_task_image",
-                return_value=True,
-            ),
-            patch(
-                "tasks.task_modules.submission_runner.run_sandbox",
-                return_value=(0, "", "", False),
-            ),
-            patch(
-                "tasks.task_modules.submission_runner.Config.EVALUATION_SPLIT_SECRET",
-                "lavbench-test-split",
-            ),
-            patch("tasks.app", self.app),
-        ):
-            res = evaluate_submission(sub.id)
-            sub_reloaded = db.session.get(Submission, sub.id)
-            db.session.refresh(sub_reloaded)
-            print("\n\nSTATUS:", sub_reloaded.status)
-            print("LOGS:", sub_reloaded.logs, "\n\n")
-            assert "evaluated with status completed" in res
-
-        db.session.expire(sub)
+        with patch("config.Config.EVALUATION_SPLIT_SECRET", "lavbench-test-split"):
+            assert run_score_step(sub.id, sub.celery_task_id) == "completed"
+        db.session.expire_all()
         sub = db.session.get(Submission, sub.id)
         assert sub.status == "completed"
         assert sub.public_score == pytest.approx(0.5)
@@ -221,92 +215,24 @@ class TestUnifiedParquetEvaluation:
         assert sub.metrics_payload_public == {"accuracy": 0.5}
         assert sub.metrics_payload_private == {"accuracy": 1.0}
 
-        def mock_mkdtemp(*args, **kwargs):
-            td = original_mkdtemp(*args, **kwargs)
-            df_sub = pd.DataFrame({"not_id": [1, 2], "value": [0, 1]})
-            df_sub.to_parquet(os.path.join(td, "submission.parquet"))
-            return td
-
-        sub.status = "queued"
-        db.session.commit()
-
-        with (
-            patch("tempfile.mkdtemp", side_effect=mock_mkdtemp),
-            patch(
-                "tasks.task_modules.submission_runner.check_docker_available",
-                return_value=True,
-            ),
-            patch(
-                "tasks.task_modules.submission_runner._get_client",
-                return_value=MagicMock(),
-            ),
-            patch(
-                "tasks.task_modules.image_builder.ensure_task_image",
-                return_value=True,
-            ),
-            patch(
-                "tasks.task_modules.submission_runner.run_sandbox",
-                return_value=(0, "", "", False),
-            ),
-            patch("tasks.app", self.app),
-        ):
-            res = evaluate_submission(sub.id)
-
-        db.session.refresh(sub)
-        assert sub.status == "failed"
-        assert "Submission schema validation failed" in sub.logs
-
-    def test_a_task_without_labels_fails_as_a_platform_failure(self, caplog):
-        from tasks import evaluate_submission
-
-        task = Task(
-            challenge_id=self.challenge.id,
-            title="No Labels Task",
-            metrics_config=json.dumps({"accuracy": {"weight": 1.0}}),
-            files="[]",
+        broken = self._queued(task, "execute-attempt-2")
+        _res, _job, broken = self._execute(
+            broken, pd.DataFrame({"not_id": [1, 2], "value": [0, 1]})
         )
-        db.session.add(task)
-        db.session.commit()
-        sub = Submission(
-            user_id=self.competitor.id,
-            challenge_id=self.challenge.id,
-            task_id=task.id,
-            status="queued",
-        )
-        sub.code_cells = json.dumps(["print('Done!')"])
-        db.session.add(sub)
-        db.session.commit()
-
-        original_mkdtemp = tempfile.mkdtemp
-
-        def mock_mkdtemp(*args, **kwargs):
-            td = original_mkdtemp(*args, **kwargs)
-            pd.DataFrame({"id": [1, 2], "label": [0, 1]}).to_parquet(
-                os.path.join(td, "submission.parquet")
-            )
-            return td
-
-        with (
-            patch("tempfile.mkdtemp", side_effect=mock_mkdtemp),
-            patch("tasks.task_modules.submission_runner.check_docker_available", return_value=True),
-            patch("tasks.task_modules.submission_runner._get_client", return_value=MagicMock()),
-            patch("tasks.task_modules.image_builder.ensure_task_image", return_value=True),
-            patch(
-                "tasks.task_modules.submission_runner.run_sandbox",
-                return_value=(0, "", "", False),
-            ),
-            patch("tasks.app", self.app),
-            caplog.at_level("ERROR", logger="tasks.task_modules.submission_runner"),
-        ):
-            evaluate_submission(sub.id)
-
+        assert run_score_step(broken.id, broken.celery_task_id) == "failed"
         db.session.expire_all()
-        sub = db.session.get(Submission, sub.id)
+        broken = db.session.get(Submission, broken.id)
+        assert (broken.status, broken.failure_code) == ("failed", "invalid_output")
+        assert "cannot be scored" in broken.logs
+
+    def test_a_file_task_sent_to_the_executor_is_a_platform_failure(self):
+        task = self._labelled_task(evaluation_mode="file")
+        sub = self._queued(task, "execute-attempt-3")
+        res, score_job, sub = self._execute(sub, pd.DataFrame({"id": [1], "label": [0]}))
+        assert res is None
         assert (sub.status, sub.detailed_status) == ("failed", "failed_infra")
-        assert sub.public_score is None
-        assert "was not scored" in sub.logs
-        assert "does not count toward your submission limit" in sub.logs
-        assert any("no usable labels.parquet" in r.getMessage() for r in caplog.records)
+        assert "scored on the server" in sub.logs
+        score_job.assert_not_called()
 
 
 class TestEvalPredictionsAllMetricPaths:
@@ -1306,25 +1232,38 @@ class TestCustomEvaluatorSubprocess:
         with pytest.raises(EvaluationError) as exc_info:
             self._evaluate(code)
         assert exc_info.value.code == "EVALUATOR_EXECUTION_FAILED"
-        assert "boom" not in str(exc_info.value)
-        assert "boom" in caplog.text
+        # The admin's upload self-test shows the evaluator's last line
+        assert str(exc_info.value).endswith("RuntimeError: boom")
+        assert "Traceback" in caplog.text
 
     def test_timeout_kills_evaluator(self, monkeypatch):
         monkeypatch.setattr("config.Config.CUSTOM_EVALUATOR_TIME_LIMIT_SECONDS", 2)
         code = "import time\ndef evaluate(df_sub, df_labels, options):\n    time.sleep(30)\n"
         assert self._error_code(code) == "EVALUATOR_TIMEOUT"
 
-    def test_timeout_also_kills_processes_the_evaluator_started(self, monkeypatch, tmp_path):
-        monkeypatch.setattr("config.Config.CUSTOM_EVALUATOR_TIME_LIMIT_SECONDS", 2)
+    def test_timeout_also_kills_processes_the_child_started(self, tmp_path):
+        from utils.limited_process import run_limited
+
+        # Evaluators cannot start processes; an unsandboxed limited child still can
         marker = tmp_path / "child.pid"
-        code = (
+        script = (
             "import subprocess, sys, time\n"
-            "def evaluate(df_sub, df_labels, options):\n"
-            "    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
-            f"    open({str(marker)!r}, 'w').write(str(child.pid))\n"
-            "    time.sleep(30)\n"
+            "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+            f"open({str(marker)!r}, 'w').write(str(child.pid))\n"
+            "time.sleep(30)\n"
         )
-        assert self._error_code(code) == "EVALUATOR_TIMEOUT"
+        workdir = tmp_path / "run"
+        workdir.mkdir()
+        run = run_limited(
+            script,
+            [],
+            str(workdir),
+            python=sys.executable,
+            memory_mb=512,
+            time_limit=2,
+            max_file_bytes=1024 * 1024,
+        )
+        assert run.timed_out
         pid = int(marker.read_text())
         deadline = time.time() + 5
         while time.time() < deadline:
@@ -1334,7 +1273,7 @@ class TestCustomEvaluatorSubprocess:
                 break
             time.sleep(0.1)
         else:
-            pytest.fail("the evaluator's child process survived the timeout")
+            pytest.fail("the limited child's own process survived the timeout")
 
     def test_memory_limit(self, monkeypatch, caplog):
         monkeypatch.setattr("config.Config.CUSTOM_EVALUATOR_MEMORY_MB", 768)
@@ -1382,7 +1321,7 @@ class TestCustomEvaluatorSubprocess:
             "def evaluate(df_sub, df_labels, options):\n"
             "    files = set(os.listdir('.')) - {'output.log'}\n"
             "    expected = {'launcher.py', 'script.py', 'evaluator.py', 'options.json',\n"
-            "                'predictions_0.parquet', 'labels_0.parquet'}\n"
+            "                'result.json', 'predictions_0.parquet', 'labels_0.parquet'}\n"
             "    private = files == expected and os.environ['HOME'] == os.getcwd()\n"
             "    return {'custom_f1': float(private)}\n"
         )

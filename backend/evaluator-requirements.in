@@ -1,4 +1,4 @@
-# ── Fixed environment of custom evaluators (backend/Dockerfile.worker) ──
+# ── Fixed environment of custom evaluators (backend/Dockerfile) ──
 # Changes only by a reviewed edit; recompile with the command in evaluator-requirements.txt
 numpy==2.5.4
 pandas==2.3.3

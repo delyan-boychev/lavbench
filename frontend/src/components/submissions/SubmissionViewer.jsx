@@ -10,7 +10,7 @@ import { FileText } from 'lucide-react';
 import { appendCappedLog } from '../../utils/logBuffer';
 import { formatScore } from '../../utils/formatScore';
 import Notice from '../ui/Notice';
-import { isPlatformFailure } from '../../utils/submissionStatus';
+import { isPlatformFailure, platformFailureNoteKey } from '../../utils/submissionStatus';
 import { formatBytes, formatDuration } from '../../utils/formatUnits';
 import { formatLocalizedDate } from '../../utils/formatDate';
 import { downloadName, saveBlob } from '../../utils/download';
@@ -60,6 +60,16 @@ function SubmissionFileButton({ submissionId, kind, label }) {
       <Download size={12} aria-hidden="true" />
       {label}
     </Button>
+  );
+}
+
+/** One full-width row of a hash, wrapped so a long value never widens the card. */
+function HashRow({ label, value }) {
+  return (
+    <div className="sm:col-span-2 min-w-0">
+      <strong>{label}</strong>{' '}
+      <span className="font-mono text-[11px] text-slate-400 break-all">{value}</span>
+    </div>
   );
 }
 
@@ -214,7 +224,7 @@ function SubmissionViewer({
 
             {isPlatformFailure(submission) && (
               <Notice tone="warning" className="mb-2">
-                {t('submissions.failed_infra_note')}
+                {t(platformFailureNoteKey(submission))}
               </Notice>
             )}
 
@@ -326,20 +336,16 @@ function SubmissionViewer({
                 {formatBytes(submission.artifact_size, locale)}
               </div>
               {isAdminOrJury && submission.artifact_sha256 && (
-                <div className="sm:col-span-2 min-w-0">
-                  <strong>{t('submissions.parquet_sha256')}</strong>{' '}
-                  <span className="font-mono text-[11px] text-slate-400 break-all">
-                    {submission.artifact_sha256}
-                  </span>
-                </div>
+                <HashRow
+                  label={t('submissions.parquet_sha256')}
+                  value={submission.artifact_sha256}
+                />
               )}
               {isAdminOrJury && submission.notebook_sha256 && (
-                <div className="sm:col-span-2 min-w-0">
-                  <strong>{t('submissions.notebook_sha256')}</strong>{' '}
-                  <span className="font-mono text-[11px] text-slate-400 break-all">
-                    {submission.notebook_sha256}
-                  </span>
-                </div>
+                <HashRow
+                  label={t('submissions.notebook_sha256')}
+                  value={submission.notebook_sha256}
+                />
               )}
             </div>
             {isAdminOrJury && (
@@ -387,7 +393,10 @@ function SubmissionViewer({
         )}
 
         {isAdminOrJury && (
-          <div className="mb-4 p-3 bg-slate-900/50 border border-slate-800 rounded-lg">
+          <div
+            className="mb-4 p-3 bg-slate-900/50 border border-slate-800 rounded-lg"
+            data-testid="submission-integrity"
+          >
             <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
               {t('submissions.integrity_title')}
             </div>
@@ -398,6 +407,19 @@ function SubmissionViewer({
                   {submission.celery_task_id || t('common.none')}
                 </span>
               </div>
+              {/* The evaluator a score came from, so scores of different versions can be told apart */}
+              {submission.evaluator_sha256 && (
+                <HashRow
+                  label={t('submissions.evaluator_sha256')}
+                  value={submission.evaluator_sha256}
+                />
+              )}
+              {submission.evaluator_env_sha256 && (
+                <HashRow
+                  label={t('submissions.evaluator_env_sha256')}
+                  value={submission.evaluator_env_sha256}
+                />
+              )}
             </div>
           </div>
         )}

@@ -1513,7 +1513,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Worker callback to report submission status and scores. */
+        /**
+         * Worker callback to report a notebook run's progress or failure.
+         * @description A worker never scores: a run that produced its Parquet hands it over through ``/worker/submission-output``, and the score service completes it.
+         */
         post: operations["post__api_worker_report_{submission_id}"];
         delete?: never;
         options?: never;
@@ -1521,17 +1524,20 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/worker/submission-artifact/{submission_id}": {
+    "/api/worker/submission-output/{submission_id}": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Stream the Parquet of a file-task submission to the worker scoring it. */
-        get: operations["get__api_worker_submission-artifact_{submission_id}"];
+        get?: never;
         put?: never;
-        post?: never;
+        /**
+         * Take the Parquet a notebook run produced, keep it and queue its score job.
+         * @description The body is the file itself, with its sha256 in ``X-Content-SHA256``. The server checks and scores it; the worker's part of the run ends here.
+         */
+        post: operations["post__api_worker_submission-output_{submission_id}"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1547,7 +1553,7 @@ export interface paths {
         };
         /**
          * Return the code a worker must execute for a submission.
-         * @description The submission's code and evaluator script are fetched on demand with a signed worker token bound to this exact submission_id — they are never embedded in the Celery message. ``user_code`` is reconstructed from the stored ``code_cells`` exactly as the submission runner consumes it.
+         * @description The code is fetched on demand with a signed worker token bound to this exact submission_id; it is never embedded in the Celery message. ``user_code`` is reconstructed from the stored ``code_cells`` exactly as the runner consumes it.
          */
         get: operations["get__api_worker_submission-run-content_{submission_id}"];
         put?: never;
@@ -1671,6 +1677,11 @@ export interface components {
              * @default null
              */
             max_eval_requests: number | null;
+            /**
+             * Notebook Runs Available
+             * @default true
+             */
+            notebook_runs_available: boolean;
             /**
              * Num Tasks
              * @default 0
@@ -2292,6 +2303,12 @@ export interface components {
              */
             evaluator_env_sha256: string | null;
             /**
+             * Evaluator Sha256
+             * @description sha256 of the custom evaluator source that scored the run; admin and jury only.
+             * @default null
+             */
+            evaluator_sha256: string | null;
+            /**
              * Executed At
              * @default null
              */
@@ -2303,7 +2320,7 @@ export interface components {
             execution_time_ms: number | null;
             /**
              * Failure Code
-             * @description Why a failed run failed (FAILURE_CODES); null otherwise or unknown
+             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, killed or platform; null otherwise or unknown
              * @default null
              */
             failure_code: string | null;
@@ -2655,6 +2672,11 @@ export interface components {
              * @default null
              */
             max_eval_requests: number | null;
+            /**
+             * Notebook Runs Available
+             * @default true
+             */
+            notebook_runs_available: boolean;
             /**
              * Num Tasks
              * @default 0
@@ -3931,6 +3953,11 @@ export interface components {
              */
             max_eval_requests: number | null;
             /**
+             * Notebook Runs Available
+             * @default true
+             */
+            notebook_runs_available: boolean;
+            /**
              * Num Tasks
              * @default 0
              */
@@ -4619,7 +4646,7 @@ export interface components {
             running: number;
             /**
              * Slots
-             * @description Concurrency of the online cpu_queue workers
+             * @description Concurrency of the online workers on cpu_queue or the score queue
              */
             slots: number;
         };
@@ -5559,6 +5586,11 @@ export interface components {
              */
             max_eval_requests: number | null;
             /**
+             * Notebook Runs Available
+             * @default true
+             */
+            notebook_runs_available: boolean;
+            /**
              * Num Tasks
              * @default 0
              */
@@ -6393,6 +6425,11 @@ export interface components {
              */
             max_eval_requests: number | null;
             /**
+             * Notebook Runs Available
+             * @default true
+             */
+            notebook_runs_available: boolean;
+            /**
              * Num Tasks
              * @default 0
              */
@@ -6880,6 +6917,12 @@ export interface components {
              */
             evaluator_env_sha256: string | null;
             /**
+             * Evaluator Sha256
+             * @description sha256 of the custom evaluator source that scored the run; admin and jury only.
+             * @default null
+             */
+            evaluator_sha256: string | null;
+            /**
              * Executed At
              * @default null
              */
@@ -6891,7 +6934,7 @@ export interface components {
             execution_time_ms: number | null;
             /**
              * Failure Code
-             * @description Why a failed run failed (FAILURE_CODES); null otherwise or unknown
+             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, killed or platform; null otherwise or unknown
              * @default null
              */
             failure_code: string | null;
@@ -7516,6 +7559,12 @@ export interface components {
              */
             evaluator_env_sha256: string | null;
             /**
+             * Evaluator Sha256
+             * @description sha256 of the custom evaluator source that scored the run; admin and jury only.
+             * @default null
+             */
+            evaluator_sha256: string | null;
+            /**
              * Executed At
              * @default null
              */
@@ -7527,7 +7576,7 @@ export interface components {
             execution_time_ms: number | null;
             /**
              * Failure Code
-             * @description Why a failed run failed (FAILURE_CODES); null otherwise or unknown
+             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, killed or platform; null otherwise or unknown
              * @default null
              */
             failure_code: string | null;
@@ -7830,6 +7879,12 @@ export interface components {
              */
             evaluator_env_sha256: string | null;
             /**
+             * Evaluator Sha256
+             * @description sha256 of the custom evaluator source that scored the run; admin and jury only.
+             * @default null
+             */
+            evaluator_sha256: string | null;
+            /**
              * Executed At
              * @default null
              */
@@ -7841,7 +7896,7 @@ export interface components {
             execution_time_ms: number | null;
             /**
              * Failure Code
-             * @description Why a failed run failed (FAILURE_CODES); null otherwise or unknown
+             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, killed or platform; null otherwise or unknown
              * @default null
              */
             failure_code: string | null;
@@ -8263,7 +8318,7 @@ export interface components {
             running: number;
             /**
              * Slots
-             * @description Concurrency of the online cpu_queue workers
+             * @description Concurrency of the online workers on cpu_queue or the score queue
              */
             slots: number;
         };
@@ -8853,6 +8908,12 @@ export interface components {
              */
             evaluator_env_sha256: string | null;
             /**
+             * Evaluator Sha256
+             * @description sha256 of the custom evaluator source that scored the run; admin and jury only.
+             * @default null
+             */
+            evaluator_sha256: string | null;
+            /**
              * Executed At
              * @default null
              */
@@ -8864,7 +8925,7 @@ export interface components {
             execution_time_ms: number | null;
             /**
              * Failure Code
-             * @description Why a failed run failed (FAILURE_CODES); null otherwise or unknown
+             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, killed or platform; null otherwise or unknown
              * @default null
              */
             failure_code: string | null;
@@ -9521,11 +9582,6 @@ export interface components {
         };
         /** WorkerRunContentResponse */
         "WorkerRunContentResponse.6bc6f68": {
-            /**
-             * Custom Eval Code
-             * @default null
-             */
-            custom_eval_code: string | null;
             /**
              * User Code
              * @default null
@@ -14261,6 +14317,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
                 };
             };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
             /** @description Unprocessable Content */
             422: {
                 headers: {
@@ -14838,7 +14903,7 @@ export interface operations {
             };
         };
     };
-    "get__api_worker_submission-artifact_{submission_id}": {
+    "post__api_worker_submission-output_{submission_id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -14854,7 +14919,18 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["MessageResponse.c6e31f5"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
             };
             /** @description Unauthorized */
             401: {
@@ -14867,6 +14943,33 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Length Required */
+            411: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };

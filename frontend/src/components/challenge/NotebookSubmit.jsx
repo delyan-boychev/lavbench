@@ -151,6 +151,13 @@ export default function NotebookSubmit({ task, challenge }) {
   if (task?.evaluation_mode === 'file') {
     return <FileSubmit task={task} challenge={challenge} taskRow={taskRow} />;
   }
+  if (challenge?.notebook_runs_available === false) {
+    return (
+      <div className="surface" style={{ padding: '22px 26px' }} data-testid="notebook-submit">
+        <Notice tone="warning">{t('challenge.notebook.runs_unavailable')}</Notice>
+      </div>
+    );
+  }
 
   const paths = taskRow?.submit_paths ?? task?.submit_paths ?? [];
   const fromWorkspace = paths.includes('workspace');

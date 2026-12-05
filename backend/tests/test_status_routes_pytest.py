@@ -137,10 +137,11 @@ def _spec(queues: list[str], age_seconds: float = 0, kind: str = "CPU", **extra)
 
 
 def _healthy(**specs: dict) -> FakeBroker:
-    """An evaluation worker, both internal workers and a fresh scheduler tick."""
+    """An evaluation worker, the scorer, both internal workers and a fresh scheduler tick."""
     return FakeBroker(
         {
             "cpu@w1": _spec(["cpu_queue", "host_maintenance"]),
+            "score@srv": _spec(["score"]),
             "internal@srv": _spec(["celery", "internal"]),
             "long@srv": _spec(["internal_long"]),
             **specs,
@@ -252,12 +253,16 @@ class TestPublicStatus:
         assert second["server_time"] != first["server_time"]
         assert second["server_time"] == later.isoformat(timespec="milliseconds") + "Z"
 
-    def test_stale_heartbeat_means_no_consumer(self, client, status_env):
+    @pytest.mark.parametrize(
+        ("name", "queue", "outage"),
+        [("cpu@w1", "cpu_queue", "partial_outage"), ("score@srv", "score", "major_outage")],
+    )
+    def test_stale_heartbeat_means_no_consumer(self, client, status_env, name, queue, outage):
         stale = Config.WORKER_HEARTBEAT_STALE_SECONDS + 5
-        status_env["broker"] = _healthy(**{"cpu@w1": _spec(["cpu_queue"], age_seconds=stale)})
+        status_env["broker"] = _healthy(**{name: _spec([queue], age_seconds=stale)})
         body = client.get("/api/status").get_json()
-        assert body["components"]["scoring"] == "major_outage"
-        assert body["status"] == "major_outage"
+        assert body["components"]["scoring"] == outage
+        assert body["status"] == outage
 
     def test_broker_down_is_major_outage_for_api_and_scoring(self, client, status_env):
         status_env["broker"] = _healthy()
@@ -517,13 +522,14 @@ class TestSystemStatus:
 
         assert body["status"] == "operational"
         queues = {q["name"]: q for q in body["queues"]}
-        assert [q["name"] for q in body["queues"]][:2] == ["cpu_queue", "gpu_queue"]
+        assert [q["name"] for q in body["queues"]][:3] == ["score", "cpu_queue", "gpu_queue"]
+        assert queues["score"] == {"name": "score", "consumers": 1, "queued": 0}
         assert queues["cpu_queue"] == {"name": "cpu_queue", "consumers": 1, "queued": 5}
         assert queues["gpu_queue"]["consumers"] == 0
         assert {"celery", "internal", "internal_long", "host_maintenance"} <= set(queues)
 
         workers = {w["name"]: w for w in body["workers"]}
-        assert set(workers) == {"cpu@w1", "cpu@w2", "internal@srv", "long@srv"}
+        assert set(workers) == {"cpu@w1", "cpu@w2", "score@srv", "internal@srv", "long@srv"}
         assert workers["cpu@w1"]["online"] is True
         assert workers["cpu@w2"]["online"] is False
         assert workers["cpu@w1"]["type"] == "cpu"
@@ -540,7 +546,8 @@ class TestSystemStatus:
         assert counts["completed_last_15m"] == 1
         assert counts["failed_last_15m"] == 2
         assert counts["failed_infra_last_15m"] == 1
-        assert counts["slots"] == 2
+        # The online CPU worker and the scorer; the stale cpu@w2 does not count
+        assert counts["slots"] == 4
 
         assert body["checks"]["scheduler"]["status"] == "ok"
         assert body["checks"]["workers"]["status"] == "warning"
@@ -566,6 +573,76 @@ class TestSystemStatus:
         status_env["broker"] = _healthy(**{"gpu@w1": _spec(["gpu_queue"], kind="GPU")})
         body = client.get("/api/admin/system-status", headers=auth_headers(tokens.admin)).get_json()
         assert body["gpu_worker_online"] is True
+
+    def test_slots_count_online_cpu_workers_and_scorers_once_each(self, status_env):
+        stale = Config.WORKER_HEARTBEAT_STALE_SECONDS + 30
+        status_env["broker"] = FakeBroker(
+            {
+                "cpu@w1": _spec(["cpu_queue"], concurrency=2),
+                "score@srv": _spec(["score"], concurrency=4),
+                "both@srv": _spec(["cpu_queue", "score"], concurrency=3),
+                "score@gone": _spec(["score"], age_seconds=stale, concurrency=8),
+                "gpu@w1": _spec(["gpu_queue"], kind="GPU", concurrency=1),
+                "internal@srv": _spec(["celery", "internal"], concurrency=5),
+            }
+        )
+        snapshot = status_service.compute_system_status()
+        assert snapshot["submissions"]["slots"] == 2 + 4 + 3
+
+
+class TestNotebookRunner:
+    """Evaluation workers are watched only on a platform whose notebooks they run."""
+
+    @staticmethod
+    def _server_only(scorer: bool = True) -> FakeBroker:
+        specs = {
+            "internal@srv": _spec(["celery", "internal"]),
+            "long@srv": _spec(["internal_long"]),
+        }
+        return FakeBroker({"score@srv": _spec(["score"]), **specs} if scorer else specs)
+
+    def test_with_workers_a_missing_cpu_worker_is_a_partial_outage(
+        self, client, status_env, tokens, auth_headers, monkeypatch
+    ):
+        monkeypatch.setattr(Config, "NOTEBOOK_RUNNER", "workers")
+        status_env["broker"] = self._server_only()
+        body = client.get("/api/admin/system-status", headers=auth_headers(tokens.admin)).get_json()
+        assert body["components"]["scoring"] == "partial_outage"
+        assert body["reasons"]["scoring"] == ["no_cpu_worker"]
+        assert "SCORING_NO_CPU_WORKER" in _codes(body)
+        assert "SCORING_NO_SCORER" not in _codes(body)
+        assert [q["name"] for q in body["queues"]][:3] == ["score", "cpu_queue", "gpu_queue"]
+
+    def test_without_workers_the_scorer_alone_is_operational(
+        self, client, status_env, tokens, auth_headers, monkeypatch
+    ):
+        monkeypatch.setattr(Config, "NOTEBOOK_RUNNER", "none")
+        status_env["broker"] = self._server_only()
+        status_env["depths"] = {"cpu_queue": 3, "gpu_queue": 2}
+        body = client.get("/api/admin/system-status", headers=auth_headers(tokens.admin)).get_json()
+        assert body["components"]["scoring"] == "operational"
+        assert "scoring" not in body["reasons"]
+        assert not {"SCORING_NO_CPU_WORKER", "QUEUE_NO_CONSUMER"} & _codes(body)
+        assert [q["name"] for q in body["queues"]] == [
+            "score",
+            "celery",
+            "internal",
+            "internal_long",
+        ]
+        assert body["submissions"]["slots"] == 2
+        assert client.get("/api/status").get_json()["components"]["scoring"] == "operational"
+
+    def test_without_workers_a_missing_scorer_is_a_major_outage(
+        self, client, status_env, create_user, auth_headers, monkeypatch
+    ):
+        monkeypatch.setattr(Config, "NOTEBOOK_RUNNER", "none")
+        status_env["broker"] = self._server_only(scorer=False)
+        body = client.get(
+            "/api/jury/system-status", headers=auth_headers(_jury_token(create_user))
+        ).get_json()
+        assert body["components"]["scoring"] == "major_outage"
+        assert body["reasons"]["scoring"] == ["no_scorer"]
+        assert _codes(body) == {"SCORING_NO_SCORER"}
 
 
 class TestNoLiveCalls:
@@ -682,8 +759,68 @@ class TestJuryProjection:
         status_env["broker"] = FakeBroker({"internal@srv": _spec(["internal"])})
         token = _jury_token(create_user)
         body = client.get("/api/jury/system-status", headers=auth_headers(token)).get_json()
-        assert "SCORING_NO_CPU_WORKER" in _codes(body)
+        assert {"SCORING_NO_SCORER", "SCORING_NO_CPU_WORKER"} <= _codes(body)
         assert "LONG_WORKER_DOWN" not in _codes(body)
+
+
+class TestEvaluatorFailures:
+    @staticmethod
+    def _evaluator_errors(db_session, challenge, task, user, count):
+        for _ in range(count):
+            db_session.add(
+                Submission(
+                    user_id=user.id,
+                    challenge_id=challenge.id,
+                    task_id=task.id,
+                    status="failed",
+                    detailed_status="failed_infra",
+                    failure_code="evaluator_error",
+                    created_at=utcnow() - timedelta(minutes=2),
+                )
+            )
+        db_session.commit()
+
+    def test_a_failing_evaluator_alerts_staff_but_is_no_platform_failure(
+        self,
+        client,
+        status_env,
+        tokens,
+        auth_headers,
+        create_user,
+        db_session,
+        sample_challenge,
+        sample_task,
+        sample_competitor,
+    ):
+        status_env["broker"] = _healthy()
+        # Enough runs that PLATFORM_FAILURES would fire if they counted
+        self._evaluator_errors(db_session, sample_challenge, sample_task, sample_competitor, 5)
+
+        body = client.get("/api/admin/system-status", headers=auth_headers(tokens.admin)).get_json()
+        assert body["submissions"]["failed_last_15m"] == 5
+        assert body["submissions"]["failed_infra_last_15m"] == 0
+        failing = [a for a in body["alerts"] if a["code"] == "EVALUATOR_FAILING"]
+        assert [(a["severity"], a["params"], a["link"]) for a in failing] == [
+            (
+                "error",
+                {"task": sample_task.title, "challenge": sample_challenge.title, "count": 5},
+                {
+                    "section": "competition-mgmt",
+                    "challenge_id": str(sample_challenge.id),
+                    "task_id": str(sample_task.id),
+                },
+            )
+        ]
+        assert "PLATFORM_FAILURES" not in _codes(body)
+        assert client.get("/api/status").get_json()["components"]["scoring"] == "operational"
+
+        assigned = auth_headers(_jury_token(create_user, [sample_challenge]))
+        body = client.get("/api/jury/system-status", headers=assigned).get_json()
+        assert "EVALUATOR_FAILING" in _codes(body)
+        other = create_user(username="other_jury", role="jury")
+        unassigned = auth_headers(generate_token(other.id, "jury"))
+        body = client.get("/api/jury/system-status", headers=unassigned).get_json()
+        assert "EVALUATOR_FAILING" not in _codes(body)
 
 
 class TestAlertTracking:

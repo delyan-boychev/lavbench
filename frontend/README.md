@@ -93,7 +93,9 @@ frontend/
 │   ├── utils/             # Dates, metric formatters, timezone utilities
 │   └── types/             # Auto-generated api.d.ts declarations
 ├── public/locales/        # i18n translation JSON files (en/, bg/)
-├── nginx.conf             # Nginx production reverse proxy config
+├── nginx.conf             # Nginx port 80 server and the backend upstream
+├── nginx.site.conf        # The server body both listeners include (locations, limits)
+├── ssl.conf.disabled      # The TLS listener, enabled when certificates are mounted
 ├── tsconfig.json          # TypeScript config (JSDoc checkJs mode)
 ├── vite.config.js         # Vite dev server + vitest configuration
 └── Dockerfile             # Multi-stage Node/Alpine build + Nginx container

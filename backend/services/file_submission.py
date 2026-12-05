@@ -29,7 +29,7 @@ from utils.files import (
     upload_root,
 )
 from utils.json_utils import safe_json_loads
-from utils.limited_process import run_limited
+from utils.limited_process import Sandbox, run_limited
 from utils.threadpool import run_blocking
 
 logger = logging.getLogger(__name__)
@@ -196,10 +196,14 @@ def prune_label_cache(sha256: str | None) -> None:
             os.remove(os.path.join(label_cache_dir(), f"{sha256}{suffix}"))
 
 
+def _stats_path(cache_path: str) -> str:
+    return os.path.splitext(cache_path)[0] + ".json"
+
+
 def _read_stats(cache_path: str) -> dict[str, Any] | None:
     """Cached stats in the current format, or None so the labels are read again."""
     try:
-        with open(os.path.splitext(cache_path)[0] + ".json", encoding="utf-8") as f:
+        with open(_stats_path(cache_path), encoding="utf-8") as f:
             stats = json.load(f)
     except (OSError, ValueError):
         return None
@@ -228,8 +232,18 @@ def required_memory_mb(stats: dict[str, Any]) -> int:
     return need
 
 
-def _run_child(config: dict[str, Any], memory_mb: int, max_file_bytes: int) -> dict[str, Any]:
-    """Run the Parquet check child: a limit hit refuses the file, any other failure raises."""
+def _run_child(
+    config: dict[str, Any],
+    memory_mb: int,
+    max_file_bytes: int,
+    *,
+    read: tuple[str, ...],
+    write: tuple[str, ...] = (),
+) -> dict[str, Any]:
+    """Run the Parquet check child in the sandbox, with access to *read* and *write* only.
+
+    A limit hit refuses the file; any other failure raises.
+    """
     if not _CHECK_SLOTS.acquire(blocking=False):
         raise CheckBusyError
     workdir = None
@@ -239,6 +253,9 @@ def _run_child(config: dict[str, Any], memory_mb: int, max_file_bytes: int) -> d
         config_path = os.path.join(workdir, "config.json")
         with open(config_path, "w", encoding="utf-8") as f:
             json.dump({**config, "result_path": result_path, "cache_format": LABEL_CACHE_FORMAT}, f)
+        # The sandbox lets the child write only files that exist beforehand
+        with open(result_path, "w", encoding="utf-8"):
+            pass
         with open(_CHILD_SCRIPT, encoding="utf-8") as f:
             script = f.read()
         run = run_limited(
@@ -250,12 +267,16 @@ def _run_child(config: dict[str, Any], memory_mb: int, max_file_bytes: int) -> d
             memory_mb=memory_mb,
             time_limit=Config.SUBMISSION_CHECK_TIME_LIMIT_SECONDS,
             max_file_bytes=max_file_bytes,
+            sandbox=Sandbox(read=read, write=(result_path, *write)),
         )
+        if run.sandbox_failed:
+            logger.error("Parquet check sandbox unavailable: %s", run.output_tail)
+            raise CheckFailedError
         if run.timed_out or run.returncode < 0:
             # Killed by a signal: the memory, CPU-time or wall-clock limit
             logger.warning("Parquet check hit a limit (rc=%s)", run.returncode)
             return {"problem": TOO_COMPLEX, "fields": {"reason": "too_complex"}, "crashed": True}
-        if run.returncode != 0 or not os.path.exists(result_path):
+        if run.returncode != 0 or os.path.getsize(result_path) == 0:
             logger.error("Parquet check failed (rc=%s): %s", run.returncode, run.output_tail)
             raise CheckFailedError
         with open(result_path, encoding="utf-8") as f:
@@ -270,14 +291,53 @@ def _run_child(config: dict[str, Any], memory_mb: int, max_file_bytes: int) -> d
         _CHECK_SLOTS.release()
 
 
+def _staged_file(cache_path: str) -> str:
+    handle, path = tempfile.mkstemp(dir=os.path.dirname(cache_path), suffix=".part")
+    os.close(handle)
+    return path
+
+
+def _install_once(staged: str, final: str) -> None:
+    """Link a staged cache file into place unless a concurrent build already did.
+
+    The name is the labels' sha256, so a valid existing file holds the same ids; replacing
+    it would cut off a running check, whose sandbox grant is bound to the old file.
+    """
+    with contextlib.suppress(FileExistsError):
+        os.link(staged, final)
+
+
 def build_label_stats(labels_path: str, cache_path: str) -> dict[str, Any]:
     """Read the labels in the child, at the ceiling: columns, id statistics and cached ids."""
     ceiling = _ceiling_mb()
-    return _run_child(
-        {"mode": "labels", "labels_path": labels_path, "cache_path": cache_path},
-        ceiling,
-        max(_MIN_FILE_BYTES, ceiling * _MIB),
-    )
+    if _read_stats(cache_path) is None:
+        # A stale or broken cache serves no check, so the new one may take its place
+        for stale in (cache_path, _stats_path(cache_path)):
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(stale)
+    ids_path, stats_path = _staged_file(cache_path), _staged_file(cache_path)
+    try:
+        result = _run_child(
+            {
+                "mode": "labels",
+                "labels_path": labels_path,
+                "ids_path": ids_path,
+                "stats_path": stats_path,
+            },
+            ceiling,
+            max(_MIN_FILE_BYTES, ceiling * _MIB),
+            read=(labels_path,),
+            write=(ids_path, stats_path),
+        )
+        if "stats" in result:
+            # The ids go first: a reader trusts the cache once its stats exist
+            _install_once(ids_path, cache_path)
+            _install_once(stats_path, _stats_path(cache_path))
+        return result
+    finally:
+        for path in (ids_path, stats_path):
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(path)
 
 
 def _label_stats(rules: ParquetRules) -> dict[str, Any] | Problem:
@@ -295,29 +355,39 @@ def _label_stats(rules: ParquetRules) -> dict[str, Any] | Problem:
     return dict(built["stats"])
 
 
+def parquet_read_limits() -> dict[str, int]:
+    """The size limits of every read of a submitted Parquet or of a task's labels."""
+    return {
+        "max_file_bytes": Config.MAX_PARQUET_FILE_BYTES,
+        "max_rows": Config.MAX_PARQUET_ROWS,
+        "max_columns": Config.MAX_PARQUET_COLUMNS,
+        "max_uncompressed_bytes": Config.MAX_PARQUET_UNCOMPRESSED_BYTES,
+    }
+
+
 def check_parquet(path: str, rules: ParquetRules) -> Problem | None:
     """Why *path* cannot be scored, with its reason and values; every read happens in the child."""
     stats = _label_stats(rules)
     if isinstance(stats, tuple):
         return stats
     memory = min(_ceiling_mb(), required_memory_mb(stats))
+    cache = label_cache_path(rules)
     result = _run_child(
         {
             "mode": "submission",
             "sub_path": path,
-            "cache_path": label_cache_path(rules),
+            "cache_path": cache,
+            "stats_path": _stats_path(cache),
             "required_columns": list(rules.required_columns),
             "limits": {
-                "max_file_bytes": Config.MAX_PARQUET_FILE_BYTES,
-                "max_rows": Config.MAX_PARQUET_ROWS,
-                "max_columns": Config.MAX_PARQUET_COLUMNS,
-                "max_uncompressed_bytes": Config.MAX_PARQUET_UNCOMPRESSED_BYTES,
+                **parquet_read_limits(),
                 "max_decoded_bytes": Config.MAX_PARQUET_DECODED_BYTES,
                 "batch_rows": _BATCH_ROWS,
             },
         },
         memory,
         _MIN_FILE_BYTES,
+        read=(path, cache, _stats_path(cache)),
     )
     if not result.get("problem"):
         return None

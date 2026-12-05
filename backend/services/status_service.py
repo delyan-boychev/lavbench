@@ -21,12 +21,13 @@ from sqlalchemy import func
 from config import Config
 from models import Challenge, Environment, Submission, Task, db
 from services import status_checks as rules
+from services.execution import notebook_runs_available
 from services.status_checks import (
     CPU_QUEUE,
-    EVALUATION_QUEUES,
     BackupReading,
     DiskReading,
     EnvironmentReading,
+    EvaluatorFailureReading,
     NanoColabReading,
     Readings,
     RedisReading,
@@ -37,6 +38,7 @@ from services.status_checks import (
 )
 from services.submission_status import (
     ACTIVE_STATUSES,
+    EVALUATOR_ERROR,
     FAILED,
     INFRA_FAILURE,
     QUEUED,
@@ -46,6 +48,7 @@ from services.submission_status import (
 from services.task_data import problem_fields
 from utils.cache_utils import (
     EVALUATION_PRIORITY_STEPS,
+    SCORE_QUEUE,
     cache_lock,
     get_cached,
     get_coordination_client,
@@ -234,9 +237,10 @@ def _worker_entry(
 
 
 def _queue_entries(client: Any | None, workers: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """List the evaluation queues plus any queue a live worker reports."""
+    """List the score and evaluation queues plus any queue a live worker reports."""
     live_queues = {q for w in workers if w["online"] for q in w["queues"]}
-    names = list(EVALUATION_QUEUES) + sorted(live_queues - set(EVALUATION_QUEUES))
+    listed = rules.listed_queues(notebook_runs_available())
+    names = list(listed) + sorted(live_queues - set(listed))
     # With the broker down the depths are unknown, not zero
     depths: dict[str, int | None] = (
         dict(get_queue_depths(names)) if client is not None else dict.fromkeys(names)
@@ -266,17 +270,26 @@ def _submission_counts(now: datetime, slots: int) -> dict[str, Any]:
     # A row stored without a finish time counts from its creation
     finished_since = func.coalesce(Submission.finished_at, Submission.created_at)
     recent = (
-        db.session.query(Submission.status, Submission.detailed_status, func.count())
+        db.session.query(
+            Submission.status, Submission.detailed_status, Submission.failure_code, func.count()
+        )
         .filter(
             Submission.status.in_(TERMINAL_STATUSES),
             finished_since >= now - _RECENT_WINDOW,
         )
-        .group_by(Submission.status, Submission.detailed_status)
+        .group_by(Submission.status, Submission.detailed_status, Submission.failure_code)
         .all()
     )
 
-    def recent_count(status: str, detail: str | None = None) -> int:
-        return sum(int(n) for s, d, n in recent if s == status and detail in (None, d))
+    def recent_count(status: str) -> int:
+        return sum(int(n) for s, _, _, n in recent if s == status)
+
+    # A failing evaluator is its task's problem (EVALUATOR_FAILING), not the platform's
+    platform_failures = sum(
+        int(n)
+        for s, d, code, n in recent
+        if s == FAILED and d == INFRA_FAILURE and code != EVALUATOR_ERROR
+    )
 
     return {
         "queued": int(active.get(QUEUED, 0)),
@@ -286,7 +299,7 @@ def _submission_counts(now: datetime, slots: int) -> dict[str, Any]:
         ),
         "completed_last_15m": recent_count("completed"),
         "failed_last_15m": recent_count(FAILED),
-        "failed_infra_last_15m": recent_count(FAILED, INFRA_FAILURE),
+        "failed_infra_last_15m": platform_failures,
         "slots": slots,
     }
 
@@ -473,6 +486,34 @@ def _task_problems(now: datetime) -> list[TaskProblemReading]:
     return problems
 
 
+def _evaluator_failures(now: datetime) -> list[EvaluatorFailureReading]:
+    """Tasks whose evaluator failed a run in the recent window, with the count."""
+    finished_since = func.coalesce(Submission.finished_at, Submission.created_at)
+    rows = (
+        db.session.query(Task.id, Task.title, Challenge.id, Challenge.title, func.count())
+        .select_from(Submission)
+        .join(Task, Submission.task_id == Task.id)
+        .join(Challenge, Task.challenge_id == Challenge.id)
+        .filter(
+            Submission.status == FAILED,
+            Submission.failure_code == EVALUATOR_ERROR,
+            finished_since >= now - _RECENT_WINDOW,
+        )
+        .group_by(Task.id, Task.title, Challenge.id, Challenge.title)
+        .all()
+    )
+    return [
+        EvaluatorFailureReading(
+            task_id=str(task_id),
+            task_title=str(task_title),
+            challenge_id=str(challenge_id),
+            challenge_title=str(challenge_title),
+            count=int(count),
+        )
+        for task_id, task_title, challenge_id, challenge_title, count in rows
+    ]
+
+
 def _track_alerts(
     client: Any | None, alerts: list[dict[str, Any]], now: datetime
 ) -> list[dict[str, Any]]:
@@ -545,7 +586,12 @@ def compute_system_status() -> dict[str, Any]:
                 "Worker %s runs other queue priorities than this server; update it", worker["name"]
             )
     queues = _queue_entries(client, workers)
-    slots = sum(w["concurrency"] or 0 for w in workers if w["online"] and CPU_QUEUE in w["queues"])
+    # Runs at once: notebook runs on CPU workers plus score jobs on the score service
+    slots = sum(
+        w["concurrency"] or 0
+        for w in workers
+        if w["online"] and {CPU_QUEUE, SCORE_QUEUE} & set(w["queues"])
+    )
     submissions = _submission_counts(now, slots) if database_ok else _empty_submission_counts(slots)
     markers = _markers(client) if client is not None else {}
     environments = _environments(now) if database_ok else []
@@ -566,8 +612,10 @@ def compute_system_status() -> dict[str, Any]:
         nanocolab=_nanocolab_reading(markers, environments),
         environments=environments,
         task_problems=_task_problems(now) if database_ok else [],
+        evaluator_failures=_evaluator_failures(now) if database_ok else [],
         dead_letters=_dead_letters(letters, now) if letters is not None else None,
         server_version=BUILD_VERSION,
+        uses_workers=notebook_runs_available(),
     )
     evaluation = rules.evaluate(readings)
     alerts = rules.sort_alerts(_track_alerts(client, evaluation.alerts, now))

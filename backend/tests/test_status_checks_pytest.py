@@ -14,6 +14,7 @@ from services.status_checks import (
     GIB,
     BackupReading,
     EnvironmentReading,
+    EvaluatorFailureReading,
     NanoColabReading,
     Readings,
     RedisReading,
@@ -41,6 +42,10 @@ def _worker(name: str, queues: list[str], **extra: Any) -> dict[str, Any]:
         "last_problem": None,
         **extra,
     }
+
+
+def _scorer(**extra: Any) -> dict[str, Any]:
+    return _worker("score@srv", ["score"], **extra)
 
 
 def _submissions(**extra: Any) -> dict[str, Any]:
@@ -75,6 +80,7 @@ def _readings(**extra: Any) -> Readings:
         "workers",
         [
             _worker("cpu@w1", ["cpu_queue", "host_maintenance"]),
+            _scorer(),
             _worker("internal@srv", ["celery", "internal"]),
             _worker("long@srv", ["internal_long"]),
         ],
@@ -82,8 +88,8 @@ def _readings(**extra: Any) -> Readings:
     queues = extra.pop(
         "queues",
         [
-            {"name": "cpu_queue", "consumers": rules._consumers(workers, "cpu_queue"), "queued": 0},
-            {"name": "gpu_queue", "consumers": rules._consumers(workers, "gpu_queue"), "queued": 0},
+            {"name": name, "consumers": rules._consumers(workers, name), "queued": 0}
+            for name in rules.listed_queues(extra.get("uses_workers", True))
         ],
     )
     values: dict[str, Any] = {
@@ -101,6 +107,7 @@ def _readings(**extra: Any) -> Readings:
         "nanocolab": None,
         "environments": [],
         "task_problems": [],
+        "evaluator_failures": [],
         "dead_letters": (0, None),
         "server_version": VERSION,
         **extra,
@@ -201,24 +208,63 @@ class TestScoring:
         assert _codes(ev)["PLATFORM_FAILURES"] == "warning"
         assert ev.components["scoring"] == "degraded_performance"
 
-    def test_no_cpu_consumer_is_a_major_outage(self):
+    def test_no_cpu_consumer_with_a_scorer_is_a_partial_outage(self):
+        # File tasks are still scored, so only notebook tasks are out
         workers = [
+            _scorer(),
             _worker("internal@srv", ["celery", "internal"]),
             _worker("long@srv", ["internal_long"]),
             _worker("cpu@lost", ["cpu_queue"], online=False),
         ]
         ev = evaluate(_readings(workers=workers))
+        assert ev.components["scoring"] == "partial_outage"
+        assert _codes(ev) == {"SCORING_NO_CPU_WORKER": "error", "WORKER_LOST": "warning"}
+        assert ev.reasons["scoring"] == ["no_cpu_worker"]
+
+    def test_no_scorer_is_a_major_outage(self):
+        workers = [
+            _worker("cpu@w1", ["cpu_queue"]),
+            _worker("internal@srv", ["celery", "internal"]),
+            _worker("long@srv", ["internal_long"]),
+            _scorer(online=False),
+        ]
+        ev = evaluate(_readings(workers=workers))
         assert ev.components["scoring"] == "major_outage"
-        assert _codes(ev)["SCORING_NO_CPU_WORKER"] == "error"
-        assert _codes(ev)["WORKER_LOST"] == "warning"
+        assert _codes(ev) == {"SCORING_NO_SCORER": "error", "WORKER_LOST": "warning"}
+        assert ev.reasons["scoring"] == ["no_scorer"]
+        alert = next(a for a in ev.alerts if a["code"] == "SCORING_NO_SCORER")
+        assert alert["link"]["section"] == "system-status"
+        assert "SCORING_NO_SCORER" in rules.JURY_ALERT_CODES
+
+    def test_no_scorer_and_no_cpu_consumer_is_a_major_outage(self):
+        workers = [_worker("internal@srv", ["internal"]), _worker("long@srv", ["internal_long"])]
+        ev = evaluate(_readings(workers=workers))
+        assert ev.components["scoring"] == "major_outage"
+        assert _codes(ev) == {"SCORING_NO_SCORER": "error", "SCORING_NO_CPU_WORKER": "error"}
+        assert ev.reasons["scoring"] == ["no_scorer", "no_cpu_worker"]
+
+    @pytest.mark.parametrize("missing", ["score@srv", "cpu@w1"])
+    def test_backlog_behind_a_missing_consumer_is_not_stuck(self, missing):
+        workers = [
+            _worker("cpu@w1", ["cpu_queue"]),
+            _scorer(),
+            _worker("internal@srv", ["internal"]),
+            _worker("long@srv", ["internal_long"]),
+        ]
+        workers = [w for w in workers if w["name"] != missing]
+        subs = _submissions(queued=3, oldest_queued_seconds=rules.STUCK_SECONDS + 1)
+        ev = evaluate(_readings(workers=workers, submissions=subs))
+        assert "SCORING_STUCK" not in _codes(ev)
 
     def test_gpu_backlog_without_consumer_is_partial(self):
         workers = [
             _worker("cpu@w1", ["cpu_queue"]),
+            _scorer(),
             _worker("internal@srv", ["internal"]),
             _worker("long@srv", ["internal_long"]),
         ]
         queues = [
+            {"name": "score", "consumers": 1, "queued": 0},
             {"name": "cpu_queue", "consumers": 1, "queued": 0},
             {"name": "gpu_queue", "consumers": 0, "queued": 2},
         ]
@@ -228,17 +274,68 @@ class TestScoring:
         assert alert["key"] == "QUEUE_NO_CONSUMER:gpu_queue"
 
     def test_internal_worker_down_is_a_scheduler_error(self):
-        workers = [_worker("cpu@w1", ["cpu_queue"]), _worker("long@srv", ["internal_long"])]
+        workers = [
+            _worker("cpu@w1", ["cpu_queue"]),
+            _scorer(),
+            _worker("long@srv", ["internal_long"]),
+        ]
         ev = evaluate(_readings(workers=workers))
         assert ev.checks["scheduler"]["status"] == "error"
         assert _codes(ev)["INTERNAL_WORKER_DOWN"] == "error"
         assert ev.components["scoring"] == "degraded_performance"
 
     def test_long_worker_down_is_a_scheduler_warning(self):
-        workers = [_worker("cpu@w1", ["cpu_queue"]), _worker("internal@srv", ["internal"])]
+        workers = [
+            _worker("cpu@w1", ["cpu_queue"]),
+            _scorer(),
+            _worker("internal@srv", ["internal"]),
+        ]
         ev = evaluate(_readings(workers=workers))
         assert ev.checks["scheduler"]["status"] == "warning"
         assert _codes(ev) == {"LONG_WORKER_DOWN": "warning"}
+
+
+class TestWithoutWorkers:
+    """NOTEBOOK_RUNNER=none: only file tasks, all scored on the server."""
+
+    @staticmethod
+    def _server(scorer: bool = True) -> list[dict[str, Any]]:
+        workers = [
+            _worker("internal@srv", ["celery", "internal"]),
+            _worker("long@srv", ["internal_long"]),
+        ]
+        return [_scorer(), *workers] if scorer else workers
+
+    def test_listed_queues_follow_the_runner(self):
+        assert rules.listed_queues(True) == ("score", "cpu_queue", "gpu_queue")
+        assert rules.listed_queues(False) == ("score",)
+
+    def test_scorer_alone_is_operational(self):
+        ev = evaluate(_readings(workers=self._server(), uses_workers=False))
+        assert ev.components["scoring"] == "operational"
+        assert ev.alerts == []
+        assert ev.reasons == {}
+
+    def test_worker_queues_without_consumers_raise_no_alert(self):
+        queues = [
+            {"name": "score", "consumers": 1, "queued": 0},
+            {"name": "cpu_queue", "consumers": 0, "queued": 3},
+            {"name": "gpu_queue", "consumers": 0, "queued": 2},
+        ]
+        ev = evaluate(_readings(workers=self._server(), queues=queues, uses_workers=False))
+        assert ev.components["scoring"] == "operational"
+        assert ev.alerts == []
+
+    def test_no_scorer_is_a_major_outage(self):
+        ev = evaluate(_readings(workers=self._server(scorer=False), uses_workers=False))
+        assert ev.components["scoring"] == "major_outage"
+        assert _codes(ev) == {"SCORING_NO_SCORER": "error"}
+
+    def test_old_backlog_with_a_scorer_is_stuck(self):
+        subs = _submissions(queued=3, oldest_queued_seconds=rules.STUCK_SECONDS + 1)
+        ev = evaluate(_readings(workers=self._server(), submissions=subs, uses_workers=False))
+        assert _codes(ev) == {"SCORING_STUCK": "error"}
+        assert ev.components["scoring"] == "partial_outage"
 
 
 class TestScheduler:
@@ -359,6 +456,7 @@ class TestWorkers:
     def test_version_mismatch_is_a_warning(self):
         workers = [
             _worker("cpu@w1", ["cpu_queue"], version="1.4.0", version_match=False),
+            _scorer(),
             _worker("internal@srv", ["internal"]),
             _worker("long@srv", ["internal_long"]),
         ]
@@ -375,6 +473,7 @@ class TestWorkers:
     def test_worker_without_a_version_is_flagged(self):
         workers = [
             _worker("cpu@old", ["cpu_queue"], version=None, version_match=False),
+            _scorer(),
             _worker("internal@srv", ["internal"]),
             _worker("long@srv", ["internal_long"]),
         ]
@@ -387,6 +486,7 @@ class TestWorkers:
     def test_worker_disk_edges(self, free_gib, level):
         workers = [
             _worker("cpu@w1", ["cpu_queue"], disk_free_bytes=int(free_gib * GIB)),
+            _scorer(),
             _worker("internal@srv", ["internal"]),
             _worker("long@srv", ["internal_long"]),
         ]
@@ -398,6 +498,7 @@ class TestWorkers:
         problem = {"code": "hf_cache", "at": "2026-12-03T11:50:00Z"}
         workers = [
             _worker("cpu@w1", ["cpu_queue"], last_problem=problem),
+            _scorer(),
             _worker("internal@srv", ["internal"]),
             _worker("long@srv", ["internal_long"]),
         ]
@@ -410,6 +511,7 @@ class TestWorkers:
         workers = [
             _worker("cpu@w1", ["cpu_queue"]),
             _worker("cpu@gone", ["cpu_queue"], online=False, disk_free_bytes=0),
+            _scorer(),
             _worker("internal@srv", ["internal"]),
             _worker("long@srv", ["internal_long"]),
         ]
@@ -474,6 +576,17 @@ def test_task_problem_carries_the_fields_its_text_uses():
     assert alerts["ERR_X"] == {"task": "Task", "challenge": "Round", "problem": "ERR_X"}
 
 
+def test_a_failing_evaluator_is_a_task_error_that_leaves_scoring_operational():
+    failing = EvaluatorFailureReading("t-1", "Task", "c-1", "Round", count=4)
+    ev = evaluate(_readings(evaluator_failures=[failing]))
+    assert _codes(ev) == {"EVALUATOR_FAILING": "error"}
+    alert = ev.alerts[0]
+    assert alert["key"] == "EVALUATOR_FAILING:t-1"
+    assert alert["params"] == {"task": "Task", "challenge": "Round", "count": 4}
+    assert alert["link"] == {"section": "competition-mgmt", "challenge_id": "c-1", "task_id": "t-1"}
+    assert ev.components["scoring"] == "operational"
+
+
 def test_dead_letters_are_a_warning():
     ev = evaluate(_readings(dead_letters=(2, NOW - timedelta(hours=1))))
     alert = ev.alerts[0]
@@ -492,10 +605,13 @@ def test_alerts_sort_errors_first_then_oldest():
 
 def test_jury_projection_keeps_scoring_and_its_own_competitions():
     alerts = [
+        rules._alert("SCORING_NO_SCORER", "error", "system-status"),
         rules._alert("SCORING_STUCK", "error", "submission-queue"),
         rules._alert("WORKER_LOST", "warning", "system-status", params={"worker": "cpu@w1"}),
         rules._alert("BACKUP_FAILED", "error", "backups"),
         rules._alert("TASK_PROBLEM", "error", "competition-mgmt", challenge_id="mine"),
+        rules._alert("EVALUATOR_FAILING", "error", "competition-mgmt", challenge_id="mine"),
+        rules._alert("EVALUATOR_FAILING", "error", "competition-mgmt", challenge_id="theirs"),
         rules._alert("ENVIRONMENT_SLOW", "warning", "competition-mgmt", challenge_id="theirs"),
     ]
     snapshot = {
@@ -514,8 +630,10 @@ def test_jury_projection_keeps_scoring_and_its_own_competitions():
     }
     view = jury_status(snapshot, {"mine"})
     assert [(a["code"], a["link"]["challenge_id"]) for a in view["alerts"]] == [
+        ("SCORING_NO_SCORER", None),
         ("SCORING_STUCK", None),
         ("TASK_PROBLEM", "mine"),
+        ("EVALUATOR_FAILING", "mine"),
     ]
     assert view["workspaces"] == [{"challenge_id": "mine"}]
     assert not {"checks", "workers", "queues", "server_version"} & set(view)

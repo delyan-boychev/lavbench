@@ -11,6 +11,7 @@ from collections.abc import Iterator
 from unittest.mock import patch
 
 import pytest
+import requests
 
 from config import Config
 from utils.files import file_sha256
@@ -30,8 +31,8 @@ from utils.worker_utils import (
     run_command_streaming,
     run_sandbox,
     run_stale_dir_sweep,
-    sync_labels_parquet_to_cache,
     sync_task_files_to_assets_cache,
+    upload_submission_output,
 )
 
 
@@ -226,13 +227,9 @@ class TestFetchSubmissionRunContent:
     def test_returns_content_from_server(self, mock_headers, mock_get):
         mock_resp = mock_get.return_value
         mock_resp.status_code = 200
-        mock_resp.json.return_value = {
-            "user_code": "print(1)",
-            "custom_eval_code": "def evaluate(): pass",
-        }
+        mock_resp.json.return_value = {"user_code": "print(1)"}
         metadata = {"submission_id": "sub-1", "main_server_url": "http://server:5000"}
-        user_code, eval_code = fetch_submission_run_content(metadata)
-        assert (user_code, eval_code) == ("print(1)", "def evaluate(): pass")
+        assert fetch_submission_run_content(metadata) == "print(1)"
         url = mock_get.call_args[0][0]
         assert url == "http://server:5000/api/worker/submission-run-content/sub-1"
         assert mock_get.call_args[1]["headers"]["X-Worker-Token"] == "signed-token"
@@ -428,39 +425,52 @@ class TestAssetsCache:
         ok = sync_task_files_to_assets_cache(self._metadata(), [])
         assert ok is False
 
-    @patch("utils.worker_utils.requests.get")
-    def test_labels_0600_and_0700_dir(self, mock_get, cache_env):
-        _mock_response_body(mock_get.return_value, b"labels data")
-        path = sync_labels_parquet_to_cache(
-            self._metadata(task_files=[{"filename": "labels.parquet", "saved_name": "l1.parquet"}]),
-            [],
-        )
-        assert path is not None
-        assert (cache_env / "task_42" / "labels" / "labels.parquet").read_bytes() == b"labels data"
-        assert os.stat(path).st_mode & 0o777 == 0o600
-        assert os.stat(cache_env / "task_42" / "labels").st_mode & 0o777 == 0o700
 
-    def test_labels_unchanged_reuses_cache(self, cache_env):
-        import json as _json
+class TestUploadSubmissionOutput:
+    """A worker hands the produced Parquet to the server instead of scoring it."""
 
-        metadata = {
-            "main_server_url": "http://test:5001",
-            "submission_id": "sub_1",
-            "task_id": 42,
-            "task_files": [{"filename": "labels.parquet", "saved_name": "l1.parquet"}],
-        }
-        labels_dir = cache_env / "task_42" / "labels"
-        labels_dir.mkdir(parents=True, exist_ok=True)
-        (labels_dir / "labels.parquet").write_bytes(b"cached")
-        os.chmod(labels_dir, 0o700)
-        (cache_env / "task_42" / ".assets.json").write_text(
-            _json.dumps({"labels": {"saved_name": "l1.parquet", "size": 6}})
-        )
+    @pytest.fixture
+    def parquet(self, tmp_path):
+        path = tmp_path / "submission.parquet"
+        path.write_bytes(b"PAR1 produced PAR1")
+        return path
 
-        with patch("utils.worker_utils.requests.get") as mock_get:
-            path = sync_labels_parquet_to_cache(metadata, [])
-            assert path is not None
-            mock_get.assert_not_called()
+    def _metadata(self):
+        return {"submission_id": "sub-1", "main_server_url": "http://server:5000"}
+
+    @patch("utils.worker_utils.requests.post")
+    @patch(
+        "utils.worker_utils.worker_request_headers",
+        return_value={"X-Worker-Token": "t", "X-Worker-Capability": "c"},
+    )
+    def test_sends_the_file_with_its_hash(self, mock_headers, mock_post, parquet):
+        import hashlib
+
+        mock_post.return_value.status_code = 200
+        assert upload_submission_output(self._metadata(), str(parquet)) is True
+        url = mock_post.call_args[0][0]
+        assert url == "http://server:5000/api/worker/submission-output/sub-1"
+        headers = mock_post.call_args[1]["headers"]
+        assert headers["X-Content-SHA256"] == hashlib.sha256(parquet.read_bytes()).hexdigest()
+        assert headers["Content-Length"] == str(parquet.stat().st_size)
+        mock_headers.assert_called_with(self._metadata(), "submission_output")
+
+    @pytest.mark.parametrize("status", [409, 413])
+    @patch("utils.worker_utils.requests.post")
+    @patch("utils.worker_utils.worker_request_headers", return_value={})
+    def test_a_refusal_ends_the_hand_off(self, mock_headers, mock_post, status, parquet):
+        mock_post.return_value.status_code = status
+        assert upload_submission_output(self._metadata(), str(parquet)) is True
+        assert mock_post.call_count == 1
+
+    @patch("utils.worker_utils.time.sleep")
+    @patch("utils.worker_utils.requests.post", side_effect=requests.ConnectionError("down"))
+    @patch("utils.worker_utils.worker_request_headers", return_value={})
+    def test_an_unreachable_server_fails_after_retries(
+        self, mock_headers, mock_post, mock_sleep, parquet
+    ):
+        assert upload_submission_output(self._metadata(), str(parquet)) is False
+        assert mock_post.call_count == Config.WORKER_REPORT_MAX_RETRIES
 
 
 class TestRunCommandStreaming:
@@ -1153,23 +1163,22 @@ class TestReportStatusToServer:
         assert payload["logs"] == "line1\nline2"
 
     @patch("utils.worker_utils.requests.post")
-    def test_includes_scores_in_payload(self, mock_post):
+    def test_reports_the_run_time_and_failure_but_never_a_score(self, mock_post):
         mock_post.return_value.status_code = 200
         report_status_to_server(
             {
                 "main_server_url": "http://test:5001",
                 "submission_id": 1,
             },
-            "completed",
-            "done",
-            public_score=0.85,
-            private_score=0.75,
+            "failed",
+            "failed",
             execution_time_ms=1234,
+            failure_code="timeout",
         )
         payload = mock_post.call_args[1]["json"]
-        assert payload["public_score"] == 0.85
-        assert payload["private_score"] == 0.75
         assert payload["execution_time_ms"] == 1234
+        assert payload["failure_code"] == "timeout"
+        assert not {"public_score", "private_score", "metrics_payload_pub"} & payload.keys()
 
 
 class TestRunStaleDirSweep:

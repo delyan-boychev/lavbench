@@ -13,11 +13,11 @@ from typing import Any, get_args
 
 from config import Config
 from schemas.responses.status import StatusWord
+from utils.cache_utils import EVALUATION_QUEUES, SCORE_QUEUE
 
 GIB = 1024**3
-CPU_QUEUE = "cpu_queue"
-# Always listed, even without consumers; every CPU submission goes to cpu_queue
-EVALUATION_QUEUES = (CPU_QUEUE, "gpu_queue")
+# Notebook runs; listed only on a platform with evaluation workers
+CPU_QUEUE = EVALUATION_QUEUES[0]
 INTERNAL_QUEUE = "internal"
 INTERNAL_LONG_QUEUE = "internal_long"
 STATUS_ORDER: tuple[str, ...] = get_args(StatusWord)
@@ -29,12 +29,24 @@ SERVER_DISK_WARN_RATIO = 0.10
 STUCK_SECONDS = 15 * 60
 RECENT_MINUTES = 15
 NANOCOLAB_UNREACHABLE_SECONDS = 180
-# Codes the jury sees, besides the environment and task alerts of its competitions
+# Codes the jury sees, besides the COMPETITION_ALERT_CODES of its own competitions
 JURY_ALERT_CODES = frozenset(
-    {"SCORING_NO_CPU_WORKER", "SCORING_STUCK", "SCORING_DELAYED", "PLATFORM_FAILURES"}
+    {
+        "SCORING_NO_SCORER",
+        "SCORING_NO_CPU_WORKER",
+        "SCORING_STUCK",
+        "SCORING_DELAYED",
+        "PLATFORM_FAILURES",
+    }
 )
 COMPETITION_ALERT_CODES = frozenset(
-    {"ENVIRONMENT_PROBLEM", "ENVIRONMENT_OVERDUE", "ENVIRONMENT_SLOW", "TASK_PROBLEM"}
+    {
+        "ENVIRONMENT_PROBLEM",
+        "ENVIRONMENT_OVERDUE",
+        "ENVIRONMENT_SLOW",
+        "TASK_PROBLEM",
+        "EVALUATOR_FAILING",
+    }
 )
 
 Params = dict[str, str | int | float | None]
@@ -103,6 +115,15 @@ class TaskProblemReading:
 
 
 @dataclass(frozen=True)
+class EvaluatorFailureReading:
+    task_id: str
+    task_title: str
+    challenge_id: str
+    challenge_title: str
+    count: int
+
+
+@dataclass(frozen=True)
 class Readings:
     now: datetime
     now_epoch: float
@@ -118,8 +139,11 @@ class Readings:
     nanocolab: NanoColabReading | None
     environments: list[EnvironmentReading]
     task_problems: list[TaskProblemReading]
+    evaluator_failures: list[EvaluatorFailureReading]
     dead_letters: tuple[int, datetime | None] | None
     server_version: str
+    # Whether evaluation workers run notebooks here (NOTEBOOK_RUNNER=workers)
+    uses_workers: bool = True
 
 
 @dataclass
@@ -169,6 +193,12 @@ def _alert(
 
 def _check(status: str, observed: Params | None = None, at: str | None = None) -> dict[str, Any]:
     return {"status": status, "observed": observed or {}, "at": at}
+
+
+def listed_queues(uses_workers: bool) -> tuple[str, ...]:
+    """The queues a status page always lists, even without consumers: the score queue,
+    and the evaluation workers' queues on a platform that has them."""
+    return (SCORE_QUEUE, *EVALUATION_QUEUES) if uses_workers else (SCORE_QUEUE,)
 
 
 def _consumers(workers: list[dict[str, Any]], queue: str) -> int:
@@ -280,12 +310,18 @@ def _scoring(r: Readings, ev: Evaluation) -> str:
     oldest = subs["oldest_queued_seconds"]
     status = "operational"
 
+    scorers = by_name.get(SCORE_QUEUE, {}).get("consumers", 0)
+    if scorers == 0:
+        ev.alerts.append(_alert("SCORING_NO_SCORER", "error", "system-status"))
+        reasons.append("no_scorer")
+        status = "major_outage"
     cpu_consumers = by_name.get(CPU_QUEUE, {}).get("consumers", 0)
-    if cpu_consumers == 0:
+    if r.uses_workers and cpu_consumers == 0:
+        # File tasks are still scored; notebook tasks wait for a worker
         ev.alerts.append(_alert("SCORING_NO_CPU_WORKER", "error", "system-status"))
         reasons.append("no_cpu_worker")
-        status = "major_outage"
-    for name in EVALUATION_QUEUES[1:]:
+        status = worst_status(status, "partial_outage")
+    for name in EVALUATION_QUEUES[1:] if r.uses_workers else ():
         queue = by_name.get(name)
         if queue and (queue["queued"] or 0) > 0 and queue["consumers"] == 0:
             ev.alerts.append(
@@ -300,8 +336,9 @@ def _scoring(r: Readings, ev: Evaluation) -> str:
             reasons.append("queue_no_consumer")
             status = worst_status(status, "partial_outage")
 
+    consumers = scorers > 0 and (cpu_consumers > 0 or not r.uses_workers)
     stuck = (
-        cpu_consumers > 0
+        consumers
         and subs["queued"] > 0
         and finished == 0
         and oldest is not None
@@ -636,6 +673,25 @@ def _task_problems(r: Readings, ev: Evaluation) -> None:
             )
 
 
+def _evaluator_failures(r: Readings, ev: Evaluation) -> None:
+    for task in r.evaluator_failures:
+        ev.alerts.append(
+            _alert(
+                "EVALUATOR_FAILING",
+                "error",
+                "competition-mgmt",
+                key=f"EVALUATOR_FAILING:{task.task_id}",
+                params={
+                    "task": task.task_title,
+                    "challenge": task.challenge_title,
+                    "count": task.count,
+                },
+                challenge_id=task.challenge_id,
+                task_id=task.task_id,
+            )
+        )
+
+
 def _dead_letters(r: Readings, ev: Evaluation) -> None:
     if r.dead_letters is None:
         return
@@ -666,6 +722,7 @@ def evaluate(r: Readings) -> Evaluation:
     _server_disk(r, ev)
     _workers(r, ev)
     _task_problems(r, ev)
+    _evaluator_failures(r, ev)
     _dead_letters(r, ev)
     ev.reasons = {k: list(dict.fromkeys(v)) for k, v in ev.reasons.items() if v}
     return ev
