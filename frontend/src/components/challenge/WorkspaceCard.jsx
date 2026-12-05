@@ -79,16 +79,16 @@ function LiveWorkspaceCard({ task, env, refetch, timezone }) {
   }, [status, endsAtMs, refetch]);
 
   const handleOpen = async () => {
-    const opened = openWorkspaceWindow(t('environment.card.opening'));
+    const win = openWorkspaceWindow(t('environment.card.opening'));
     // Without its own tab the launch would replace LavBench, so nothing is requested
-    setPopupBlocked(!opened.win);
-    if (!opened.win) return;
+    setPopupBlocked(!win);
+    if (!win) return;
     try {
       const result = await launch.mutateAsync(task.id);
-      if (opened.win.closed) return;
-      postLaunchForm(result);
+      if (win.closed) return;
+      postLaunchForm(win, result);
     } catch (error) {
-      if (opened.fresh) opened.win.close();
+      win.close();
       showApiError(error, 'environment.card.launch_failed');
       wait(error);
       if (error?.status === 409 || error?.status === 503) refetch();
