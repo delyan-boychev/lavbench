@@ -109,8 +109,10 @@ function renderPanel(environments, props = {}) {
   return { onClose };
 }
 
-const card = async (title) =>
-  (await screen.findByRole('heading', { name: title })).closest('[data-testid="environment-card"]');
+const card = async (title, options = undefined) =>
+  (await screen.findByRole('heading', { name: title }, options)).closest(
+    '[data-testid="environment-card"]',
+  );
 
 describe('WorkspacesPanel', () => {
   beforeEach(() => {
@@ -260,7 +262,8 @@ describe('WorkspacesPanel', () => {
       vi.setSystemTime(new Date('2099-05-01T10:00:20Z'));
       const fetched = { ...STATUS, published: true, fetched_at: '2099-05-01T10:00:00Z' };
       renderPanel([{ ...PUBLISHED, status: fetched }]);
-      const second = await card('Round 2');
+      // A loaded CI runner once took over the default second to show the list
+      const second = await card('Round 2', { timeout: 5000 });
       expect(within(second).getByText('Checked 20 seconds ago')).toBeInTheDocument();
       act(() => vi.advanceTimersByTime(30_000));
       expect(within(second).getByText('Checked 50 seconds ago')).toBeInTheDocument();
