@@ -1458,11 +1458,16 @@ class TestReportProblem:
         bad = client.post(url, json=body, headers={"X-Worker-Token": "bad-token"})
         assert bad.status_code == 401
 
-        with patch("routes.tasks._task_capability", return_value={"attempt_id": "attempt"}):
+        with (
+            patch("routes.tasks._task_capability", return_value={"attempt_id": "attempt"}),
+            patch("utils.cache.invalidate_entity_cache") as invalidate,
+        ):
             headers = {"X-Worker-Token": "valid-token"}
             assert client.post(url, json=body, headers=headers).status_code == 200
             db_session.refresh(task)
             assert task.problem_codes == ["ERR_TASK_FILE_SYNC_FAILED"]
+            # The staff view caches each task's problems
+            invalidate.assert_called_once_with(sample_challenge.id)
             # A worker may only report its own sync problems, never clear or invent others
             for refused in ({"problem_codes": []}, {"problem_codes": ["ERR_BASELINE_FAILED"]}):
                 answer = client.post(url, json=refused, headers=headers)

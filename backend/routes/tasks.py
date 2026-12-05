@@ -1932,8 +1932,7 @@ def report_task_problem(
     task = db.session.get(Task, task_id)
     if not task:
         return err("ERR_TASK_NOT_FOUND", 404)
-    task.problem_codes = sorted(set(task.problem_codes or []) | reported)
-    db.session.commit()
+    set_problems(task, problem_codes=sorted(reported), present=True)
     return {"message": "ok"}, 200
 
 
