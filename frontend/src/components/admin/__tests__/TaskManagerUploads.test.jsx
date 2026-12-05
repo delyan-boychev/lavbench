@@ -383,7 +383,7 @@ describe('TaskManager upload list', () => {
     const user = userEvent.setup();
     renderManager({
       mode: 'create',
-      challenge: { id: 1, title: 'C', stages: [], notebook_mode_available: false },
+      challenge: { id: 1, title: 'C', stages: [], notebook_runs_available: false },
     });
     expect(screen.getByRole('combobox', { name: /Evaluation mode/ })).toHaveTextContent('File');
     await user.type(screen.getByRole('textbox', { name: /Task Title/ }), 'Sentiment');

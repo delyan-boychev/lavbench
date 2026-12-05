@@ -38,8 +38,7 @@ const defaultProps = {
   setIsCreatingTask: vi.fn(),
   handleSaveCreateTask: vi.fn((e) => e.preventDefault()),
   handleSaveUpdateTask: vi.fn((e) => e.preventDefault()),
-  challenges: [],
-  selectedChallenge: null,
+  taskChallenge: null,
   availableMetrics: {},
   formatMetricName: mockFormatMetricName,
   taskFiles: [],
@@ -154,7 +153,7 @@ describe('TaskForm', () => {
     });
 
     it('offers only file tasks without workers or nanoColab and says why', () => {
-      renderTaskForm({ taskForm: fileForm, notebookModeAvailable: false });
+      renderTaskForm({ taskForm: fileForm, taskChallenge: { notebook_runs_available: false } });
       const mode = screen.getByRole('combobox', { name: /Evaluation mode/ });
       expect(mode).toHaveTextContent('File');
       expect(mode).toBeDisabled();
@@ -169,7 +168,7 @@ describe('TaskForm', () => {
       const setTaskForm = vi.fn();
       renderTaskForm({
         setTaskForm,
-        notebookModeAvailable: false,
+        taskChallenge: { notebook_runs_available: false },
         isCreatingTask: false,
         editingTask: { id: 1, title: 'Old', challenge_id: 1, evaluation_mode: 'notebook' },
       });
@@ -283,7 +282,7 @@ describe('TaskForm', () => {
         editingTask: { ...fileTask, evaluation_mode: 'notebook' },
         isCreatingTask: false,
         isAdmin: true,
-        challenges: [{ id: 1, workspaces_enabled: true }],
+        taskChallenge: { id: 1, workspaces_enabled: true },
       });
       expect(screen.getByTestId('emergency-upload')).toBeInTheDocument();
     });
@@ -293,7 +292,7 @@ describe('TaskForm', () => {
         editingTask: { ...fileTask, evaluation_mode: 'notebook' },
         isCreatingTask: false,
         isAdmin: true,
-        challenges: [{ id: 1, workspaces_enabled: false }],
+        taskChallenge: { id: 1, workspaces_enabled: false },
       });
       expect(screen.queryByTestId('emergency-upload')).not.toBeInTheDocument();
     });

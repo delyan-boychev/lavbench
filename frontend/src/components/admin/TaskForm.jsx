@@ -19,17 +19,8 @@ import {
   storedVisibility,
   uploadVisibility,
 } from '../../utils/taskFiles';
-import {
-  Pencil,
-  BarChart3,
-  Lock,
-  Box,
-  Folder,
-  Plus,
-  FileText,
-  X,
-  Trash2,
-} from 'lucide-react';
+import { notebookModeOn } from '../../utils/notebookMode';
+import { Pencil, BarChart3, Lock, Box, Folder, Plus, FileText, X, Trash2 } from 'lucide-react';
 import CodeHighlight from '../ui/CodeHighlight';
 
 // The tab that holds each field, so a failed save can open the tab of its first error
@@ -159,8 +150,7 @@ export default function TaskForm({
   onClose,
   handleSaveCreateTask,
   handleSaveUpdateTask,
-  challenges,
-  selectedChallenge,
+  taskChallenge = null,
   availableMetrics,
   formatMetricName,
   taskFiles,
@@ -180,7 +170,6 @@ export default function TaskForm({
   isAdmin = false,
   published = false,
   modeLocked = false,
-  notebookModeAvailable = true,
   needsReason = false,
   onToggleEmergency = (/** @type {boolean} */ _enabled) => {},
   emergencyBusy = false,
@@ -200,9 +189,8 @@ export default function TaskForm({
   const evaluatorLocked = !isAdmin;
   // The server reports when competitor runs lock the scoring of this task
   const scoringLocked = Boolean(editingTask?.scoring_locked);
-  const taskChallengeId = editingTask ? editingTask.challenge_id : selectedChallenge?.id;
-  const taskChallenge = (challenges || []).find((c) => c.id === taskChallengeId);
   const workspacesOn = Boolean(taskChallenge?.workspaces_enabled);
+  const notebookModeAvailable = notebookModeOn(taskChallenge);
   const visibleTabs = MODE_TABS[fileMode ? 'file' : 'notebook'];
   // Without workers or nanoColab only file tasks run; a stored notebook task keeps its mode
   const modeOptions = [
@@ -858,7 +846,7 @@ export default function TaskForm({
     <FormView
       title={
         isCreatingTask
-          ? t('admin.tasks.create_task_under', { title: selectedChallenge?.title })
+          ? t('admin.tasks.create_task_under', { title: taskChallenge?.title })
           : t('admin.tasks.edit_task', { title: editingTask?.title })
       }
       onSubmit={isCreatingTask ? handleSaveCreateTask : handleSaveUpdateTask}
@@ -956,26 +944,15 @@ export default function TaskForm({
               hint={published ? t('admin.tasks.folder_name_locked') : ''}
               options={[
                 { value: '', label: t('admin.tasks.stage_none') },
-                ...(
-                  challenges.find(
-                    (c) =>
-                      c.id === (editingTask ? editingTask.challenge_id : selectedChallenge?.id),
-                  )?.stages || []
-                ).map((st) => {
-                  const challenge = challenges.find(
-                    (c) =>
-                      c.id === (editingTask ? editingTask.challenge_id : selectedChallenge?.id),
-                  );
-                  return {
-                    value: st.id.toString(),
-                    label: t('admin.tasks.stage_option_label', {
-                      number: st.stage_number,
-                      title: st.title,
-                      start: formatDateTime(st.start_time, challenge?.timezone),
-                      end: formatDateTime(st.end_time, challenge?.timezone),
-                    }),
-                  };
-                }),
+                ...(taskChallenge?.stages || []).map((st) => ({
+                  value: st.id.toString(),
+                  label: t('admin.tasks.stage_option_label', {
+                    number: st.stage_number,
+                    title: st.title,
+                    start: formatDateTime(st.start_time, taskChallenge.timezone),
+                    end: formatDateTime(st.end_time, taskChallenge.timezone),
+                  }),
+                })),
               ]}
             />
 
