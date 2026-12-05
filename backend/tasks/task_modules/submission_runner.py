@@ -609,6 +609,28 @@ def run_notebook_submission(
                 report_status_to_server(metadata, FAILED, INFRA_FAILURE, logs=logs)
             return
 
+        # Docker and the image come before a GPU is taken, so a long pull holds no GPU
+        docker_available = check_docker_available()
+        if not docker_available:
+            logs.append(
+                "Error: Docker is not available on the worker node. Execution blocked for security."
+            )
+            update_status(FAILED, INFRA_FAILURE, logs_list=logs)
+            report_status_to_server(metadata, FAILED, INFRA_FAILURE, logs=logs)
+            return
+
+        # The environment nanoColab built, pinned by digest at dispatch
+        try:
+            image_tag = ensure_environment_image(_get_client(), execution.get("environment_image"))
+        except EnvironmentImageError as exc:
+            _note_problem("environment_image")
+            logs.append(f"Error: The environment image is not available: {exc}")
+            update_status(FAILED, INFRA_FAILURE, logs_list=logs)
+            report_status_to_server(metadata, FAILED, INFRA_FAILURE, logs=logs)
+            return
+        note_use(image_tag)
+        logs.append(f"Environment image {image_tag} is ready.")
+
         # The compute of the task's stage, as dispatched
         gpu_required = bool(execution.get("gpu_type"))
 
@@ -666,28 +688,6 @@ def run_notebook_submission(
         with open(os.path.join(temp_dir, exec_filename), "w") as f:
             f.write(user_code)
             os.fchmod(f.fileno(), 0o644)
-
-        # Phase 2: Docker must be available before the image is pulled
-        docker_available = check_docker_available()
-        if not docker_available:
-            logs.append(
-                "Error: Docker is not available on the worker node. Execution blocked for security."
-            )
-            update_status(FAILED, INFRA_FAILURE, logs_list=logs)
-            report_status_to_server(metadata, FAILED, INFRA_FAILURE, logs=logs)
-            return
-
-        # The environment nanoColab built, pinned by digest at dispatch
-        try:
-            image_tag = ensure_environment_image(_get_client(), execution.get("environment_image"))
-        except EnvironmentImageError as exc:
-            _note_problem("environment_image")
-            logs.append(f"Error: The environment image is not available: {exc}")
-            update_status(FAILED, INFRA_FAILURE, logs_list=logs)
-            report_status_to_server(metadata, FAILED, INFRA_FAILURE, logs=logs)
-            return
-        note_use(image_tag)
-        logs.append(f"Environment image {image_tag} is ready.")
 
         # Update status: Running Inference
         # The task's HF data is ready here, which clears a recorded HF data failure
