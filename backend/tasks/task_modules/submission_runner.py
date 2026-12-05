@@ -703,7 +703,7 @@ def run_notebook_submission(
         # The worker's per-sandbox budget caps the profile's memory
         budget_gb = int(Config.GPU_RAM_PER_TASK_GB if gpu_required else Config.CPU_RAM_PER_TASK_GB)
         budget_mb = budget_gb * 1024
-        if ram_limit > int(budget_mb * Config.RAM_CLAMP_FACTOR):
+        if ram_limit > budget_mb:
             logs.append(
                 f"Note: this worker gives the run {budget_mb} MB of memory, less than the "
                 f"{ram_limit} MB of the stage's compute."
@@ -951,7 +951,6 @@ def register_worker_specs(sender: Any, **kwargs: Any) -> None:
             "cpu_ram_per_task_gb": Config.CPU_RAM_PER_TASK_GB,
             "reserved_ram_gb": Config.RESERVED_RAM_GB,
             "reserved_cpu_cores": Config.RESERVED_CPU_CORES,
-            "ram_clamp_factor": Config.RAM_CLAMP_FACTOR,
             "queues": _consumer_queue_names(sender),
             # The server flags a worker whose queue priorities differ from its own
             "priority_steps": list(EVALUATION_PRIORITY_STEPS),

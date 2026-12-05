@@ -449,7 +449,6 @@ class Config:
     GPU_CORES_PER_TASK = int(os.environ.get("GPU_CORES_PER_TASK", 0))
     CPU_CORES_PER_TASK = int(os.environ.get("CPU_CORES_PER_TASK", 0))
     RESERVED_CPU_CORES = int(os.environ.get("RESERVED_CPU_CORES", 1))
-    RAM_CLAMP_FACTOR = float(os.environ.get("RAM_CLAMP_FACTOR", 1.05))
 
     # Logging directory
     LOG_DIR = os.environ.get("LOG_DIR", "/app/logs")

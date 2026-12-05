@@ -565,7 +565,7 @@ A notebook run asks for its stage's compute (section 5); each worker caps it at 
 ```text
 budget_mb = (GPU_RAM_PER_TASK_GB if the run has a GPU else CPU_RAM_PER_TASK_GB) * 1024
 memory_mb = min(stage memory_gib * 1024, budget_mb)
-    (the run log notes the cap when the stage asks for more than budget_mb * RAM_CLAMP_FACTOR, 1.05)
+    (the run log notes a cap)
 
 worker_cpus = GPU_CORES_PER_TASK (GPU run, when set) or CPU_CORES_PER_TASK (when set)
               or all cores minus RESERVED_CPU_CORES

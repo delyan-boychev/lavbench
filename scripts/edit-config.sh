@@ -218,7 +218,6 @@ edit_worker() {
     local cpu_ram="${CPU_RAM_PER_TASK_GB:-4}"
     local res_ram="${RESERVED_RAM_GB:-4}"
     local res_cores="${RESERVED_CPU_CORES:-1}"
-    local clamp="${RAM_CLAMP_FACTOR:-1.05}"
 
     echo ""
     echo "  ── Edit Worker Config (worker.env) ──"
@@ -231,8 +230,7 @@ edit_worker() {
     echo "    7) CPU RAM per task       [${cpu_ram} GB]"
     echo "    8) Reserved RAM (system)  [${res_ram} GB]"
     echo "    9) Reserved CPU cores     [${res_cores}]"
-    echo "   10) Clamp factor           [${clamp}]"
-    echo "   11) Open in \$EDITOR"
+    echo "   10) Open in \$EDITOR"
     echo "    0) Save and exit"
     echo ""
     read -p "  Choose: " CHOICE
@@ -308,17 +306,6 @@ edit_worker() {
         fi
         ;;
       10)
-        read -p "  Clamp factor (1.0 < x ≤ 1.10) [${clamp}]: " NEW_VAL
-        if [ -n "$NEW_VAL" ]; then
-          if (( $(echo "$NEW_VAL > 1.10" | bc -l) )) || (( $(echo "$NEW_VAL <= 1.0" | bc -l) )); then
-            echo "  [ERROR] Clamp factor must be between 1.0 and 1.10"
-          else
-            set_val "$WORKER_FILE" "RAM_CLAMP_FACTOR" "$NEW_VAL"
-            echo "  ✔ Updated"
-          fi
-        fi
-        ;;
-      11)
         ${EDITOR:-vi} "$WORKER_FILE"
         echo "  ✔ Saved"
         ;;
@@ -333,7 +320,6 @@ edit_worker() {
         echo "    CPU RAM/task:      ${cpu_ram} GB"
         echo "    Reserved RAM:      ${res_ram} GB"
         echo "    Reserved cores:    ${res_cores}"
-        echo "    Clamp factor:      ${clamp}"
         echo "    Concurrency:       ${conc:-auto}"
         echo "  ──────────────────────────────────────────────"
         read -p "  Save and exit? [Y/n]: " EXIT_CONFIRM
