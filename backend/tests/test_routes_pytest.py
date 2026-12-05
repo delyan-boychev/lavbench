@@ -62,9 +62,7 @@ class TestRouteLevelLogic:
             challenge_id=self.challenge.id,
             title="Classification Task",
             description="Predict movie ratings.",
-            ram_limit_mb=4096,
             time_limit_sec=60,
-            gpu_required=False,
             files=LABELLED,
         )
         db.session.add(self.task)
@@ -757,103 +755,6 @@ class TestRouteLevelLogic:
         )
         assert res.status_code == 400
         assert "Baseline notebook is required" in res.get_json()["error"]
-
-        data = {
-            "title": "Invalid RAM Task",
-            "ram_limit_mb": 20000,
-            "baseline_notebook": (io.BytesIO(b'{"cells": []}'), "baseline.ipynb"),
-            "solution_notebook": (io.BytesIO(b'{"cells": []}'), "solution.ipynb"),
-        }
-        res = self.client.post(
-            f"/api/challenges/{self.challenge.id}/tasks",
-            data=data,
-            headers=admin_header,
-        )
-        assert res.status_code == 422
-        assert res.get_json()["code"] == "ERR_VALIDATION"
-
-        data = {
-            "title": "Invalid Image Task",
-            "base_docker_image": "python:3.10-slim; rm -rf /",
-            "baseline_notebook": (io.BytesIO(b'{"cells": []}'), "baseline.ipynb"),
-            "solution_notebook": (io.BytesIO(b'{"cells": []}'), "solution.ipynb"),
-        }
-        res = self.client.post(
-            f"/api/challenges/{self.challenge.id}/tasks",
-            data=data,
-            headers=admin_header,
-        )
-        assert res.status_code == 422
-        assert res.get_json()["code"] == "ERR_INVALID_DOCKER_IMAGE"
-
-        data = {
-            "title": "Invalid APT Task",
-            "apt_packages": "curl, htop; rm -rf /",
-            "baseline_notebook": (io.BytesIO(b'{"cells": []}'), "baseline.ipynb"),
-            "solution_notebook": (io.BytesIO(b'{"cells": []}'), "solution.ipynb"),
-        }
-        res = self.client.post(
-            f"/api/challenges/{self.challenge.id}/tasks",
-            data=data,
-            headers=admin_header,
-        )
-        assert res.status_code == 422
-        assert res.get_json()["code"] == "ERR_INVALID_APT_PACKAGE"
-
-        data = {
-            "title": "Invalid Pip Task",
-            "pip_requirements": "numpy>=1.20.0\nrequests; rm -rf /",
-            "baseline_notebook": (io.BytesIO(b'{"cells": []}'), "baseline.ipynb"),
-            "solution_notebook": (io.BytesIO(b'{"cells": []}'), "solution.ipynb"),
-        }
-        res = self.client.post(
-            f"/api/challenges/{self.challenge.id}/tasks",
-            data=data,
-            headers=admin_header,
-        )
-        assert res.status_code == 422
-        assert res.get_json()["code"] == "ERR_INVALID_PIP_REQUIREMENT"
-
-    def test_jury_custom_environment_restrictions(self):
-        jury_user = User(username="test_jury_env", password_hash="pbkdf2:sha256:...", role="jury")
-        db.session.add(jury_user)
-        db.session.commit()
-        self._assign_jury(jury_user)
-        jury_token = generate_token(jury_user.id, jury_user.role)
-        jury_header = self.get_auth_header(jury_token)
-
-        import io
-
-        data = {
-            "title": "Jury Custom Env Task",
-            "base_docker_image": "python:3.10-slim",
-            "baseline_notebook": (io.BytesIO(b'{"cells": []}'), "baseline.ipynb"),
-            "solution_notebook": (io.BytesIO(b'{"cells": []}'), "solution.ipynb"),
-        }
-        res = self.client.post(
-            f"/api/challenges/{self.challenge.id}/tasks", data=data, headers=jury_header
-        )
-        assert res.status_code == 403
-        assert "Only administrators are allowed" in res.get_json()["error"]
-
-        task = Task(
-            challenge_id=self.challenge.id,
-            title="Clean Task",
-            description="No custom env",
-            ram_limit_mb=1024,
-            time_limit_sec=60,
-        )
-        db.session.add(task)
-        db.session.commit()
-
-        data = {"base_docker_image": "python:3.10-slim"}
-        res = self.client.put(f"/api/tasks/{task.id}", data=data, headers=jury_header)
-        assert res.status_code == 403
-        assert "Only administrators are allowed" in res.get_json()["error"]
-
-        admin_header = self.get_auth_header(self.admin_token)
-        res = self.client.put(f"/api/tasks/{task.id}", data=data, headers=admin_header)
-        assert res.status_code == 200
 
     @patch("utils.cache_utils.delete_cached")
     @patch("utils.cache_helpers.set_cached")

@@ -135,6 +135,12 @@ def cpu_profiles() -> list[dict[str, Any]]:
     ]
 
 
+def gpu_types() -> list[str]:
+    """The GPU types nanoColab accepts; empty when it offers none."""
+    types = current_limits()["compute"]["gpu_types"]
+    return [str(t) for t in types if isinstance(t, str) and t][:20]
+
+
 def missing_scopes(body: dict[str, Any]) -> list[str]:
     granted = (body.get("client") or {}).get("scopes") or []
     return sorted(REQUIRED_SCOPES - {str(scope) for scope in granted})

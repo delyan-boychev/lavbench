@@ -83,6 +83,8 @@ class Submission(db.Model):  # type: ignore[misc, name-defined]
     time_limit_snapshot = db.Column(db.Integer, nullable=True)
     # The task's Hugging Face ZIP at dispatch; a run fetches this one even after a replace
     hf_zip_sha256 = db.Column(db.String(64), nullable=True)
+    # The environment image a notebook run executes in, pinned by digest at dispatch
+    environment_digest = db.Column(db.String(500), nullable=True)
 
     code_storage_path = db.Column(db.String(512), nullable=True)
     log_storage_path = db.Column(db.String(512), nullable=True)
@@ -276,6 +278,7 @@ class Submission(db.Model):  # type: ignore[misc, name-defined]
             "evaluation_time_ms": self.evaluation_time_ms if staff else None,
             "evaluator_env_sha256": self.evaluator_env_sha256 if staff else None,
             "evaluator_sha256": self.evaluator_sha256 if staff else None,
+            "environment_digest": self.environment_digest if staff else None,
             "code_cells": self.code_cells if include_large_fields else "[]",
             "public_score": self.public_score,
             "private_score": self.private_score if show_private_score else None,

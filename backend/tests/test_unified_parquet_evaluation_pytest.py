@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from tests.helpers.environment import TEST_ENVIRONMENT_IMAGE
 from utils.dates import utcnow
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
@@ -124,7 +125,11 @@ class TestUnifiedParquetEvaluation:
                 return_value=True,
             ),
             patch("tasks.task_modules.submission_runner._get_client", return_value=MagicMock()),
-            patch("tasks.task_modules.image_builder.ensure_task_image", return_value=True),
+            patch(
+                "tasks.task_modules.submission_runner.ensure_environment_image",
+                return_value=TEST_ENVIRONMENT_IMAGE,
+            ),
+            patch("tasks.task_modules.submission_runner.note_use"),
             patch("tasks.task_modules.submission_runner.run_sandbox", side_effect=sandbox),
             patch("tasks.app", self.app),
         ):
@@ -145,7 +150,11 @@ class TestUnifiedParquetEvaluation:
                 return_value=True,
             ),
             patch("tasks.task_modules.submission_runner._get_client", return_value=MagicMock()),
-            patch("tasks.task_modules.image_builder.ensure_task_image", return_value=True),
+            patch(
+                "tasks.task_modules.submission_runner.ensure_environment_image",
+                return_value=TEST_ENVIRONMENT_IMAGE,
+            ),
+            patch("tasks.task_modules.submission_runner.note_use"),
             patch("tasks.task_modules.submission_runner.run_sandbox", side_effect=sandbox),
             patch("tasks.score_submission.apply_async") as score_job,
             patch("tasks.app", self.app),

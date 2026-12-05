@@ -80,9 +80,14 @@ def _environment(challenge_id: Any, environment_id: Any) -> tuple[Environment, e
     security=[{"cookieAuth": []}],
 )
 def list_workspace_images() -> dict[str, Any] | ErrorResult:
-    """List nanoColab's workspace images and compute profiles, its published limits, the
-    work space range and the publish lead."""
-    catalog: dict[str, Any] = {"available": False, "images": [], "profiles": []}
+    """List the Python versions nanoColab builds, its compute profiles and GPU types, its
+    published limits, the work space range and the publish lead."""
+    catalog: dict[str, Any] = {
+        "available": False,
+        "python_versions": [],
+        "profiles": [],
+        "gpu_types": [],
+    }
     if envs.nanocolab_enabled():
         end_db_transaction()
         listed = envs.workspace_catalog()
@@ -111,11 +116,8 @@ def list_environments(challenge_id: Any) -> dict[str, Any]:
     challenge = db.get_or_404(Challenge, challenge_id)
     show_message = request.user["role"] == "admin"
     rows = [(owner.environment(), owner) for owner in envs.workspace_owners(challenge)]
-    names = envs.image_names()
     return {
-        "environments": [
-            envs.environment_dict(env, owner, show_message, names) for env, owner in rows
-        ],
+        "environments": [envs.environment_dict(env, owner, show_message) for env, owner in rows],
         "setting_locked": envs.setting_locked([env for env, _ in rows]),
     }
 
@@ -145,6 +147,25 @@ def publish_environment(challenge_id: Any, environment_id: Any) -> dict[str, Any
     if error:
         return error
     invalidate_entity_cache(owner.challenge.id)
+    return envs.environment_dict(env, owner)
+
+
+@environment_bp.route(
+    "/challenges/<uuid:challenge_id>/environments/<uuid:environment_id>/build",
+    methods=["POST"],
+)
+@role_required(["admin"])
+@api.validate(
+    resp=Response(HTTP_200=EnvironmentResponse, HTTP_404=ErrorResponse, HTTP_409=ErrorResponse),
+    tags=["Environment"],
+    security=[{"cookieAuth": []}],
+)
+def retry_environment_build(challenge_id: Any, environment_id: Any) -> dict[str, Any] | ErrorResult:
+    """Ask nanoColab again to build an environment image whose build failed."""
+    env, owner = _environment(challenge_id, environment_id)
+    error = envs.retry_build(env, request.user["user_id"])
+    if error:
+        return error
     return envs.environment_dict(env, owner)
 
 

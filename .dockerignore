@@ -30,7 +30,8 @@ backend/venv/
 backend/backups/
 backend/hf_cache/
 backend/uploads/
-backend/task_images/
+backend/config/task_cache/
+backend/config/uv_cache/
 backend/*.db
 backend/*.sqlite3
 

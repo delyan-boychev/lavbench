@@ -44,16 +44,12 @@ def challenge_with_stages_and_tasks(db_session, sample_challenge):
         challenge_id=ch.id,
         stage_id=stage1.id,
         title="Task A",
-        base_docker_image="python:3.10-slim",
         time_limit_sec=300,
-        ram_limit_mb=512,
     )
     task2 = Task(
         challenge_id=ch.id,
         title="Task B (no stage)",
-        base_docker_image="python:3.11-slim",
         time_limit_sec=600,
-        ram_limit_mb=1024,
     )
     db_session.add_all([task1, task2])
     db_session.flush()
@@ -360,7 +356,8 @@ class TestImportChallenge:
         assert data["title"] == "Imported Challenge"
         assert data["description"] == "Created via import"
         assert data["max_eval_requests"] == 20
-        assert data["ram_limit_mb"] == 4096
+        # An older export's memory default is ignored: each stage's compute sets it now
+        assert "ram_limit_mb" not in data
 
     def test_import_challenge_over_the_size_limit_is_413_with_the_limit(
         self, client, tokens, monkeypatch

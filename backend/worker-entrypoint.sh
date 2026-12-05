@@ -4,7 +4,7 @@ set -e
 # Ensure persistent storage dirs exist (named volumes are auto-created by
 # Docker, but keep this defensive for bind/local setups). Best-effort: legacy
 # root-owned volumes are fixed up by deploy-worker.sh before starting.
-for dir in /var/lib/lavbench/task_images /var/lib/lavbench/workspace /var/lib/lavbench/hf_cache; do
+for dir in /var/lib/lavbench/task_cache /var/lib/lavbench/workspace /var/lib/lavbench/hf_cache; do
   if [ ! -d "$dir" ]; then
     mkdir -p "$dir" 2>/dev/null || echo "WARNING: cannot create '$dir'"
   fi

@@ -153,10 +153,11 @@ docker run -d --name "$eval_worker" --restart unless-stopped --network host \
   -e WORKER_CAPABILITY_SECRET -e MAIN_SERVER_URL \
   -e WORKER_PRIVATE_KEY="$worker_private" -e WORKER_ID="dev-eval-worker" -e WORKER_ROLE=eval \
   -e CPU_WORKER_CONCURRENCY=1 -e WORKER_SANDBOX_STORAGE_OPT="" \
-  -e TASK_IMAGES_DIR=/var/lib/lavbench/task_images -e HF_CACHE_DIR=/var/lib/lavbench/hf_cache \
+  -e ENVIRONMENT_REGISTRY="localhost:${LOCAL_REGISTRY_PORT:-5050}/nanocolab" \
+  -e TASK_CACHE_DIR=/var/lib/lavbench/task_cache -e HF_CACHE_DIR=/var/lib/lavbench/hf_cache \
   -e LAVBENCH_WORKSPACE_DIR=/var/lib/lavbench/workspace \
   -v /var/run/docker.sock:/var/run/docker.sock \
-  -v lavbench_nanocolab_task_images:/var/lib/lavbench/task_images \
+  -v lavbench_nanocolab_task_cache:/var/lib/lavbench/task_cache \
   -v lavbench_nanocolab_hf_cache:/var/lib/lavbench/hf_cache \
   -v lavbench_nanocolab_workspace:/var/lib/lavbench/workspace \
   lavbench-worker >/dev/null

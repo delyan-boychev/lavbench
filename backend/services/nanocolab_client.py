@@ -42,6 +42,7 @@ IDEMPOTENCY_KEY = re.compile(r"[\x20-\x7e]{1,255}")
 REQUIRED_SCOPES = frozenset(
     {
         "assets:write",
+        "images:write",
         "events:read",
         "events:write",
         "workspaces:launch",
@@ -396,6 +397,14 @@ class NanoColabClient:
         """Workspace images; the compute profiles come from ``limits``."""
         body = self._request("GET", "/v1/images", retry=True)
         return {"images": [image for image in body.get("images") or [] if isinstance(image, dict)]}
+
+    def request_image(self, base_image_id: str, lock: str, name: str, actor: str) -> dict[str, Any]:
+        """Queue a build of a Python base plus a hashed lock; a repeat returns the same image."""
+        body = {"base_image_id": base_image_id, "lock": lock, "name": name[:100], "actor": actor}
+        return self._request("POST", "/v1/images", body=body, retry=True)
+
+    def get_image(self, image_id: str) -> dict[str, Any]:
+        return self._request("GET", f"/v1/images/{quote(image_id, safe='')}", retry=True)
 
     def start_asset_upload(self, version: str, size_bytes: int, sha256: str) -> dict[str, Any]:
         return self._request(

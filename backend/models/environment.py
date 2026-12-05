@@ -1,4 +1,4 @@
-"""Competition workspace setting, the environment derived for each stage, and workspaces."""
+"""Competition setting, the environment derived for each stage, and workspaces."""
 
 from models.base import GUID, db, uuid7
 from utils.dates import utcnow
@@ -12,11 +12,17 @@ class WorkspaceSetting(db.Model):  # type: ignore[misc, name-defined]
     )
     enabled = db.Column(db.Boolean, nullable=False, default=False)
     auto_publish = db.Column(db.Boolean, nullable=False, default=False)
-    image_id = db.Column(db.String(63), nullable=False, default="")
+    # The default environment every stage starts from: a Python version and exact pins
+    python_version = db.Column(db.String(16), nullable=False, default="")
+    requirements = db.Column(db.Text, nullable=False, default="")
+    # The hashed lock resolved from them, which nanoColab builds as given
+    lock = db.Column(db.Text, nullable=True)
+    # The default compute: nanoColab's CPU profile, plus a GPU type for GPU stages
     profile_id = db.Column(db.String(32), nullable=False, default="")
     # The profile's resources when it was chosen, so stages are derived without asking nanoColab
     cpu_cores = db.Column(db.Integer, nullable=False, default=2)
     memory_gib = db.Column(db.Integer, nullable=False, default=8)
+    gpu_type = db.Column(db.String(100), nullable=True)
     workspace_gib = db.Column(db.Integer, nullable=False, default=10)
     archive_until = db.Column(db.DateTime, nullable=True)
     updated_at = db.Column(
@@ -48,13 +54,27 @@ class Environment(db.Model):  # type: ignore[misc, name-defined]
     auto_publish = db.Column(db.Boolean, nullable=False, default=False)
     published_at = db.Column(db.DateTime, nullable=True)
 
+    # Workspaces and every notebook run of the owner use this compute
     compute_kind = db.Column(db.String(8), nullable=False, default="CPU")
+    profile_id = db.Column(db.String(32), nullable=False, default="")
     cpu_cores = db.Column(db.Integer, nullable=False, default=2)
     memory_gib = db.Column(db.Integer, nullable=False, default=8)
     workspace_gib = db.Column(db.Integer, nullable=False, default=10)
     gpu_type = db.Column(db.String(100), nullable=True)
+    # nanoColab's id of the built environment, and its image pinned by digest once READY
     image_id = db.Column(db.String(63), nullable=False, default="")
     image_digest = db.Column(db.String(500), nullable=True)
+    python_version = db.Column(db.String(16), nullable=False, default="")
+    requirements = db.Column(db.Text, nullable=False, default="")
+    lock = db.Column(db.Text, nullable=True)
+    # A stage takes the competition's environment and compute until an admin gives it its own
+    follows_default = db.Column(db.Boolean, nullable=False, default=True)
+    # NONE, WAITING (to be requested), nanoColab's QUEUED, BUILDING, TESTING, READY or FAILED
+    build_state = db.Column(db.String(16), nullable=False, default="NONE")
+    build_error_code = db.Column(db.String(64), nullable=True)
+    build_error = db.Column(db.String(1000), nullable=True)
+    # The admin whose change asked for the build; the baselines it reruns run as them
+    requested_by = db.Column(GUID, db.ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     archive_until = db.Column(db.DateTime, nullable=True)
     max_attendance = db.Column(db.Integer, nullable=True)
     retention_days = db.Column(db.Integer, nullable=True)

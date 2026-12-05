@@ -134,12 +134,7 @@ class TestCreateTask:
             "description": "All fields filled in",
             "baseline_notebook": (nb, "baseline.ipynb"),
             "solution_notebook": (sol_nb, "solution.ipynb"),
-            "ram_limit_mb": "1024",
             "time_limit_sec": "600",
-            "gpu_required": "true",
-            "base_docker_image": "python:3.11-slim",
-            "apt_packages": "curl git",
-            "pip_requirements": "requests>=2.0\npandas",
             "ban_magic_commands": "true",
             "banned_imports": "os,sys",
             "whitelisted_imports": "pandas,numpy",
@@ -154,39 +149,13 @@ class TestCreateTask:
         assert resp.status_code == 201
         body = resp.get_json()
         assert body["title"] == "Full Task"
-        assert body["ram_limit_mb"] == 1024
         assert body["time_limit_sec"] == 600
-        assert body["gpu_required"] is True
-        assert body["base_docker_image"] == "python:3.11-slim"
+        # The stage's environment and compute replace per-task images and resources
+        for gone in ("ram_limit_mb", "gpu_required", "base_docker_image", "pip_requirements"):
+            assert gone not in body
         assert body["public_eval_percentage"] == 50
         assert body["solution_notebook_path"] is not None
         assert "solution.ipynb" in body["solution_notebook_path"]
-
-    @patch("routes.tasks.schedule_baseline")
-    @patch("utils.cache_utils.invalidate_challenge_cache")
-    @patch("services.audit_service.log_action")
-    def test_create_with_gpu_flag_false(
-        self,
-        mock_log,
-        mock_cache,
-        mock_queue,
-        client,
-        db_session,
-        sample_challenge,
-        tokens,
-        auth_headers,
-    ):
-        url = f"/api/challenges/{sample_challenge.id}/tasks"
-        headers = auth_headers(tokens.admin)
-        nb = _make_notebook()
-        data = {
-            "title": "GPU Task",
-            "baseline_notebook": (nb, "baseline.ipynb"),
-            "gpu_required": "false",
-        }
-        resp = client.post(url, data=data, headers=headers, content_type="multipart/form-data")
-        assert resp.status_code == 201
-        assert resp.get_json()["gpu_required"] is False
 
     @patch("routes.tasks.schedule_baseline")
     @patch("utils.cache_utils.invalidate_challenge_cache")
@@ -399,32 +368,6 @@ class TestCreateTask:
         resp = client.post(url, data=data, headers=headers, content_type="multipart/form-data")
         assert resp.status_code == 422
         assert resp.get_json()["code"] == "ERR_INVALID_METRIC_CONFIG"
-
-    @patch("routes.tasks.schedule_baseline")
-    @patch("utils.cache_utils.invalidate_challenge_cache")
-    @patch("services.audit_service.log_action")
-    def test_create_invalid_docker_image(
-        self,
-        mock_log,
-        mock_cache,
-        mock_queue,
-        client,
-        db_session,
-        sample_challenge,
-        tokens,
-        auth_headers,
-    ):
-        url = f"/api/challenges/{sample_challenge.id}/tasks"
-        headers = auth_headers(tokens.admin)
-        nb = _make_notebook()
-        data = {
-            "title": "Bad Docker",
-            "baseline_notebook": (nb, "baseline.ipynb"),
-            "base_docker_image": "UPPERCASE_IMAGE!!",
-        }
-        resp = client.post(url, data=data, headers=headers, content_type="multipart/form-data")
-        assert resp.status_code == 422
-        assert resp.get_json()["code"] == "ERR_INVALID_DOCKER_IMAGE"
 
     def test_create_unauthenticated_returns_403(self, client, db_session, sample_challenge):
         url = f"/api/challenges/{sample_challenge.id}/tasks"
@@ -749,9 +692,7 @@ class TestUpdateTask:
         task = Task(
             title="Original",
             challenge_id=sample_challenge.id,
-            base_docker_image="python:3.10-slim",
             time_limit_sec=300,
-            ram_limit_mb=512,
             max_submissions_per_period=10,
         )
         db_session.add(task)
@@ -762,7 +703,6 @@ class TestUpdateTask:
         data = {
             "title": "Updated Title",
             "description": "Updated description",
-            "ram_limit_mb": "2048",
             "time_limit_sec": "900",
         }
         resp = client.put(url, data=data, headers=headers, content_type="multipart/form-data")
@@ -770,13 +710,12 @@ class TestUpdateTask:
         body = resp.get_json()
         assert body["title"] == "Updated Title"
         assert body["description"] == "Updated description"
-        assert body["ram_limit_mb"] == 2048
         assert body["time_limit_sec"] == 900
 
     @patch("routes.tasks.schedule_baseline")
     @patch("utils.cache_utils.invalidate_challenge_cache")
     @patch("services.audit_service.log_action")
-    def test_update_env_change_keeps_problem_codes(
+    def test_update_keeps_problem_codes(
         self,
         mock_log,
         mock_cache,
@@ -787,16 +726,13 @@ class TestUpdateTask:
         tokens,
         auth_headers,
     ):
-        # The build gate must stay closed until the worker reports a successful
-        # rebuild — a PUT alone must never clear build-family problem codes
+        # A PUT alone never clears the problem codes a worker or a baseline recorded
         from models import Task
 
         task = Task(
             title="Gate Task",
             challenge_id=sample_challenge.id,
-            base_docker_image="python:3.10-slim",
             time_limit_sec=300,
-            ram_limit_mb=512,
             max_submissions_per_period=10,
             problem_codes=["ERR_HF_DOWNLOAD_FAILED"],
         )
@@ -808,7 +744,7 @@ class TestUpdateTask:
         headers = auth_headers(tokens.admin)
         resp = client.put(
             url,
-            data={"title": "Gate Task", "pip_requirements": "pandas"},
+            data={"title": "Gate Task", "description": "Changed"},
             headers=headers,
             content_type="multipart/form-data",
         )
@@ -835,9 +771,7 @@ class TestUpdateTask:
         task = Task(
             title="Original",
             challenge_id=sample_challenge.id,
-            base_docker_image="python:3.10-slim",
             time_limit_sec=300,
-            ram_limit_mb=512,
             max_submissions_per_period=10,
         )
         db_session.add(task)
@@ -846,13 +780,11 @@ class TestUpdateTask:
         url = f"/api/tasks/{task.id}"
         headers = auth_headers(tokens.admin)
         data = {
-            "ram_limit_mb": "",
             "time_limit_sec": "",
         }
         resp = client.put(url, data=data, headers=headers, content_type="multipart/form-data")
         assert resp.status_code == 200
         body = resp.get_json()
-        assert body["ram_limit_mb"] is None
         assert body["time_limit_sec"] is None
 
     def test_update_cannot_clear_the_public_split(
@@ -907,9 +839,7 @@ class TestUpdateTask:
             title="Staged Task",
             challenge_id=sample_challenge.id,
             stage_id=sample_stage.id,
-            base_docker_image="python:3.10-slim",
             time_limit_sec=300,
-            ram_limit_mb=512,
             max_submissions_per_period=10,
         )
         db_session.add(task)
@@ -959,9 +889,7 @@ class TestUpdateTask:
             title="Staged Task",
             challenge_id=sample_challenge.id,
             stage_id=sample_stage.id,
-            base_docker_image="python:3.10-slim",
             time_limit_sec=300,
-            ram_limit_mb=512,
             max_submissions_per_period=10,
         )
         db_session.add(task)
@@ -1006,9 +934,7 @@ class TestUpdateTask:
         task = Task(
             title="File Replace",
             challenge_id=sample_challenge.id,
-            base_docker_image="python:3.10-slim",
             time_limit_sec=300,
-            ram_limit_mb=512,
             max_submissions_per_period=10,
             files=json.dumps([{"filename": "old.csv", "saved_name": "old.csv", "size_bytes": 4}]),
         )
@@ -1136,9 +1062,7 @@ class TestUpdateTask:
         task = Task(
             title="Same Filename Reupload",
             challenge_id=sample_challenge.id,
-            base_docker_image="python:3.10-slim",
             time_limit_sec=300,
-            ram_limit_mb=512,
             max_submissions_per_period=10,
             files=json.dumps(
                 [{"filename": "data.txt", "saved_name": "v0-data.txt", "size_bytes": 2}]
@@ -1182,40 +1106,6 @@ class TestUpdateTask:
         assert len(data_entries2) == 1
         assert data_entries2[0]["saved_name"] != new_saved, "each re-upload gets a new saved_name"
 
-    @patch("routes.tasks.schedule_baseline")
-    @patch("utils.cache_utils.invalidate_challenge_cache")
-    @patch("services.audit_service.log_action")
-    def test_update_gpu_flag(
-        self,
-        mock_log,
-        mock_cache,
-        mock_queue,
-        client,
-        db_session,
-        sample_challenge,
-        tokens,
-        auth_headers,
-    ):
-        from models import Task
-
-        task = Task(
-            title="GPU Toggle",
-            challenge_id=sample_challenge.id,
-            base_docker_image="python:3.10-slim",
-            time_limit_sec=300,
-            ram_limit_mb=512,
-            max_submissions_per_period=10,
-        )
-        db_session.add(task)
-        db_session.flush()
-
-        url = f"/api/tasks/{task.id}"
-        headers = auth_headers(tokens.admin)
-        data = {"gpu_required": "true"}
-        resp = client.put(url, data=data, headers=headers, content_type="multipart/form-data")
-        assert resp.status_code == 200
-        assert resp.get_json()["gpu_required"] is True
-
     def test_update_competitor_forbidden(
         self, client, db_session, sample_challenge, tokens, auth_headers
     ):
@@ -1224,9 +1114,7 @@ class TestUpdateTask:
         task = Task(
             title="Locked",
             challenge_id=sample_challenge.id,
-            base_docker_image="python:3.10-slim",
             time_limit_sec=300,
-            ram_limit_mb=512,
             max_submissions_per_period=10,
         )
         db_session.add(task)
@@ -1259,9 +1147,7 @@ class TestUpdateTask:
         task = Task(
             title="No Auth",
             challenge_id=sample_challenge.id,
-            base_docker_image="python:3.10-slim",
             time_limit_sec=300,
-            ram_limit_mb=512,
             max_submissions_per_period=10,
         )
         db_session.add(task)
@@ -1293,9 +1179,7 @@ class TestUpdateTask:
         task = Task(
             title="Replace NB",
             challenge_id=sample_challenge.id,
-            base_docker_image="python:3.10-slim",
             time_limit_sec=300,
-            ram_limit_mb=512,
             max_submissions_per_period=10,
         )
         db_session.add(task)
@@ -1344,9 +1228,7 @@ class TestUpdateTask:
         task = Task(
             title="Eval Update",
             challenge_id=sample_challenge.id,
-            base_docker_image="python:3.10-slim",
             time_limit_sec=300,
-            ram_limit_mb=512,
         )
         db_session.add(task)
         db_session.flush()
@@ -1408,9 +1290,7 @@ class TestUpdateTask:
         task = Task(
             title="Delete Eval",
             challenge_id=sample_challenge.id,
-            base_docker_image="python:3.10-slim",
             time_limit_sec=300,
-            ram_limit_mb=512,
         )
         db_session.add(task)
         db_session.flush()
@@ -1465,9 +1345,7 @@ class TestUpdateTask:
         task = Task(
             title="Bad Eval Update",
             challenge_id=sample_challenge.id,
-            base_docker_image="python:3.10-slim",
             time_limit_sec=300,
-            ram_limit_mb=512,
         )
         db_session.add(task)
         db_session.flush()
@@ -1500,9 +1378,7 @@ class TestDeleteTaskCRUD:
         task = Task(
             title="Delete Me",
             challenge_id=sample_challenge.id,
-            base_docker_image="python:3.10-slim",
             time_limit_sec=300,
-            ram_limit_mb=512,
             max_submissions_per_period=10,
         )
         db_session.add(task)
@@ -1521,9 +1397,7 @@ class TestDeleteTaskCRUD:
         task = Task(
             title="Delete Me Success",
             challenge_id=sample_challenge.id,
-            base_docker_image="python:3.10-slim",
             time_limit_sec=300,
-            ram_limit_mb=512,
             max_submissions_per_period=10,
         )
         db_session.add(task)
@@ -1567,58 +1441,41 @@ class TestDeleteTaskCRUD:
         shutil.rmtree(temp_upload_dir, ignore_errors=True)
 
 
-class TestReportBuildError:
-    """Test the POST /worker/tasks/<id>/report-build-error endpoint."""
+class TestReportProblem:
+    """Test the POST /worker/tasks/<id>/report-problem endpoint."""
 
-    def test_report_error(self, client, db_session, sample_challenge, tokens, auth_headers):
+    def test_report_problem(self, client, db_session, sample_challenge):
         from models.task import Task
 
-        task = Task(challenge_id=sample_challenge.id, title="Test Build Task")
+        task = Task(challenge_id=sample_challenge.id, title="Sync Task")
         db_session.add(task)
         db_session.commit()
         task_id = task.id
+        url = f"/api/worker/tasks/{task_id}/report-problem"
+        body = {"problem_codes": ["ERR_TASK_FILE_SYNC_FAILED"]}
 
-        # No token → 401
-        resp = client.post(
-            f"/api/worker/tasks/{task_id}/report-build-error",
-            json={"error": "Docker pull failed"},
-        )
-        assert resp.status_code == 401
+        assert client.post(url, json=body).status_code == 401
+        bad = client.post(url, json=body, headers={"X-Worker-Token": "bad-token"})
+        assert bad.status_code == 401
 
-        # Invalid token → 401
-        resp = client.post(
-            f"/api/worker/tasks/{task_id}/report-build-error",
-            json={"error": "Docker pull failed"},
-            headers={"X-Worker-Token": "bad-token"},
-        )
-        assert resp.status_code == 401
+        with patch("routes.tasks._task_capability", return_value={"attempt_id": "attempt"}):
+            headers = {"X-Worker-Token": "valid-token"}
+            assert client.post(url, json=body, headers=headers).status_code == 200
+            db_session.refresh(task)
+            assert task.problem_codes == ["ERR_TASK_FILE_SYNC_FAILED"]
+            # A worker may only report its own sync problems, never clear or invent others
+            for refused in ({"problem_codes": []}, {"problem_codes": ["ERR_BASELINE_FAILED"]}):
+                answer = client.post(url, json=refused, headers=headers)
+                assert answer.status_code == 400
+                assert answer.get_json()["code"] == "ERR_INVALID_REQUEST_BODY"
+            db_session.refresh(task)
+            assert task.problem_codes == ["ERR_TASK_FILE_SYNC_FAILED"]
 
-        # Valid token → set problem_codes
+    def test_report_problem_not_found(self, client, db_session):
         with patch("routes.tasks._task_capability", return_value={"attempt_id": "attempt"}):
             resp = client.post(
-                f"/api/worker/tasks/{task_id}/report-build-error",
-                json={"error": "Docker pull failed: 404 Not Found"},
-                headers={"X-Worker-Token": "valid-token"},
-            )
-            assert resp.status_code == 200
-            db_session.refresh(task)
-            assert task.problem_codes == ["ERR_TASK_BUILD_FAILED"]
-
-            # Clear problems with empty string
-            resp = client.post(
-                f"/api/worker/tasks/{task_id}/report-build-error",
-                json={"error": ""},
-                headers={"X-Worker-Token": "valid-token"},
-            )
-            assert resp.status_code == 200
-            db_session.refresh(task)
-            assert task.problem_codes is None
-
-    def test_report_error_not_found(self, client, tokens):
-        with patch("routes.tasks._task_capability", return_value={"attempt_id": "attempt"}):
-            resp = client.post(
-                "/api/worker/tasks/00000000-0000-0000-0000-000000000000/report-build-error",
-                json={"error": "fail"},
+                "/api/worker/tasks/00000000-0000-0000-0000-000000000000/report-problem",
+                json={"problem_codes": ["ERR_TASK_FILE_SYNC_FAILED"]},
                 headers={"X-Worker-Token": "valid-token"},
             )
             assert resp.status_code == 404

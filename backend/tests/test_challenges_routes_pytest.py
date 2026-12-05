@@ -50,9 +50,7 @@ class TestCreateChallenge:
             "start_time": (utcnow() + timedelta(hours=1)).isoformat(),
             "end_time": (utcnow() + timedelta(hours=24)).isoformat(),
             "max_eval_requests": 10,
-            "ram_limit_mb": 4096,
             "time_limit_sec": 300,
-            "gpu_required": False,
             "double_blind": True,
             "timezone": "UTC",
         }
@@ -70,9 +68,9 @@ class TestCreateChallenge:
         assert data["title"] == "Test Challenge"
         assert data["description"] == "A test challenge"
         assert data["max_eval_requests"] == 10
-        assert data["ram_limit_mb"] == 4096
         assert data["time_limit_sec"] == 300
-        assert data["gpu_required"] is False
+        # Memory and GPU come from each stage's compute, not the competition
+        assert "ram_limit_mb" not in data and "gpu_required" not in data
         assert data["double_blind"] is True
         assert data["timezone"] == "UTC"
         assert "id" in data
@@ -126,18 +124,6 @@ class TestCreateChallenge:
         assert res.status_code == 422
         assert res.get_json()["code"] == "ERR_VALIDATION"
 
-    def test_create_challenge_ram_too_low(self, client):
-        payload = self._valid_payload()
-        payload["ram_limit_mb"] = 64
-        res = client.post(
-            "/api/challenges",
-            data=json.dumps(payload),
-            content_type="application/json",
-            headers=self._auth(self.admin_token),
-        )
-        assert res.status_code == 422
-        assert res.get_json()["code"] == "ERR_VALIDATION"
-
     def test_create_challenge_competitor_forbidden(self, client):
         payload = self._valid_payload()
         res = client.post(
@@ -173,9 +159,7 @@ class TestUpdateChallenge:
             title="Original Title",
             description="Original description",
             max_eval_requests=5,
-            ram_limit_mb=4096,
             time_limit_sec=300,
-            gpu_required=True,
             start_time=utcnow() + timedelta(hours=1),
             end_time=utcnow() + timedelta(hours=24),
             double_blind=True,
@@ -230,16 +214,6 @@ class TestUpdateChallenge:
         assert res.status_code == 422
         assert res.get_json()["code"] == "ERR_VALIDATION"
 
-    def test_update_challenge_invalid_ram(self, client):
-        res = client.put(
-            f"/api/challenges/{self.challenge.id}",
-            data=json.dumps({"ram_limit_mb": 64}),
-            content_type="application/json",
-            headers=self._auth(self.admin_token),
-        )
-        assert res.status_code == 422
-        assert res.get_json()["code"] == "ERR_VALIDATION"
-
     def test_update_challenge_invalid_time_limit(self, client):
         res = client.put(
             f"/api/challenges/{self.challenge.id}",
@@ -249,16 +223,6 @@ class TestUpdateChallenge:
         )
         assert res.status_code == 422
         assert res.get_json()["code"] == "ERR_VALIDATION"
-
-    def test_update_challenge_gpu_required(self, client):
-        res = client.put(
-            f"/api/challenges/{self.challenge.id}",
-            data=json.dumps({"gpu_required": False}),
-            content_type="application/json",
-            headers=self._auth(self.admin_token),
-        )
-        assert res.status_code == 200
-        assert res.get_json()["gpu_required"] is False
 
     def test_update_challenge_dates_invalid_order(self, client):
         res = client.put(
@@ -1009,9 +973,7 @@ class TestTaskOrder:
                     id=task_id,
                     title=title,
                     challenge_id=sample_challenge.id,
-                    base_docker_image="python:3.10-slim",
                     time_limit_sec=300,
-                    ram_limit_mb=512,
                     max_submissions_per_period=10,
                 )
             )
