@@ -21,4 +21,15 @@ describe('Notice', () => {
     expect(box.className).toContain('text-rose-400');
     expect(box.className).toContain('mb-6');
   });
+
+  it('has a success tone for things that went well', () => {
+    render(<Notice tone="success">Accounts created</Notice>);
+    expect(screen.getByText('Accounts created').className).toContain('text-emerald-300');
+  });
+
+  it('passes its ref to the box, so a caller can bring it into view', () => {
+    const ref = React.createRef();
+    render(<Notice ref={ref}>Login details</Notice>);
+    expect(ref.current).toBe(screen.getByText('Login details'));
+  });
 });

@@ -56,11 +56,11 @@ export function useApiErrorText({ timeZone = undefined } = {}) {
   );
 }
 
-/** Translate a task's problem code with the message fields the server stored for it. */
+/** Translate a task problem code with the message fields the server sent with it. */
 export function useTaskProblemText() {
   const formatApiError = useApiErrorText();
   return useCallback(
-    (task, code) => formatApiError({ ...task?.problem_fields?.[code], code, error: code }),
+    (code, fields) => formatApiError({ ...fields, code, error: code }),
     [formatApiError],
   );
 }

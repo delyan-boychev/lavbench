@@ -21,12 +21,13 @@ import SubmissionStatusBadges from '../components/ui/SubmissionStatusBadges';
 import Pagination from '../components/ui/Pagination';
 import { useReveal } from '../hooks/useReveal';
 import EmptyState from '../components/ui/EmptyState';
+import Badge from '../components/ui/Badge';
 import ChallengeNotFound from '../components/challenge/ChallengeNotFound';
 import useChallengeNotFound from '../hooks/useChallengeNotFound';
 import BestSubmissionCard from '../components/submissions/BestSubmissionCard';
 import StageGroup from '../components/submissions/StageGroup';
 import { formatLocalizedDate } from '../utils/formatDate';
-import { Star, Download, ChevronRight, Search, X, Lock } from 'lucide-react';
+import { Download, ChevronRight, Search, X, Lock } from 'lucide-react';
 import { requireOk } from '../services/apiResult';
 import LoadingIndicator from '../components/ui/LoadingIndicator';
 import QueryErrorState from '../components/ui/QueryErrorState';
@@ -552,10 +553,10 @@ export default function SubmissionsView() {
                             <span className="font-mono text-xs text-slate-500 flex items-center gap-1 min-w-0">
                               <span className="truncate">#{sub.id}</span>
                               {sub.is_final_selection && (
-                                <span className="flex items-center gap-0.5 text-indigo-400 text-[10px] font-bold flex-shrink-0">
-                                  <Star className="w-3 h-3" />
-                                  {t('submissions.final_selection_label')}
-                                </span>
+                                <Badge
+                                  status="final_selection"
+                                  label={t('submissions.final_selection_label')}
+                                />
                               )}
                             </span>
                             <SubmissionStatusBadges submission={sub} />
@@ -904,10 +905,10 @@ export default function SubmissionsView() {
                             <span className="font-mono text-xs text-slate-500 flex items-center gap-1 min-w-0">
                               <span className="truncate">#{sub.id}</span>
                               {sub.is_final_selection && (
-                                <span className="flex items-center gap-0.5 text-indigo-400 text-[10px] font-bold flex-shrink-0">
-                                  <Star className="w-3 h-3" />
-                                  {t('submissions.final_selection_label')}
-                                </span>
+                                <Badge
+                                  status="final_selection"
+                                  label={t('submissions.final_selection_label')}
+                                />
                               )}
                             </span>
                             <SubmissionStatusBadges submission={sub} />

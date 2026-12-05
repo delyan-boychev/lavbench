@@ -250,8 +250,7 @@ describe('UserManager – user list section (lines 187+)', () => {
       { id: 3, username: 'anon1', name: 'A', surname: 'N', role: 'competitor', is_anonymous: true },
     ];
     render(<ControlledUserManager allUsers={anonUsers} usersTotal={1} />);
-    // The anonymous badge text comes from t('admin.competitor_reg.anon_badge') → 'Anon'
-    expect(screen.getByTitle(/anonymity/i)).toBeInTheDocument();
+    expect(screen.getByTitle(/anonymity/i)).toHaveTextContent('Anon');
   });
 
   it('shows current-admin label instead of edit/delete for own user', () => {

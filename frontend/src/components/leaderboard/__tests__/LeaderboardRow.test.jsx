@@ -56,7 +56,17 @@ describe('LeaderboardRow', () => {
       isCurrentUser: true,
     });
     expect(screen.getByText('Ana Petrova')).toBeInTheDocument();
+    expect(screen.getByText('You')).toHaveClass('rounded-full');
     expect(screen.getByTestId('others-see-alias')).toHaveTextContent('Others see you as Quiet Owl');
+  });
+
+  it('labels the baseline row with a badge instead of a name', () => {
+    useAuth.mockReturnValue({ currentUser: { id: 'j1', role: 'jury' } });
+    renderRow({
+      entry: { rank: null, public_score: 0.3, is_baseline_entry: true, label: 'Baseline' },
+      isCurrentUser: false,
+    });
+    expect(screen.getByText('Baseline')).toHaveClass('rounded-full');
   });
 
   it('drops the alias line once the board shows real names', () => {
@@ -82,6 +92,7 @@ describe('LeaderboardRow', () => {
       isCurrentUser: false,
     });
     expect(screen.getByText('Brave Fox')).toBeInTheDocument();
+    expect(screen.queryByText('You')).toBeNull();
     expect(screen.queryByTestId('others-see-alias')).toBeNull();
   });
 

@@ -11,8 +11,6 @@ export default function FileUploader({
   label,
   description = '',
   required = false,
-  requiredFiles = [],
-  maxFiles = 0,
   className = '',
   existingFiles = [],
   onRemoveExisting = (/** @type {string} */ _filename) => {},
@@ -32,8 +30,7 @@ export default function FileUploader({
         const existingNames = new Set(prev.map((f) => f.name));
         existingFiles.filter((f) => !f._deleted).forEach((f) => existingNames.add(f.filename));
         const uniqueNew = incoming.filter((f) => !existingNames.has(f.name));
-        const merged = [...prev, ...uniqueNew];
-        return maxFiles ? merged.slice(0, maxFiles) : merged;
+        return [...prev, ...uniqueNew];
       });
     } else {
       onChange(incoming.slice(0, 1));
@@ -44,14 +41,7 @@ export default function FileUploader({
     onChange((prev) => prev.filter((_, i) => i !== index));
   };
 
-  const allFilenames = [
-    ...files.map((f) => f.name),
-    ...existingFiles.filter((f) => !f._deleted).map((f) => f.filename),
-  ];
-  const missingRequired = requiredFiles.filter((name) => !allFilenames.includes(name));
-
   const totalCount = files.length + existingFiles.filter((f) => !f._deleted).length;
-  const isOverLimit = maxFiles > 0 && totalCount >= maxFiles;
 
   const acceptedFormats = accept
     ? accept
@@ -66,11 +56,6 @@ export default function FileUploader({
         <div className="flex items-center gap-2">
           <h3 className="text-sm font-bold text-slate-200 uppercase tracking-wider">{label}</h3>
           {required && <span className="text-rose-500 text-xs font-bold">*</span>}
-          {missingRequired.length > 0 && (
-            <span className="text-[10px] text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded-full border border-amber-500/20">
-              {t('admin.tasks.missing_required_files', { files: missingRequired.join(', ') })}
-            </span>
-          )}
         </div>
       )}
       {description && <p className="text-xs text-slate-400">{description}</p>}
@@ -113,35 +98,27 @@ export default function FileUploader({
         </div>
       )}
 
-      {!isOverLimit && (
-        <FileDropZone
-          onFiles={handleFiles}
-          accept={accept}
-          multiple={multiple}
-          className="flex flex-col items-center justify-center w-full min-h-32 border-2 border-slate-700 border-dashed rounded-xl cursor-pointer bg-slate-900/50 hover:bg-slate-900 hover:border-indigo-500 transition-all group"
-          draggingClassName="!border-indigo-500 !bg-slate-900"
-        >
-          <div className="flex flex-col items-center justify-center px-6 pt-5 pb-6 text-center pointer-events-none">
-            <Upload
-              size={32}
-              className="mb-3 text-slate-400 group-hover:text-indigo-400 transition-colors"
-            />
-            <p className="mb-2 text-sm text-slate-300">
-              <span className="font-semibold text-indigo-400">
-                {t('admin.tasks.click_to_upload')}
-              </span>{' '}
-              {t('admin.tasks.drag_and_drop')}
-            </p>
-            <p className="text-xs text-slate-500">{acceptedFormats}</p>
-          </div>
-        </FileDropZone>
-      )}
-
-      {isOverLimit && maxFiles && (
-        <p className="text-xs text-amber-400 bg-amber-500/10 border border-amber-500/20 p-3 rounded-lg">
-          {t('admin.tasks.max_files_reached', { count: maxFiles })}
-        </p>
-      )}
+      <FileDropZone
+        onFiles={handleFiles}
+        accept={accept}
+        multiple={multiple}
+        className="flex flex-col items-center justify-center w-full min-h-32 border-2 border-slate-700 border-dashed rounded-xl cursor-pointer bg-slate-900/50 hover:bg-slate-900 hover:border-indigo-500 transition-all group"
+        draggingClassName="!border-indigo-500 !bg-slate-900"
+      >
+        <div className="flex flex-col items-center justify-center px-6 pt-5 pb-6 text-center pointer-events-none">
+          <Upload
+            size={32}
+            className="mb-3 text-slate-400 group-hover:text-indigo-400 transition-colors"
+          />
+          <p className="mb-2 text-sm text-slate-300">
+            <span className="font-semibold text-indigo-400">
+              {t('admin.tasks.click_to_upload')}
+            </span>{' '}
+            {t('admin.tasks.drag_and_drop')}
+          </p>
+          <p className="text-xs text-slate-500">{acceptedFormats}</p>
+        </div>
+      </FileDropZone>
 
       {!hideFileList && files.length > 0 && (
         <div className="flex flex-col gap-2 mt-1">

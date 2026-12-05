@@ -2,6 +2,7 @@ import React from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router';
 import { useAuth } from '../../AuthContext';
 import { useApp } from '../../context/AppContext';
+import Badge from '../ui/Badge';
 import SelectField from '../ui/SelectField';
 import { useTranslation } from 'react-i18next';
 import { Layout, Trophy, Pencil, Shield, Flag, CircleHelp } from 'lucide-react';
@@ -142,17 +143,15 @@ export default function CompetitionBar() {
           </span>
           {currentUser?.role === 'competitor' ? (
             <div
+              className="bg-indigo-500/10 border border-indigo-500/20 text-indigo-400"
               style={{
                 display: 'flex',
                 alignItems: 'center',
                 gap: 6,
                 padding: '4px 12px',
-                background: 'rgba(99, 102, 241, 0.08)',
-                border: '1px solid rgba(99, 102, 241, 0.2)',
                 borderRadius: 'var(--radius-sm)',
                 fontSize: '0.72rem',
                 fontWeight: 700,
-                color: 'rgb(129, 140, 248)',
                 userSelect: 'none',
                 minWidth: 0,
               }}
@@ -176,9 +175,7 @@ export default function CompetitionBar() {
               className="min-w-0 max-w-[60vw] md:max-w-md"
             />
           )}
-          {selectedChallenge?.is_archived && (
-            <span className="pill pill-muted">{t('nav.archived_pill')}</span>
-          )}
+          {selectedChallenge?.is_archived && <Badge status="archived" />}
           {currentUser?.role === 'competitor' && selectedChallenge && (
             <button
               type="button"

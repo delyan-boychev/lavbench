@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import Badge from '../ui/Badge';
 import CodePreview from '../ui/CodePreview';
 import EmptyState from '../ui/EmptyState';
-import { Download, Star } from 'lucide-react';
+import { Download } from 'lucide-react';
 import ToggleField from '../ui/ToggleField';
 import useSSE from '../../hooks/useSSE';
 import { useTranslation } from 'react-i18next';
@@ -192,17 +192,8 @@ function SubmissionViewer({
               {isAdminOrJury && ORIGIN_BADGES.has(submission.origin) && (
                 <Badge status={`origin_${submission.origin}`} />
               )}
-              {submission.is_baseline && (
-                <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full border border-indigo-500/30 bg-indigo-500/10 text-indigo-400 inline-flex items-center gap-1">
-                  {t('submissions.baseline_label')}
-                </span>
-              )}
-              {submission.is_final_selection && (
-                <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full border border-indigo-500/30 bg-indigo-500/10 text-indigo-400 inline-flex items-center gap-1">
-                  <Star className="w-3 h-3" />
-                  {t('submissions.final_selection_star')}
-                </span>
-              )}
+              {submission.is_baseline && <Badge status="baseline" />}
+              {submission.is_final_selection && <Badge status="final_selection" />}
               {(submission.status === 'queued' || submission.status === 'running') &&
                 (currentUser?.role === 'admin' ||
                   currentUser?.role === 'jury' ||

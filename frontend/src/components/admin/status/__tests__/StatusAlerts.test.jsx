@@ -56,6 +56,33 @@ describe('StatusAlerts', () => {
     ).toBeInTheDocument();
   });
 
+  it('fills a task problem with the fields the alert carries', () => {
+    renderAlerts([
+      {
+        key: 'TASK_PROBLEM:t1:ERR_BASELINE_SUBMISSION_MISMATCH',
+        severity: 'error',
+        code: 'TASK_PROBLEM',
+        params: {
+          task: 'Task A',
+          challenge: 'Round 1',
+          problem: 'ERR_BASELINE_SUBMISSION_MISMATCH',
+          reason: 'ids_mismatch',
+          detail: 'English',
+          expected_ids: 3,
+          missing_ids: 1,
+          unexpected_ids: 1,
+        },
+        since: null,
+        link: { section: 'competition-mgmt', challenge_id: 'c1', task_id: 't1' },
+      },
+    ]);
+    const item = screen.getByRole('listitem');
+    expect(item).toHaveTextContent(
+      'Task Task A in Round 1: The stored baseline_submission.parquet does not match the new labels.parquet: 1 of the 3 expected ids are missing and 1 ids are not in the task. Upload a matching baseline.',
+    );
+    expect(item.textContent).not.toContain('{{');
+  });
+
   it('links to the section to act in, but not to this page', () => {
     const onOpenLink = renderAlerts();
     const [task, scheduler] = screen.getAllByRole('listitem');

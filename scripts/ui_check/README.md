@@ -117,7 +117,7 @@ Steps:
 | `("text", text)` / `("text_key", key)` | Click the first element containing the text |
 | `("title", key)` | Click the element whose `title` is the translation of `key` |
 | `("sub", submission_id)` | Click the submission row with that id |
-| `("upload", "notebook" \| "oversized")` / `("upload_css", selector, file)` | Set a file input |
+| `("upload", "notebook" \| "oversized")` / `("upload_css", selector, file)` | Set a file input (`"evaluator"` is the tool's invalid evaluator script) |
 | `("fill_label", key, value)` / `("fill_placeholder", key, value)` | Fill a form field |
 | `("select_label", key, option)` | Open the dropdown labelled `key` (a `ui/SelectField` or a native select) and pick the option whose text contains `option` |
 | `("select_label_key", key, option_key)` | The same, with the option given as a translation key, for options whose text differs by language |
@@ -127,6 +127,9 @@ Steps:
 | `("login_lockout",)` | Fail the login until the name is locked out |
 | `("session_ends_in", seconds)` | Rewrite the session end in `/api/auth/me` and reload, for the expiry warning |
 | `("api_submit", task_id)` | Submit a correct solution through the API as the scenario's user |
+| `("api_edit", url_regex, edit)` | Pass matching API calls on, change their JSON answer with `EDITS[edit]` and reload, for states the seed does not produce (a task problem, an anonymous competitor) |
+| `("api_answer", url_regex, status, body)` | Answer matching API calls without the server, for errors and for actions that would change seeded accounts |
+| `("reload",)` | Reload the page, for example after an `api_answer` for `/api/auth/me` |
 | `("wait", ms)` | Wait a fixed time, for example for a log to stream (other steps wait for the network) |
 
 Labels come from the locale files, so a scenario works in both languages. A new seeded object

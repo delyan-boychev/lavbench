@@ -43,6 +43,7 @@ from services.submission_status import (
     RUNNING,
     TERMINAL_STATUSES,
 )
+from services.task_data import problem_fields
 from utils.cache_utils import (
     EVALUATION_PRIORITY_STEPS,
     cache_lock,
@@ -466,6 +467,7 @@ def _task_problems(now: datetime) -> list[TaskProblemReading]:
                     challenge_title=str(challenge.title),
                     codes=sorted(codes),
                     active_round=challenge.start_time <= now,
+                    fields=problem_fields(task, codes),
                 )
             )
     return problems

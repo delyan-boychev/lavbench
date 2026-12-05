@@ -8,6 +8,7 @@ import FileUploader from '../ui/FileUploader';
 import FileDropZone from '../ui/FileDropZone';
 import TabScrollContainer from '../ui/TabScrollContainer';
 import Notice from '../ui/Notice';
+import Badge from '../ui/Badge';
 import HfDataSection from './HfDataSection';
 import UploadList from '../ui/UploadList';
 import { isActive } from '../../hooks/useUploadQueue';
@@ -30,7 +31,6 @@ import {
   X,
   Trash2,
   Package,
-  AlertTriangle,
 } from 'lucide-react';
 import CodeHighlight from '../ui/CodeHighlight';
 
@@ -165,20 +165,6 @@ function FileRows({ existing, deleted, onToggleDelete, added, onRemove, locked =
         </div>
       )}
     </>
-  );
-}
-
-/** A Ready or Missing badge for a file a mode requires. */
-function RequiredBadge({ ready, missingLabel, readyLabel = '' }) {
-  const { t } = useTranslation();
-  return ready ? (
-    <span className="text-[10px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20 font-bold uppercase tracking-wider">
-      {readyLabel || t('admin.tasks.ready_badge')}
-    </span>
-  ) : (
-    <span className="text-[10px] text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded-full border border-amber-500/20 font-bold uppercase tracking-wider font-mono">
-      {missingLabel}
-    </span>
   );
 }
 
@@ -558,9 +544,7 @@ export default function TaskForm({
           </div>
 
           {selectedCount >= 10 && (
-            <div className="text-xs text-amber-500 font-medium bg-amber-500/10 p-2 rounded border border-amber-500/20">
-              {t('admin.tasks.maximum_metric_limit')}
-            </div>
+            <Notice tone="warning">{t('admin.tasks.maximum_metric_limit')}</Notice>
           )}
 
           {!evaluatorIsActive && (
@@ -915,24 +899,14 @@ export default function TaskForm({
       />
 
       {problemCodes.length > 0 && (
-        <div className="bg-amber-900/30 border border-amber-500/40 rounded-lg p-3">
-          <div className="flex items-start gap-2">
-            <AlertTriangle className="w-4 h-4 text-amber-400 mt-0.5 shrink-0" />
-            <div>
-              <p className="text-xs font-semibold text-amber-300 uppercase tracking-wider">
-                {t('admin.task_problems_title')}
-              </p>
-              <ul className="text-sm text-amber-200 mt-1 space-y-1">
-                {problemCodes.map((code) => (
-                  <li key={code} className="flex items-start gap-2">
-                    <span className="text-amber-400 mt-0.5">•</span>
-                    <span>{problemText(problemTask, code)}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </div>
-        </div>
+        <Notice tone="warning">
+          <p className="font-semibold uppercase tracking-wider">{t('admin.task_problems_title')}</p>
+          <ul className="mt-1 pl-4 list-disc space-y-1">
+            {problemCodes.map((code) => (
+              <li key={code}>{problemText(code, problemTask?.problem_fields?.[code])}</li>
+            ))}
+          </ul>
+        </Notice>
       )}
 
       <UploadList items={uploadItems} onCancel={onCancelUpload} onRetry={onRetryUpload} />
@@ -1421,9 +1395,13 @@ export default function TaskForm({
                   {fileMode ? (
                     <span className="text-[10px] text-slate-400">{t('admin.tasks.optional')}</span>
                   ) : (
-                    <RequiredBadge
-                      ready={hasBaselineNotebook}
-                      missingLabel={t('admin.tasks.missing_baseline')}
+                    <Badge
+                      status={hasBaselineNotebook ? 'check_ok' : 'check_warning'}
+                      label={t(
+                        hasBaselineNotebook
+                          ? 'admin.tasks.ready_badge'
+                          : 'admin.tasks.missing_baseline',
+                      )}
                     />
                   )}
                 </div>
@@ -1594,16 +1572,22 @@ export default function TaskForm({
               )}
 
               <div className="flex flex-wrap gap-2">
-                <RequiredBadge
-                  ready={hasLabels}
-                  missingLabel={t('admin.tasks.missing_labels_parquet')}
-                  readyLabel={t('admin.tasks.file_ready', { file: LABELS_FILE })}
+                <Badge
+                  status={hasLabels ? 'check_ok' : 'check_warning'}
+                  label={
+                    hasLabels
+                      ? t('admin.tasks.file_ready', { file: LABELS_FILE })
+                      : t('admin.tasks.missing_labels_parquet')
+                  }
                 />
                 {fileMode && (
-                  <RequiredBadge
-                    ready={hasBaselineSubmission}
-                    missingLabel={t('admin.tasks.missing_baseline_submission')}
-                    readyLabel={t('admin.tasks.file_ready', { file: BASELINE_SUBMISSION_FILE })}
+                  <Badge
+                    status={hasBaselineSubmission ? 'check_ok' : 'check_warning'}
+                    label={
+                      hasBaselineSubmission
+                        ? t('admin.tasks.file_ready', { file: BASELINE_SUBMISSION_FILE })
+                        : t('admin.tasks.missing_baseline_submission')
+                    }
                   />
                 )}
               </div>
@@ -1786,19 +1770,15 @@ function ScriptPreview({ file, onParsed }) {
     <div className="flex flex-col gap-3">
       {/* Validation errors */}
       {errors.length > 0 && (
-        <div className="bg-red-500/10 border border-red-500/20 rounded-lg p-3 text-xs text-red-400">
+        <Notice tone="error">
           {errors.map((e, i) => (
             <div key={i}>{e}</div>
           ))}
-        </div>
+        </Notice>
       )}
 
       {/* Warning if METRIC_NAME not in return keys */}
-      {metricWarning && (
-        <div className="bg-amber-500/10 border border-amber-500/20 rounded-lg p-3 text-xs text-amber-400">
-          {metricWarning}
-        </div>
-      )}
+      {metricWarning && <Notice tone="warning">{metricWarning}</Notice>}
 
       {/* Syntax-highlighted code */}
       {parsed?.metricName && (

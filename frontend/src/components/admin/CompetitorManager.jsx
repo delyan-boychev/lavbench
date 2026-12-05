@@ -2,6 +2,8 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import InputField from '../ui/InputField';
 import Button from '../ui/Button';
+import Badge from '../ui/Badge';
+import Notice from '../ui/Notice';
 import FormView from '../ui/FormView';
 import SelectField from '../ui/SelectField';
 import Pagination from '../ui/Pagination';
@@ -191,9 +193,9 @@ export default function CompetitorManager({
           </FormView>
 
           {importedCompetitors.length > 0 && (
-            <div className="p-5 bg-emerald-500/10 border border-emerald-500/30 rounded-xl flex flex-col gap-3">
+            <Notice tone="success" className="flex flex-col gap-3">
               <div>
-                <h3 className="font-bold text-sm text-emerald-400">
+                <h3 className="font-bold text-sm">
                   {t('admin.competitor_reg.successfully_imported_count', {
                     count: importedCompetitors.length,
                   })}
@@ -212,7 +214,7 @@ export default function CompetitorManager({
               >
                 {t('admin.competitor_reg.download_credentials_csv', 'Download Credentials (CSV)')}
               </Button>
-            </div>
+            </Notice>
           )}
         </div>
       </div>
@@ -269,25 +271,26 @@ export default function CompetitorManager({
         )}
 
         {bulkResetMessage && (
-          <div className="mb-6 p-5 bg-emerald-500/10 border border-emerald-500/30 rounded-xl flex flex-col gap-3 animate-fadein">
-            <div className="flex justify-between items-center gap-2">
-              <div>
-                <h3 className="font-bold text-sm text-emerald-400 font-sans">
-                  {t('admin.competitor_reg.bulk_reset_saved_title')}
-                </h3>
-                <p className="text-xs text-slate-300 mt-1 leading-relaxed">{bulkResetMessage}</p>
-                <p className="text-[10px] text-slate-400 mt-1">
-                  {t('admin.competitor_reg.bulk_reset_saved_help')}
-                </p>
-              </div>
-              <button
-                onClick={() => setBulkResetMessage('')}
-                className="text-xs font-bold text-emerald-400 hover:underline bg-transparent border-0 cursor-pointer flex-shrink-0"
-              >
-                {t('admin.competitor_reg.clear_list')}
-              </button>
+          <Notice
+            tone="success"
+            className="mb-6 flex justify-between items-center gap-2 animate-fadein"
+          >
+            <div>
+              <h3 className="font-bold text-sm">
+                {t('admin.competitor_reg.bulk_reset_saved_title')}
+              </h3>
+              <p className="text-slate-300 mt-1 leading-relaxed">{bulkResetMessage}</p>
+              <p className="text-[10px] text-slate-400 mt-1">
+                {t('admin.competitor_reg.bulk_reset_saved_help')}
+              </p>
             </div>
-          </div>
+            <button
+              onClick={() => setBulkResetMessage('')}
+              className="font-bold hover:underline bg-transparent border-0 cursor-pointer flex-shrink-0"
+            >
+              {t('admin.competitor_reg.clear_list')}
+            </button>
+          </Notice>
         )}
 
         {competitorsList.length === 0 ? (
@@ -323,12 +326,10 @@ export default function CompetitorManager({
                           )}
                         </span>
                         {comp.is_anonymous && (
-                          <span
-                            className="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700/60 uppercase tracking-wider"
+                          <Badge
+                            status="anonymous"
                             title={t('admin.competitor_reg.requested_anonymity_title')}
-                          >
-                            {t('admin.competitor_reg.anon_badge')}
-                          </span>
+                          />
                         )}
                       </div>
                     </td>

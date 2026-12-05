@@ -27,6 +27,7 @@ import {
   CircleHelp,
   Code,
   Laptop,
+  Star,
 } from 'lucide-react';
 
 const ICON = {
@@ -86,6 +87,7 @@ const ICON = {
   results_final: Lock,
   results_published: Eye,
   killed: CircleX,
+  final_selection: Star,
 };
 
 const CONFIG = {
@@ -244,7 +246,7 @@ const CONFIG = {
     style: 'border-amber-500/30 bg-amber-500/10 text-amber-400',
     key: 'badge.upload_cancelled',
   },
-  // The result of a system status check
+  // The result of a check: a system status check or a file a task requires
   check_ok: {
     style: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400',
     key: 'badge.check_ok',
@@ -294,12 +296,42 @@ const CONFIG = {
   admin: { style: 'border-rose-500/30 bg-rose-500/10 text-rose-400', key: 'badge.admin' },
   jury: { style: 'border-amber-500/30 bg-amber-500/10 text-amber-400', key: 'badge.jury' },
   competitor: { style: 'border-blue-500/30 bg-blue-500/10 text-blue-400', key: 'badge.competitor' },
+  anonymous: {
+    style: 'border-slate-500/40 bg-slate-800/60 text-slate-400',
+    key: 'badge.anonymous',
+  },
+  you: { style: 'border-indigo-500/30 bg-indigo-500/10 text-indigo-400', key: 'badge.you' },
+  baseline: {
+    style: 'border-indigo-500/30 bg-indigo-500/10 text-indigo-400',
+    key: 'badge.baseline',
+  },
+  final_selection: {
+    style: 'border-indigo-500/30 bg-indigo-500/10 text-indigo-400',
+    key: 'badge.final_selection',
+  },
+  // Audit log actions; the others show in the neutral fallback
+  action_create: {
+    style: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400',
+    key: 'admin.actions.create',
+  },
+  action_update: {
+    style: 'border-amber-500/30 bg-amber-500/10 text-amber-400',
+    key: 'admin.actions.update',
+  },
+  action_delete: {
+    style: 'border-rose-500/30 bg-rose-500/10 text-rose-400',
+    key: 'admin.actions.delete',
+  },
+  action_finalize: {
+    style: 'border-indigo-500/30 bg-indigo-500/10 text-indigo-400',
+    key: 'admin.actions.finalize',
+  },
 };
 
 /**
- * @param {{ status: string, label?: string }} props `label` replaces the default text, e.g. with a percentage
+ * @param {{ status: string, label?: string, title?: string }} props `label` replaces the default text, e.g. with a percentage
  */
-export default function Badge({ status, label = '' }) {
+export default function Badge({ status, label = '', title }) {
   const { t } = useTranslation();
   const cfg = CONFIG[status] || {
     style: 'border-slate-500/30 bg-slate-800 text-slate-400',
@@ -308,6 +340,7 @@ export default function Badge({ status, label = '' }) {
   const StatusIcon = ICON[status];
   return (
     <span
+      title={title}
       className={`text-[10px] font-bold px-2 py-0.5 rounded-full border inline-flex items-center gap-1 leading-none whitespace-nowrap ${cfg.style}`}
     >
       {StatusIcon && (

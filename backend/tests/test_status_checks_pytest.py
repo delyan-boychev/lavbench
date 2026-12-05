@@ -447,6 +447,33 @@ def test_task_problem_is_an_error_only_in_an_active_round():
     }
 
 
+def test_task_problem_carries_the_fields_its_text_uses():
+    fields = {"reason": "missing_ids", "detail": "2 ids are missing.", "count": 2, "ids": [1]}
+    problem = TaskProblemReading(
+        "t-1",
+        "Task",
+        "c-1",
+        "Round",
+        ["ERR_BASELINE_SUBMISSION_MISMATCH", "ERR_X"],
+        active_round=False,
+        fields={"ERR_BASELINE_SUBMISSION_MISMATCH": {**fields, "task": "not the title"}},
+    )
+    alerts = {
+        a["params"]["problem"]: a["params"]
+        for a in evaluate(_readings(task_problems=[problem])).alerts
+    }
+    # Scalar fields only, and never in place of the alert's own params
+    assert alerts["ERR_BASELINE_SUBMISSION_MISMATCH"] == {
+        "reason": "missing_ids",
+        "detail": "2 ids are missing.",
+        "count": 2,
+        "task": "Task",
+        "challenge": "Round",
+        "problem": "ERR_BASELINE_SUBMISSION_MISMATCH",
+    }
+    assert alerts["ERR_X"] == {"task": "Task", "challenge": "Round", "problem": "ERR_X"}
+
+
 def test_dead_letters_are_a_warning():
     ev = evaluate(_readings(dead_letters=(2, NOW - timedelta(hours=1))))
     alert = ev.alerts[0]

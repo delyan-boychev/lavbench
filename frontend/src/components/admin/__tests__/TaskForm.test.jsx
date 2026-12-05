@@ -143,7 +143,15 @@ describe('TaskForm', () => {
       expect(screen.getByText('Environment')).toBeInTheDocument();
       fireEvent.click(screen.getByText('Files'));
       expect(screen.getByText('Starter notebook')).toBeInTheDocument();
-      expect(screen.getByText('Missing baseline_submission.parquet')).toBeInTheDocument();
+      // A required file shows as a warning badge until it is there
+      expect(screen.getByText('Missing baseline_submission.parquet')).toHaveClass('text-amber-400');
+      expect(screen.getByText('Missing labels.parquet')).toHaveClass('text-amber-400');
+    });
+
+    it('marks the required baseline notebook ready once it is picked', () => {
+      renderTaskForm({ baselineFile: new File(['{}'], 'baseline.ipynb') });
+      fireEvent.click(screen.getByText('Files'));
+      expect(screen.getByText('Ready')).toHaveClass('text-emerald-400');
     });
 
     it('changes the mode through the select', () => {
@@ -438,6 +446,16 @@ describe('TaskForm', () => {
       renderTaskForm();
       fireEvent.click(screen.getByText('Evaluation'));
       expect(screen.getByText('Evaluation Metrics')).toBeInTheDocument();
+      expect(screen.queryByText('Maximum metric limit reached.')).not.toBeInTheDocument();
+    });
+
+    it('warns in a notice once ten metrics are chosen', () => {
+      const metrics = Object.fromEntries(
+        Array.from({ length: 10 }, (_, i) => [`metric_${i}`, { weight: 0.1 }]),
+      );
+      renderTaskForm({ taskForm: { ...defaultTaskForm, metrics_config: JSON.stringify(metrics) } });
+      fireEvent.click(screen.getByText('Evaluation'));
+      expect(screen.getByText('Maximum metric limit reached.')).toHaveClass('text-amber-300');
     });
 
     it('renders parquet preview when columns exist', () => {
@@ -593,7 +611,7 @@ describe('TaskForm', () => {
       };
       renderTaskForm(propsWithProblems);
       fireEvent.click(screen.getByText('Environment'));
-      expect(screen.getByText('Task Problems')).toBeInTheDocument();
+      expect(screen.getByText('Task Problems').closest('.text-amber-300')).not.toBeNull();
       expect(
         screen.getByText("The workspaces are published, so the task's public files are locked."),
       ).toBeInTheDocument();
@@ -739,6 +757,18 @@ describe('TaskForm', () => {
       renderTaskForm({ editingTask, isCreatingTask: false });
       fireEvent.click(screen.getByText('Evaluation'));
       expect(screen.getByText('evaluator.py')).toBeInTheDocument();
+    });
+
+    it('shows script problems as an error and a missing metric key as a warning', async () => {
+      const script = new File(
+        ['METRIC_NAME = "balanced"\n\ndef evaluate(s, l):\n    return {"accuracy": 1.0}\n'],
+        'evaluator.py',
+      );
+      renderTaskForm({ evaluatorScript: script });
+      fireEvent.click(screen.getByText('Evaluation'));
+      const missing = await screen.findByText('SUBMISSION_COLUMNS: missing or malformed');
+      expect(missing.parentElement).toHaveClass('text-rose-400');
+      expect(screen.getByText(/METRIC_NAME "balanced" not found/)).toHaveClass('text-amber-300');
     });
 
     it('shows upload area when no evaluator exists', () => {

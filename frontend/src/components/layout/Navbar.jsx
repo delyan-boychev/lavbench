@@ -4,12 +4,14 @@ import { useApp } from '../../context/AppContext';
 import Logo from '../ui/Logo';
 import Badge from '../ui/Badge';
 import Modal from '../ui/Modal';
+import Notice from '../ui/Notice';
 import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router';
 import CountdownTimer from './CountdownTimer';
 import ServerClock from './ServerClock';
 import SessionExpiryNotice from './SessionExpiryNotice';
 import { useDocsQuery } from '../../hooks/useDocsQuery';
+import { useApiErrorText } from '../../hooks/useApiError';
 import { useGuide } from '../../context/GuideContext';
 import { Sun, Moon, BookOpen, X, Menu, LogOut } from 'lucide-react';
 
@@ -27,6 +29,7 @@ export default function Navbar() {
   const { currentUser, logout } = useAuth();
   const { theme, toggleTheme, showToast, selectedChallenge } = useApp();
   const { t, i18n } = useTranslation();
+  const formatApiError = useApiErrorText();
   const location = useLocation();
   const {
     isOpen: isDocsModalOpen,
@@ -435,9 +438,9 @@ export default function Navbar() {
                 <span>{t('nav.loading_docs')}</span>
               </div>
             ) : docError ? (
-              <div className="bg-rose-500/10 border border-rose-500/20 text-rose-400 p-4 rounded-xl text-center">
-                {docError?.message || t('nav.failed_fetch_docs')}
-              </div>
+              <Notice tone="error" role="alert" className="text-center">
+                {formatApiError(docError, 'nav.failed_fetch_docs')}
+              </Notice>
             ) : (
               <div className="prose prose-invert max-w-none text-slate-300">
                 <React.Suspense fallback={null}>

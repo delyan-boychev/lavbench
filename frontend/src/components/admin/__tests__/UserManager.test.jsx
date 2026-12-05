@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { NotificationsProvider } from '../../../context/NotificationsContext';
 
@@ -177,6 +177,9 @@ describe('UserManager – rendering', () => {
     expect(screen.getByText('System Admin')).toBeInTheDocument();
     expect(screen.getByText('jury1')).toBeInTheDocument();
     expect(screen.getByText('Jury Member')).toBeInTheDocument();
+    const table = screen.getByRole('table');
+    expect(within(table).getByText('Admin')).toHaveClass('rounded-full');
+    expect(within(table).getByText('Jury')).toHaveClass('rounded-full');
   });
 
   it('shows "Current Admin" label instead of actions for the logged-in user', () => {
