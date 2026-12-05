@@ -525,7 +525,7 @@ def environment_status(env: Environment | None, timezone: str = "UTC") -> dict[s
         }
     if env.package_state == UPLOADING:
         return {**status, "state": "uploading", "progress": env.package_progress}
-    if env.package_state != READY or not env.event_id:
+    if not draft_ready(env):
         return {**status, "state": "preparing"}
     if not env.is_published:
         return {**status, "state": "ready"}
@@ -1291,6 +1291,11 @@ def image_ready(env: Environment) -> bool:
     return env.build_state == builds.READY and bool(env.image_id and env.image_digest)
 
 
+def draft_ready(env: Environment) -> bool:
+    """The package, the image and the draft event are all in place, so it can be published."""
+    return env.package_state == READY and bool(env.event_id) and image_ready(env)
+
+
 def rerun_baselines(owner: Owner, user_id: Any) -> None:
     """A new environment image reruns the owner's notebook baselines, which settle readiness."""
     from services.baseline_service import schedule_baseline
@@ -1382,7 +1387,7 @@ def publish_environment(env: Environment, actor_id: Any) -> ErrorResult | None:
         return _preparing()
     if env.build_state == builds.FAILED:
         return err("ERR_ENVIRONMENT_BUILD_FAILED", 409, detail=env.build_error)
-    if env.package_state != READY or not env.event_id or not image_ready(env):
+    if not draft_ready(env):
         return _preparing()
     other = find_overlap(owner.challenge.id, owner.start, owner.ends_at, exclude_id=env.id)
     if other is not None:
