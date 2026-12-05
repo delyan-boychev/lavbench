@@ -600,14 +600,14 @@ def environment_data_gib(owner: Owner) -> int:
         return 0
 
 
-def build_dict(env: Environment | None) -> dict[str, Any]:
+def build_dict(env: Environment | None, show_message: bool) -> dict[str, Any]:
     """The environment image's build, as the setup screens show it."""
     if env is None:
         return {"state": builds.NONE, "error_code": None, "error": None, "digest": None}
     return {
         "state": env.build_state,
         "error_code": env.build_error_code,
-        "error": env.build_error,
+        "error": env.build_error if show_message else None,
         "digest": env.image_digest if env.build_state == builds.READY else None,
     }
 
@@ -615,7 +615,7 @@ def build_dict(env: Environment | None) -> dict[str, Any]:
 def environment_dict(
     env: Environment | None, owner: Owner, show_message: bool = True
 ) -> dict[str, Any]:
-    """Settings and status; the status message, nanoColab's raw text, is for admins only."""
+    """Settings and status; nanoColab's raw texts (status message, build error) are for admins."""
     timezone = owner.challenge.timezone or "UTC"
     setting = owner.challenge.workspace_setting
     source: Environment | WorkspaceSetting | None = env or setting
@@ -651,7 +651,7 @@ def environment_dict(
         "idle_shutdown_seconds": idle_shutdown_seconds(env, owner) if env else None,
         "image_id": env.image_id if env else "",
         "image_digest": env.image_digest if env else None,
-        "build": build_dict(env),
+        "build": build_dict(env, show_message),
         "archive_until": to_tz_iso(archive_until or default_archive_until(owner), timezone),
         "max_attendance": env.max_attendance if env and env.is_published else attendance(owner),
         "starts_at": to_tz_iso(owner.start, timezone),
@@ -968,14 +968,23 @@ DIFFERENCE_KEYS = (
 
 def differences_from_test_stage(challenge: Challenge) -> list[dict[str, Any]]:
     """Each contest stage whose environment or compute differs from the test stage's."""
-    owners = [owner for owner in workspace_owners(challenge) if owner.stage is not None]
-    test_env = next((o.environment() for o in owners if o.stage and o.stage.is_test), None)
+    stages = [owner.stage for owner in workspace_owners(challenge) if owner.stage is not None]
+    test_stage = next((stage for stage in stages if stage.is_test), None)
+    if test_stage is None:
+        return []
+    # One query for every stage's environment, since admin lists build this per competition
+    stage_ids = [stage.id for stage in stages]
+    envs = {
+        env.stage_id: env
+        for env in Environment.query.filter(Environment.stage_id.in_(stage_ids)).all()
+    }
+    test_env = envs.get(test_stage.id)
     if test_env is None:
         return []
     differences = []
-    for owner in owners:
-        env = owner.environment()
-        if env is None or owner.stage is None or owner.stage.is_test:
+    for stage in stages:
+        env = envs.get(stage.id)
+        if env is None or stage.is_test:
             continue
         differs = [
             name
@@ -986,7 +995,7 @@ def differences_from_test_stage(challenge: Challenge) -> list[dict[str, Any]]:
             # Another Python always resolves another lock; the listed packages are the same
             differs = [name for name in differs if name != "packages"]
         if differs:
-            differences.append({"stage_title": owner.title, "differs": differs})
+            differences.append({"stage_title": stage.title, "differs": differs})
     return differences
 
 
