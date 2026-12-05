@@ -4110,6 +4110,11 @@
       },
       "EnvironmentListResponse.0a78ff8": {
         "properties": {
+          "environment_locked": {
+            "description": "Every stage's environment and compute are frozen",
+            "title": "Environment Locked",
+            "type": "boolean"
+          },
           "environments": {
             "items": {
               "$ref": "#/components/schemas/EnvironmentListResponse.0a78ff8.EnvironmentResponse"
@@ -4118,13 +4123,15 @@
             "type": "array"
           },
           "setting_locked": {
+            "description": "Every stage is published",
             "title": "Setting Locked",
             "type": "boolean"
           }
         },
         "required": [
           "environments",
-          "setting_locked"
+          "setting_locked",
+          "environment_locked"
         ],
         "title": "EnvironmentListResponse",
         "type": "object"
@@ -4327,6 +4334,11 @@
             "title": "Image Id",
             "type": "string"
           },
+          "locked": {
+            "description": "The environment and compute are frozen: published, or the stage started",
+            "title": "Locked",
+            "type": "boolean"
+          },
           "max_attendance": {
             "title": "Max Attendance",
             "type": "integer"
@@ -4413,6 +4425,7 @@
           "enabled",
           "auto_publish",
           "follows_default",
+          "locked",
           "python_version",
           "requirements",
           "profile_id",
@@ -4705,6 +4718,11 @@
             "title": "Image Id",
             "type": "string"
           },
+          "locked": {
+            "description": "The environment and compute are frozen: published, or the stage started",
+            "title": "Locked",
+            "type": "boolean"
+          },
           "max_attendance": {
             "title": "Max Attendance",
             "type": "integer"
@@ -4791,6 +4809,7 @@
           "enabled",
           "auto_publish",
           "follows_default",
+          "locked",
           "python_version",
           "requirements",
           "profile_id",
@@ -20599,16 +20618,6 @@
               }
             },
             "description": "Not Found"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
-                }
-              }
-            },
-            "description": "Conflict"
           },
           "422": {
             "content": {

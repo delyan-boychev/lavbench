@@ -3508,9 +3508,17 @@ export interface components {
         };
         /** EnvironmentListResponse */
         "EnvironmentListResponse.0a78ff8": {
+            /**
+             * Environment Locked
+             * @description Every stage's environment and compute are frozen
+             */
+            environment_locked: boolean;
             /** Environments */
             environments: components["schemas"]["EnvironmentListResponse.0a78ff8.EnvironmentResponse"][];
-            /** Setting Locked */
+            /**
+             * Setting Locked
+             * @description Every stage is published
+             */
             setting_locked: boolean;
         };
         /** EnvironmentBuildResponse */
@@ -3601,6 +3609,11 @@ export interface components {
             image_digest: string | null;
             /** Image Id */
             image_id: string;
+            /**
+             * Locked
+             * @description The environment and compute are frozen: published, or the stage started
+             */
+            locked: boolean;
             /** Max Attendance */
             max_attendance: number;
             /** Memory Gib */
@@ -3758,6 +3771,11 @@ export interface components {
             image_digest: string | null;
             /** Image Id */
             image_id: string;
+            /**
+             * Locked
+             * @description The environment and compute are frozen: published, or the stage started
+             */
+            locked: boolean;
             /** Max Attendance */
             max_attendance: number;
             /** Memory Gib */
@@ -11420,15 +11438,6 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
-                };
-            };
-            /** @description Conflict */
-            409: {
                 headers: {
                     [name: string]: unknown;
                 };

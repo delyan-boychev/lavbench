@@ -322,13 +322,10 @@ describe('WorkspacesPanel', () => {
     expect(within(first).queryByRole('button', { name: 'Build again' })).not.toBeInTheDocument();
   });
 
-  it.each([
-    ['the jury', READY, { readOnly: true }],
-    ['a published stage', PUBLISHED, {}],
-  ])('offers no retry to %s', async (_who, base, props) => {
+  it('offers no retry to the jury', async () => {
     const build = { state: 'FAILED', error_code: 'BUILD_FAILED', error: null, digest: null };
-    renderPanel([{ ...base, build }], props);
-    const only = await card(base.stage_title);
+    renderPanel([{ ...READY, build }], { readOnly: true });
+    const only = await card(READY.stage_title);
     expect(within(only).getByText('Build failed')).toBeInTheDocument();
     expect(within(only).queryByRole('button', { name: 'Build again' })).not.toBeInTheDocument();
   });

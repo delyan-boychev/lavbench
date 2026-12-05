@@ -21,6 +21,7 @@ const ROW = {
   challenge_id: 'c1',
   stage_id: 's1',
   published_at: null,
+  locked: false,
   follows_default: true,
   python_version: '3.12',
   requirements: 'pandas==2.3.3',
@@ -81,13 +82,11 @@ describe('StageEnvironmentSection', () => {
     );
   });
 
-  it('locks a published stage', () => {
-    renderWithProviders(
-      <Harness row={{ ...ROW, follows_default: false, published_at: '2026-01-01T00:00:00Z' }} />,
-    );
+  it('locks the stage the API marks locked', () => {
+    renderWithProviders(<Harness row={{ ...ROW, follows_default: false, locked: true }} />);
     expect(
       screen.getByText(
-        "This stage's workspaces are published, so its environment and compute are locked.",
+        'This stage has started or its workspaces are published, so its environment and compute are locked.',
       ),
     ).toBeInTheDocument();
     expect(screen.getByLabelText("Use the competition's environment and compute")).toBeDisabled();

@@ -255,6 +255,7 @@
     "ERR_ENVIRONMENT_NOT_ENABLED": "This task has no workspace.",
     "ERR_ENVIRONMENT_SYNC_FAILED": "The workspaces could not be synchronised with nanoColab.",
     "ERR_ENVIRONMENT_LOCKED": "The workspaces are published, so this can no longer change.",
+    "ERR_ENVIRONMENT_FROZEN": "The environment and compute are frozen: the stage has started or its workspaces are published.",
     "ERR_ENVIRONMENT_NOT_OPEN": "The workspace is not open right now.",
     "ERR_ENVIRONMENT_PREPARING": "The workspace is being prepared. Please try again shortly.",
     "ERR_ENVIRONMENT_FULL": "The workspaces have no free places left.",
@@ -858,9 +859,9 @@
       "workspace_settings_link": "Edit workspace settings",
       "environment": {
         "title": "Environment and compute",
-        "hint": "A stage starts with the competition's. Give it its own until its workspaces are published.",
+        "hint": "A stage starts with the competition's. Give it its own until the stage starts or its workspaces are published.",
         "use_default": "Use the competition's environment and compute",
-        "locked": "This stage's workspaces are published, so its environment and compute are locked.",
+        "locked": "This stage has started or its workspaces are published, so its environment and compute are locked.",
         "not_set": "The competition has no environment and compute yet. Save them in the competition's settings first."
       }
     },
@@ -1329,6 +1330,8 @@
       "learn_more_label": "Learn more about student workspaces",
       "locked": "All stages are published, so these settings are locked.",
       "locked_competition": "The workspaces are published, so these settings are locked.",
+      "environment_locked": "Every stage has started or is published, so the environment and compute are locked.",
+      "environment_locked_competition": "The competition has started or its workspaces are published, so its environment and compute are locked.",
       "differs": {
         "python_version": "Python version",
         "packages": "packages",

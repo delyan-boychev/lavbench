@@ -35,7 +35,7 @@ export default function StageEnvironmentSection({
   const fieldId = useId();
   if (!workspacesOffered(catalog)) return null;
 
-  const locked = Boolean(row?.published_at);
+  const locked = Boolean(row?.locked);
   const disabled = locked || !draft;
   const set = (key, value) => {
     if (!draft) return;

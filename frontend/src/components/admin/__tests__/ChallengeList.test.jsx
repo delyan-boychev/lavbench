@@ -625,12 +625,12 @@ describe('ChallengeList role-based actions', () => {
       expect(screen.getByTestId('stage-form')).toBeInTheDocument();
     });
 
-    it('locks the section once the stage is published', async () => {
-      await openStage('admin', [{ ...row, published_at: '2026-01-01T00:00:00Z' }]);
+    it('locks the section when the API marks the stage locked', async () => {
+      await openStage('admin', [{ ...row, locked: true }]);
       const section = screen.getByTestId('stage-environment');
       expect(
         within(section).getByText(
-          "This stage's workspaces are published, so its environment and compute are locked.",
+          'This stage has started or its workspaces are published, so its environment and compute are locked.',
         ),
       ).toBeInTheDocument();
       expect(

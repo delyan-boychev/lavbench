@@ -17,8 +17,9 @@ const GUIDE_SECTION = '10';
 
 /**
  * The environment, compute and student workspaces of the competition forms, saved with them.
- * `settingLocked` comes from the environment list (null while it loads keeps the fields
- * disabled); `reveal` scrolls to the section and focuses its heading when the form opens.
+ * `settingLocked` (every stage published) and `environmentLocked` (every stage's environment
+ * frozen) come from the environment list, null while it loads keeps the fields disabled;
+ * `reveal` scrolls to the section and focuses its heading when the form opens.
  * @param {{
  *   draft: import('../../utils/workspaceSetting').WorkspaceDraft,
  *   onChange: (draft: import('../../utils/workspaceSetting').WorkspaceDraft) => void,
@@ -26,6 +27,7 @@ const GUIDE_SECTION = '10';
  *   timezone: string,
  *   environments?: any[],
  *   settingLocked?: boolean | null,
+ *   environmentLocked?: boolean | null,
  *   hasStages?: boolean,
  *   differences?: { stage_title: string, differs: string[] }[],
  *   reveal?: boolean,
@@ -40,6 +42,7 @@ export default function WorkspaceSettingsSection({
   timezone,
   environments = [],
   settingLocked = false,
+  environmentLocked = false,
   hasStages = false,
   differences = [],
   reveal = false,
@@ -78,8 +81,9 @@ export default function WorkspaceSettingsSection({
     onChange({ ...draft, [key]: value });
   };
   const locked = settingLocked === true;
-  // Until the lock is known the fields stay disabled instead of flickering
+  // Until the locks are known the fields stay disabled instead of flickering
   const disabled = settingLocked !== false;
+  const environmentDisabled = environmentLocked !== false;
   // Rows without an id have nothing built yet
   const builds = environments.filter((env) => env.id);
   const limits = data?.workspace_gib;
@@ -102,12 +106,20 @@ export default function WorkspaceSettingsSection({
             : t('environment.setting.environment_hint')}
         </p>
       </div>
-      {locked && (
+      {locked ? (
         <Notice tone="warning">
           {hasStages
             ? t('environment.setting.locked')
             : t('environment.setting.locked_competition')}
         </Notice>
+      ) : (
+        environmentLocked && (
+          <Notice tone="warning">
+            {hasStages
+              ? t('environment.setting.environment_locked')
+              : t('environment.setting.environment_locked_competition')}
+          </Notice>
+        )
       )}
       {differences.length > 0 && (
         <Notice tone="warning">
@@ -130,7 +142,7 @@ export default function WorkspaceSettingsSection({
         value={draft}
         onChange={set}
         catalog={catalog}
-        disabled={disabled}
+        disabled={environmentDisabled}
         errors={errors}
       />
       {builds.length > 0 && (

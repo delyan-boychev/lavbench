@@ -65,6 +65,9 @@ class EnvironmentResponse(BaseModel):
     follows_default: bool = Field(
         description="The stage uses the competition's environment and compute"
     )
+    locked: bool = Field(
+        description="The environment and compute are frozen: published, or the stage started"
+    )
     python_version: str
     requirements: str
     profile_id: str
@@ -96,7 +99,10 @@ class EnvironmentResponse(BaseModel):
 
 class EnvironmentListResponse(BaseModel):
     environments: list[EnvironmentResponse]
-    setting_locked: bool
+    setting_locked: bool = Field(description="Every stage is published")
+    environment_locked: bool = Field(
+        description="Every stage's environment and compute are frozen"
+    )
 
     model_config = RESPONSE_CONFIG
 
