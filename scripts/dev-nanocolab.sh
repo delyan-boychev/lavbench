@@ -30,19 +30,47 @@ mkdir -p "$state/logs" "$state/uploads"
 chmod 700 "$state"
 
 # ── nanoColab ──
-if ! kind get clusters 2>/dev/null | grep -qx nanocolab-local; then
-  echo "Starting nanoColab's kind cluster (about 6 minutes the first time)"
+# up.sh bakes these into the cluster; the last values given are kept for later runs of up.sh
+settings="$state/nanocolab-settings"
+wanted=()
+for name in LAVBENCH_ORIGIN NANOCOLAB_JUPYTERHUB_PUBLIC_URL NANOCOLAB_WORKSPACE_RESOURCE_SCALE; do
+  saved="$(sed -n "s/^$name=//p" "$settings" 2>/dev/null || true)"
+  if [[ -z "${!name:-}" && -n "$saved" ]]; then export "$name=$saved"; fi
+  if [[ -n "${!name:-}" ]]; then wanted+=("$name=${!name}"); fi
+done
+wanted_text="$(printf '%s\n' "${wanted[@]}")"
+# nanoColab prints the API URL and key for LavBench once up.sh has generated them
+nanocolab_var() {
+  (
+    unset NANOCOLAB_API_URL NANOCOLAB_API_KEY
+    eval "$("$nanocolab_root/deploy/local/lavbench.env.sh" 2>/dev/null)"
+    printf '%s' "${!1:-}"
+  )
+}
+nanocolab_healthy() {
+  local url
+  url="$(nanocolab_var NANOCOLAB_API_URL)"
+  [[ -n "$url" ]] && curl -fsS --max-time 5 "$url/healthz" >/dev/null 2>&1
+}
+wait_healthy() {
+  local _
+  for _ in $(seq 1 "$1"); do
+    if nanocolab_healthy; then return 0; fi
+    sleep 2
+  done
+  return 1
+}
+# After a reboot the existing cluster needs a minute or two before its API answers again
+if kind get clusters 2>/dev/null | grep -qx nanocolab-local; then wait_healthy 60 || true; fi
+if ! nanocolab_healthy || [[ "$wanted_text" != "$(cat "$settings" 2>/dev/null || true)" ]]; then
+  echo "Starting nanoColab with its deploy/local/up.sh (about 6 minutes the first time)"
   "$nanocolab_root/deploy/local/up.sh" > "$state/logs/nanocolab-up.log" 2>&1 \
     || fail "nanoColab up.sh failed, see $state/logs/nanocolab-up.log"
+  (umask 077; printf '%s\n' "$wanted_text" > "$settings")
 fi
-if ! pgrep -f "uvicorn nanocolab_api.entrypoint:" >/dev/null; then
-  nohup "$nanocolab_root/deploy/local/api.sh" > "$state/logs/nanocolab-api.log" 2>&1 &
-  echo $! >> "$state/pids"
-fi
-nanocolab_url="$(bash -c "eval \"\$('$nanocolab_root/deploy/local/lavbench.env.sh')\"; echo \$NANOCOLAB_API_URL")"
-(umask 077; bash -c "eval \"\$('$nanocolab_root/deploy/local/lavbench.env.sh')\"; printf '%s\n' \"\$NANOCOLAB_API_KEY\"" > "$state/nanocolab_api_key")
-for _ in $(seq 1 60); do curl -fsS "$nanocolab_url/healthz" >/dev/null 2>&1 && break; sleep 1; done
-curl -fsS "$nanocolab_url/healthz" >/dev/null || fail "nanoColab API did not start, see $state/logs/nanocolab-api.log"
+wait_healthy 30 || fail "the nanoColab API does not answer, see $state/logs/nanocolab-up.log"
+nanocolab_url="$(nanocolab_var NANOCOLAB_API_URL)"
+(umask 077; nanocolab_var NANOCOLAB_API_KEY > "$state/nanocolab_api_key")
 
 # ── LavBench secrets, Postgres and Redis ──
 env_file="$state/env"

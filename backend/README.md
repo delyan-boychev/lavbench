@@ -70,7 +70,7 @@ celery -A tasks.celery beat --loglevel=info
 
 ### Local stack with nanoColab
 
-`make dev-nanocolab` runs `scripts/dev-nanocolab.sh`. It starts nanoColab's local kind stack (`deploy/local/up.sh`, then `api.sh`) from a checkout at `../nano-colab` (or `NANOCOLAB_ROOT`), then LavBench: Postgres on 127.0.0.1:5433 (`LB_PG_PORT`), Redis on 127.0.0.1:6381 (`LB_REDIS_PORT`), Flask on 127.0.0.1:5001, Vite on http://localhost:5173, a Celery internal worker, a score worker, beat, and one CPU evaluation worker in Docker. Everything it writes lives in `.local-nanocolab/`, including the nanoColab API key file and the admin login it prints.
+`make dev-nanocolab` runs `scripts/dev-nanocolab.sh`. When nanoColab's API does not answer, it runs `deploy/local/up.sh` from a nanoColab checkout at `../nano-colab` (or `NANOCOLAB_ROOT`, with its `.venv` from nanoColab's `docs/local-development.md`): a kind cluster with nanoColab's API on http://localhost:8090, its Postgres, RustFS (the S3-compatible store that LavBench uploads task packages to, on 127.0.0.1:9000), JupyterHub on http://localhost:8000 and the workspace controller. nanoColab's `deploy/local/lavbench.env.sh` gives LavBench the API URL and key. Then it starts LavBench: Postgres on 127.0.0.1:5433 (`LB_PG_PORT`), Redis on 127.0.0.1:6381 (`LB_REDIS_PORT`), Flask on 127.0.0.1:5001, Vite on http://localhost:5173, a Celery internal worker, a score worker, beat, and one CPU evaluation worker in Docker. Everything it writes lives in `.local-nanocolab/`, including the nanoColab API key file and the admin login it prints.
 
 | Requirement | Version |
 | :--- | :--- |
@@ -79,7 +79,17 @@ celery -A tasks.celery beat --loglevel=info
 | kind, kubectl, helm | kind v0.33.0, kubectl v1.37.2, helm v3.22.1 (Helm 3, not 4) |
 | Machine | 8 cores, 16 GB RAM, 15 GB free disk; one workspace takes half of the kind worker node, so test one student at a time |
 
-Open LavBench at `http://localhost:5173`, not `127.0.0.1`: the Hub accepts launches only from that origin. `make e2e-nanocolab` runs the admin, student and jury paths against the stack; if nanoColab's Hub was started with another `LAVBENCH_ORIGIN`, set the same variable for it. `make dev-nanocolab-down` stops it and keeps the data; `make dev-nanocolab-down PURGE=1` also deletes LavBench's local data and nanoColab's cluster.
+Open LavBench at `http://localhost:5173`, not `127.0.0.1`: the Hub accepts launches only from that origin. `make e2e-nanocolab` runs the admin, student and jury paths against the stack; if nanoColab's Hub was started with another `LAVBENCH_ORIGIN`, set the same variable for it.
+
+`up.sh` writes three settings into the cluster; set them when you start the stack, for example `LAVBENCH_ORIGIN=https://lavbench.example NANOCOLAB_JUPYTERHUB_PUBLIC_URL=https://hub.example make dev-nanocolab` when both are served under other names. The script keeps the last values in `.local-nanocolab/nanocolab-settings` and runs `up.sh` again when they change, so a later start, after a reboot for example, keeps them.
+
+| Variable | Default | Purpose |
+| :--- | :--- | :--- |
+| `LAVBENCH_ORIGIN` | `http://localhost:5173` | The only origin the Hub accepts launches from |
+| `NANOCOLAB_JUPYTERHUB_PUBLIC_URL` | `http://localhost:8000` | The Hub address nanoColab gives LavBench for launches |
+| `NANOCOLAB_WORKSPACE_RESOURCE_SCALE` | 1 | The share of the event profile's CPU and memory each workspace gets (above 0, at most 1); lower it only on a machine too small for one workspace |
+
+`make dev-nanocolab-down` stops LavBench and keeps its data. nanoColab's cluster keeps running, because nanoColab's `down.sh` deletes the cluster together with its data. `make dev-nanocolab-down PURGE=1` deletes LavBench's local data and runs nanoColab's `deploy/local/down.sh --purge`, which deletes the cluster, its data and its keys.
 
 ---
 
