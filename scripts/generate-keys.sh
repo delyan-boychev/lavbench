@@ -3,6 +3,7 @@
 # Called by make setup. Prompts for server address, HTTP/HTTPS, Redis TLS.
 set -euo pipefail
 umask 077
+source "$(dirname "${BASH_SOURCE[0]}")/notebook-runner.sh"
 
 ENV_FILE=".env"
 WORKER_ENV="worker.env"
@@ -145,20 +146,8 @@ WORKER_PRIVATE_KEY="${WORKER_PRIVATE_KEY:-$(grep "^WORKER_PRIVATE_KEY=" "$ENV_FI
 echo ""
 echo "  ── Evaluation workers ────────────────────────────────────"
 echo ""
-echo "  Will evaluation workers run the notebooks of notebook tasks?"
-echo "    1) Yes: notebook and file tasks (add workers with make setup-worker)"
-echo "    2) No:  file tasks only; this server scores every submission itself"
-RUNNER_DEFAULT=1
-[ "$(read_env "NOTEBOOK_RUNNER")" = "none" ] && RUNNER_DEFAULT=2
-read -p "  Choose [${RUNNER_DEFAULT}]: " RUNNER_CHOICE
-RUNNER_CHOICE="${RUNNER_CHOICE:-$RUNNER_DEFAULT}"
-if [ "$RUNNER_CHOICE" = "2" ]; then
-  set_env "NOTEBOOK_RUNNER" "none"
-  echo "  → NOTEBOOK_RUNNER=none: notebook tasks are unavailable"
-else
-  set_env "NOTEBOOK_RUNNER" "workers"
-  echo "  → NOTEBOOK_RUNNER=workers"
-fi
+ask_notebook_runner "$(read_env "NOTEBOOK_RUNNER")"
+set_env "NOTEBOOK_RUNNER" "$NOTEBOOK_RUNNER_CHOICE"
 echo ""
 echo "  ── Remote worker configuration ──────────────────────────"
 echo ""

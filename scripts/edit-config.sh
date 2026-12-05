@@ -7,6 +7,7 @@ ENV_FILE=".env"
 WORKER_FILE="worker.env"
 PROTECTED_ENV="SECRET_KEY POSTGRES_PASSWORD REDIS_PASSWORD WORKER_PUBLIC_KEYS_JSON WORKER_CAPABILITY_SECRET EVALUATION_SPLIT_SECRET ENCRYPTION_KEY"
 PROTECTED_WORKER="CELERY_BROKER_URL WORKER_ID WORKER_PRIVATE_KEY"
+source "$(dirname "${BASH_SOURCE[0]}")/notebook-runner.sh"
 
 get_val() {
   local file="$1" key="$2"
@@ -58,8 +59,9 @@ edit_server() {
     echo "    5) CORS origins            [$(get_val "$ENV_FILE" "CORS_ORIGINS")]"
     echo "    6) Nginx port (HTTP only)  [$(get_val "$ENV_FILE" "NGINX_PORT")]"
     echo "    7) HF cache directory      [$(get_val "$ENV_FILE" "HF_CACHE_DIR")]"
-    echo "    8) Regenerate self-signed HTTPS certs"
-    echo "    9) Open in \$EDITOR"
+    echo "    8) Evaluation workers      [$(get_val "$ENV_FILE" "NOTEBOOK_RUNNER")]"
+    echo "    9) Regenerate self-signed HTTPS certs"
+    echo "   10) Open in \$EDITOR"
     echo "    0) Save and exit"
     echo ""
     read -p "  Choose: " CHOICE
@@ -96,7 +98,7 @@ edit_server() {
           set_val "$ENV_FILE" "MAIN_SERVER_URL" "https://${addr}"
           set_val "$ENV_FILE" "CORS_ORIGINS" "https://${addr}:443"
           echo "  ✔ HTTPS → ON"
-          echo "  Note: Place lavbench.crt + lavbench.key in certs/web/ or regenerate (option 8)"
+          echo "  Note: Place lavbench.crt + lavbench.key in certs/web/ or regenerate (option 9)"
         fi
         ;;
       3)
@@ -158,6 +160,11 @@ edit_server() {
         fi
         ;;
       8)
+        ask_notebook_runner "$(get_val "$ENV_FILE" "NOTEBOOK_RUNNER")"
+        set_val "$ENV_FILE" "NOTEBOOK_RUNNER" "$NOTEBOOK_RUNNER_CHOICE"
+        echo "  Apply it with make deploy-server"
+        ;;
+      9)
         if command -v openssl &>/dev/null; then
           local addr="$(get_val "$ENV_FILE" "SERVER_ADDRESS")"
           mkdir -p certs/web
@@ -170,7 +177,7 @@ edit_server() {
           echo "  [ERROR] openssl not found"
         fi
         ;;
-      9)
+      10)
         ${EDITOR:-vi} "$ENV_FILE"
         echo "  ✔ Saved"
         ;;

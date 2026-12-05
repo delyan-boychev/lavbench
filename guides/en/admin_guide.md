@@ -581,7 +581,7 @@ Every score is computed on the server, by the score worker `celery_score`, a ser
 - **Yes** (`NOTEBOOK_RUNNER=workers`, the default): both task modes are available. Add at least one evaluation worker (below). File tasks are still scored while no worker is online; notebook submissions wait for one.
 - **No** (`NOTEBOOK_RUNNER=none`): only file tasks can be created. The task editor offers only **File**, an existing notebook task shows a problem under **Task Problems** and takes no submissions, and the **System status** page does not watch for evaluation workers.
 
-To change the answer later, set `NOTEBOOK_RUNNER` in `.env` and run `make deploy-server`.
+To change the answer later, run `make edit` and choose **Evaluation workers** (or set `NOTEBOOK_RUNNER` in `.env`), then run `make deploy-server`.
 
 **Sizing the score worker.** `celery_score` scores `SCORE_WORKER_CONCURRENCY` submissions at once (default 6), with one CPU per slot and `SCORE_WORKER_MEMORY` (`6g`) in all. Size it with the rule and the measured times in the architecture document (section 11, "Capacity settings"), set the values in `.env` and run `make deploy-server`.
 
