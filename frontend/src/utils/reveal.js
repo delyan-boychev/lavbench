@@ -95,6 +95,17 @@ export function revealElement(el, { focus = null, singleColumnOnly = false } = {
 }
 
 /**
+ * The container of the list a pager turns: its nearest ancestor that holds more than the pager.
+ * @param {Element | null | undefined} pager
+ * @returns {Element | null}
+ */
+export function pagedListOf(pager) {
+  let node = pager?.parentElement ?? null;
+  while (node && node.childElementCount === 1 && node.parentElement) node = node.parentElement;
+  return node;
+}
+
+/**
  * Scroll to and focus a field, or the visible control of the widget that wraps it.
  * @param {Element | null | undefined} el
  */

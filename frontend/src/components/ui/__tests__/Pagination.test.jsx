@@ -1,9 +1,33 @@
 import React from 'react';
-import { describe, it, expect, vi } from 'vitest';
+import { beforeEach, describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import Pagination from '../Pagination';
+import { revealElement } from '../../../utils/reveal';
+
+vi.mock('../../../utils/reveal', async (importOriginal) => ({
+  ...(await importOriginal()),
+  revealElement: vi.fn(),
+}));
+
+/** A list whose pager sits in a wrapper of its own, as several pages render it. */
+function PagedList({ page, onPageChange = () => {} }) {
+  return (
+    <section data-testid="list">
+      <ul>
+        <li>row</li>
+      </ul>
+      <div>
+        <Pagination page={page} pages={3} total={30} perPage={10} onPageChange={onPageChange} />
+      </div>
+    </section>
+  );
+}
 
 describe('Pagination Component', () => {
+  beforeEach(() => {
+    vi.mocked(revealElement).mockClear();
+  });
+
   it('renders nothing when pages <= 1 and total is 0', () => {
     const { container } = render(
       <Pagination page={1} pages={1} total={0} onPageChange={() => {}} />,
@@ -79,5 +103,23 @@ describe('Pagination Component', () => {
     // Ensure both ellipses are present (rendered as "...")
     const ellipses = screen.getAllByText('...');
     expect(ellipses.length).toBe(2);
+  });
+
+  it('brings the top of its list into view when a page is picked', () => {
+    const handlePageChange = vi.fn();
+    render(<PagedList page={1} onPageChange={handlePageChange} />);
+
+    fireEvent.click(screen.getByLabelText('Next Page'));
+
+    expect(handlePageChange).toHaveBeenCalledWith(2);
+    expect(revealElement).toHaveBeenCalledTimes(1);
+    expect(revealElement).toHaveBeenCalledWith(screen.getByTestId('list'));
+  });
+
+  it('does not scroll on the first render or when the parent changes the page', () => {
+    const { rerender } = render(<PagedList page={1} />);
+    rerender(<PagedList page={3} />);
+
+    expect(revealElement).not.toHaveBeenCalled();
   });
 });

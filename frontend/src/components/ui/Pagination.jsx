@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import Button from './Button';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { pagedListOf, revealElement } from '../../utils/reveal';
 
 export default function Pagination({
   page,
@@ -13,7 +14,20 @@ export default function Pagination({
   className = '',
 }) {
   const { t } = useTranslation();
+  const rootRef = useRef(/** @type {HTMLDivElement | null} */ (null));
+  const [turns, setTurns] = useState(0);
+
+  // Only a page picked here scrolls, so the first render and a parent's own jump do not
+  useEffect(() => {
+    if (turns) revealElement(pagedListOf(rootRef.current));
+  }, [turns]);
+
   if (pages <= 1 && total === 0) return null;
+
+  const goTo = (/** @type {number} */ target) => {
+    onPageChange(target);
+    setTurns((n) => n + 1);
+  };
 
   const startIdx = total === 0 ? 0 : (page - 1) * perPage + 1;
   const endIdx = Math.min(page * perPage, total);
@@ -50,6 +64,7 @@ export default function Pagination({
 
   return (
     <div
+      ref={rootRef}
       className={`flex flex-col sm:flex-row justify-between items-center gap-4 mt-4 pt-4 border-t border-slate-800 text-xs text-slate-400 ${className}`}
     >
       {/* Item Range Label */}
@@ -74,7 +89,7 @@ export default function Pagination({
           variant="secondary"
           className="btn-sm px-2.5 py-1.5 min-h-8 min-w-8"
           disabled={page <= 1}
-          onClick={() => onPageChange(page - 1)}
+          onClick={() => goTo(page - 1)}
           title={t('common.prev_page')}
           aria-label={t('common.prev_page')}
         >
@@ -97,7 +112,7 @@ export default function Pagination({
               <button
                 key={`page-${p}`}
                 type="button"
-                onClick={() => onPageChange(p)}
+                onClick={() => goTo(p)}
                 aria-current={isCurrent ? 'page' : undefined}
                 className={`w-8 h-8 flex items-center justify-center rounded-lg font-semibold border text-[11px] transition-all cursor-pointer ${
                   isCurrent
@@ -116,7 +131,7 @@ export default function Pagination({
           variant="secondary"
           className="btn-sm px-2.5 py-1.5 min-h-8 min-w-8"
           disabled={page >= pages}
-          onClick={() => onPageChange(page + 1)}
+          onClick={() => goTo(page + 1)}
           title={t('common.next_page')}
           aria-label={t('common.next_page')}
         >
