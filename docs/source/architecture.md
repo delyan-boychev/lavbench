@@ -642,7 +642,7 @@ Before this change, beat sent the maintenance jobs to `gpu_queue` too, where a s
 
 ## 12. nanoColab Environments
 
-LavBench drives nanoColab's `/v1` API; nanoColab never calls LavBench. The contract is nanoColab's OpenAPI file, vendored at `backend/tests/contracts/nanocolab-v1.openapi.json`, and `docs/source/ops/nanocolab-integration.md` records the rest. With `NANOCOLAB_API_URL` unset, every environment route answers `ERR_NANOCOLAB_DISABLED` (404), except `GET /api/environment/images`, which answers `available: false` so the admin forms leave the workspace section out. Every challenge payload carries `workspaces_enabled` (nanoColab configured and the competition's workspaces on); the student task page requests its environment and opens the live stream only when it is true.
+LavBench drives nanoColab's `/v1` API; nanoColab never calls LavBench. The contract is nanoColab's OpenAPI file, vendored at `backend/tests/contracts/nanocolab-v1.openapi.json` and compared with nano-colab's `dev` by the CI job `nanocolab-contract`, and `docs/source/ops/nanocolab-integration.md` records the rest. With `NANOCOLAB_API_URL` unset, every environment route answers `ERR_NANOCOLAB_DISABLED` (404), except `GET /api/environment/images`, which answers `available: false` so the admin forms leave the workspace section out. Every challenge payload carries `workspaces_enabled` (nanoColab configured and the competition's workspaces on); the student task page requests its environment and opens the live stream only when it is true.
 
 | Piece | Where | What it does |
 | :--- | :--- | :--- |

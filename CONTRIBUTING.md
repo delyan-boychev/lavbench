@@ -178,6 +178,23 @@ API response types use precise paths from the generated file:
 paths['/api/endpoint']['method']['responses']['200']['content']['application/json']
 ```
 
+## The nanoColab contract snapshot
+
+`backend/tests/contracts/nanocolab-v1.openapi.json` is a copy of nanoColab's `docs/api/nanocolab-v1.openapi.json`; the contract tests check LavBench's client and its test fake against it. The CI job `nanocolab-contract` reads the same file from nanoColab's `dev` branch and fails when the two differ. `backend/scripts/check_nanocolab_contract.py` compares them after sorting object keys and lists of plain values (enums, required fields, problem codes), so a change of order or formatting alone passes. The job is advisory, not a required check: a red result means the snapshot needs a refresh, not that the pull request is wrong.
+
+**Refresh the snapshot** when the job fails, in the same pull request as the client changes the new contract needs:
+
+```bash
+git -C ../nano-colab fetch origin
+git -C ../nano-colab show origin/dev:docs/api/nanocolab-v1.openapi.json > backend/tests/contracts/nanocolab-v1.openapi.json
+git -C ../nano-colab rev-parse origin/dev                      # PINNED_COMMIT
+sha256sum backend/tests/contracts/nanocolab-v1.openapi.json    # PINNED_SHA256
+```
+
+Then set `PINNED_COMMIT` and `PINNED_SHA256` in `backend/tests/test_nanocolab_contract_pytest.py`, read "What changed for LavBench" in nanoColab's `docs/api/README.md`, adapt the client, the test fake (`backend/tests/helpers/nanocolab_fake.py`) and `PROBLEM_TO_ERR`, run the backend tests, and update the contract version and commit in `docs/source/ops/nanocolab-integration.md`. `python3 backend/scripts/check_nanocolab_contract.py <file>` compares the snapshot with any copy of the contract.
+
+**The token.** nanoColab's repository is private, so the job reads it with a fine-grained personal access token stored as the repository secret `NANOCOLAB_CONTRACT_TOKEN` (Settings, Secrets and variables, Actions, New repository secret). A fine-grained token reaches only repositories of its resource owner, so the owner of nanoColab's repository creates it, with access to that repository only and the repository permission Contents: Read-only; renew it before it expires. Without the secret, in forks and in Dependabot pull requests, the job skips with a notice instead of failing.
+
 ## Security
 
 The platform evaluates untrusted competitor code in hardened Docker containers. When modifying the execution pipeline (`backend/tasks/task_modules/submission_runner.py`), ensure that:
