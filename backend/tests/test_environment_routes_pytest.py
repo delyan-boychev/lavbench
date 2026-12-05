@@ -2481,7 +2481,19 @@ def test_the_setup_warns_while_a_test_stage_differs_from_a_contest_stage(
         profile_id="cpu-standard",
     )
     assert changed.status_code == 200, changed.get_json()
-    assert differences() == [{"stage_title": "Round 1", "differs": ["python_version", "compute"]}]
-    assert environment_service.differences_from_test_stage(sample_challenge) == differences()
+    expected = [{"stage_title": "Round 1", "differs": ["python_version", "compute"]}]
+    assert differences() == expected
+    assert environment_service.differences_from_test_stage(sample_challenge) == expected
+    # The same pins in another order, with a comment, are the same packages
+    own = {"use_default": False, "python_version": "3.13", "profile_id": "cpu-standard"}
+    reordered = "# The warm-up\npyarrow==22.0.0\npandas==2.3.3"
+    changed = _set_stage(client, admin, sample_challenge, warm_up, **own, requirements=reordered)
+    assert changed.status_code == 200, changed.get_json()
+    assert differences() == expected
+    changed = _set_stage(
+        client, admin, sample_challenge, warm_up, **own, requirements="pandas==2.3.3"
+    )
+    assert changed.status_code == 200, changed.get_json()
+    assert differences()[0]["differs"] == ["python_version", "packages", "compute"]
     assert _set_stage(client, admin, sample_challenge, warm_up, use_default=True).status_code == 200
     assert differences() == []
