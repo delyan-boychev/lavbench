@@ -1439,7 +1439,7 @@ def main() -> int:
                 api.send("DELETE", f"/api/tasks/{ce_file_tid}")
 
             if worker_ok:
-                # ── 15b. Asset pipeline (cache, rebuild) ──
+                # ── 15b. Asset pipeline (cache, re-upload) ──
                 section("15b. Asset pipeline (worker-backed)")
                 code, data = api.send("POST", "/api/challenges",
                                       {"title": "smoke-asset-pipeline",
@@ -1533,7 +1533,7 @@ def main() -> int:
                       and isinstance(score, (int, float)) and abs(float(score) - 0.0) < 1e-6,
                       f"status={sub.get('status')} score={score}")
 
-                # (b) rebuild published mid-execution must not kill/poison the
+                # (b) a file re-uploaded mid-execution must not kill or poison the
                 # in-flight run; it completes with the data it read at start.
                 code, data = api.create_task(
                     pipe_cid,
@@ -1571,11 +1571,11 @@ def main() -> int:
                       running, f"status={d2.get('status') if isinstance(d2, dict) else d2} "
                                f"detail={d2.get('detailed_status') if isinstance(d2, dict) else ''}")
                 code, data = api.put_raw(f"/api/tasks/{mid_tid}/files/data.txt", b"9")
-                check("15b: rebuild-trigger PUT mid-run 200",
+                check("15b: re-upload PUT mid-run 200",
                       code == 200 and isinstance(data, dict))
                 reached, sub = poll_submission(api, mid_sid, poll_timeout=900.0)
                 score = sub.get("public_score") if isinstance(sub, dict) else None
-                check("15b: in-flight run survives rebuild (completed, score 1.0)",
+                check("15b: in-flight run survives the re-upload (completed, score 1.0)",
                       reached and sub.get("status") == "completed"
                       and isinstance(score, (int, float)) and abs(float(score) - 1.0) < 1e-6,
                       f"status={sub.get('status')} score={score}")

@@ -667,7 +667,7 @@ def run_notebook_submission(
             f.write(user_code)
             os.fchmod(f.fileno(), 0o644)
 
-        # Phase 2: Build / Prepare environment (image pre-built by worker startup)
+        # Phase 2: Docker must be available before the image is pulled
         docker_available = check_docker_available()
         if not docker_available:
             logs.append(
