@@ -24,6 +24,7 @@ logger = logging.getLogger(__name__)
 _REASONS = {
     "EVALUATOR_INVALID_SCRIPT": "evaluator_invalid_script",
     "EVALUATOR_EXECUTION_FAILED": "evaluator_crashed",
+    "EVALUATOR_PROCESS_CRASHED": "evaluator_crashed",
     "EVALUATOR_TIMEOUT": "evaluator_timeout",
     "EVALUATOR_INVALID_OUTPUT": "evaluator_invalid_output",
     "EVALUATOR_METRIC_MISSING": "evaluator_metric_missing",

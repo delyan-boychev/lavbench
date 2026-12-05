@@ -6,6 +6,7 @@ included) before any of the script's code. Usage: ``launcher.py CONFIG_JSON SCRI
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import json
 import os
@@ -15,6 +16,7 @@ import runpy
 import signal
 import struct
 import sys
+import traceback
 from typing import Any
 
 # Exit status when the sandbox cannot be applied; the script never ran
@@ -381,8 +383,35 @@ def main(argv: list[str]) -> None:
         sys.stderr.write(f"The sandbox could not be applied: {exc}\n")
         sys.stderr.flush()
         os._exit(SANDBOX_UNAVAILABLE_EXIT)
-    sys.argv = argv[2:]
-    runpy.run_path(sys.argv[0], run_name="__main__")
+    status = run_script(argv[2:])
+    for flush in (sys.stdout.flush, sys.stderr.flush, lambda: _libc().fflush(None)):
+        with contextlib.suppress(Exception):
+            flush()
+    # No interpreter teardown: a native thread asking for the GIL then aborts the process
+    os._exit(status & 0xFF)
+
+
+def run_script(argv: list[str]) -> int:
+    """Run ``argv[0]`` as ``python SCRIPT ARGS...`` would and return its exit status."""
+    sys.argv = argv
+    try:
+        runpy.run_path(argv[0], run_name="__main__")
+    except SystemExit as exc:
+        return exit_status(exc.code)
+    except BaseException:
+        traceback.print_exc()
+        return 1
+    return 0
+
+
+def exit_status(code: object) -> int:
+    """The status the interpreter gives ``sys.exit(code)``, printing a non-int code."""
+    if code is None:
+        return 0
+    if isinstance(code, int):
+        return code
+    sys.stderr.write(f"{code}\n")
+    return 1
 
 
 if __name__ == "__main__":

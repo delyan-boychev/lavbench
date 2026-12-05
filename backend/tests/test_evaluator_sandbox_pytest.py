@@ -11,6 +11,7 @@ import sys
 import textwrap
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pandas as pd
 import pytest
@@ -19,9 +20,13 @@ from config import Config
 from services.evaluation import EvaluationError
 from services.evaluation.custom_evaluator import run_custom_evaluator_splits
 from utils import limited_launcher
-from utils.limited_process import LimitedResult
+from utils.limited_process import LimitedResult, Sandbox, run_limited
 
 SECRET = "lavbench-sandbox-probe-7f3a"
+# The score worker's default concurrency (SCORE_WORKER_CONCURRENCY)
+SCORE_SLOTS = 6
+# Runs of the opt-in stress test, e.g. LAVBENCH_SANDBOX_STRESS_RUNS=300
+STRESS_RUNS = int(os.environ.get("LAVBENCH_SANDBOX_STRESS_RUNS", "0"))
 
 
 def _frames() -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -351,7 +356,11 @@ class TestProcesses:
                 """
             )
         except EvaluationError as exc:
-            assert exc.code in {"EVALUATOR_EXECUTION_FAILED", "EVALUATOR_TIMEOUT"}
+            assert exc.code in {
+                "EVALUATOR_EXECUTION_FAILED",
+                "EVALUATOR_PROCESS_CRASHED",
+                "EVALUATOR_TIMEOUT",
+            }
         else:
             assert result["threads"] < 100000
         assert time.monotonic() - started < 60
@@ -465,6 +474,89 @@ class TestFailClosed:
         )
         assert error.code == "EVALUATOR_PARTICIPANT_ERROR"
         assert str(error) == "The id column has gaps."
+
+    @pytest.mark.parametrize(
+        ("returncode", "output", "detail"),
+        [
+            (-6, "terminate called without an active exception", "terminate called"),
+            (-9, "", "it was stopped by SIGKILL."),
+        ],
+    )
+    def test_a_child_killed_by_a_signal_is_a_crash(self, mocker, returncode, output, detail):
+        mocker.patch(
+            "services.evaluation.custom_evaluator.run_limited",
+            return_value=LimitedResult(returncode, False, output),
+        )
+        error = _fails("return {'score': 1.0}")
+        assert error.code == "EVALUATOR_PROCESS_CRASHED"
+        assert error.detail.startswith(detail)
+
+
+def _launch(tmp_path, script: str) -> LimitedResult:
+    """Run *script* through the launcher, sandboxed, with the evaluator's limits."""
+    workdir = tmp_path / "run"
+    workdir.mkdir()
+    return run_limited(
+        script,
+        [],
+        str(workdir),
+        python=sys.executable,
+        memory_mb=Config.CUSTOM_EVALUATOR_MEMORY_MB,
+        time_limit=60,
+        max_file_bytes=1024 * 1024,
+        sandbox=Sandbox(read=()),
+    )
+
+
+class TestLauncherExit:
+    def test_a_crash_in_interpreter_teardown_cannot_fail_a_finished_run(self, tmp_path):
+        # Stands in for a native thread pool that aborts the process during finalization
+        run = _launch(tmp_path, "import atexit, os\natexit.register(os.abort)\nprint('done')\n")
+        assert (run.returncode, run.output_tail) == (0, "done")
+
+    @pytest.mark.parametrize(
+        ("script", "returncode", "output"),
+        [
+            ("import sys\nsys.exit(5)\n", 5, ""),
+            ("raise SystemExit('bad input')\n", 1, "bad input"),
+            ("raise RuntimeError('boom')\n", 1, "RuntimeError: boom"),
+            ("import sys\nsys.stdout.write('partial')\n", 0, "partial"),
+        ],
+    )
+    def test_the_exit_status_and_output_are_the_scripts(self, tmp_path, script, returncode, output):
+        run = _launch(tmp_path, script)
+        assert run.returncode == returncode
+        assert run.output_tail.endswith(output)
+
+
+def _score_burst(runs: int) -> list[dict[str, float] | EvaluationError]:
+    """Score *runs* evaluators, SCORE_SLOTS at a time, as the score worker does."""
+    body = """
+    merged = submission.merge(labels, on="id")
+    return {"score": float((merged["pred"] < merged["y"]).mean())}
+    """
+
+    def one(_: int) -> dict[str, float] | EvaluationError:
+        try:
+            return _run(body, time_limit=120)
+        except EvaluationError as exc:
+            return exc
+
+    with ThreadPoolExecutor(SCORE_SLOTS) as pool:
+        return list(pool.map(one, range(runs)))
+
+
+class TestConcurrency:
+    def test_a_burst_of_evaluators_all_score(self):
+        results = _score_burst(2 * SCORE_SLOTS)
+        assert results == [{"score": 1.0}] * (2 * SCORE_SLOTS)
+
+    @pytest.mark.skipif(STRESS_RUNS <= 0, reason="set LAVBENCH_SANDBOX_STRESS_RUNS to run")
+    def test_a_long_series_of_bursts_all_score(self):
+        results = _score_burst(STRESS_RUNS)
+        failures = [str(r) for r in results if isinstance(r, EvaluationError)]
+        assert failures == []
+        assert results == [{"score": 1.0}] * STRESS_RUNS
 
 
 class TestFilter:
