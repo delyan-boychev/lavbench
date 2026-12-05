@@ -412,10 +412,17 @@ def stream_environment(
     """Signal ``{"event": "update"}`` when an environment of the competition changes (SSE)."""
     db.get_or_404(Challenge, challenge_id)
     user_id = request.user["user_id"]
-    if request.user["role"] == "competitor" and not ensure_registered(user_id, challenge_id):
-        return err("ERR_NOT_REGISTERED", 403)
+    channel = environment_channel(challenge_id)
+    # A student also hears their own workspace, the staff every student's
+    if request.user["role"] == "competitor":
+        if not ensure_registered(user_id, challenge_id):
+            return err("ERR_NOT_REGISTERED", 403)
+        mine = environment_channel(challenge_id, user_id)
+        stream = signal_stream(channel, user_id, also=[mine])
+    else:
+        stream = signal_stream(channel, user_id, patterns=[environment_channel(challenge_id, "*")])
     db.session.remove()
-    return sse_response(signal_stream(environment_channel(challenge_id), user_id))
+    return sse_response(stream)
 
 
 def _student_task(task_id: Any) -> Task | ErrorResult:
