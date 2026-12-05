@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import logging
-import re
-from typing import Any, TypeGuard
+from typing import Any
 
 from flask import Response
 
@@ -18,6 +17,7 @@ from services.environment_resolver import (
 from services.nanocolab_client import NanoColabClient, NanoColabError
 from services.nanocolab_problems import nanocolab_error
 from utils.error_utils import err, with_retry_after
+from utils.image_digest import pins_a_digest
 
 logger = logging.getLogger(__name__)
 
@@ -33,14 +33,6 @@ ACTIVE_STATES = BUILDING_STATES | {WAITING}
 # nanoColab's lock refusals with their own reason; the rest share lock_refused
 LOCK_REASONS = {"LOCK_TOO_LARGE": "lock_too_large", "LOCK_TORCH_INDEX": "torch_index"}
 RESOLVE_RETRY_SECONDS = 30
-# <registry>/<repository>@sha256:<64 hex>: a digest names one image, so no tag can move it.
-# At most 473 characters, so it fits the stored column
-DIGEST_REFERENCE = re.compile(r"^[a-z0-9][a-z0-9._:/-]{0,400}@sha256:[0-9a-f]{64}$")
-
-
-def pins_a_digest(reference: Any) -> TypeGuard[str]:
-    """The image reference names one image by its digest."""
-    return isinstance(reference, str) and bool(DIGEST_REFERENCE.fullmatch(reference))
 
 
 def minor_version(python: str) -> str:
