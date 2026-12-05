@@ -141,7 +141,7 @@ def create_app() -> Flask:
         )
         limit = Config.MAX_SUBMISSION_REQUEST_BYTES if is_submission else None
         if request.method == "POST" and request.path.endswith("/submit-file"):
-            # nginx passes this body through unbuffered: two exported files plus the framing
+            # Two exported files plus the framing; nginx caps a little above this
             limit = 2 * Config.NANOCOLAB_EXPORT_MAX_BYTES + MULTIPART_FRAMING_BYTES
         elif request.path.startswith("/api/worker/report/"):
             limit = Config.MAX_WORKER_REPORT_BYTES

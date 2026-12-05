@@ -13,6 +13,7 @@ import redis
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from flask import Flask, jsonify
 
+import app as app_module
 from config import Config
 from utils import cache_utils
 
@@ -249,11 +250,13 @@ class TestServerAndProxySettings:
         dockerfile = _read("frontend", "Dockerfile")
         assert "COPY nginx.site.conf /etc/nginx/lavbench-site.conf" in dockerfile
 
-    def test_nginx_streams_a_file_submission_to_the_backend(self):
+    def test_nginx_buffers_a_file_submission_and_caps_above_the_backend(self):
         site = _read("frontend", "nginx.site.conf")
         upload = site.split("/submit-file$", 1)[1].split("proxy_pass", 1)[0]
-        assert "client_max_body_size 0;" in upload
-        assert "proxy_request_buffering off;" in upload
+        # Buffered, so a slow competitor never holds a backend connection or the submit lock
+        assert "proxy_request_buffering" not in upload
+        cap = int(re.search(r"client_max_body_size (\d+)m;", upload).group(1)) * 1024 * 1024
+        assert cap >= 2 * Config.NANOCOLAB_EXPORT_MAX_BYTES + app_module.MULTIPART_FRAMING_BYTES
 
     def test_nginx_raises_its_descriptor_and_connection_limits(self):
         main = _read("frontend", "nginx.main.conf")
