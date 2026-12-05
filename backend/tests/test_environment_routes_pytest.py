@@ -2305,6 +2305,10 @@ def test_a_failed_build_refuses_publish_until_an_admin_retries(
         "digest": None,
     }
     assert body["status"]["code"] == "ERR_ENVIRONMENT_BUILD_FAILED"
+    # The jury sees the code, not nanoColab's text
+    seen = _get(client, auth_headers(jury_token), sample_challenge, stage).get_json()
+    assert (seen["build"]["error_code"], seen["build"]["error"]) == ("BUILD_FAILED", None)
+    assert seen["status"]["message"] is None
     refused = _publish(client, admin, sample_challenge, env_id)
     assert (refused.status_code, refused.get_json()["code"]) == (
         409,
