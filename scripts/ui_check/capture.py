@@ -132,6 +132,24 @@ TEN_METRICS = {
         "rmse",
     )
 }
+# A baseline that no longer fits new labels, with the fields its text is filled from
+TASK_PROBLEM_ALERT = {
+    "key": "TASK_PROBLEM:ui-check:ERR_BASELINE_SUBMISSION_MISMATCH",
+    "severity": "error",
+    "code": "TASK_PROBLEM",
+    "params": {
+        "task": "Iris",
+        "challenge": "UI check",
+        "problem": "ERR_BASELINE_SUBMISSION_MISMATCH",
+        "reason": "ids_mismatch",
+        "detail": "1 of the 3 expected ids are missing.",
+        "expected_ids": 3,
+        "missing_ids": 1,
+        "unexpected_ids": 1,
+    },
+    "since": None,
+    "link": {"section": "competition-mgmt", "challenge_id": None, "task_id": None},
+}
 # What the api_edit step changes in an answer, for states the seed does not produce
 EDITS = {
     "task_problems": lambda body: _set_all(
@@ -143,9 +161,14 @@ EDITS = {
     ),
     "archived": lambda body: _set_all(body["items"], is_archived=True),
     "final_selection": lambda body: body.update(is_final_selection=True),
+    "task_problem_alert": lambda body: body["alerts"].insert(0, TASK_PROBLEM_ALERT),
     "baseline": lambda body: body.update(is_baseline=True),
 }
 BUSY = {"error": "The server is busy.", "code": "ERR_SERVICE_BUSY"}
+ARCHIVED = {
+    "message": "Competition has been successfully archived!",
+    "challenge": {"is_archived": True},
+}
 
 
 def file_task_scenarios() -> list[tuple]:
@@ -611,6 +634,28 @@ def message_scenarios() -> list[tuple]:
                 [("api_edit", detail, "final_selection"), ("text", alias), ("sub", sub)],
                 {},
             ),
+            # Answered by the check, so the seeded competition stays open
+            (
+                role,
+                "competition-archive-toast",
+                "/admin",
+                [
+                    ("api_answer", r"/api/challenges/[^/]+/archive$", 200, ARCHIVED),
+                    MGMT,
+                    ("button", "admin.archive"),
+                ],
+                {},
+            ),
+            (
+                role,
+                "status-task-problem-reason",
+                "/admin",
+                [
+                    ("api_edit", r"/api/(admin|jury)/system-status", "task_problem_alert"),
+                    ("button", "admin.system_status"),
+                ],
+                {},
+            ),
             (
                 role,
                 "docs-load-error",
@@ -637,6 +682,16 @@ def message_scenarios() -> list[tuple]:
         200,
         {"competitors": [{"generated_username": "comp_ivo", "generated_password": "Sample-42"}]},
     )
+    for role, start in (("admin", "/admin"), ("jury", "/admin"), ("competitor", C)):
+        out.append(
+            (
+                role,
+                "auth-unavailable",
+                start,
+                [("api_answer", r"/api/auth/me$", 503, BUSY), ("reload",)],
+                {},
+            )
+        )
     out += [
         (
             "competitor",
@@ -1510,6 +1565,8 @@ def run_steps(page, context, net: Network, steps: list, lang: str, variant: str)
                     status=status, json=body
                 ),
             )
+        elif kind == "reload":
+            page.reload()
         elif kind == "login_as":
             c = SEED[step[1]]
             page.locator("input").nth(0).fill(c["user"])

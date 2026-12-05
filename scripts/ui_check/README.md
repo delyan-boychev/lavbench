@@ -129,6 +129,7 @@ Steps:
 | `("api_submit", task_id)` | Submit a correct solution through the API as the scenario's user |
 | `("api_edit", url_regex, edit)` | Pass matching API calls on, change their JSON answer with `EDITS[edit]` and reload, for states the seed does not produce (a task problem, an anonymous competitor) |
 | `("api_answer", url_regex, status, body)` | Answer matching API calls without the server, for errors and for actions that would change seeded accounts |
+| `("reload",)` | Reload the page, for example after an `api_answer` for `/api/auth/me` |
 | `("wait", ms)` | Wait a fixed time, for example for a log to stream (other steps wait for the network) |
 
 Labels come from the locale files, so a scenario works in both languages. A new seeded object
