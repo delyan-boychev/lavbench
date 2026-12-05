@@ -103,7 +103,7 @@ nltk==3.10.4
     # via
     #   -r requirements.in
     #   rouge-score
-numpy==2.5.4
+numpy==2.5.5
     # via
     #   -r requirements.in
     #   imageio
@@ -139,12 +139,12 @@ pyarrow==25.0.0
     # via -r requirements.in
 pycparser==2.23
     # via cffi
-pydantic==2.14.3
+pydantic==2.14.4
     # via
     #   -r requirements.in
     #   pydantic-extra-types
     #   spectree
-pydantic-core==2.50.4
+pydantic-core==2.50.5
     # via pydantic
 pydantic-extra-types==2.11.1
     # via -r requirements.in
@@ -158,7 +158,7 @@ python-dotenv==1.2.4
     # via -r requirements.in
 pytz==2026.2
     # via pandas
-redis==8.1.0
+redis==8.2.0
     # via -r requirements.in
 regex==2026.5.9
     # via nltk

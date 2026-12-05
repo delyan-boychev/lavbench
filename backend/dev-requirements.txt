@@ -57,7 +57,7 @@ distro==1.9.0
     # via google-genai
 execnet==2.1.2
     # via pytest-xdist
-faker==40.54.0
+faker==40.63.0
     # via -r dev-requirements.in
 filelock==4.2.10
     # via cachecontrol
@@ -129,11 +129,11 @@ pycparser==2.23
     # via
     #   -c requirements.txt
     #   cffi
-pydantic==2.14.3
+pydantic==2.14.4
     # via
     #   -c requirements.txt
     #   google-genai
-pydantic-core==2.50.4
+pydantic-core==2.50.5
     # via
     #   -c requirements.txt
     #   pydantic
