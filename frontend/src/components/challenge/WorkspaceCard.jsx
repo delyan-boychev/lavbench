@@ -12,20 +12,25 @@ import {
 } from '../../context/EnvironmentLiveContext';
 import { isEnvironmentHidden, useTaskEnvironmentQuery } from '../../hooks/useEnvironmentQuery';
 import { useLaunchWorkspace } from '../../hooks/useEnvironmentMutations';
+import { useServerClock } from '../../hooks/useServerClock';
 import { formatDateTime } from '../../utils/formatDate';
 import { openWorkspaceWindow, postLaunchForm } from '../../utils/workspaceLaunch';
 
 const STATES = new Set(['not_open', 'preparing', 'ready', 'unknown', 'closed']);
 const OPENABLE = new Set(['ready', 'unknown']);
 const MAX_TIMER_MS = 2 ** 31 - 1;
-// After the end the card re-checks until the server reports it closed (client clocks drift)
+// After the close the card re-checks until the server reports it closed
 const CLOSE_RECHECK_MS = 5_000;
 const CLOSE_RECHECKS = 12;
 
 /**
  * The student's workspace card; nothing renders until the API reports an environment.
  * Without workspaces on the competition it makes no request and opens no stream.
- * @param {{ task: { id: string, challenge_id: string }, enabled: boolean, timezone?: string }} props
+ * @param {{
+ *   task: { id: string, challenge_id: string, window?: { state?: string } | null },
+ *   enabled: boolean,
+ *   timezone?: string,
+ * }} props
  */
 export default function WorkspaceCard({ task, enabled, timezone = 'UTC' }) {
   const refetchInterval = useEnvironmentLiveInterval(task.challenge_id);
@@ -46,7 +51,7 @@ function stateLine(env, t, timezone) {
   // Past its start but not published: the badge says "Not open yet" and no past time is shown
   if (env.status === 'not_open' && env.overdue) return '';
   const start = formatDateTime(env.starts_at, timezone);
-  const end = formatDateTime(env.ends_at, timezone);
+  const end = formatDateTime(env.closes_at, timezone);
   return t(`environment.card.hint_${env.status}`, { start, end });
 }
 
@@ -54,18 +59,21 @@ function LiveWorkspaceCard({ task, env, refetch, timezone }) {
   const { t } = useTranslation();
   const { showApiError } = useApiError();
   const launch = useLaunchWorkspace();
+  const { serverNow } = useServerClock();
   const { waiting, wait } = useRetryAfter();
   const [popupBlocked, setPopupBlocked] = useState(false);
 
   const status = env.status;
-  const endsAtMs = Date.parse(env.ends_at);
+  const closesAtMs = Date.parse(env.closes_at);
   const folder = OPENABLE.has(status) && env.folder_name;
   const line = stateLine(env, t, timezone);
+  // An emergency freeze pauses submissions only; the workspace stays open through it
+  const paused = status !== 'closed' && task.window?.state === 'frozen';
 
-  // The end is not signalled by the stream, so the card re-checks until the server says closed
+  // The close is not signalled by the stream, so the card re-checks until the server says closed
   useEffect(() => {
-    if (status === 'closed' || Number.isNaN(endsAtMs)) return undefined;
-    const remaining = endsAtMs - Date.now();
+    if (status === 'closed' || Number.isNaN(closesAtMs)) return undefined;
+    const remaining = closesAtMs - serverNow();
     if (remaining > MAX_TIMER_MS) return undefined;
     let checks = 0;
     let timer;
@@ -76,7 +84,7 @@ function LiveWorkspaceCard({ task, env, refetch, timezone }) {
     };
     timer = setTimeout(check, Math.max(0, remaining) + 1000);
     return () => clearTimeout(timer);
-  }, [status, endsAtMs, refetch]);
+  }, [status, closesAtMs, refetch, serverNow]);
 
   const handleOpen = async () => {
     const win = openWorkspaceWindow(t('environment.card.opening'));
@@ -139,6 +147,14 @@ function LiveWorkspaceCard({ task, env, refetch, timezone }) {
                   </>
                 )}
                 {line}
+              </p>
+            )}
+            {paused && (
+              <p
+                style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 4 }}
+                data-testid="workspace-submissions-paused"
+              >
+                {t('environment.card.submissions_paused')}
               </p>
             )}
             {waiting && (
