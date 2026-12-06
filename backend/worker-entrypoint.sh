@@ -10,13 +10,14 @@ for dir in /var/lib/lavbench/task_images /var/lib/lavbench/workspace /var/lib/la
   fi
 done
 
-GPU_WORKER_CONCURRENCY="${GPU_WORKER_CONCURRENCY:-0}"
+# One GPU slot per device in WORKER_GPU_ID, so every GPU run can lock a device of its own
+GPU_SLOTS=$(echo "${WORKER_GPU_ID:-}" | tr ',' '\n' | grep -c '[^[:space:]]' || true)
 CPU_WORKER_CONCURRENCY="${CPU_WORKER_CONCURRENCY:-1}"
 HOST=$(hostname)
 
-if [ "$GPU_WORKER_CONCURRENCY" -gt 0 ]; then
-    echo "  → GPU worker: concurrency=$GPU_WORKER_CONCURRENCY (queue: gpu_queue)"
-    celery -A tasks.celery worker -Q gpu_queue -c "$GPU_WORKER_CONCURRENCY" \
+if [ "$GPU_SLOTS" -gt 0 ]; then
+    echo "  → GPU worker: concurrency=$GPU_SLOTS (queue: gpu_queue)"
+    celery -A tasks.celery worker -Q gpu_queue -c "$GPU_SLOTS" \
         --loglevel=info --hostname="gpu@${HOST}" &
     PID_GPU=$!
 else

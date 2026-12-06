@@ -1988,11 +1988,8 @@ export interface components {
                     [key: string]: unknown;
                 };
             } | null;
-            /**
-             * Public Eval Percentage
-             * @default null
-             */
-            public_eval_percentage: number | null;
+            /** Public Eval Percentage */
+            public_eval_percentage: number;
             /**
              * Ram Limit Mb
              * @default null
@@ -2323,7 +2320,7 @@ export interface components {
             execution_time_ms: number | null;
             /**
              * Failure Code
-             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, killed or platform; null otherwise or unknown
+             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, killed or platform; null otherwise or unknown
              * @default null
              */
             failure_code: string | null;
@@ -2983,11 +2980,8 @@ export interface components {
                     [key: string]: unknown;
                 };
             } | null;
-            /**
-             * Public Eval Percentage
-             * @default null
-             */
-            public_eval_percentage: number | null;
+            /** Public Eval Percentage */
+            public_eval_percentage: number;
             /**
              * Ram Limit Mb
              * @default null
@@ -3289,9 +3283,9 @@ export interface components {
             pip_requirements: string | null;
             /**
              * Public Eval Percentage
-             * @default null
+             * @default 30
              */
-            public_eval_percentage: number | null;
+            public_eval_percentage: number;
             /**
              * Ram Limit Mb
              * @default null
@@ -4263,11 +4257,8 @@ export interface components {
                     [key: string]: unknown;
                 };
             } | null;
-            /**
-             * Public Eval Percentage
-             * @default null
-             */
-            public_eval_percentage: number | null;
+            /** Public Eval Percentage */
+            public_eval_percentage: number;
             /**
              * Ram Limit Mb
              * @default null
@@ -5283,11 +5274,8 @@ export interface components {
              * @default null
              */
             pip_requirements: string | null;
-            /**
-             * Public Eval Percentage
-             * @default null
-             */
-            public_eval_percentage: number | null;
+            /** Public Eval Percentage */
+            public_eval_percentage: number;
             /**
              * Ram Limit Mb
              * @default null
@@ -5566,6 +5554,13 @@ export interface components {
         };
         /** MyTaskStatus */
         "MyStatusResponse.7ed3705.MyTaskStatus": {
+            /** @default null */
+            blocked: components["schemas"]["MyStatusResponse.7ed3705.SubmitBlock"] | null;
+            /**
+             * Can Submit
+             * @description Whether the quotas allow a new run now
+             */
+            can_submit: boolean;
             /** Daily Limit */
             daily_limit: number;
             /**
@@ -5602,6 +5597,25 @@ export interface components {
              * Format: uuid
              */
             task_id: string;
+        };
+        /**
+         * SubmitBlock
+         * @description The quota a new run would exceed: the error code a submit would get, and its fields.
+         */
+        "MyStatusResponse.7ed3705.SubmitBlock": {
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "ERR_DAILY_LIMIT_REACHED" | "ERR_TASK_LIMIT_REACHED" | "ERR_TOO_MANY_ACTIVE_RUNS";
+            /** Limit */
+            limit: number;
+            /**
+             * Resets At
+             * @description When the quota frees; null for active runs
+             * @default null
+             */
+            resets_at: string | null;
         };
         /** PaginatedResponse[ChallengeResponse] */
         "PaginatedResponse[ChallengeResponse].3f28e93": {
@@ -5974,11 +5988,8 @@ export interface components {
                     [key: string]: unknown;
                 };
             } | null;
-            /**
-             * Public Eval Percentage
-             * @default null
-             */
-            public_eval_percentage: number | null;
+            /** Public Eval Percentage */
+            public_eval_percentage: number;
             /**
              * Ram Limit Mb
              * @default null
@@ -6813,11 +6824,8 @@ export interface components {
                     [key: string]: unknown;
                 };
             } | null;
-            /**
-             * Public Eval Percentage
-             * @default null
-             */
-            public_eval_percentage: number | null;
+            /** Public Eval Percentage */
+            public_eval_percentage: number;
             /**
              * Ram Limit Mb
              * @default null
@@ -7015,7 +7023,7 @@ export interface components {
             execution_time_ms: number | null;
             /**
              * Failure Code
-             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, killed or platform; null otherwise or unknown
+             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, killed or platform; null otherwise or unknown
              * @default null
              */
             failure_code: string | null;
@@ -7657,7 +7665,7 @@ export interface components {
             execution_time_ms: number | null;
             /**
              * Failure Code
-             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, killed or platform; null otherwise or unknown
+             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, killed or platform; null otherwise or unknown
              * @default null
              */
             failure_code: string | null;
@@ -7977,7 +7985,7 @@ export interface components {
             execution_time_ms: number | null;
             /**
              * Failure Code
-             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, killed or platform; null otherwise or unknown
+             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, killed or platform; null otherwise or unknown
              * @default null
              */
             failure_code: string | null;
@@ -8687,11 +8695,8 @@ export interface components {
                     [key: string]: unknown;
                 };
             } | null;
-            /**
-             * Public Eval Percentage
-             * @default null
-             */
-            public_eval_percentage: number | null;
+            /** Public Eval Percentage */
+            public_eval_percentage: number;
             /**
              * Ram Limit Mb
              * @default null
@@ -9006,7 +9011,7 @@ export interface components {
             execution_time_ms: number | null;
             /**
              * Failure Code
-             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, killed or platform; null otherwise or unknown
+             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, killed or platform; null otherwise or unknown
              * @default null
              */
             failure_code: string | null;

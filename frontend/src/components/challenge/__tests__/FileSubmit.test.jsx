@@ -43,6 +43,8 @@ const row = {
   runs_left_today: 0,
   resets_at: '2026-12-04T00:00:00Z',
   period_limit: null,
+  can_submit: false,
+  blocked: { code: 'ERR_DAILY_LIMIT_REACHED', limit: 5, resets_at: '2026-12-04T00:00:00Z' },
   submit_paths: ['workspace'],
 };
 
@@ -205,7 +207,7 @@ describe('FileSubmit', () => {
     );
   });
 
-  it('offers no submit or file pick once no runs are left today', () => {
+  it('offers no submit or file pick while the server refuses a new run', () => {
     const uploadRow = { ...row, submit_paths: ['workspace', 'upload'] };
     renderWithProviders(<FileSubmit task={withUpload} challenge={challenge} taskRow={uploadRow} />);
     expect(screen.getByRole('button', { name: 'Submit from workspace' })).toBeDisabled();

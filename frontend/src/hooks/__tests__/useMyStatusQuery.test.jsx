@@ -57,6 +57,30 @@ describe('useMyStatusQuery', () => {
     expect(api.get).toHaveBeenCalledTimes(3);
   });
 
+  it('refetches once when the first blocked task frees, instead of polling', async () => {
+    const blocked = {
+      ok: true,
+      status: 200,
+      data: {
+        server_time: '2026-12-03T23:59:00Z',
+        active_runs: 0,
+        tasks: [
+          { task_id: 't1', blocked: { resets_at: '2026-12-04T00:00:00Z' } },
+          { task_id: 't2', blocked: { resets_at: '2026-12-04T05:00:00Z' } },
+        ],
+      },
+    };
+    api.get.mockResolvedValueOnce(blocked).mockResolvedValue(status(0));
+    renderHook(() => useMyStatusQuery('c1'), { wrapper });
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(api.get).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(api.get).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(MY_STATUS_POLL_MS * 4);
+    expect(api.get).toHaveBeenCalledTimes(2);
+  });
+
   it('asks nothing when disabled or without a challenge', async () => {
     renderHook(() => useMyStatusQuery('c1', { enabled: false }), { wrapper });
     renderHook(() => useMyStatusQuery(undefined), { wrapper });

@@ -15,7 +15,7 @@ import RunsLeft from './RunsLeft';
 import { useApiErrorText } from '../../hooks/useApiError';
 import { useRetryAfter } from '../../hooks/useRetryAfter';
 import { useSubmitted } from '../../hooks/useSubmitted';
-import { useMyStatusQuery, taskStatus, noRunsLeftToday } from '../../hooks/useMyStatusQuery';
+import { useMyStatusQuery, taskStatus } from '../../hooks/useMyStatusQuery';
 import { requireOk } from '../../services/apiResult';
 import { formatDateTime } from '../../utils/formatDate';
 
@@ -164,7 +164,7 @@ export default function NotebookSubmit({ task, challenge }) {
   const canUpload = paths.includes('upload');
   const busy = parseMutation.isPending || workspaceMutation.isPending || submitMutation.isPending;
   // The Notice in RunsLeft says why; nothing picked now could be sent
-  const outOfRuns = noRunsLeftToday(taskRow);
+  const blocked = taskRow?.can_submit === false;
   const codeCount = notebook ? codeCellIds(notebook.cells).length : 0;
 
   const handleUpload = ([file]) => {
@@ -196,7 +196,7 @@ export default function NotebookSubmit({ task, challenge }) {
             variant={notebook?.source === 'workspace' ? 'secondary' : 'primary'}
             onClick={() => workspaceMutation.mutate()}
             isLoading={workspaceMutation.isPending}
-            disabled={busy || waiting || outOfRuns}
+            disabled={busy || waiting || blocked}
             data-testid="load-workspace-notebook"
           >
             <Laptop size={14} aria-hidden="true" />
@@ -219,7 +219,7 @@ export default function NotebookSubmit({ task, challenge }) {
             className="file-drop-zone"
             accept=".ipynb"
             onFiles={handleUpload}
-            disabled={outOfRuns}
+            disabled={blocked}
           >
             <div
               className="pointer-events-none"
@@ -336,7 +336,7 @@ export default function NotebookSubmit({ task, challenge }) {
         <Button
           onClick={() => submitMutation.mutate()}
           isLoading={submitMutation.isPending}
-          disabled={busy || waiting || outOfRuns || selectedIds.size === 0}
+          disabled={busy || waiting || blocked || selectedIds.size === 0}
           size="lg"
           className="w-full"
           data-testid="submit-cells"

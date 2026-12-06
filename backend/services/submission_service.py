@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from flask import Response
-from sqlalchemy import func, or_
+from sqlalchemy import and_, func, or_
 
 from config import Config
 from models import Challenge, Stage, Submission, Task, db
@@ -136,7 +136,7 @@ def file_precheck(
 
     if is_duplicate(user_id, task, sha256):
         return err("ERR_SUBMISSION_DUPLICATE", 409)
-    return _check_quotas(user_id, task, challenge) or _check_active_runs(user_id, user_role)
+    return _check_quotas(user_id, user_role, task, challenge)
 
 
 def resolve_gpu_required(task: Task, challenge: Challenge) -> bool:
@@ -199,21 +199,32 @@ class PeriodUse:
     resets_at: datetime | None
 
 
-def period_use(user_id: Any, task: Task, now: datetime | None = None) -> PeriodUse | None:
-    """The rolling per-task quota in use; None when the task sets none."""
-    if not (task.max_submissions_per_period and task.submission_period_hours):
-        return None
-    period = timedelta(hours=task.submission_period_hours)
-    used, oldest = (
-        quota_counted(
-            db.session.query(func.count(Submission.id), func.min(Submission.created_at)).filter(
-                Submission.user_id == user_id,
-                Submission.task_id == task.id,
-                Submission.created_at >= (now or utcnow()) - period,
-            )
+def period_uses(user_id: Any, tasks: list[Task], now: datetime) -> dict[str, PeriodUse]:
+    """Each task's rolling quota in use, by task id, in one query; tasks without one are absent."""
+    periods = {
+        str(task.id): timedelta(hours=task.submission_period_hours)
+        for task in tasks
+        if task.max_submissions_per_period and task.submission_period_hours
+    }
+    if not periods:
+        return {}
+    in_window = or_(
+        *(
+            and_(Submission.task_id == task_id, Submission.created_at >= now - period)
+            for task_id, period in periods.items()
         )
-    ).one()
-    return PeriodUse(int(used), oldest + period if oldest is not None else None)
+    )
+    rows = quota_counted(
+        db.session.query(
+            Submission.task_id, func.count(Submission.id), func.min(Submission.created_at)
+        ).filter(Submission.user_id == user_id, in_window)
+    ).group_by(Submission.task_id)
+    found = {str(task_id): (int(used), oldest) for task_id, used, oldest in rows}
+    uses = {}
+    for task_id, period in periods.items():
+        used, oldest = found.get(task_id, (0, None))
+        uses[task_id] = PeriodUse(used, oldest + period if oldest is not None else None)
+    return uses
 
 
 def _killed_runs_still_running(user_id: Any) -> int:
@@ -253,20 +264,41 @@ def active_runs(user_id: Any) -> int:
     return queued_or_running + _killed_runs_still_running(user_id)
 
 
-def _check_active_runs(user_id: Any, user_role: str) -> tuple[Response, int] | None:
-    """Each competitor has at most ``MAX_ACTIVE_RUNS_PER_USER`` runs queued or running."""
-    if user_role != "competitor":
-        return None
-    active = active_runs(user_id)
-    limit = Config.MAX_ACTIVE_RUNS_PER_USER
-    if active >= limit:
-        return err(
-            "ERR_TOO_MANY_ACTIVE_RUNS",
-            429,
-            message=f"You already have {limit} runs waiting or running. "
-            "Submit again when one of them finishes.",
-            limit=limit,
+@dataclass(frozen=True)
+class QuotaBlock:
+    """Why a competitor's next run on a task would be refused, and when that changes."""
+
+    code: str
+    limit: int
+    resets_at: datetime | None
+
+    def to_dict(self) -> dict[str, Any]:
+        resets_at = iso_z(self.resets_at) if self.resets_at else None
+        return {"code": self.code, "limit": self.limit, "resets_at": resets_at}
+
+
+def quota_block(
+    task: Task,
+    challenge: Challenge,
+    used_today: int,
+    period: PeriodUse | None,
+    active: int | None,
+    now: datetime,
+) -> QuotaBlock | None:
+    """The first limit a new run would exceed: the daily limit, the task's rolling quota, then
+    the competitor's active runs (``active`` is None for staff, who have no such limit)."""
+    if used_today >= challenge.max_eval_requests:
+        return QuotaBlock(
+            "ERR_DAILY_LIMIT_REACHED",
+            challenge.max_eval_requests,
+            next_local_midnight_utc(challenge.timezone, now),
         )
+    if period is not None and period.used >= task.max_submissions_per_period:
+        return QuotaBlock(
+            "ERR_TASK_LIMIT_REACHED", task.max_submissions_per_period, period.resets_at or now
+        )
+    if active is not None and active >= Config.MAX_ACTIVE_RUNS_PER_USER:
+        return QuotaBlock("ERR_TOO_MANY_ACTIVE_RUNS", Config.MAX_ACTIVE_RUNS_PER_USER, None)
     return None
 
 
@@ -275,40 +307,44 @@ def _seconds_until(moment: datetime, now: datetime) -> int:
 
 
 def _check_quotas(
-    user_id: Any, task: Task, challenge: Challenge, used_today: int | None = None
+    user_id: Any, user_role: str, task: Task, challenge: Challenge, used_today: int | None = None
 ) -> tuple[Response, int] | None:
-    """The per-task daily limit, then the task's rolling quota; 429 with Retry-After."""
+    """Refuse a run over a quota: 429, with Retry-After when the quota frees at a known time."""
     now = utcnow()
     if used_today is None:
         used_today = runs_today(user_id, challenge, [task.id], now)[str(task.id)]
-    limit = challenge.max_eval_requests
-    if used_today >= limit:
-        resets_at = next_local_midnight_utc(challenge.timezone, now)
-        return with_retry_after(
-            err(
-                "ERR_DAILY_LIMIT_REACHED",
-                429,
-                message=f"Daily limit for this task reached. Max {limit} runs per task per day.",
-                limit=limit,
-                resets_at=iso_z(resets_at),
-            ),
-            _seconds_until(resets_at, now),
+    period = period_uses(user_id, [task], now).get(str(task.id))
+    active = active_runs(user_id) if user_role == "competitor" else None
+    block = quota_block(task, challenge, used_today, period, active, now)
+    if block is None:
+        return None
+    if block.code == "ERR_TOO_MANY_ACTIVE_RUNS":
+        return err(
+            "ERR_TOO_MANY_ACTIVE_RUNS",
+            429,
+            message=f"You already have {block.limit} runs waiting or running. "
+            "Submit again when one of them finishes.",
+            limit=block.limit,
         )
-    period = period_use(user_id, task, now)
-    if period is not None and period.used >= task.max_submissions_per_period:
-        resets_at = period.resets_at or now
-        return with_retry_after(
-            err(
-                "ERR_TASK_LIMIT_REACHED",
-                429,
-                message=f"Task limit reached. Max {task.max_submissions_per_period} "
-                f"submissions per {task.submission_period_hours} hours.",
-                limit=task.max_submissions_per_period,
-                resets_at=iso_z(resets_at),
-            ),
-            _seconds_until(resets_at, now),
+    resets_at = block.resets_at or now
+    if block.code == "ERR_DAILY_LIMIT_REACHED":
+        refused = err(
+            "ERR_DAILY_LIMIT_REACHED",
+            429,
+            message=f"Daily limit for this task reached. Max {block.limit} runs per task per day.",
+            limit=block.limit,
+            resets_at=iso_z(resets_at),
         )
-    return None
+    else:
+        refused = err(
+            "ERR_TASK_LIMIT_REACHED",
+            429,
+            message=f"Task limit reached. Max {block.limit} submissions per "
+            f"{task.submission_period_hours} hours.",
+            limit=block.limit,
+            resets_at=iso_z(resets_at),
+        )
+    return with_retry_after(refused, _seconds_until(resets_at, now))
 
 
 def _add_queued_submission(
@@ -359,9 +395,7 @@ def _checks_under_lock(
 
         if is_duplicate(user_id, task, files.artifact_sha256):
             return err("ERR_SUBMISSION_DUPLICATE", 409)
-    limited = _check_quotas(user_id, task, challenge, used_today) or _check_active_runs(
-        user_id, user_role
-    )
+    limited = _check_quotas(user_id, user_role, task, challenge, used_today)
     if limited:
         return limited
     if get_queue_depth(queue_name) >= Config.EVALUATION_QUEUE_CEILING:
@@ -587,13 +621,16 @@ def my_status(user_id: Any, challenge: Challenge, now: datetime | None = None) -
     now = now or utcnow()
     tasks = competitor_visible_tasks(challenge, now)
     used = runs_today(user_id, challenge, [task.id for task in tasks], now)
+    periods = period_uses(user_id, tasks, now)
+    active = active_runs(user_id)
     scored = scored_runs(user_id, tasks, challenge)
     resets_at = iso_z(next_local_midnight_utc(challenge.timezone, now))
     limit = challenge.max_eval_requests
     rows = []
     for task in tasks:
-        period = period_use(user_id, task, now)
+        period = periods.get(str(task.id))
         used_today = used[str(task.id)]
+        block = quota_block(task, challenge, used_today, period, active, now)
         rows.append(
             {
                 "task_id": task.id,
@@ -604,6 +641,8 @@ def my_status(user_id: Any, challenge: Challenge, now: datetime | None = None) -
                 "period_limit": task.max_submissions_per_period if period else None,
                 "period_used": period.used if period else None,
                 "period_resets_at": iso_z(period.resets_at) if period else None,
+                "can_submit": block is None,
+                "blocked": block.to_dict() if block else None,
                 "scored_runs": scored[str(task.id)],
                 "submit_paths": submit_paths(task, challenge, "competitor"),
             }
@@ -622,7 +661,7 @@ def my_status(user_id: Any, challenge: Challenge, now: datetime | None = None) -
     positions = queue_positions() if queued else {}
     return {
         "server_time": iso_z(now),
-        "active_runs": active_runs(user_id),
+        "active_runs": active,
         "max_active_runs": Config.MAX_ACTIVE_RUNS_PER_USER,
         "final_selection_window_seconds": int(FINAL_SELECTION_WINDOW.total_seconds()),
         "grace_seconds": int(grace_period().total_seconds()),

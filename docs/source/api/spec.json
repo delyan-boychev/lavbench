@@ -763,16 +763,8 @@
             "title": "Problem Fields"
           },
           "public_eval_percentage": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Public Eval Percentage"
+            "title": "Public Eval Percentage",
+            "type": "integer"
           },
           "ram_limit_mb": {
             "anyOf": [
@@ -897,7 +889,8 @@
         "required": [
           "id",
           "challenge_id",
-          "title"
+          "title",
+          "public_eval_percentage"
         ],
         "title": "TaskAdminResponse",
         "type": "object"
@@ -1551,7 +1544,7 @@
               }
             ],
             "default": null,
-            "description": "Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, killed or platform; null otherwise or unknown",
+            "description": "Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, killed or platform; null otherwise or unknown",
             "title": "Failure Code"
           },
           "final_weighted_score_private": {
@@ -2983,16 +2976,8 @@
             "title": "Problem Fields"
           },
           "public_eval_percentage": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Public Eval Percentage"
+            "title": "Public Eval Percentage",
+            "type": "integer"
           },
           "ram_limit_mb": {
             "anyOf": [
@@ -3117,7 +3102,8 @@
         "required": [
           "id",
           "challenge_id",
-          "title"
+          "title",
+          "public_eval_percentage"
         ],
         "title": "TaskAdminResponse",
         "type": "object"
@@ -3608,18 +3594,11 @@
             "title": "Pip Requirements"
           },
           "public_eval_percentage": {
-            "anyOf": [
-              {
-                "maximum": 100,
-                "minimum": 0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Public Eval Percentage"
+            "default": 30,
+            "maximum": 100,
+            "minimum": 0,
+            "title": "Public Eval Percentage",
+            "type": "integer"
           },
           "ram_limit_mb": {
             "anyOf": [
@@ -5829,16 +5808,8 @@
             "title": "Problem Fields"
           },
           "public_eval_percentage": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Public Eval Percentage"
+            "title": "Public Eval Percentage",
+            "type": "integer"
           },
           "ram_limit_mb": {
             "anyOf": [
@@ -5963,7 +5934,8 @@
         "required": [
           "id",
           "challenge_id",
-          "title"
+          "title",
+          "public_eval_percentage"
         ],
         "title": "TaskAdminResponse",
         "type": "object"
@@ -7949,16 +7921,8 @@
             "title": "Pip Requirements"
           },
           "public_eval_percentage": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Public Eval Percentage"
+            "title": "Public Eval Percentage",
+            "type": "integer"
           },
           "ram_limit_mb": {
             "anyOf": [
@@ -8083,7 +8047,8 @@
         "required": [
           "id",
           "challenge_id",
-          "title"
+          "title",
+          "public_eval_percentage"
         ],
         "title": "TaskResponse",
         "type": "object"
@@ -8613,6 +8578,22 @@
       },
       "MyStatusResponse.7ed3705.MyTaskStatus": {
         "properties": {
+          "blocked": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MyStatusResponse.7ed3705.SubmitBlock"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "can_submit": {
+            "description": "Whether the quotas allow a new run now",
+            "title": "Can Submit",
+            "type": "boolean"
+          },
           "daily_limit": {
             "title": "Daily Limit",
             "type": "integer"
@@ -8694,10 +8675,48 @@
           "daily_limit",
           "runs_left_today",
           "resets_at",
+          "can_submit",
           "scored_runs",
           "submit_paths"
         ],
         "title": "MyTaskStatus",
+        "type": "object"
+      },
+      "MyStatusResponse.7ed3705.SubmitBlock": {
+        "description": "The quota a new run would exceed: the error code a submit would get, and its fields.",
+        "properties": {
+          "code": {
+            "enum": [
+              "ERR_DAILY_LIMIT_REACHED",
+              "ERR_TASK_LIMIT_REACHED",
+              "ERR_TOO_MANY_ACTIVE_RUNS"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "resets_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "When the quota frees; null for active runs",
+            "title": "Resets At"
+          }
+        },
+        "required": [
+          "code",
+          "limit"
+        ],
+        "title": "SubmitBlock",
         "type": "object"
       },
       "PaginatedResponse[ChallengeResponse].3f28e93": {
@@ -9476,16 +9495,8 @@
             "title": "Problem Fields"
           },
           "public_eval_percentage": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Public Eval Percentage"
+            "title": "Public Eval Percentage",
+            "type": "integer"
           },
           "ram_limit_mb": {
             "anyOf": [
@@ -9610,7 +9621,8 @@
         "required": [
           "id",
           "challenge_id",
-          "title"
+          "title",
+          "public_eval_percentage"
         ],
         "title": "TaskAdminResponse",
         "type": "object"
@@ -11382,16 +11394,8 @@
             "title": "Problem Fields"
           },
           "public_eval_percentage": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Public Eval Percentage"
+            "title": "Public Eval Percentage",
+            "type": "integer"
           },
           "ram_limit_mb": {
             "anyOf": [
@@ -11516,7 +11520,8 @@
         "required": [
           "id",
           "challenge_id",
-          "title"
+          "title",
+          "public_eval_percentage"
         ],
         "title": "TaskAdminResponse",
         "type": "object"
@@ -11851,7 +11856,7 @@
               }
             ],
             "default": null,
-            "description": "Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, killed or platform; null otherwise or unknown",
+            "description": "Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, killed or platform; null otherwise or unknown",
             "title": "Failure Code"
           },
           "final_weighted_score_private": {
@@ -13306,7 +13311,7 @@
               }
             ],
             "default": null,
-            "description": "Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, killed or platform; null otherwise or unknown",
+            "description": "Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, killed or platform; null otherwise or unknown",
             "title": "Failure Code"
           },
           "final_weighted_score_private": {
@@ -14034,7 +14039,7 @@
               }
             ],
             "default": null,
-            "description": "Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, killed or platform; null otherwise or unknown",
+            "description": "Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, killed or platform; null otherwise or unknown",
             "title": "Failure Code"
           },
           "final_weighted_score_private": {
@@ -15601,16 +15606,8 @@
             "title": "Problem Fields"
           },
           "public_eval_percentage": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Public Eval Percentage"
+            "title": "Public Eval Percentage",
+            "type": "integer"
           },
           "ram_limit_mb": {
             "anyOf": [
@@ -15735,7 +15732,8 @@
         "required": [
           "id",
           "challenge_id",
-          "title"
+          "title",
+          "public_eval_percentage"
         ],
         "title": "TaskAdminResponse",
         "type": "object"
@@ -16324,7 +16322,7 @@
               }
             ],
             "default": null,
-            "description": "Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, killed or platform; null otherwise or unknown",
+            "description": "Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, killed or platform; null otherwise or unknown",
             "title": "Failure Code"
           },
           "final_weighted_score_private": {

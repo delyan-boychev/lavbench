@@ -13,6 +13,8 @@ logger = logging.getLogger(__name__)
 
 STAFF_ROLES = frozenset({"admin", "jury"})
 EVALUATION_MODES = ("notebook", "file")
+# Share of the labels scored publicly when a task is created or imported without one
+DEFAULT_PUBLIC_EVAL_PERCENTAGE = 30
 
 
 def _default_folder_name(context: Any) -> str:
@@ -81,7 +83,9 @@ class Task(db.Model):  # type: ignore[misc, name-defined]
     baseline_notebook_size = db.Column(db.Integer, nullable=True)
     solution_notebook_size = db.Column(db.Integer, nullable=True)
 
-    public_eval_percentage = db.Column(db.Integer, default=30)
+    public_eval_percentage = db.Column(
+        db.Integer, nullable=False, default=DEFAULT_PUBLIC_EVAL_PERCENTAGE
+    )
     max_submissions_per_period = db.Column(db.Integer, nullable=True)
     submission_period_hours = db.Column(db.Integer, nullable=True)
 

@@ -75,6 +75,8 @@ function withPaths(paths, row = {}) {
           runs_left_today: 4,
           resets_at: '2026-12-04T00:00:00Z',
           period_limit: null,
+          can_submit: true,
+          blocked: null,
           submit_paths: paths,
           ...row,
         },
@@ -141,8 +143,13 @@ describe('NotebookSubmit', () => {
     expect(screen.getByTestId('runs-left')).toHaveTextContent('4 of 5 runs left today');
   });
 
-  it('takes no notebook once the server counts no runs left today', () => {
-    withPaths(['workspace', 'upload'], { runs_used_today: 5, runs_left_today: 0 });
+  it('takes no notebook once the server says a new run would be refused', () => {
+    withPaths(['workspace', 'upload'], {
+      runs_used_today: 5,
+      runs_left_today: 0,
+      can_submit: false,
+      blocked: { code: 'ERR_DAILY_LIMIT_REACHED', limit: 5, resets_at: '2026-12-04T00:00:00Z' },
+    });
     renderWithProviders(<NotebookSubmit task={task} challenge={challenge} />);
     expect(screen.getByTestId('runs-left')).toHaveTextContent(
       'You have used all 5 runs for this task today.',
@@ -154,6 +161,18 @@ describe('NotebookSubmit', () => {
     const file = new File(['{}'], 'my_solution.ipynb', { type: 'application/json' });
     fireEvent.drop(zone, { dataTransfer: { types: ['Files'], files: [file] } });
     expect(ChallengeService.parseNotebook).not.toHaveBeenCalled();
+  });
+
+  it('takes no notebook while a full task period blocks, with daily runs left', () => {
+    withPaths(['workspace', 'upload'], {
+      period_limit: 2,
+      period_used: 2,
+      can_submit: false,
+      blocked: { code: 'ERR_TASK_LIMIT_REACHED', limit: 2, resets_at: '2026-12-03T15:30:00Z' },
+    });
+    renderWithProviders(<NotebookSubmit task={task} challenge={challenge} />);
+    expect(screen.getByTestId('load-workspace-notebook')).toBeDisabled();
+    expect(screen.getByLabelText(/Upload Jupyter Notebook/i)).toBeDisabled();
   });
 
   it('shows the file submit card for a file task', () => {

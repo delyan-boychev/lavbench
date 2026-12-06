@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import pandas as pd
 import pytest
+from celery.exceptions import SoftTimeLimitExceeded
 
 from config import Config
 from models import Submission, Task, db
@@ -260,6 +261,37 @@ def test_a_missing_evaluator_environment_is_a_platform_failure(
     assert failure_code(sub.status, sub.detailed_status, sub.failure_code) == "platform"
     assert "does not count" in sub.logs
     assert not _counted(sub)
+
+
+def test_an_unexpected_scoring_error_is_a_platform_failure(make_task, make_row, caplog):
+    sub = make_row(make_task())
+    with patch.object(scoring, "score_frames", side_effect=KeyError("label 7 is 1")):
+        outcome, sub = _score(sub)
+    assert outcome == FAILED
+    assert (sub.status, sub.detailed_status, sub.failure_code) == (
+        FAILED,
+        INFRA_FAILURE,
+        "scoring_error",
+    )
+    assert failure_code(sub.status, sub.detailed_status, sub.failure_code) == "scoring_error"
+    assert "does not count toward your submission limit" in sub.logs
+    # The exception text stays in the server log, which also keeps the traceback
+    assert "label 7" not in sub.logs
+    assert any(r.exc_info and "label 7" in str(r.exc_info[1]) for r in caplog.records)
+    assert not _counted(sub)
+    assert status_service._submission_counts(utcnow(), 6)["failed_infra_last_15m"] == 1
+
+
+def test_the_soft_time_limit_reaches_the_score_task(make_task, make_row):
+    sub = make_row(make_task())
+    with (
+        patch.object(scoring, "score_frames", side_effect=SoftTimeLimitExceeded()),
+        pytest.raises(SoftTimeLimitExceeded),
+    ):
+        scoring.run_score_step(sub.id, sub.celery_task_id)
+    db.session.rollback()
+    # Left running for the task's handler, which ends it as a [TIMEOUT] platform failure
+    assert db.session.get(Submission, sub.id).status == RUNNING
 
 
 # ── Platform failures and stale attempts ──
