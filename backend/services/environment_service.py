@@ -32,7 +32,6 @@ from models import (
     WorkspaceSetting,
     db,
 )
-from schemas.environment import WORKSPACE_DEFAULT_GIB
 from services import environment_build as builds
 from services.audit_service import log_action
 from services.contest_rules import CLOSED, grace_period, window_state
@@ -95,6 +94,7 @@ ROSTER_ACTOR = "lavbench:job:sync_roster"
 ROSTER_SWEEP_SECONDS = 600
 ROSTER_KEEP_SECONDS = 7 * 86400
 DEFAULT_RETENTION_DAYS = 30
+WORKSPACE_DEFAULT_GIB = 10
 MIN_ATTENDANCE_HEADROOM = 2
 # Owner decision: test stages stop servers idle for an hour unless the admin changes it
 TEST_STAGE_IDLE_SHUTDOWN_SECONDS = 3600
@@ -794,7 +794,7 @@ def workspace_catalog() -> dict[str, Any] | ErrorResult:
             "python_versions": versions,
             "profiles": cpu_profiles(),
             "gpu_types": worker_gpu_types(gpu_types()),
-            "workspace_gib": {"min": low, "max": high, "default": WORKSPACE_DEFAULT_GIB},
+            "workspace_gib": {"min": low, "max": high, "default": default_workspace_gib()},
         }
     except LimitsUnavailableError as exc:
         return nanocolab_error(exc)
@@ -916,6 +916,12 @@ def _setting_values(setting: WorkspaceSetting) -> dict[str, Any]:
     return {key: getattr(setting, key) for key in SETTING_FIELDS}
 
 
+def default_workspace_gib() -> int:
+    """LavBench's storage default, clamped into the range nanoColab accepts."""
+    low, high = workspace_gib_range()
+    return min(max(WORKSPACE_DEFAULT_GIB, low), high)
+
+
 def workspace_limits_error(values: dict[str, Any], ends_at: datetime) -> ErrorResult | None:
     """The storage and archive date against nanoColab's limits."""
     low, high = workspace_gib_range()
@@ -943,6 +949,8 @@ def check_workspace_setting(
     rows = [(owner.environment(), owner) for owner in workspace_owners(challenge)]
     workspace_keys = ("enabled", "auto_publish", "workspace_gib", "archive_until")
     locked = setting_locked([env for env, _ in rows])
+    if values["workspace_gib"] is None and (locked or not values["enabled"]):
+        values["workspace_gib"] = stored["workspace_gib"]
     if locked and any(values[key] != stored[key] for key in workspace_keys):
         return err("ERR_ENVIRONMENT_LOCKED", 409)
     if values["enabled"]:
@@ -950,6 +958,8 @@ def check_workspace_setting(
         end_db_transaction()
         refresh_limits()
         try:
+            if values["workspace_gib"] is None:
+                values["workspace_gib"] = default_workspace_gib()
             refused = workspace_limits_error(values, ends_at)
         except LimitsUnavailableError as exc:
             return nanocolab_error(exc)

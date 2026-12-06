@@ -15,7 +15,6 @@ from schemas.exceptions import SchemaError
 
 PYTHON_VERSION_PATTERN = re.compile(r"^3\.[0-9]{1,2}$")
 GIB = 1024**3
-WORKSPACE_DEFAULT_GIB = 10
 
 
 def _check_python_version(v: str) -> str:
@@ -47,8 +46,8 @@ class WorkspaceSettingSchema(EnvironmentChoiceSchema):
     """The competition's environment, compute and student workspaces; stages start from it."""
 
     enabled: bool = False
-    # Checked against nanoColab's range when the setting is checked
-    workspace_gib: int = Field(default=WORKSPACE_DEFAULT_GIB, strict=True)
+    # Checked against nanoColab's range when the setting is checked; omitted takes the default
+    workspace_gib: int | None = Field(default=None, strict=True)
     auto_publish: bool = False
     archive_until: datetime | None = None
 

@@ -394,6 +394,26 @@ def test_profiles_come_from_nanocolab_and_its_first_is_the_default(
     assert Environment.query.filter_by(stage_id=stage.id).one().profile_id == "cpu-large"
 
 
+def test_the_storage_default_is_clamped_into_nanocolabs_range(
+    client, fake, queued, db_session, sample_challenge, stage, task, tokens, auth_headers
+):
+    admin = auth_headers(tokens.admin)
+    without_storage = {key: value for key, value in WORKSPACE.items() if key != "workspace_gib"}
+    for low, high, default in ((20, 100, 20), (1, 8, 8)):
+        fake.limits["disk"].update(work_gib_min=low, work_gib_max=high)
+        delete_cached(nanocolab_limits.LIMITS_KEY)
+        listing = client.get("/api/environment/images", headers=admin).get_json()
+        assert listing["workspace_gib"] == {"min": low, "max": high, "default": default}
+        saved = client.put(
+            f"/api/challenges/{sample_challenge.id}",
+            json={"workspace": without_storage},
+            headers=admin,
+        )
+        assert saved.status_code == 200, saved.get_json()
+        db_session.refresh(sample_challenge.workspace_setting)
+        assert sample_challenge.workspace_setting.workspace_gib == default
+
+
 def test_without_nanocolab_limits_the_catalog_is_unavailable(
     client, fake, queued, sample_challenge, stage, task, tokens, auth_headers
 ):
