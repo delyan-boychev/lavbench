@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import math
 import os
 import shutil
 import socket
@@ -34,6 +35,7 @@ from services.submission_status import (
 )
 from utils.cache_utils import (
     EVALUATION_PRIORITY_STEPS,
+    delete_if_value,
     get_coordination_client,
     redis_time,
     submission_fallback_key,
@@ -50,6 +52,7 @@ from utils.worker_auth import (
 )
 from utils.worker_utils import (
     DOWNLOAD_TEMP_PREFIX,
+    SANDBOX_ORPHAN_GRACE_SECONDS,
     HfCacheError,
     MockModel,
     SandboxStartError,
@@ -96,7 +99,6 @@ WORKER_PROBLEM_TTL_SECONDS = 3600
 _pending_problem: str | None = None
 
 _WORKER_HOSTNAME = socket.gethostname()
-GPU_LOCK_TTL = 2700  # 45 minutes — longer than max task timeout
 # Competitors see this line only; the cause goes to the worker log
 HF_FAILED_LINE = (
     "Error: The task's Hugging Face data could not be prepared. This is a platform problem, "
@@ -245,11 +247,20 @@ def _hand_off_output(
         return accepted is not None
 
 
-def _soft_time_limit(self_task: Any) -> float:
-    """The Celery soft limit of this delivery, as dispatched (the HF budget included)."""
-    limits = getattr(getattr(self_task, "request", None), "timelimit", None) or (None, None)
-    soft = limits[1] if isinstance(limits, (list, tuple)) and len(limits) > 1 else None
-    return float(soft or Config.CELERY_TASK_SOFT_TIME_LIMIT)
+def _time_limits(self_task: Any) -> tuple[float, float]:
+    """The Celery (hard, soft) limits of this delivery, as dispatched (the HF budget included)."""
+    limits = getattr(getattr(self_task, "request", None), "timelimit", None)
+    hard, soft = limits if isinstance(limits, (list, tuple)) and len(limits) == 2 else (None, None)
+    return (
+        float(hard or Config.CELERY_TASK_TIME_LIMIT),
+        float(soft or Config.CELERY_TASK_SOFT_TIME_LIMIT),
+    )
+
+
+def gpu_lock_expiry(self_task: Any, run_started: float) -> float:
+    """When the run's GPU lock expires (monotonic): its hard limit plus the orphan grace."""
+    # The reaper's own grace, so a killed worker's sandbox is gone before its lock expires
+    return run_started + _time_limits(self_task)[0] + SANDBOX_ORPHAN_GRACE_SECONDS
 
 
 def build_wait_budget(soft_limit: float, elapsed: float, time_limit: float) -> float:
@@ -651,7 +662,7 @@ def run_notebook_submission(
         if gpu_required:
             logs.append("Waiting for an available GPU device...")
             try:
-                gpu_id = _acquire_gpu(submission.id)
+                gpu_id = _acquire_gpu(submission_id, gpu_lock_expiry(self_task, run_started))
             except GpuUnavailableError as exc:
                 _note_problem("gpu")
                 logger.error("No GPU for submission %s: %s", submission_id, exc)
@@ -701,7 +712,7 @@ def run_notebook_submission(
         image_tag = task_image_tag(build_meta)
         build_logs: list[str] = []
         wait = build_wait_budget(
-            _soft_time_limit(self_task), time.monotonic() - run_started, time_limit
+            _time_limits(self_task)[1], time.monotonic() - run_started, time_limit
         )
         image_ready = ensure_task_image(
             build_meta, log_callback=build_logs.append, wait_seconds=wait
@@ -889,7 +900,7 @@ def run_notebook_submission(
         raise
     finally:
         if gpu_id is not None:
-            _release_gpu(gpu_id)
+            _release_gpu(gpu_id, submission_id)
         if "temp_dir" in locals() and temp_dir:
             shutil.rmtree(temp_dir, ignore_errors=True)
 
@@ -1081,7 +1092,7 @@ def _gpu_lock_key(device: str) -> str:
     return f"gpu:lock:{_WORKER_HOSTNAME}:{device}"
 
 
-def _acquire_gpu(submission_id: Any) -> str:
+def _acquire_gpu(submission_id: Any, expires_at: float) -> str:
     """Lock one of this worker's GPU devices for a run, or raise; never hand out every GPU."""
     devices = [d.strip() for d in Config.WORKER_GPU_ID.split(",") if d.strip()]
     if not devices:
@@ -1093,7 +1104,8 @@ def _acquire_gpu(submission_id: Any) -> str:
     try:
         while True:
             for device in devices:
-                if r.set(_gpu_lock_key(device), str(submission_id), nx=True, ex=GPU_LOCK_TTL):
+                ttl = max(1, math.ceil(expires_at - time.monotonic()))
+                if r.set(_gpu_lock_key(device), str(submission_id), nx=True, ex=ttl):
                     return device
             if time.monotonic() > deadline:
                 raise GpuUnavailableError(
@@ -1104,11 +1116,12 @@ def _acquire_gpu(submission_id: Any) -> str:
         raise GpuUnavailableError("The GPU locks in Redis are unavailable.") from exc
 
 
-def _release_gpu(device: str) -> None:
+def _release_gpu(device: str, submission_id: Any) -> None:
+    """Unlock the device only while this run holds it: an expired lock may be another run's."""
     r = get_coordination_client()
     try:
         if r is not None:
-            r.delete(_gpu_lock_key(device))
+            delete_if_value(r, _gpu_lock_key(device), str(submission_id))
     except redis_lib.RedisError as exc:
         # The lock's TTL frees the device later
         logger.warning("Could not release GPU device %s: %s", device, exc)

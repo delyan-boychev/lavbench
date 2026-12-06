@@ -3,6 +3,7 @@
 import math
 import os
 import shutil
+import time
 from unittest.mock import patch
 
 import pytest
@@ -457,6 +458,61 @@ class TestSubmissionRunnerDocker:
 
         assert captured_run_kwargs.get("gpu_id") is None
         assert "CUDA_VISIBLE_DEVICES" not in captured_run_kwargs.get("environment", {})
+
+
+class TestGpuLock:
+    @pytest.fixture
+    def coordination(self, redis_flush):
+        from utils.cache_utils import get_coordination_client
+
+        r = get_coordination_client()
+        if r is None:
+            pytest.skip("Redis unavailable")
+        return r
+
+    def test_releasing_an_expired_lock_leaves_the_next_runs_lock(self, coordination):
+        from tasks.task_modules.submission_runner import (
+            _acquire_gpu,
+            _gpu_lock_key,
+            _release_gpu,
+        )
+
+        key = _gpu_lock_key("0")
+        with patch.object(Config, "WORKER_GPU_ID", "0"):
+            assert _acquire_gpu("run-a", time.monotonic() + 60) == "0"
+            # Run A outlives its lock, and run B locks the same device
+            coordination.delete(key)
+            assert _acquire_gpu("run-b", time.monotonic() + 60) == "0"
+            _release_gpu("0", "run-a")
+            assert coordination.get(key) == b"run-b"
+            _release_gpu("0", "run-b")
+        assert coordination.get(key) is None
+
+    def test_the_lock_expires_with_the_dispatched_hard_limit_and_the_orphan_grace(
+        self, coordination
+    ):
+        from tasks.task_modules.submission_runner import (
+            _acquire_gpu,
+            _gpu_lock_key,
+            gpu_lock_expiry,
+        )
+        from utils.worker_utils import SANDBOX_ORPHAN_GRACE_SECONDS
+
+        # The HF budget is part of the hard limit the run was dispatched with
+        request = type("R", (), {"timelimit": [1500 + 400, 1200 + 400]})()
+        self_task = type("T", (), {"request": request})()
+        started = time.monotonic() - 100
+        expires_at = gpu_lock_expiry(self_task, started)
+        assert expires_at == started + 1900 + SANDBOX_ORPHAN_GRACE_SECONDS
+        assert gpu_lock_expiry(None, started) == (
+            started + Config.CELERY_TASK_TIME_LIMIT + SANDBOX_ORPHAN_GRACE_SECONDS
+        )
+
+        with patch.object(Config, "WORKER_GPU_ID", "0"):
+            _acquire_gpu("run-a", expires_at)
+        # The lock lives for what is left of the run, not from its start
+        remaining = 1900 - 100 + SANDBOX_ORPHAN_GRACE_SECONDS
+        assert remaining - 5 <= coordination.ttl(_gpu_lock_key("0")) <= remaining
 
 
 class TestCalculateWeightedScoreEdgeCases:
