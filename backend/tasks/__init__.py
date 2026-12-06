@@ -345,28 +345,20 @@ def _end_delivery(attempt_id: str | None) -> None:
             r.delete(_delivery_key(attempt_id))
 
 
-def _fail_as_platform_failure(
-    submission_id: Any, metadata: dict[str, Any] | None, message: str, attempt_id: str | None
-) -> None:
-    """End a run as ``failed_infra``: through the database here, or reported by a worker."""
-    if HAS_APP and app:
-        from services.scoring import end_as_platform_failure
+def _fail_as_platform_failure(submission_id: Any, metadata: dict[str, Any], message: str) -> None:
+    """End a run as ``failed_infra``, reported to the server as its worker."""
+    from utils.worker_auth import WorkerCapabilityClaimError, fetch_submission_capabilities
+    from utils.worker_utils import report_status_to_server
 
-        with app.app_context():
-            end_as_platform_failure(submission_id, attempt_id, message)
-    elif IS_EVAL_WORKER and metadata:
-        from utils.worker_auth import WorkerCapabilityClaimError, fetch_submission_capabilities
-        from utils.worker_utils import report_status_to_server
-
-        try:
-            # A redelivered message carries no capabilities yet; a stale attempt has none
-            fetch_submission_capabilities(metadata)
-        except WorkerCapabilityClaimError as e:
-            logger.warning("Cannot report the end of submission %s: %s", submission_id, e)
-            return
-        report_status_to_server(
-            metadata=metadata, status=FAILED, detailed_status=INFRA_FAILURE, logs=message
-        )
+    try:
+        # A redelivered message carries no capabilities yet; a stale attempt has none
+        fetch_submission_capabilities(metadata)
+    except WorkerCapabilityClaimError as e:
+        logger.warning("Cannot report the end of submission %s: %s", submission_id, e)
+        return
+    report_status_to_server(
+        metadata=metadata, status=FAILED, detailed_status=INFRA_FAILURE, logs=message
+    )
 
 
 @celery.task(
@@ -376,14 +368,12 @@ def _fail_as_platform_failure(
     acks_late=True,
     reject_on_worker_lost=True,
 )
-def execute_submission(
-    self: CeleryTask, submission_id: Any, metadata: dict[str, Any] | None = None
-) -> Any:
+def execute_submission(self: CeleryTask, submission_id: Any, metadata: dict[str, Any]) -> Any:
     """Celery task: run a notebook submission in the sandbox and hand its Parquet to the server."""
-    if metadata:
-        from utils.worker_utils import use_worker_server_url
+    from utils.worker_utils import use_worker_server_url
 
-        use_worker_server_url(metadata)
+    # A worker's own MAIN_SERVER_URL wins over the server's, which may be unreachable from it
+    use_worker_server_url(metadata)
     attempt_id = self.request.id
     deliveries = _start_delivery(attempt_id)
     if deliveries > Config.EVALUATION_MAX_DELIVERIES:
@@ -393,13 +383,12 @@ def execute_submission(
             metadata,
             f"[WORKER LOST] The worker process ended {deliveries - 1} times during this run "
             "(for example out of memory), so it was stopped.",
-            attempt_id,
         )
         _end_delivery(attempt_id)
         return None
     retrying = False
     try:
-        return run_notebook_submission(self, submission_id, metadata, app, db, Submission)
+        return run_notebook_submission(self, submission_id, metadata)
     except Retry:
         retrying = True
         raise
@@ -407,7 +396,7 @@ def execute_submission(
         # The sandbox enforces the task's own time limit, so hitting Celery's limit means
         # the time went to waiting for a GPU or building the image: a platform failure
         _fail_as_platform_failure(
-            submission_id, metadata, "[TIMEOUT] Celery soft time limit exceeded.", attempt_id
+            submission_id, metadata, "[TIMEOUT] Celery soft time limit exceeded."
         )
         return None
     except Exception as e:
@@ -415,8 +404,8 @@ def execute_submission(
 
         log_dead_letter(
             submission_id,
-            task_id=metadata.get("task_id") if metadata else None,
-            challenge_id=metadata.get("challenge_id") if metadata else None,
+            task_id=metadata.get("task_id"),
+            challenge_id=metadata.get("challenge_id"),
             error=e,
         )
         raise
@@ -613,12 +602,6 @@ def watchdog_stuck_submissions() -> dict[str, Any]:
         overdue: list[tuple[Any, str, str | None, Any, bool, str]] = []
         # Chain() streams both queries lazily (yield_per) without materializing
         for sub in chain(timed_out_candidates, running_candidates):
-            task_time_limit = (
-                sub.time_limit_snapshot
-                or (sub.task.time_limit_sec if sub.task else None)
-                or (sub.challenge.time_limit_sec if sub.challenge else None)
-                or 300
-            )
             # The runner enforces the time limit inside the sandbox, so a run still
             # going at 1.5x the limit means its worker was lost; like a submission no
             # worker ever took, that is the platform's failure and costs no quota
@@ -627,11 +610,16 @@ def watchdog_stuck_submissions() -> dict[str, Any]:
                 if score_reason is None:
                     continue
                 reason = score_reason
+            elif sub.executed_at and sub.time_limit_snapshot is None:
+                # Dispatch records the limit on every run, so its absence is a platform bug
+                logger.error("Watchdog: running submission %s has no time limit snapshot", sub.id)
+                reason = "the run has no time limit recorded at dispatch"
             elif sub.executed_at:
-                max_runtime = timedelta(seconds=int(task_time_limit * 1.5) + HANDOFF_SECONDS)
+                limit = sub.time_limit_snapshot
+                max_runtime = timedelta(seconds=int(limit * 1.5) + HANDOFF_SECONDS)
                 if now - sub.executed_at <= max_runtime:
                     continue
-                reason = f"worker lost, run time limit ({task_time_limit}s) exceeded"
+                reason = f"worker lost, run time limit ({limit}s) exceeded"
             elif sub.status == QUEUED:
                 # A queued run waits however long the queue is, unless its message is gone
                 if sub.id not in lost:

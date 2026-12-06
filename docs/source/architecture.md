@@ -82,10 +82,10 @@ Every rule that decides a result lives in this one module, and every route, quer
 1. User uploads .ipynb → POST /api/challenges/<id>/parse-notebook
 2. User selects code cells → POST /api/tasks/<id>/submit
 3. Server: every route creates submissions through one function, `services.submission_service.create_submission`: registration, window and readiness gates, then pre-execution AST validation (IPython magic stripping, banned_imports check). Rejected code returns diagnostics without creating a Submission or consuming quota; accepted code passes the quota checks (the daily limit per task, which resets at midnight in the challenge timezone, then the task's rolling quota; baselines and `failed_infra` platform failures never count) and the limit of active runs per competitor → creates the Submission → sends the execute job (`tasks.execute_submission`, `cpu_queue` or `gpu_queue`) at its fair-share priority (see "Evaluation queue" below; an enqueue failure marks it `failed_infra`)
-4. Worker Node: picks up job → pulls the stage's environment image by the digest recorded at dispatch, if it is not on the host yet (section 5) → seeds the run directory (submission script + the task's public files) into the sandbox via put_archive
-5. Hardened Sandbox Container: launches execution with zero-trust security parameters
-6. Competitor Code: executes inside container → writes submission.parquet output (pulled back via get_archive)
-7. Worker Node: reports its logs and run time → uploads submission.parquet to POST /api/worker/submission-output/<id> → the server stores it with the submission and sends the score job (`tasks.score_submission`, queue `score`)
+4. Worker Node: picks up job → pulls the stage's environment image by the digest recorded at dispatch, if it is not on the host yet (section 5) → seeds `/workspace/<folder>/` (solution.ipynb with the cells to run + copies of the task's public files) into the sandbox via put_archive, and mounts the public files read-only at `/competition/<folder>/`
+5. Hardened Sandbox Container: launches the notebook driver with zero-trust security parameters
+6. Competitor Code: the cells run in order in one IPython kernel, in `/workspace/<folder>/` → writes submission.parquet output (pulled back via get_archive, with the executed notebook)
+7. Worker Node: reports its logs and run time → uploads the executed notebook to POST /api/worker/executed-notebook/<id> → uploads submission.parquet to POST /api/worker/submission-output/<id> → the server stores it with the submission and sends the score job (`tasks.score_submission`, queue `score`)
 8. Score Worker (celery_score): checks the Parquet → scores it against labels.parquet (built-in metrics and evaluator.py) → updates Submission status & scores → publishes SSE event → invalidates leaderboard cache
 ```
 
@@ -110,7 +110,7 @@ Every score is computed on the server; evaluation workers only run notebooks. Th
 | `tasks.score_submission` (`run_score_step`) | `score` | `celery_score` (`WORKER_ROLE=score`) | Checks and scores every submission and baseline, in either mode |
 
 - **File tasks.** The submission or the file baseline goes straight to the score job (`services.scoring.send_score_job`); no worker is involved.
-- **Notebook tasks.** The execute job runs the notebook. When it wrote `submission.parquet`, the worker reports `running` / `evaluating` with its logs and run time, then posts the file to `POST /api/worker/submission-output/<id>` with the `submission_output` capability of its attempt and the headers `X-Content-SHA256` and `Content-Length`. The route answers 401 without a worker token, 409 `ERR_STALE_WORKER_ATTEMPT` for a stale attempt or a run that is no longer running, 400 `ERR_INVALID_REQUEST_BODY` without a valid hash, 411 `ERR_UPLOAD_LENGTH_REQUIRED` without a length, 413 `ERR_FILE_TOO_LARGE` above `MAX_PARQUET_FILE_BYTES` (the run then ends `failed` with `invalid_output` and counts) and 400 `ERR_UPLOAD_INTERRUPTED` when the body does not match its hash or length. `accept_executed_output` moves the file to `UPLOAD_FOLDER/submission_files/<id>/submission.parquet`, records `artifact_path`, `artifact_sha256` and `artifact_size`, gives the row a new attempt id (`score_<ms>_<id>`) and the queue `score`, marks the execute attempt ended and sends the score job. Because the Parquet is stored, rescoring never runs the notebook again. A local runner (inside the app, without metadata) calls the same function.
+- **Notebook tasks.** The execute job runs the notebook. When it wrote `submission.parquet`, the worker reports `running` / `evaluating` with its logs and run time, then posts the file to `POST /api/worker/submission-output/<id>` with the `submission_output` capability of its attempt and the headers `X-Content-SHA256` and `Content-Length`. The route answers 401 without a worker token, 409 `ERR_STALE_WORKER_ATTEMPT` for a stale attempt or a run that is no longer running, 400 `ERR_INVALID_REQUEST_BODY` without a valid hash, 411 `ERR_UPLOAD_LENGTH_REQUIRED` without a length, 413 `ERR_FILE_TOO_LARGE` above `MAX_PARQUET_FILE_BYTES` (the run then ends `failed` with `invalid_output` and counts) and 400 `ERR_UPLOAD_INTERRUPTED` when the body does not match its hash or length. `accept_executed_output` moves the file to `UPLOAD_FOLDER/submission_files/<id>/submission.parquet`, records `artifact_path`, `artifact_sha256` and `artifact_size`, gives the row a new attempt id (`score_<ms>_<id>`) and the queue `score`, marks the execute attempt ended and sends the score job. Because the Parquet is stored, rescoring never runs the notebook again.
 - **What a worker may report.** A worker reports progress and the failures of the run only: `timeout`, `memory`, `runtime_error` or `missing_output` (`WORKER_FAILURE_CODES`). The report route refuses any score field and the status `completed` (400), and a row in the score phase (`queue_name` `score`) answers 409 to its report and capability routes. Worker metadata carries no labels, metrics configuration, public percentage, split key or evaluator; it lists only public task files, and the worker file route answers 404 for hidden files. File-mode metadata that reaches a worker ends the run as `failed_infra`. Results a worker stored as a fallback (see "Submission statuses") are always written as `failed`, never with scores.
 - **The score step.** `run_score_step` claims the attempt (`running` / `evaluating`). For a notebook's output it first runs the same Parquet check as an uploaded file (the limited child of step 2 above). It then reads the Parquet and the labels, decoded in batches of 1024 rows up to `MAX_PARQUET_DECODED_BYTES`, splits them with the task's secret key and its stored `public_eval_percentage` (set when the task is created, 30 unless the form gives another, or imported, and never null) and scores both splits with the built-in metrics and the custom evaluator in one step (one evaluator process per distinct metric options). It writes `completed` with the scores, the metric payloads, `evaluation_time_ms` and, when a custom evaluator ran, `evaluator_sha256` (the sha256 of the evaluator source) and `evaluator_env_sha256`. The two hashes and `evaluation_time_ms` are shown to admins and the jury only, and the time is never used for ranking. Each scoring process keeps the label frames of the last 4 labels files, keyed by their sha256, and the public id sets of the last 4 combinations of label ids, task key and percentage, because the HMAC ordering of every id was most of the scoring time.
 - **Failure classes** (`services.scoring.classify`):
@@ -123,7 +123,7 @@ Every score is computed on the server; evaluation workers only run notebooks. Th
   | Platform failure | The labels or the Parquet missing on the server, the evaluator environment missing, the sandbox unavailable, the score job's soft time limit, a crash of the score job, a lost or repeatedly redelivered score job | `failed` / `failed_infra`, verdict `platform` | No |
 
   The message of a `ParticipantVisibleError` (Kaggle's convention), cut to 1000 characters, reaches the student's log. For an evaluator error the student's log names only the error code, because the evaluator's output could quote labels; the output goes to the server log. A baseline that ends with `evaluator_error` is not retried, since every run would fail the same way until the evaluator is replaced. The status pages report these runs per task as `EVALUATOR_FAILING`, never as platform failures (section 11). Any other error while scoring is the platform's, because the check already passed the file: the run ends with `scoring_error`, the student's log says only that the platform could not score it, the server log keeps the traceback, and the status pages count it as a platform failure. A baseline that ends with `scoring_error` is not retried either, since a new run fails the same way until the scoring code is fixed. The score job's soft time limit is not such an error: it reaches the job, which ends the run as a `[TIMEOUT]` platform failure.
-- **Time limits and the watchdog.** A score job's Celery limits are `SCORE_SOFT_TIME_LIMIT` (900 s) and `SCORE_TIME_LIMIT` (960 s). For a task with a custom evaluator the soft limit rises to the task's scoring budget when that is larger, 120 seconds plus `CUSTOM_EVALUATOR_TIME_LIMIT_SECONDS` per distinct options set, and the hard limit stays at least 60 seconds above it. Deliveries are counted as for execute jobs, and past `EVALUATION_MAX_DELIVERIES` the run ends as `failed_infra`. An unclaimed score job fails only when its message is lost, like any waiting run (see "Scored after the deadline" below); a claimed one past its hard limit plus 5 minutes fails as a lost score worker. The execute phase of a notebook run gets 1.5 times its time limit plus a 120-second hand-off (`HANDOFF_SECONDS`).
+- **Time limits and the watchdog.** A score job's Celery limits are `SCORE_SOFT_TIME_LIMIT` (900 s) and `SCORE_TIME_LIMIT` (960 s). For a task with a custom evaluator the soft limit rises to the task's scoring budget when that is larger, 120 seconds plus `CUSTOM_EVALUATOR_TIME_LIMIT_SECONDS` per distinct options set, and the hard limit stays at least 60 seconds above it. Deliveries are counted as for execute jobs, and past `EVALUATION_MAX_DELIVERIES` the run ends as `failed_infra`. An unclaimed score job fails only when its message is lost, like any waiting run (see "Scored after the deadline" below); a claimed one past its hard limit plus 5 minutes fails as a lost score worker. The execute phase of a notebook run gets 1.5 times its time limit plus a 120-second hand-off (`HANDOFF_SECONDS`). Dispatch resolves that limit once, with `utils.metadata.resolved_time_limit` (the task's `time_limit_sec`, else the competition's, else `DEFAULT_TIME_LIMIT_SEC`), stores it as `time_limit_snapshot` and sends it to the worker as `time_limit`; the runner and the watchdog read only that value, so a later edit changes neither, and a running row without a snapshot is ended as `failed_infra` and logged as an error. The task payload sends the same value as `effective_time_limit_sec` (null for a file task), which the task page shows.
 - **Who runs notebooks (`NOTEBOOK_RUNNER`).** `make setup` and `make edit` ask the same question (`scripts/notebook-runner.sh`) and write `workers` (the default) or `none`; any other value stops the app at startup. With `none`, creating a notebook task or switching a task to notebook mode is refused (409 `ERR_NOTEBOOK_RUNS_UNAVAILABLE`, shown on `evaluation_mode`), an existing notebook task shows the same code as a readiness problem, notebook submits are refused (409, no row), notebook baselines are not queued, and the status pages stop watching for workers (section 11). Challenge payloads carry `notebook_runs_available` (also false without nanoColab, section 5), which the task form and the student's task page follow. `services/execution.py` is the one interface of the execute step: a `NotebookRunner` (`queue_for`, `dispatch`), today only `WorkerRunner`. Another runner, for example nanoColab running the notebook, would be one more entry; scoring would not change.
 
 ### Submission statuses (`services/submission_status.py`)
@@ -162,7 +162,7 @@ The same rules hold for notebook and file tasks; `services.submission_service` h
 - **Runs left and queue position.** `GET /api/challenges/<id>/my-status` (competitors only; staff get `ERR_ACCESS_DENIED`) returns `server_time`, `active_runs` and `max_active_runs`, `final_selection_window_seconds`, `grace_seconds`, per visible task the runs used and left today with `resets_at`, the rolling quota in use, `can_submit` with `blocked` (`code`, `limit` and `resets_at` of the first quota a new run would exceed, from the same `quota_block` the submit gate uses, so the client never re-derives the quota rule), `scored_runs` and `submit_paths`, and the competitor's queued runs with their `queue_position`. Dispatch stores each run's `queue_name` and `queue_priority`; `queue_positions()` numbers every queued run in one query (`row_number()` per queue, by priority, then creation time, then id) and caches the result in the cache Redis for 5 seconds, computed by one process at a time. A request that finds the computation busy gets no position. The position is approximate: staff runs and prefetching workers can move ahead. A competitor's own queued runs in the submission lists carry `queue_position` and `selectable` too.
 - **Busy Redis.** When Redis cannot answer the submit lock, the submit gets `ERR_SERVICE_BUSY` (503, with `Retry-After`) instead of `ERR_SUBMIT_LOCKED`; nothing is created.
 
-A file task's baseline is its hidden `baseline_submission.parquet`, checked like a student's file when it is uploaded (`ERR_BASELINE_SUBMISSION_INVALID`, 422) and scored through the same path. The jury and admins download a submission's Parquet and notebook from `GET /api/submissions/<id>/files/parquet` and `.../files/notebook`; while the competition is double-blind the jury's file names carry the alias, never the name. Assigned jury members and admins may download every task file, hidden ones included, at any time, also before the start; competitors never get hidden files. Among a student's submissions with equal scores, the earlier one counts.
+A file task's baseline is its hidden `baseline_submission.parquet`, checked like a student's file when it is uploaded (`ERR_BASELINE_SUBMISSION_INVALID`, 422) and scored through the same path. The jury and admins download a submission's Parquet and notebook from `GET /api/submissions/<id>/files/parquet` and `.../files/notebook`, and a notebook run's executed notebook from `.../files/executed`; while the competition is double-blind the jury's file names carry the alias, never the name. Assigned jury members and admins may download every task file, hidden ones included, at any time, also before the start; competitors never get hidden files. Among a student's submissions with equal scores, the earlier one counts.
 
 ### Sandbox Container Isolation Parameters
 
@@ -176,17 +176,18 @@ Competitor code runs inside a zero-trust Docker container with strict Linux kern
 | `--no-new-privileges` | Prevents process privilege escalation via SUID binaries. |
 | `--tmpfs /tmp:noexec,nosuid,size=128m` | Size-capped temporary memory directory that cannot execute binaries or consume host disk space. |
 | `--memory-swap` = memory limit | Disables swap memory — guarantees immediate kernel OOM kill if the memory limit is exceeded. The limit is the stage's `memory_gib`; a worker whose sandbox is smaller refuses the run (section 10). |
-| `--pids-limit 64` | Restricts total process count to mitigate fork bombs. |
-| `--ulimit nofile=256:256` | Caps open file descriptor counts. |
+| `--pids-limit 256` | Restricts the tasks (processes and threads: the pids controller counts both) to mitigate fork bombs. An idle IPython kernel already uses about 12 and the driver about 6, and numerical libraries start a thread pool per CPU, so 64 left too little room. |
+| `--ulimit nofile=1024:1024` | Caps open file descriptor counts. The kernel's ZeroMQ sockets and the libraries a notebook imports need more than 256. |
 | `--cpus` | The stage's `cpu_cores`; a worker with fewer `CPU_CORES_PER_TASK` / `GPU_CORES_PER_TASK` refuses the run (section 10). |
 | `--gpus device=<id>` | GPU runs only: the one device of `WORKER_GPU_ID` the run locked in Redis (`gpu:lock:<host>:<id>`), the way a Kubernetes device plugin or Slurm GRES hands a job specific devices. The lock holds the run's submission id and expires 10 minutes (the sandbox orphan grace) after the run's Celery hard limit, so a worker killed mid-run frees the device once its sandbox has been reaped; a run deletes the lock only while it still holds its own id (the owner-checked release of the Redis `SET` lock pattern). Never `--gpus all`: a run that cannot lock a device ends as `failed_infra` with `gpu_unavailable` and uses no quota. |
 | `--user 65534:65534` | The code runs as `nobody`, never as root. |
 | `--storage-opt size` | Mandatory quota for the container root writable layer (`WORKER_SANDBOX_STORAGE_OPT`, default `8g`). Evaluation fails closed if the Docker storage driver cannot enforce it. |
 
 > **Known limitation:** `WORKER_SANDBOX_STORAGE_OPT` covers only the container root writable
-> layer. The separate per-run anonymous volume mounted at `/app` (rw) is outside that quota and
-> has **no disk quota**; competitor code can fill it until the host disk limit is reached. Memory,
-> CPU, pid count, and wall-clock time remain capped, but those controls do not cap `/app`.
+> layer. The separate per-run volume mounted at `/workspace` (rw), where `TMPDIR` also points, is
+> outside that quota and has **no disk quota**; competitor code can fill it until the host disk
+> limit is reached. Memory, CPU, pid count, and wall-clock time remain capped, but those controls
+> do not cap `/workspace`.
 
 ### Persistent Storage Layout
 
@@ -203,23 +204,88 @@ the worker workspace live in Docker **named volumes**, mounted at fixed containe
 - **Local micromamba mode**: the worker runs as a host process and uses plain host directories
   (`TASK_CACHE_DIR`, `HF_CACHE_DIR`, `LAVBENCH_WORKSPACE_DIR`) — no Docker volumes involved.
 
-### Sandbox `/app`: per-run anonymous volume
+### Sandbox `/workspace`: per-run anonymous volume
 
-Each submission gets a disposable anonymous Docker volume mounted at `/app` (rw), without copy-up
-(`no_copy`), so nothing from the image lands in it. Environment images do not own `/app`, and
-`put_archive` ignores the archive's root entry, so before the run a short helper container from
+Each submission gets a disposable anonymous Docker volume mounted at `/workspace` (rw), without
+copy-up (`no_copy`), so nothing from the image lands in it. The new volume belongs to root,
+and `put_archive` ignores the archive's root entry, so before the run a short helper container from
 the same image (root with only `CAP_CHOWN`, no network, read-only root, `no-new-privileges`,
-pids limit 8) gives the empty volume to uid/gid 65534. The worker then streams the run directory
-into it with `put_archive` before the container starts and pulls the output back with
-`get_archive` afterwards; the volume is removed together with the container. Tar metadata is
-normalized to the sandbox user (uid/gid 65534, dirs 0777, files 0644 + exec bits) so the non-root
-process can read and write `/app`. This removes the host-path bind-mount
-requirement entirely — the host daemon never needs to resolve a worker-side path, so the same
-runner code works in docker, compose, CI and micromamba setups. Hidden files (`labels.parquet`,
-`baseline_submission.parquet`) never reach a worker, so they never enter the sandbox; scoring
-reads them on the server. The run directory holds the code, the
-task's public files in `data/` and, as hard links, the same files beside the code, so a notebook
-reads `train.csv` exactly as it does from its workspace task folder.
+pids limit 8) gives the empty volume to uid/gid 65534. The worker then streams the run's
+`workspace/` directory into it with `put_archive` before the container starts and pulls the output
+back with `get_archive` afterwards; the volume is removed together with the container. Tar metadata
+is normalized to the sandbox user (uid/gid 65534, dirs 0777, files 0644 + exec bits) so the
+non-root process can read and write `/workspace`. The read-only `/competition` folder and the
+driver are mounted from the worker's run directory the same way as the Hugging Face data (a
+volume subpath for a worker in a container, a bind mount for a worker on the host; see "Hugging
+Face data" below), so a run directory that cannot be mapped fails as a platform failure. Hidden
+files (`labels.parquet`, `baseline_submission.parquet`) never reach a worker, so they never enter
+the sandbox; scoring reads them on the server.
+
+The run mirrors the student's workspace, so a notebook that works after *Restart Kernel and Run
+All Cells* in JupyterLab works in the run:
+
+| Path | Contents |
+| :--- | :--- |
+| `/workspace/<folder>/` (rw, the working directory) | `solution.ipynb` with the cells to run, and copies of the task's public files |
+| `/workspace/.tmp/` (rw) | `TMPDIR` and `JOBLIB_TEMP_FOLDER`, since `/tmp` is a small `noexec` tmpfs |
+| `/competition/<folder>/` (ro) | The task's public files, as in the workspace's read-only competition folder |
+| `/competition/models`, `/competition/datasets`, `/workspace/models` (ro) | The task's Hugging Face data, when it has any |
+| `/workspace/datasets/` (rw) | A skeleton of the task's HF datasets: real folders, and one symlink per file into `/competition/datasets` |
+| `/opt/lavbench/notebook_driver.py` (ro) | The driver, mounted from the worker |
+
+`<folder>` is the task's folder name (`Task.folder_name`), the one the workspace uses. There is no
+`data/` folder and no `/app`; a notebook that opens a missing path gets a hint naming the files the
+run sees. The run's environment variables are the "Run variables" contract in
+`docs/source/ops/nanocolab-integration.md`, which the workspace pod follows too and a test pins the
+runner to: `HOME` is `/workspace`; `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS`,
+`BLIS_NUM_THREADS`, `NUMEXPR_NUM_THREADS` and `PYTHON_CPU_COUNT` are the run's CPU limit, so
+thread pools match the CPU quota instead of the host's cores (`PYTHON_CPU_COUNT` takes effect from
+Python 3.13); `PYTHONNOUSERSITE` and `PIP_NO_INDEX` keep the environment's lock the only package
+set; and `HF_DATASETS_CACHE` is `/workspace/datasets`, the prepared Arrow cache that
+`load_dataset("<org>/<name>")` reads offline.
+
+### Notebook run (`utils/notebook_driver.py`)
+
+The worker mounts the driver read-only and runs it with the environment image's own Python:
+`python -I /opt/lavbench/notebook_driver.py /workspace/<folder>/solution.ipynb
+/workspace/.lavbench/executed.ipynb <max bytes>`. It uses only the standard library and nbclient,
+which every environment image has through JupyterLab, and executes the notebook as JupyterLab
+does: one `python3` IPython kernel, the cells in order, magics and `!` commands included. The
+kernel talks to the driver over Unix sockets (`transport = "ipc"`) in `JUPYTER_RUNTIME_DIR`
+(`/tmp/jupyter-runtime`), never over TCP, which the sandbox has no network for anyway. `input()`
+raises `StdinNotImplementedError`, as in any headless run.
+
+- **The cells.** Every submission stores the ticked cells (`code_cells`) and the whole notebook.
+  The run executes exactly the ticked cells, in order, and never the stored notebook, which is kept
+  for review; a notebook submission without cells is refused when it is sent
+  (`ERR_INVALID_SELECTED_CELLS`). The worker fetches the cells, with the task's folder, from
+  `GET /api/worker/submission-run-content/<id>` (`cells` and `folder`).
+- **The log.** Each cell starts with `--- Cell N of M ---`, and its output (stream text, plain text
+  results, `[image/png output]` for rich ones, tracebacks without colour codes) follows as it
+  arrives, up to 2,000 lines per cell. A failing cell ends the run with `Error in cell N of M
+  (line L): <error>`; a `FileNotFoundError` or `IsADirectoryError` adds the hint.
+- **Limits.** There is one limit for the whole run, the task's time limit; cells have none of
+  their own. The kernel must start within 60 seconds.
+- **Exit statuses.** 0 (all cells ran; no `submission.parquet` is `missing_output`), 1 (a cell
+  failed or the kernel died: `runtime_error`), 3 (out of memory: `memory`), and 2 or 4 (bad
+  arguments or a kernel that could not start: `failed_infra`, a platform failure that never counts).
+- **Out of memory.** The memory limit applies to the kernel, a child of the driver, so the kernel
+  is what the kernel's OOM killer stops; the container's exit status shows nothing. The driver
+  reads `oom_kill` from `/sys/fs/cgroup/memory.events` before and after the run: the cgroup v2
+  counter of processes of the cgroup killed by any OOM killer. Docker gives each container a
+  private cgroup namespace on cgroup v2, so that file is the container's own. A rise means the run
+  exceeded the stage's memory: the student's limit, never a platform failure. The log says which
+  cell was running.
+- **The executed notebook.** The driver saves the notebook with its outputs and timing
+  (`record_timing`) in a `finally` block, also after a failure, capped at
+  `EXECUTED_NOTEBOOK_MAX_BYTES` (5 MiB) by replacing the largest outputs with a note first. The
+  worker uploads it to `POST /api/worker/executed-notebook/<id>` (capability `executed_notebook`,
+  `X-Content-SHA256` and `Content-Length`; 409 for a stale attempt or a run no longer running, 413
+  `ERR_FILE_TOO_LARGE` above the cap, 400 for a body that is not a notebook) before the Parquet,
+  so failed runs keep theirs too. The server stores it as
+  `UPLOAD_FOLDER/submission_files/<id>/executed.ipynb` (`executed_notebook_path`). Only admins and
+  the jury get it (`has_executed_notebook`, `GET /api/submissions/<id>/files/executed`); it holds
+  student output, so it is a download and is never rendered.
 
 Every sandbox container and its volume carry the labels `lavbench.sandbox`, `lavbench.attempt`,
 `lavbench.time_limit` and `lavbench.deadline`. A worker process that dies mid-run (an out-of-memory
@@ -300,10 +366,17 @@ logs), and the task is not blocked.
 Every run touches `<sha256>/.last-used`; the sweep at worker start and the daily sweep remove
 caches unused for `HF_CACHE_UNUSED_DAYS` (14) and partial folders older than a day.
 
-The sandbox mounts that hash's `models/` and `datasets/` read-only at `/models` and `/datasets`,
-so from the working directory `/app` the paths `../models/<org>/<name>` and
-`../datasets/<org>/<name>` resolve as they do from `/workspace/<folder>/` in a workspace. No other
-hash is visible. A worker that runs in a container (the usual case: it starts sibling containers
+The sandbox mounts that hash's `models/` read-only at `/competition/models` and
+`/workspace/models`, and its `datasets/` read-only at `/competition/datasets`. `/workspace/datasets`
+is built in the run's seed before the sandbox starts (`link_tree` in
+`tasks/task_modules/submission_runner.py`): real, writable folders, and one symlink per file to the
+same path under `/competition/datasets`. `datasets` needs that folder writable, because every load
+takes a lock file in `HF_DATASETS_CACHE` and `map` and `filter` write their caches beside the data,
+while the data itself stays read-only; the skeleton costs about 27 ms for 2,000 files, whatever the
+data size. The seed reaches the sandbox as a tar stream, which stores the symlinks as links. From
+the working directory `/workspace/<folder>` the paths `../models/<org>/<name>` and
+`../datasets/<org>/<name>` resolve as they do in a workspace, `HF_HUB_CACHE` points at
+`/competition/models` and `HF_DATASETS_CACHE` at `/workspace/datasets`. No other hash is visible. A worker that runs in a container (the usual case: it starts sibling containers
 through the Docker socket) reads its container id from the source of its `/etc/hostname` mount,
 finds the volume behind `HF_CACHE_DIR` by inspecting its own container and mounts it with a
 volume subpath (Docker API 1.45, Docker 26 and later); a bind-mounted cache maps to its host path,

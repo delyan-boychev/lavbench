@@ -79,7 +79,7 @@ On your first visit to each stage, the **How this stage works** panel opens abov
 - how many runs you have per task per day, and when the next day's runs start;
 - the task's own limit over a period of hours, if it has one;
 - how many of your runs can wait or run at the same time;
-- where you submit from (your workspace, an upload, or both). If a task says "This task offers no way to submit right now. Ask the organisers.", neither is open for it at the moment: ask the organisers;
+- where you submit from (your workspace, an upload, or both) and what you send: code cells in a notebook task, `submission.parquet` with `solution.ipynb` in a file task. If a task says "This task offers no way to submit right now. Ask the organisers.", neither is open for it at the moment: ask the organisers;
 - which runs count toward your limits, which submission counts for your result, and how ties are ranked;
 - when results appear.
 
@@ -185,6 +185,9 @@ The **Submit Solution** panel offers what the stage allows: in a workspace compe
 3. Every code cell is selected; markdown cells are never sent. Untick the cells you do not want to send, for example exploratory plots.
 4. Click **Submit N cells for Evaluation**.
 
+> [!TIP]
+> **Reproduce before you submit.** In JupyterLab, choose **Kernel** › **Restart Kernel and Run All Cells…** and check that the notebook runs from top to bottom and writes `submission.parquet`. The run starts from a fresh kernel too, so a cell that only works because of something you ran earlier by hand fails there.
+
 If you change and save the notebook after reviewing it, the submit is refused with "solution.ipynb changed since you reviewed it; load it again." Click **Load solution.ipynb again**, check the cells and submit again.
 
 **By upload**:
@@ -200,11 +203,24 @@ After a submit, the **Submissions** page opens on your new run and shows its pla
 [ Load or upload .ipynb ] ➔ [ Review code cells ] ➔ [ AST rule checks ] ➔ [ Queue ]
 ```
 
+### How Your Notebook Runs
+
+The run works like your workspace after **Restart Kernel and Run All Cells**:
+
+- The ticked cells run in order, in one fresh Python kernel, as in JupyterLab: variables carry over from cell to cell, and magics such as `%time` and shell commands such as `!ls` work unless the task bans them.
+- Only those cells are graded. The rest of your workspace folder does not come along: a helper file such as `utils.py`, a file you downloaded or a data file you edited is not there. Put every piece of code the solution needs in the cells you send.
+- The notebook runs in its task folder, `/workspace/<folder>/`, next to fresh copies of the task's public files, so `pd.read_csv("train.csv")` works as in the workspace. Use the file names as they are, without a folder such as `data/`. The original files are also read-only in `/competition/<folder>/`.
+- Write `submission.parquet` in the task folder: `submission.to_parquet("submission.parquet", index=False)`.
+- There is no internet and nobody to type: `input()` raises an error.
+- The time limit shown under **Resource Limits** on the task page covers the whole run; cells have no limit of their own.
+- Thread settings such as `OMP_NUM_THREADS` match the CPU cores of the stage, so libraries do not start more threads than the run has cores.
+- Only the packages of the stage's environment are there: `pip install` cannot download anything, and packages in `~/.local` are ignored.
+
 ### AST Rule Checks
 
 Before your code is queued, the server checks it against the task's rules by reading its syntax tree (AST); nothing runs yet:
 
-- **IPython magics**: shell commands and magics (`!pip install`, `%matplotlib inline`, `%timeit`) are removed or refused, as the task's rules say.
+- **IPython magics**: shell commands and magics (`!ls`, `%matplotlib inline`, `%timeit`) run as in JupyterLab, unless the task bans them; then the code is refused. `!pip install` cannot work, because the run has no internet.
 - **Rules**: the code must parse, must not import banned modules or call forbidden functions or attributes, and in a task with a list of allowed libraries may import only those.
 
 A refusal names the rule, for example "Your code breaks a rule of this task: Importing requests is not on the task's list of allowed libraries."
@@ -248,9 +264,9 @@ A failed run shows one line that says why:
 | Verdict | What to do |
 | :--- | :--- |
 | Time limit exceeded | Make the code faster, for example with smaller batches or a lighter model. |
-| Memory limit exceeded | Free intermediate data, or process the test data in smaller batches. |
-| Your code raised an error | The log below shows where; fix that line. |
-| Your code did not write the expected output file | Save `submission.parquet` at the end of the selected cells. |
+| Memory limit exceeded | The log names the cell that was running. Free intermediate data, or process the test data in smaller batches. |
+| Your code raised an error | The log names the cell and line, for example "Error in cell 3 of 5 (line 2): ...". Fix it, then check with **Restart Kernel and Run All Cells**. |
+| Your code did not write submission.parquet | Save `submission.parquet` in the task folder at the end of the selected cells. |
 | The output file does not have the expected format | Compare its columns and ids with the task description. |
 | A required metric could not be computed | Check the prediction columns the task asks for. |
 
@@ -263,7 +279,7 @@ While your run waits or runs, **Stop run** in the viewer ends it. A stopped run 
 ### Live Streaming Logs
 
 Click any submission to show it in the submission viewer, with its log. The page scrolls to the viewer when it is out of view (on narrow screens it is below the list):
-- While the submission is running, stdout and stderr stream live from the Docker container. Use them to monitor iteration progress, memory warnings and debugging prints.
+- While the submission is running, the output of each cell streams live under a line such as `--- Cell 2 of 5 ---`: prints, warnings, results and errors. A picture or other rich output shows as a placeholder such as `[image/png output]`. A cell that prints more than 2,000 lines is cut in the log.
 - A finished submission shows its stored log.
 - The Submissions list refreshes by itself every 15 to 30 seconds while one of your submissions is queued or running; the open submission's status updates as soon as its run ends.
 - You can have at most 2 submissions queued or running at once, across all tasks. Submit the next one when one of them finishes. **Runs left** in the **Submit Solution** panel updates as your runs start and end.
@@ -335,10 +351,11 @@ When a stage closes, its state turns to **Results pending** while the jury check
 
 | Error Message / Code | Root Cause | Solution & Troubleshooting |
 | :--- | :--- | :--- |
-| `submission.parquet not found` | Notebook executed without error, but failed to create `submission.parquet` in root. | Ensure `submission.to_parquet("submission.parquet", index=False)` executes at the end of your selected cells. |
+| "The run ended without writing submission.parquet in `<folder>/`." | All cells ran, but none wrote `submission.parquet` in the task folder. | Ensure `submission.to_parquet("submission.parquet", index=False)` executes at the end of your selected cells. |
+| `FileNotFoundError` with "Hint: the run sees only solution.ipynb and the task files in ..." | The notebook opened a path that is not in the run, for example `data/train.csv` or a file you made by hand in the workspace. | Open the task files by their names, as the hint lists them, and create any other file in an earlier cell. |
 | `Submission schema validation failed` | Output file exists but has incorrect columns, missing `id` column, or bad dtypes. | Compare your output DataFrame schema against task description specifications and baseline starter code. |
 | `TIMEOUT EXPIRED` | Wall-clock execution exceeded task time limit. | Optimize inference code, reduce batch overhead, or switch to lighter pre-trained backbone models. |
-| `Out of Memory (OOM)` | Memory footprint exceeded the run's memory limit. | Free intermediate tensors, invoke `gc.collect()`, or process test data in smaller batches. |
+| "The run ran out of memory (limit N MiB): the system stopped the kernel while cell X of Y ran." | The run used more memory than the stage's compute allows. | Free intermediate tensors, invoke `gc.collect()`, or process test data in smaller batches. |
 | "Your code breaks a rule of this task: ..." (banned import, forbidden call or attribute, library not allowed) | The AST rule checks refused the code. No submission is created. | Remove what the message names. Use the libraries the task allows. |
 | `ImportError: No module named 'X'` | The library is not in the stage's Python environment. | Use the libraries your workspace has: runs use the same environment. Installing packages in a run is impossible (`--network none`); ask the organisers if a library is missing. |
 | "This task is not ready for submissions yet. The organisers are preparing it; check back later." | The organisers are still preparing the task, for example its Python environment is still being built. Nothing is created, and no run is used. | Try again later. |
@@ -386,7 +403,7 @@ The countdown in the navbar shows how long the stage stays open.
 ### Your Files
 
 - The workspace root holds one folder per task. The card names the folder of the task you are viewing, for example `image-classification/`.
-- Each folder holds the task's public files and `solution.ipynb`, the starter notebook. Work in that folder and keep relative paths, so your notebook finds its data.
+- Each folder holds the task's public files and `solution.ipynb`, the starter notebook. Work in that folder and keep relative paths, so your notebook finds its data. A submission runs in the same folder layout (see [How Your Notebook Runs](#how-your-notebook-runs)).
 - JupyterLab saves your notebook automatically every few minutes; save it yourself (**Ctrl+S**) before the end.
 
 ### Hugging Face Models and Datasets
@@ -395,7 +412,7 @@ Some tasks come with Hugging Face models or datasets. The task page then shows *
 
 - In the workspace, these folders sit at the root next to the task folders: `models/<org>/<name>/` and `datasets/<org>/<name>/`.
 - Open them by the path shown, relative to your task folder, for example `AutoModel.from_pretrained("../models/demo-org/tiny-model")` or `load_dataset("../datasets/demo-org/tiny-data")`. The same relative path works when your notebook runs for scoring, so do not use absolute paths.
-- The folders are read-only: save anything you produce in your task folder instead.
+- Do not change the files in these folders: they are read-only when your notebook runs for scoring. Save anything you produce in your task folder; caches that `datasets` writes for itself, for example after `map`, are fine.
 - Everything works offline: there is no internet, so nothing can be downloaded from the Hugging Face Hub. Load only the folders listed for the task.
 
 How you submit depends on the task:

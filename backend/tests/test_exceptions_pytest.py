@@ -303,7 +303,7 @@ class TestBackendExceptionAndErrorCases:
 
     @patch(
         "utils.worker_utils.fetch_submission_run_content",
-        return_value="def predict(x): return 1",
+        return_value={"cells": ["def predict(x): return 1"], "folder": "my-task"},
     )
     @patch("time.sleep")
     @patch("requests.post")
@@ -339,6 +339,7 @@ class TestBackendExceptionAndErrorCases:
             "submission_id": 1,
             "attempt_id": "attempt-callback-failure",
             "task_id": 2,
+            "time_limit": 30,
             "user_code": "def predict(x): return 1",
             # Dispatch always sends the environment and compute of a notebook run
             "environment_image": mock_image.return_value,

@@ -531,6 +531,8 @@ def _owner_label(user: User, challenge: Challenge, view_role: str) -> str:
 SUBMISSION_FILE_KINDS = {
     "parquet": ("artifact_path", "artifact_sha256", "parquet", "application/octet-stream"),
     "notebook": ("notebook_path", "notebook_sha256", "ipynb", "application/x-ipynb+json"),
+    # Student-controlled outputs: downloaded as a file, never rendered
+    "executed": ("executed_notebook_path", None, "executed.ipynb", "application/x-ipynb+json"),
 }
 
 
@@ -545,7 +547,7 @@ SUBMISSION_FILE_KINDS = {
 def download_submission_file(
     submission_id: Any, kind: str
 ) -> tuple[Generator[bytes, None, None], int, dict[str, str]] | tuple[FlaskResponse, int]:
-    """Download the Parquet or the notebook of a file-task submission."""
+    """Download a submission's Parquet, its notebook, or a notebook run's executed notebook."""
     submission = db.get_or_404(Submission, submission_id)
     if kind not in SUBMISSION_FILE_KINDS:
         return err("ERR_NOT_FOUND", 404)
@@ -560,7 +562,8 @@ def download_submission_file(
     )
     task_part = submission.task.folder_name
     filename = f"{owner}_{task_part}_sub_{submission.id}.{extension}"
-    return stream_file_response(path, mimetype, filename, sha256=getattr(submission, sha_attr))
+    sha256 = getattr(submission, sha_attr) if sha_attr else None
+    return stream_file_response(path, mimetype, filename, sha256=sha256)
 
 
 @submissions_bp.route(

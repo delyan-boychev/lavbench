@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from schemas.responses._base import RESPONSE_CONFIG
 
@@ -28,6 +28,9 @@ class WorkerLogsResponse(BaseModel):
 
 
 class WorkerRunContentResponse(BaseModel):
-    user_code: str | None = None
+    cells: list[str] = Field(
+        default_factory=list, description="The code cells the run executes, in order."
+    )
+    folder: str = Field(description="The task folder the run executes in, /workspace/<folder>.")
 
     model_config = RESPONSE_CONFIG

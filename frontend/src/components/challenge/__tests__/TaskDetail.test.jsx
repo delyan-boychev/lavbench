@@ -37,7 +37,8 @@ describe('TaskDetail Component', () => {
     id: 5,
     title: 'Task Epsilon',
     description: 'Predict user engagement metrics.',
-    time_limit_sec: 120,
+    time_limit_sec: null,
+    effective_time_limit_sec: 600,
     ban_magic_commands: true,
     banned_imports: 'sys,os',
     max_submissions_per_period: 5,
@@ -66,10 +67,20 @@ describe('TaskDetail Component', () => {
 
     // Resource limits formatting
     expect(screen.getByText('Resource Limits')).toBeInTheDocument();
-    expect(screen.getByText('120s')).toBeInTheDocument();
+    // The limit the run gets, resolved by the server, not a default guessed here
+    expect(screen.getByText('600s')).toBeInTheDocument();
     // Memory and GPU come from the stage's environment; only the ban is a yes or no
     expect(screen.queryByText(/RAM Limit|GPU Required/)).toBeNull();
     expect(screen.getAllByText('Yes')).toHaveLength(1);
+  });
+
+  it('shows no run time limit for a file task', () => {
+    render(
+      <TaskDetail
+        task={{ ...taskMock, evaluation_mode: 'file', effective_time_limit_sec: null }}
+      />,
+    );
+    expect(screen.queryByText('Resource Limits')).toBeNull();
   });
 
   it('renders execution rules, banned libraries, and dataset properties', () => {

@@ -81,7 +81,8 @@ export default function HowThisRoundWorks({ storageKey, challenge, task, myStatu
       }),
     taskRow?.period_limit != null && t('challenge.howto.period', { count: taskRow.period_limit }),
     myStatus && t('challenge.howto.active', { count: myStatus.max_active_runs }),
-    where && t(`challenge.howto.where_${where}`),
+    where &&
+      t(`challenge.howto.where_${task?.evaluation_mode === 'file' ? 'file' : 'notebook'}_${where}`),
     t('challenge.howto.failed'),
     // The server closes the choice this long after the end plus the grace, or after the last run
     stageWindow?.closes_at

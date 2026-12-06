@@ -55,6 +55,7 @@ from services.environment_package import (
 )
 from services.evaluator_check import self_test_refusal
 from services.evaluator_script import parse_evaluator_script
+from services.executed_notebook import receive_executed_notebook
 from services.file_submission import (
     ParquetRules,
     SubmissionFiles,
@@ -75,10 +76,10 @@ from services.stage_service import task_stage_refusal
 from services.submission_service import (
     UPLOAD_PATH,
     create_submission,
-    extract_code_from_cells,
     file_precheck,
     own_run_fields,
     queue_positions,
+    run_cells,
     submission_gate,
     submit_paths,
 )
@@ -1988,11 +1989,10 @@ def receive_worker_logs() -> tuple[WorkerLogsResponse, int] | tuple[FlaskRespons
     tags=["Tasks"],
 )
 def get_submission_run_content(submission_id: Any) -> tuple[WorkerRunContentResponse, int]:
-    """Return the code a worker must execute for a submission.
+    """Return what a worker runs for a submission: its code cells in order and task folder.
 
     The code is fetched on demand with a signed worker token bound to this exact
-    submission_id; it is never embedded in the Celery message. ``user_code`` is
-    reconstructed from the stored ``code_cells`` exactly as the runner consumes it.
+    submission_id; it is never embedded in the Celery message.
     """
     submission = db.session.get(Submission, submission_id)
     if not submission:
@@ -2004,13 +2004,9 @@ def get_submission_run_content(submission_id: Any) -> tuple[WorkerRunContentResp
         attempt_id=submission.celery_task_id,
     ):
         return err("ERR_UNAUTHORIZED", 401)
-
-    try:
-        cells_list = json.loads(submission.code_cells or "[]")
-    except Exception:
-        cells_list = []
-    user_code = "\n\n".join(extract_code_from_cells(cells_list))
-    return WorkerRunContentResponse(user_code=user_code or None), 200
+    return WorkerRunContentResponse(
+        cells=run_cells(submission), folder=submission.task.folder_name
+    ), 200
 
 
 @tasks_bp.route("/worker/submission-output/<uuid:submission_id>", methods=["POST"])
@@ -2073,5 +2069,68 @@ def receive_submission_output(
     if accepted is None:
         return err("ERR_UPLOAD_INTERRUPTED", 400)
     if not accepted:
+        return err("ERR_STALE_WORKER_ATTEMPT", 409)
+    return {"message": "accepted"}, 200
+
+
+@tasks_bp.route("/worker/executed-notebook/<uuid:submission_id>", methods=["POST"])
+@rate_limit(max_requests=60, window_seconds=60, per_user=False, identity=_worker_token_identity)
+@api.validate(
+    resp=Response(
+        HTTP_200=MessageResponse,
+        HTTP_400=ErrorResponse,
+        HTTP_401=ErrorResponse,
+        HTTP_404=ErrorResponse,
+        HTTP_409=ErrorResponse,
+        HTTP_411=ErrorResponse,
+        HTTP_413=ErrorResponse,
+    ),
+    tags=["Tasks"],
+)
+def receive_executed_notebook_route(
+    submission_id: Any,
+) -> tuple[dict[str, str], int] | tuple[FlaskResponse, int]:
+    """Keep the executed notebook of a notebook run for staff, before the run ends.
+
+    The body is the notebook itself, with its sha256 in ``X-Content-SHA256``.
+    """
+    identity = check_worker_auth(request.headers.get("X-Worker-Token"))
+    if not identity:
+        return err("ERR_UNAUTHORIZED", 401)
+    submission = db.session.get(Submission, submission_id)
+    if not submission:
+        return err("ERR_NOT_FOUND", 404)
+    attempt_id = submission.celery_task_id
+    if not attempt_id or not _worker_capability(
+        "executed_notebook",
+        "submission",
+        submission_id,
+        attempt_id=attempt_id,
+        identity=identity,
+    ):
+        return err("ERR_STALE_WORKER_ATTEMPT", 409)
+    if submission.status != RUNNING:
+        return err("ERR_STALE_WORKER_ATTEMPT", 409)
+    sha256 = request.headers.get("X-Content-SHA256", "")
+    if not hf_zip.SHA256_RE.fullmatch(sha256):
+        return err("ERR_INVALID_REQUEST_BODY", 400)
+    length = request.content_length
+    if length is None:
+        return err("ERR_UPLOAD_LENGTH_REQUIRED", 411)
+    limit = Config.EXECUTED_NOTEBOOK_MAX_BYTES
+    if length > limit:
+        return err(
+            "ERR_FILE_TOO_LARGE",
+            413,
+            message=f"The executed notebook exceeds {format_size(limit)}.",
+            limit=format_size(limit),
+        )
+    end_db_transaction()
+    kept = receive_executed_notebook(
+        submission_id, attempt_id, request.stream, expected=(length, sha256)
+    )
+    if kept is None:
+        return err("ERR_INVALID_REQUEST_BODY", 400)
+    if not kept:
         return err("ERR_STALE_WORKER_ATTEMPT", 409)
     return {"message": "accepted"}, 200

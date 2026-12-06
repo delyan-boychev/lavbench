@@ -290,6 +290,14 @@ def build_submission_capabilities(metadata: dict[str, Any], worker_id: str) -> d
             resource_type="submission",
             resource_id=submission_id,
         ),
+        "executed_notebook": issue_worker_capability(
+            worker_id=worker_id,
+            attempt_id=attempt_id,
+            method="POST",
+            operation="executed_notebook",
+            resource_type="submission",
+            resource_id=submission_id,
+        ),
         "report_problem": issue_worker_capability(
             worker_id=worker_id,
             attempt_id=attempt_id,

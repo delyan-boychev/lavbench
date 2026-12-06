@@ -451,8 +451,17 @@ function SubmissionViewer({
 
       {cells.length > 0 && (
         <div className="surface p-5">
-          <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-3">
-            {t('submissions.submitted_code', { count: cells.length })}
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+              {t('submissions.submitted_code', { count: cells.length })}
+            </div>
+            {submission.has_executed_notebook && (
+              <SubmissionFileButton
+                submissionId={submission.id}
+                kind="executed"
+                label={t('submissions.download_executed_notebook')}
+              />
+            )}
           </div>
           <CodePreview cells={cells} defaultCollapsed={true} maxHeight="200px" />
         </div>

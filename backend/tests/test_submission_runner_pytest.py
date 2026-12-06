@@ -2,8 +2,10 @@
 
 import math
 import os
+import re
 import shutil
 import time
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -17,7 +19,9 @@ from services.evaluation import (
 )
 from services.scoring import calculate_weighted_score
 from services.submission_status import WORKER_FAILURE_CODES
+from tasks.task_modules.submission_runner import THREAD_VARIABLES, sandbox_environment
 from tests.helpers.environment import TEST_ENVIRONMENT_IMAGE
+from tests.helpers.run_content import fake_run_content
 
 
 @pytest.fixture(autouse=True)
@@ -25,7 +29,7 @@ def _mock_worker_callbacks(mocker):
     mocker.patch("tasks.task_modules.submission_runner.fetch_submission_capabilities")
     mocker.patch(
         "utils.worker_utils.fetch_submission_run_content",
-        side_effect=lambda metadata: metadata.get("user_code"),
+        side_effect=fake_run_content,
     )
 
 
@@ -206,32 +210,82 @@ class TestSubmissionRunnerDocker:
                 self_task=None,
                 submission_id="sub_123",
                 metadata=metadata,
-                app=None,
-                db=None,
-                submission_cls=None,
             )
 
         # Hardened policy flags are applied inside run_sandbox (asserted in
         # test_worker_utils_pytest.TestRunCommandStreaming); the runner only
         # passes the per-submission contract
         assert captured_run_kwargs.get("mem_limit") == "4096m"
-        assert captured_run_kwargs.get("working_dir") == "/app"
         assert captured_run_kwargs.get("gpu_id") is None
-        assert captured_run_kwargs.get("command") == ["python", "-u", "submission_sub_123.py"]
-        seed_dir = captured_run_kwargs.get("seed_dir")
-        assert seed_dir and (
-            os.path.basename(seed_dir).startswith("tmp") or os.path.isdir(seed_dir)
+        # The workspace's layout: the seed fills /workspace, the kernel starts in the folder
+        assert captured_run_kwargs.get("working_dir") == "/workspace/my-task"
+        assert captured_run_kwargs.get("seed_target") == "/workspace"
+        assert captured_run_kwargs.get("command") == [
+            "python",
+            "-I",
+            "/opt/lavbench/notebook_driver.py",
+            "/workspace/my-task/solution.ipynb",
+            "/workspace/.lavbench/executed.ipynb",
+            str(Config.EXECUTED_NOTEBOOK_MAX_BYTES),
+        ]
+        seed_dir = captured_run_kwargs["seed_dir"]
+        run_dir = os.path.dirname(seed_dir)
+        assert sorted(captured_run_kwargs["collect_files"]) == [
+            ("/workspace/.lavbench/executed.ipynb", os.path.join(run_dir, "executed.ipynb")),
+            ("/workspace/my-task/submission.parquet", os.path.join(run_dir, "submission.parquet")),
+        ]
+        # The task data and the driver are mounted read-only; nothing else without HF data
+        mounts = {m["Target"]: m for m in captured_run_kwargs["mounts"]}
+        assert sorted(mounts) == ["/competition", "/opt/lavbench"]
+        assert all(m["ReadOnly"] for m in mounts.values())
+        assert mounts["/competition"]["Source"] == os.path.join(run_dir, "competition")
+        environment = captured_run_kwargs["environment"]
+        assert environment["HOME"] == "/workspace"
+        assert environment["TMPDIR"] == environment["JOBLIB_TEMP_FOLDER"] == "/workspace/.tmp"
+        assert environment["JUPYTER_RUNTIME_DIR"] == "/tmp/jupyter-runtime"
+        assert environment["HF_HUB_CACHE"] == "/competition/models"
+        assert "RESULTS_KEY" not in environment
+        cpus = str(captured_run_kwargs["cpu_count"])
+        assert {name: environment[name] for name in THREAD_VARIABLES} == dict.fromkeys(
+            THREAD_VARIABLES, cpus
         )
-        collect_files = captured_run_kwargs.get("collect_files") or []
-        assert ("/app/submission.parquet", os.path.join(seed_dir, "submission.parquet")) in (
-            collect_files
-        )
+
+    def test_the_thread_variables_follow_the_stage_cpus(self, mocker):
+        from tasks.task_modules.submission_runner import run_notebook_submission
+
+        mocker.patch.object(Config, "CPU_CORES_PER_TASK", 8)
+        metadata = {
+            "task_id": 456,
+            "time_limit": 30,
+            "cpu_cores": 2,
+            "memory_gib": 4,
+            "gpu_type": None,
+            "environment_image": TEST_ENVIRONMENT_IMAGE,
+            "user_code": "print('user code')",
+            "submission_id": "sub_threads",
+            "main_server_url": "http://localhost:5000",
+        }
+        with pytest.raises(CommandInterruptedError):
+            run_notebook_submission(None, "sub_threads", metadata)
+        assert captured_run_kwargs["cpu_count"] == 2
+        environment = captured_run_kwargs["environment"]
+        assert [environment[name] for name in THREAD_VARIABLES] == ["2"] * 6
+        assert set(THREAD_VARIABLES) == {
+            "OMP_NUM_THREADS",
+            "OPENBLAS_NUM_THREADS",
+            "MKL_NUM_THREADS",
+            "BLIS_NUM_THREADS",
+            "NUMEXPR_NUM_THREADS",
+            "PYTHON_CPU_COUNT",
+        }
 
     @pytest.mark.parametrize(
         ("outcome", "expected"),
         [
             ((0, "", "", True), "timeout"),
             ((137, "", "", False), "memory"),
+            # The driver saw the cgroup's oom_kill rise: the kernel, not the driver, was killed
+            ((3, "", "", False), "memory"),
             ((1, "", "Traceback", False), "runtime_error"),
             ((0, "", "", False), "missing_output"),
         ],
@@ -258,15 +312,43 @@ class TestSubmissionRunnerDocker:
             self_task=None,
             submission_id="sub_fail",
             metadata=metadata,
-            app=None,
-            db=None,
-            submission_cls=None,
         )
         final = report.call_args_list[-1].kwargs
         assert (final["status"], final["failure_code"]) == ("failed", expected)
         # A worker reports only how the notebook run ended, never a scoring verdict
         reported = {c.kwargs.get("failure_code") for c in report.call_args_list} - {None}
         assert reported <= set(WORKER_FAILURE_CODES)
+
+    @pytest.mark.parametrize("retcode", [2, 4])
+    def test_a_kernel_that_did_not_start_is_a_platform_failure(self, mocker, retcode):
+        from tasks.task_modules.submission_runner import KERNEL_FAILED_LINE, run_notebook_submission
+
+        mocker.patch(
+            "tasks.task_modules.submission_runner.run_sandbox",
+            return_value=(retcode, "", "", False),
+        )
+        report = mocker.patch(
+            "tasks.task_modules.submission_runner.report_status_to_server", return_value=True
+        )
+        metadata = {
+            "task_id": 456,
+            "time_limit": 30,
+            "memory_gib": 4,
+            "cpu_cores": 1,
+            "gpu_type": None,
+            "environment_image": TEST_ENVIRONMENT_IMAGE,
+            "user_code": "print('user code')",
+            "submission_id": "sub_kernel",
+            "main_server_url": "http://localhost:5000",
+        }
+        run_notebook_submission(None, "sub_kernel", metadata)
+        ends = [
+            (c.kwargs.get("status") or c.args[1], c.kwargs.get("detailed_status") or c.args[2])
+            for c in report.call_args_list
+        ]
+        assert ends[-1] == ("failed", "failed_infra")
+        assert not any(c.kwargs.get("failure_code") for c in report.call_args_list)
+        assert KERNEL_FAILED_LINE in str(report.call_args_list[-1].kwargs["logs"])
 
     def test_asset_cache_snapshotted_into_sandbox(self, mocker, tmp_path):
         from tasks.task_modules.submission_runner import run_notebook_submission
@@ -295,26 +377,22 @@ class TestSubmissionRunnerDocker:
                 self_task=None,
                 submission_id="sub_mount",
                 metadata=metadata,
-                app=None,
-                db=None,
-                submission_cls=None,
             )
 
         # The asset cache must be snapshotted into the sandbox dir, not
         # bind-mounted: a rebuild re-sync can swap cache files mid-run and a
         # live mount would expose the new content to the in-flight container
-        seed_dir = captured_run_kwargs.get("seed_dir")
-        assert seed_dir and (
-            os.path.basename(seed_dir).startswith("tmp") or os.path.isdir(seed_dir)
-        )
+        seed_dir = captured_run_kwargs["seed_dir"]
         copy_calls = [c for c in copy2_mock.call_args_list if c.args or c.kwargs]
         assert copy_calls, "asset cache files were not snapshotted into the sandbox"
         for call in copy_calls:
             src = call.args[0] if call.args else call.kwargs["src"]
             dst = call.args[1] if len(call.args) > 1 else call.kwargs["dst"]
             assert src == str(data_dir / "features.csv")
-            assert dst.startswith(seed_dir)
-            assert dst.endswith(os.path.join("data", "features.csv"))
+            # The snapshot becomes the read-only /competition/<folder>
+            assert dst == os.path.join(
+                os.path.dirname(seed_dir), "competition", "my-task", "features.csv"
+            )
 
     def test_ram_limit_2048(self):
         from tasks.task_modules.submission_runner import run_notebook_submission
@@ -337,9 +415,6 @@ class TestSubmissionRunnerDocker:
                 self_task=None,
                 submission_id="sub_123",
                 metadata=metadata,
-                app=None,
-                db=None,
-                submission_cls=None,
             )
 
         assert captured_run_kwargs.get("mem_limit") == "2048m"
@@ -372,9 +447,6 @@ class TestSubmissionRunnerDocker:
             self_task=None,
             submission_id="sub_compute",
             metadata=metadata,
-            app=None,
-            db=None,
-            submission_cls=None,
         )
         return report
 
@@ -461,9 +533,6 @@ class TestSubmissionRunnerDocker:
                 self_task=None,
                 submission_id="sub_123",
                 metadata=metadata,
-                app=None,
-                db=None,
-                submission_cls=None,
             )
 
         # Never a sandbox with every GPU of the host
@@ -497,9 +566,6 @@ class TestSubmissionRunnerDocker:
                 self_task=None,
                 submission_id="sub_123",
                 metadata=metadata,
-                app=None,
-                db=None,
-                submission_cls=None,
             )
 
         assert captured_run_kwargs.get("gpu_id") == "2"
@@ -526,9 +592,6 @@ class TestSubmissionRunnerDocker:
                 self_task=None,
                 submission_id="sub_123",
                 metadata=metadata,
-                app=None,
-                db=None,
-                submission_cls=None,
             )
 
         assert captured_run_kwargs.get("gpu_id") is None
@@ -690,13 +753,10 @@ class TestDockerNotAvailable:
             self_task=None,
             submission_id="sub_docker_test",
             metadata=self._metadata(),
-            app=None,
-            db=None,
-            submission_cls=None,
         )
         assert result is None
         # A worker without Docker is the platform's fault, so the run costs no quota
-        reported = [c.args[1:3] for c in report.call_args_list if len(c.args) >= 3]
+        reported = [(c.kwargs["status"], c.kwargs["detailed_status"]) for c in report.mock_calls]
         assert ("failed", "failed_infra") in reported
 
     def test_task_file_sync_failure_is_an_infrastructure_failure(self, mocker):
@@ -714,84 +774,28 @@ class TestDockerNotAvailable:
             self_task=None,
             submission_id="sub_docker_test",
             metadata=self._metadata(),
-            app=None,
-            db=None,
-            submission_cls=None,
         )
-        reported = [c.args[1:3] for c in report.call_args_list if len(c.args) >= 3]
+        reported = [(c.kwargs["status"], c.kwargs["detailed_status"]) for c in report.mock_calls]
         assert ("failed", "failed_infra") in reported
 
 
-class TestCodeCellsParseError:
-    """Test that malformed code_cells JSON causes graceful failure."""
+class TestNothingToRun:
+    """A run whose content names no cells never starts a sandbox."""
 
-    def test_malformed_code_cells_json_returns_none(self, mocker):
-        import json as _json
-
+    def test_no_cells_ends_before_the_sandbox(self, mocker):
         from tasks.task_modules.submission_runner import run_notebook_submission
 
-        mock_docker_client = mocker.MagicMock()
-
-        mocker.patch(
-            "tasks.task_modules.submission_runner.check_docker_available",
-            return_value=True,
-        )
-        mocker.patch(
-            "tasks.task_modules.submission_runner._get_client",
-            return_value=mock_docker_client,
-        )
-        mocker.patch(
-            "tasks.task_modules.submission_runner.ensure_environment_image",
-            return_value=TEST_ENVIRONMENT_IMAGE,
-        )
-        mocker.patch("tasks.task_modules.submission_runner.note_use")
-        mocker.patch(
-            "tasks.task_modules.submission_runner.report_status_to_server",
-            return_value=True,
-        )
-        mocker.patch(
-            "tasks.task_modules.submission_runner.get_coordination_client",
-            return_value=mocker.MagicMock(),
-        )
-        mocker.patch(
-            "tasks.task_modules.submission_runner.sync_task_files_to_assets_cache",
-            return_value=True,
-        )
-
-        # Patch json.loads so the first call (code_cells parse) raises
-        original_loads = _json.loads
-        call_count = [0]
-
-        def patched_loads(s, *a, **kw):
-            call_count[0] += 1
-            if call_count[0] == 1:
-                raise ValueError("Simulated malformed code_cells JSON")
-            return original_loads(s, *a, **kw)
-
-        mocker.patch("tasks.task_modules.submission_runner.json.loads", side_effect=patched_loads)
-
+        sandbox = mocker.patch("tasks.task_modules.submission_runner.run_sandbox")
         metadata = {
             "task_id": 1,
             "time_limit": 30,
-            "memory_gib": 4,
-            "cpu_cores": 1,
-            "gpu_type": None,
             "environment_image": TEST_ENVIRONMENT_IMAGE,
-            "challenge_id": 1,
-            "user_code": "print('hi')",
-            "submission_id": "sub_json_err",
+            "submission_id": "sub_empty",
             "main_server_url": "http://localhost:5000",
         }
-
-        result = run_notebook_submission(
-            self_task=None,
-            submission_id="sub_json_err",
-            metadata=metadata,
-            app=None,
-            db=None,
-            submission_cls=None,
-        )
-        assert result is None
+        result = run_notebook_submission(None, "sub_empty", metadata)
+        assert result == "Submission has no code cells to execute."
+        sandbox.assert_not_called()
 
 
 class TestEvaluationEngineImport:
@@ -808,14 +812,6 @@ class TestEvaluationEngineImport:
 
 
 class TestReportRuntimeSyncFailure:
-    def test_noop_without_metadata(self, mocker):
-        from tasks.task_modules.submission_runner import _report_runtime_sync_failure
-
-        mock_report = mocker.patch("tasks.task_modules.submission_runner.report_task_problem")
-        _report_runtime_sync_failure(1, None, ["ERR_TASK_FILE_SYNC_FAILED"])
-        _report_runtime_sync_failure(1, {}, ["ERR_TASK_FILE_SYNC_FAILED"])
-        mock_report.assert_not_called()
-
     def test_reports_problem_codes_to_the_server(self, mocker):
         from tasks.task_modules.submission_runner import _report_runtime_sync_failure
 
@@ -874,9 +870,6 @@ class TestReportRuntimeSyncFailure:
             self_task=None,
             submission_id="sub_sync_fail",
             metadata=metadata,
-            app=None,
-            db=None,
-            submission_cls=None,
         )
         assert result is None
         failed_reports = [
@@ -906,3 +899,20 @@ class TestSnapshotAssetCache:
 
         snapshot_asset_cache(str(tmp_path / "absent"), str(tmp_path))
         assert os.listdir(tmp_path) == []
+
+
+# ── The run variables follow the integration contract ──
+CONTRACT = Path(__file__).resolve().parents[2] / "docs/source/ops/nanocolab-integration.md"
+
+
+def _contract_variables(cpus):
+    """Every row of the tables under "Run variables", with ``N`` replaced by *cpus*."""
+    section = CONTRACT.read_text(encoding="utf-8").split("## Run variables", 1)[1]
+    section = section.split("\n## ", 1)[0]
+    rows = re.findall(r"^\| `([A-Z0-9_]+)` \| `([^`]*)` \|", section, flags=re.MULTILINE)
+    return {name: str(cpus) if value == "N" else value for name, value in rows}
+
+
+@pytest.mark.parametrize("cpus", [1, 3])
+def test_the_runner_sets_exactly_the_documented_run_variables(cpus):
+    assert sandbox_environment(cpus) == _contract_variables(cpus)

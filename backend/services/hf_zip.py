@@ -13,7 +13,9 @@ from typing import Any
 
 from utils.text import is_safe_path
 
-HF_ROOTS = ("models", "datasets")
+# Writable in a run: load_dataset takes a lock and writes caches beside the data
+HF_DATASETS = "datasets"
+HF_ROOTS = ("models", HF_DATASETS)
 SHA256_RE = re.compile(r"[0-9a-f]{64}")
 # Bounds read from the end record before zipfile loads the central directory
 MAX_MEMBERS = 50_000

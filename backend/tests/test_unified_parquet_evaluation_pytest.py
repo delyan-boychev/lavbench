@@ -14,19 +14,25 @@ import pandas as pd
 import pytest
 
 from tests.helpers.environment import TEST_ENVIRONMENT_IMAGE
+from tests.helpers.worker_server import WorkerServer
 from utils.dates import utcnow
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
+from config import Config
 from models import Challenge, Environment, Submission, Task, User, db
 from services.evaluation import EvaluationError, evaluate_predictions, validate_parquet_schema
+from services.notebook_mode import ExecutionEnvironment
 from utils.auth_utils import generate_token
 
 
 class TestUnifiedParquetEvaluation:
     @pytest.fixture(autouse=True)
-    def setup(self, db_session, app_ctx, app):
+    def setup(self, db_session, app_ctx, app, monkeypatch, tmp_path):
         self.app = app
+        # Runs go through the worker routes, as on a deployed worker
+        WorkerServer(app, monkeypatch)
+        monkeypatch.setattr(Config, "TASK_CACHE_DIR", str(tmp_path / "task-cache"))
         self.app.config["TESTING"] = True
         self.app.config["UPLOAD_FOLDER"] = tempfile.mkdtemp()
         self.client = self.app.test_client()
@@ -88,9 +94,7 @@ class TestUnifiedParquetEvaluation:
             "solution_notebook": (io.BytesIO(b"# Solution"), "solution.ipynb"),
         }
 
-    def test_local_run_copies_only_public_files_into_the_sandbox(self):
-        from tasks import execute_submission
-
+    def test_a_run_copies_only_public_files_into_the_sandbox(self):
         task = Task(challenge_id=self.challenge.id, title="Local Task")
         db.session.add(task)
         db.session.commit()
@@ -112,6 +116,7 @@ class TestUnifiedParquetEvaluation:
             challenge_id=self.challenge.id,
             task_id=task.id,
             status="queued",
+            celery_task_id="attempt-public-files",
         )
         sub.code_cells = json.dumps(["print(1)"])
         db.session.add(sub)
@@ -119,7 +124,10 @@ class TestUnifiedParquetEvaluation:
         seen = []
 
         def sandbox(*_args, **kwargs):
-            seen.extend(os.listdir(os.path.join(kwargs["seed_dir"], "data")))
+            folder = os.path.basename(kwargs["working_dir"])
+            run_dir = os.path.dirname(kwargs["seed_dir"])
+            seen.append(sorted(os.listdir(os.path.join(kwargs["seed_dir"], folder))))
+            seen.append(sorted(os.listdir(os.path.join(run_dir, "competition", folder))))
             return (0, "", "", False)
 
         with (
@@ -134,17 +142,27 @@ class TestUnifiedParquetEvaluation:
             ),
             patch("tasks.task_modules.submission_runner.note_use"),
             patch("tasks.task_modules.submission_runner.run_sandbox", side_effect=sandbox),
-            patch("tasks.app", self.app),
         ):
-            execute_submission(sub.id)
-        assert seen == ["train.csv"]
+            self._dispatch(sub)
+        # The writable task folder and the read-only /competition copy hold public files only
+        assert seen == [["solution.ipynb", "train.csv"], ["train.csv"]]
 
-    def _execute(self, sub, frame):
-        """Run a submission's notebook locally; its sandbox writes *frame* as its Parquet."""
+    def _dispatch(self, sub):
         from tasks import execute_submission
 
+        # The compute of the seeded environment, as dispatch sends it
+        execution = ExecutionEnvironment(
+            TEST_ENVIRONMENT_IMAGE, cpu_cores=1, memory_gib=4, gpu_type=None
+        )
+        metadata = WorkerServer.metadata(sub, execution)
+        return execute_submission.apply(args=[sub.id, metadata], task_id=sub.celery_task_id).get()
+
+    def _execute(self, sub, frame):
+        """Run a submission's notebook on a worker; its sandbox writes *frame* as its Parquet."""
+
         def sandbox(*_args, **kwargs):
-            frame.to_parquet(os.path.join(kwargs["seed_dir"], "submission.parquet"))
+            run_dir = os.path.dirname(kwargs["seed_dir"])
+            frame.to_parquet(os.path.join(run_dir, "submission.parquet"))
             return (0, "", "", False)
 
         with (
@@ -160,9 +178,8 @@ class TestUnifiedParquetEvaluation:
             patch("tasks.task_modules.submission_runner.note_use"),
             patch("tasks.task_modules.submission_runner.run_sandbox", side_effect=sandbox),
             patch("tasks.score_submission.apply_async") as score_job,
-            patch("tasks.app", self.app),
         ):
-            result = execute_submission.apply(args=[sub.id], task_id=sub.celery_task_id).get()
+            result = self._dispatch(sub)
         db.session.expire_all()
         return result, score_job, db.session.get(Submission, sub.id)
 

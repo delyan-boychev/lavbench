@@ -49,6 +49,15 @@ def scoring_time_budget(task: Any) -> int:
     return SCORING_BASE_SECONDS + runs * Config.CUSTOM_EVALUATOR_TIME_LIMIT_SECONDS
 
 
+def resolved_time_limit(task: Any, challenge: Any) -> int:
+    """A run's time limit in seconds: the task's, else the competition's, else the default."""
+    if task.time_limit_sec is not None:
+        return int(task.time_limit_sec)
+    if challenge.time_limit_sec is not None:
+        return int(challenge.time_limit_sec)
+    return Config.DEFAULT_TIME_LIMIT_SEC
+
+
 def build_submission_metadata(
     task: Any,
     challenge: Any,
@@ -57,9 +66,8 @@ def build_submission_metadata(
     execution: ExecutionEnvironment | None,
     main_server_url: str | None = None,
 ) -> dict[str, Any]:
-    time_limit = task.time_limit_sec or challenge.time_limit_sec or Config.DEFAULT_TIME_LIMIT_SEC
-    # Persist the dispatch-time limit so the server watchdog and the runner
-    # enforce the same limit even if the task config changes mid-run
+    time_limit = resolved_time_limit(task, challenge)
+    # The watchdog and the runner read only this snapshot, so a mid-run edit changes neither
     submission.time_limit_snapshot = time_limit
     hf_sha256 = run_hf_zip(task)
     submission.hf_zip_sha256 = hf_sha256

@@ -50,6 +50,10 @@ class SubmissionResponse(BaseModel):
     )
     artifact_size: int | None = None
     has_notebook: bool = False
+    has_executed_notebook: bool = Field(
+        default=False,
+        description="Whether the run's executed notebook is kept; admin and jury only.",
+    )
     artifact_sha256: str | None = None
     notebook_sha256: str | None = None
     workspace_meta: dict[str, Any] | None = None

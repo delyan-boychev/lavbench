@@ -680,6 +680,52 @@ class TestWorkerEndpoints:
         assert resp.get_json()["code"] == "ERR_UPLOAD_LENGTH_REQUIRED"
         scored.assert_not_called()
 
+    # ── A notebook run keeps its executed notebook for staff ──
+
+    EXECUTED = json.dumps({"cells": [], "metadata": {}, "nbformat": 4}).encode()
+
+    def _post_executed(self, body=EXECUTED, attempt_id=None):
+        sent = self._worker_headers(
+            operation="executed_notebook", method="POST", attempt_id=attempt_id
+        )
+        sent["Content-Type"] = "application/octet-stream"
+        sent["X-Content-SHA256"] = hashlib.sha256(body).hexdigest()
+        return self.client.post(
+            f"/api/worker/executed-notebook/{self.submission.id}", data=body, headers=sent
+        )
+
+    def test_the_executed_notebook_is_kept_while_the_run_is_live(self):
+        resp = self._post_executed()
+        assert resp.status_code == 200, resp.get_json()
+        db.session.expire_all()
+        sub = db.session.get(Submission, self.submission.id)
+        assert sub.executed_notebook_path.endswith("executed.ipynb")
+        with open(sub.executed_notebook_path, "rb") as handle:
+            assert handle.read() == self.EXECUTED
+        # Keeping it does not end or change the run
+        assert (sub.status, sub.queue_name) == (RUNNING, None)
+        assert self._incoming_files() == []
+
+    def test_an_executed_notebook_is_refused_when_stale_large_or_not_a_notebook(self):
+        stale = self._post_executed(attempt_id="attempt-older")
+        assert (stale.status_code, stale.get_json()["code"]) == (409, "ERR_STALE_WORKER_ATTEMPT")
+        invalid = self._post_executed(body=b"not json")
+        assert (invalid.status_code, invalid.get_json()["code"]) == (
+            400,
+            "ERR_INVALID_REQUEST_BODY",
+        )
+        self._monkeypatch.setattr(Config, "EXECUTED_NOTEBOOK_MAX_BYTES", 8)
+        large = self._post_executed()
+        assert (large.status_code, large.get_json()["code"]) == (413, "ERR_FILE_TOO_LARGE")
+        assert large.get_json()["limit"]
+        self._monkeypatch.setattr(Config, "EXECUTED_NOTEBOOK_MAX_BYTES", 1024)
+        self.submission.status = COMPLETED
+        db.session.commit()
+        assert self._post_executed().status_code == 409
+        db.session.expire_all()
+        assert db.session.get(Submission, self.submission.id).executed_notebook_path is None
+        assert self._incoming_files() == []
+
     # ── A worker fetches a task's HF ZIP only for a live attempt of that task ──
 
     def _store(self, data=b"PK zip bytes"):

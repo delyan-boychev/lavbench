@@ -522,5 +522,44 @@ describe('SubmissionViewer Component', () => {
       expect(saveBlob).toHaveBeenCalledWith(expect.any(Blob), 'Quiet-Owl_task_sub_51.parquet');
       expect(screen.getByRole('button', { name: 'Download notebook' })).toBeInTheDocument();
     });
+
+    it('offers staff the executed notebook of a notebook run as a download', async () => {
+      TaskService.downloadSubmissionFile.mockResolvedValue({
+        ok: true,
+        headers: new Headers({
+          'Content-Disposition': 'attachment; filename="Quiet-Owl_task_sub_50.executed.ipynb"',
+        }),
+        blob: () => Promise.resolve(new Blob(['{}'])),
+      });
+      const executedRun = {
+        ...notebookRun,
+        has_executed_notebook: true,
+        code_cells: JSON.stringify([{ id: 1, type: 'code', source: 'print(1)' }]),
+      };
+      renderWithProviders(
+        <SubmissionViewer submission={executedRun} currentUser={{ role: 'admin' }} />,
+      );
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Download executed notebook' }));
+      });
+      expect(TaskService.downloadSubmissionFile).toHaveBeenCalledWith(50, 'executed');
+      expect(saveBlob).toHaveBeenCalledWith(
+        expect.any(Blob),
+        'Quiet-Owl_task_sub_50.executed.ipynb',
+      );
+    });
+
+    it('offers no executed notebook when the server sends none', () => {
+      render(
+        <SubmissionViewer
+          submission={{
+            ...notebookRun,
+            code_cells: JSON.stringify([{ id: 1, type: 'code', source: 'print(1)' }]),
+          }}
+          currentUser={{ role: 'competitor' }}
+        />,
+      );
+      expect(screen.queryByRole('button', { name: 'Download executed notebook' })).toBeNull();
+    });
   });
 });

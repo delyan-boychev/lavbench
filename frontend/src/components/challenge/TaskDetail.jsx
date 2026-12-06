@@ -280,25 +280,25 @@ export default function TaskDetail({ task }) {
             gap: 16,
           }}
         >
-          {/* Resources & Limits */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <h4
-              style={{
-                fontSize: '0.75rem',
-                fontWeight: 600,
-                color: 'var(--text-primary)',
-                marginBottom: 2,
-              }}
-            >
-              {t('challenge.resource_limits')}
-            </h4>
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-              <strong>{t('challenge.time_limit_label')}:</strong>{' '}
-              {task.time_limit_sec
-                ? `${task.time_limit_sec}s`
-                : t('challenge.default_value', { value: '300s' })}
+          {/* Resources & Limits: a file task runs nothing, so it has no run limit */}
+          {task.effective_time_limit_sec != null && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <h4
+                style={{
+                  fontSize: '0.75rem',
+                  fontWeight: 600,
+                  color: 'var(--text-primary)',
+                  marginBottom: 2,
+                }}
+              >
+                {t('challenge.resource_limits')}
+              </h4>
+              <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                <strong>{t('challenge.time_limit_label')}:</strong>{' '}
+                {t('challenge.seconds_short', { count: task.effective_time_limit_sec })}
+              </div>
             </div>
-          </div>
+          )}
 
           {/* Submission Rules */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>

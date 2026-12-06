@@ -78,6 +78,8 @@ class Submission(db.Model):  # type: ignore[misc, name-defined]
     artifact_size = db.Column(db.BigInteger, nullable=True)
     notebook_path = db.Column(db.String(512), nullable=True)
     notebook_sha256 = db.Column(db.String(64), nullable=True)
+    # Notebook mode: the run's notebook with its outputs, for staff to download, never rendered
+    executed_notebook_path = db.Column(db.String(512), nullable=True)
     # The workspace export: source (LIVE or ARCHIVE), sizes and exported_at
     workspace_meta = db.Column(db.JSON, nullable=True)
     time_limit_snapshot = db.Column(db.Integer, nullable=True)
@@ -272,6 +274,7 @@ class Submission(db.Model):  # type: ignore[misc, name-defined]
             "origin": self.origin,
             "artifact_size": self.artifact_size,
             "has_notebook": bool(self.notebook_path),
+            "has_executed_notebook": staff and bool(self.executed_notebook_path),
             "artifact_sha256": self.artifact_sha256 if staff else None,
             "notebook_sha256": self.notebook_sha256 if staff else None,
             "workspace_meta": self.workspace_meta if staff else None,

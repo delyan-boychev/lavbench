@@ -1,6 +1,5 @@
 """Tests for the baseline lifecycle and every way a baseline run ends."""
 
-import base64
 import json
 import uuid
 from datetime import timedelta
@@ -8,7 +7,6 @@ from unittest.mock import patch
 
 import pytest
 from celery.exceptions import SoftTimeLimitExceeded
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 import tasks
 from config import Config
@@ -23,6 +21,7 @@ from services.submission_status import (
     RUNNING,
     transition,
 )
+from tests.helpers.worker_server import WorkerServer, register_worker
 from utils.dates import utcnow
 from utils.sse_utils import get_submission_final_status
 from utils.worker_auth import issue_worker_capability, sign_worker_token
@@ -45,6 +44,8 @@ class _BaselineFixture:
 
     def _baseline(self, status="running", detailed_status=None, retries=0, **fields):
         fields.setdefault("celery_task_id", f"attempt-{uuid.uuid4().hex}")
+        # Dispatch records the limit on every run
+        fields.setdefault("time_limit_snapshot", 300)
         sub = Submission(
             user_id=self.admin.id,
             challenge_id=self.challenge.id,
@@ -305,14 +306,7 @@ class TestReportRoute(_BaselineFixture):
     @pytest.fixture(autouse=True)
     def _worker(self, client, monkeypatch):
         self.client = client
-        key = Ed25519PrivateKey.generate()
-        self.worker_id = "baseline-worker"
-        private_key = base64.urlsafe_b64encode(key.private_bytes_raw()).decode()
-        public_key = base64.urlsafe_b64encode(key.public_key().public_bytes_raw()).decode()
-        monkeypatch.setenv("WORKER_ID", self.worker_id)
-        monkeypatch.setenv("WORKER_PRIVATE_KEY", private_key)
-        monkeypatch.setenv("WORKER_PUBLIC_KEYS_JSON", json.dumps({self.worker_id: public_key}))
-        monkeypatch.setenv("WORKER_CAPABILITY_SECRET", "test-worker-capability-secret")
+        self.worker_id = register_worker(monkeypatch)
 
     def _report(self, sub, payload, attempt_id=None):
         from utils.cache_utils import get_coordination_client
@@ -508,15 +502,19 @@ class TestWatchdogAndFallback(_BaselineFixture):
 
 class TestSoftTimeLimit(_BaselineFixture):
     @pytest.fixture(autouse=True)
-    def _app(self, app, app_ctx, mocker):
-        mocker.patch.object(tasks, "app", app)
-        mocker.patch.object(tasks, "HAS_APP", True)
+    def _worker(self, app, app_ctx, mocker, monkeypatch):
+        WorkerServer(app, monkeypatch)
         mocker.patch.object(tasks, "run_notebook_submission", side_effect=SoftTimeLimitExceeded())
+
+    def _run(self, sub):
+        # The report goes through the worker routes, which settle the baseline
+        metadata = WorkerServer.metadata(sub)
+        tasks.execute_submission.apply(args=[sub.id, metadata], task_id=sub.celery_task_id)
 
     @patch("tasks.execute_submission.apply_async")
     def test_soft_limit_reruns_at_priority_zero(self, mock_apply):
         sub = self._baseline(status="running")
-        tasks.execute_submission(sub.id, None)
+        self._run(sub)
         assert self._reload(sub.id).detailed_status == "failed_infra"
         assert get_submission_final_status(sub.id) == "failed"
         assert self._rerun_of(sub).infra_retry_count == 1
@@ -527,7 +525,7 @@ class TestSoftTimeLimit(_BaselineFixture):
     def test_late_soft_limit_of_a_superseded_run_changes_nothing(self, mock_apply):
         ended = self._baseline(status="failed", detailed_status="failed_infra")
         rerun = self._baseline(status="running", retries=1)
-        tasks.execute_submission(ended.id, None)
+        self._run(ended)
         mock_apply.assert_not_called()
         assert self._reload(rerun.id).status == "running"
         assert len(self._baselines()) == 2
@@ -535,7 +533,7 @@ class TestSoftTimeLimit(_BaselineFixture):
 
     def test_soft_limit_after_retries_sets_the_code(self):
         sub = self._baseline(status="running", retries=2)
-        tasks.execute_submission(sub.id, None)
+        self._run(sub)
         failed = self._reload(sub.id)
         assert failed.detailed_status == "failed_infra"
         assert self._codes() == [BASELINE_FAILED]

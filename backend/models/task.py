@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from models.base import GUID, db, new_id
 from utils.files import task_file_visibility
+from utils.metadata import resolved_time_limit
 from utils.text import task_folder_name
 
 logger = logging.getLogger(__name__)
@@ -198,6 +199,12 @@ class Task(db.Model):  # type: ignore[misc, name-defined]
             "description": self.description,
             "files": files_list,
             "time_limit_sec": self.time_limit_sec,
+            # The limit a notebook run gets; a file task runs nothing
+            "effective_time_limit_sec": (
+                resolved_time_limit(self, self.challenge)
+                if self.challenge is not None and not self.is_file_mode
+                else None
+            ),
             "ban_magic_commands": self.ban_magic_commands,
             "banned_imports": self.banned_imports,
             "whitelisted_imports": self.whitelisted_imports,

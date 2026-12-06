@@ -10,6 +10,7 @@ import zipfile
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pandas as pd
 import pytest
 
 import utils.worker_utils as wu
@@ -17,8 +18,8 @@ from config import Config
 from models import Task
 from services import environment_package, hf_zip
 from services.environment_package import PackageError
-from tasks.task_modules.submission_runner import link_public_files
-from tests.helpers.hf import CONFIG, hf_zip_bytes
+from tasks.task_modules.submission_runner import RunLayout, link_tree
+from tests.helpers.hf import CONFIG, hf_zip_bytes, serve_zip
 
 
 @pytest.fixture
@@ -231,12 +232,14 @@ def test_large_entries_are_written_as_zip64(tmp_path, monkeypatch, nanocolab_lim
 # ── Worker cache ──
 
 
-def test_the_cache_is_extracted_once_and_reused(cache, tmp_path):
+def test_the_cache_is_extracted_once_and_reused(cache, tmp_path, monkeypatch):
     data = hf_zip_bytes()
     sha256 = hashlib.sha256(data).hexdigest()
     local = _write(tmp_path / "local.zip", data)
     logs = []
-    first = wu.ensure_hf_cache(sha256, len(data), len(CONFIG), logs, local_zip=local)
+    first = wu.ensure_hf_cache(
+        sha256, len(data), len(CONFIG), logs, metadata=serve_zip(monkeypatch, local)
+    )
     assert first == str(cache / sha256)
     assert (cache / sha256 / "models/acme/tiny/config.json").read_bytes() == CONFIG
     assert not (cache / sha256 / "models/acme/tiny/.gitattributes").exists()
@@ -244,16 +247,21 @@ def test_the_cache_is_extracted_once_and_reused(cache, tmp_path):
     marker = cache / sha256 / wu.HF_LAST_USED
     os.utime(marker, (1, 1))
     os.remove(local)
-    assert wu.ensure_hf_cache(sha256, len(data), len(CONFIG), logs, local_zip=local) == first
+    assert (
+        wu.ensure_hf_cache(
+            sha256, len(data), len(CONFIG), logs, metadata=serve_zip(monkeypatch, local)
+        )
+        == first
+    )
     assert marker.stat().st_mtime > 1
     leftovers = [name for name in os.listdir(cache) if name not in (sha256, ".locks")]
     assert leftovers == []
 
 
-def test_a_zip_that_does_not_match_its_hash_is_a_platform_failure(cache, tmp_path):
+def test_a_zip_that_does_not_match_its_hash_is_a_platform_failure(cache, tmp_path, monkeypatch):
     local = _write(tmp_path / "local.zip", hf_zip_bytes())
     with pytest.raises(wu.HfCacheError, match="sha256"):
-        wu.ensure_hf_cache("0" * 64, None, None, [], local_zip=local)
+        wu.ensure_hf_cache("0" * 64, None, None, [], metadata=serve_zip(monkeypatch, local))
     assert os.listdir(cache) == [".locks"]
 
 
@@ -275,11 +283,11 @@ def test_the_worker_downloads_with_the_hf_zip_capability(cache, monkeypatch):
     assert os.path.isdir(os.path.join(path, "models"))
 
 
-def test_the_sweep_removes_only_caches_unused_for_the_configured_days(cache, tmp_path):
+def test_the_sweep_removes_only_caches_unused_for_the_configured_days(cache, tmp_path, monkeypatch):
     data = hf_zip_bytes()
     sha256 = hashlib.sha256(data).hexdigest()
     local = _write(tmp_path / "local.zip", data)
-    wu.ensure_hf_cache(sha256, None, None, [], local_zip=local)
+    wu.ensure_hf_cache(sha256, None, None, [], metadata=serve_zip(monkeypatch, local))
     fresh = "f" * 64
     (cache / fresh).mkdir()
     (cache / fresh / wu.HF_LAST_USED).touch()
@@ -316,10 +324,11 @@ def test_a_worker_on_the_host_binds_its_cache_read_only(cache, monkeypatch):
     monkeypatch.setattr(wu, "_own_container_mounts", lambda client: None)
     directory = _cache_dir(cache, "models")
     mounts = wu.hf_sandbox_mounts(MagicMock(), directory)
-    assert len(mounts) == 1
-    assert mounts[0]["Target"] == "/models"
-    assert mounts[0]["Source"] == os.path.join(directory, "models")
-    assert (mounts[0]["Type"], mounts[0]["ReadOnly"]) == ("bind", True)
+    # As in a workspace: read-only under /competition, and beside the task folders
+    assert [mount["Target"] for mount in mounts] == ["/competition/models", "/workspace/models"]
+    for mount in mounts:
+        assert mount["Source"] == os.path.join(directory, "models")
+        assert (mount["Type"], mount["ReadOnly"]) == ("bind", True)
 
 
 def test_a_worker_in_a_container_mounts_only_its_hash_from_the_volume(cache, monkeypatch):
@@ -327,8 +336,14 @@ def test_a_worker_in_a_container_mounts_only_its_hash_from_the_volume(cache, mon
     monkeypatch.setattr(wu, "_own_container_mounts", lambda client: [backing])
     directory = _cache_dir(cache, "models", "datasets")
     mounts = wu.hf_sandbox_mounts(MagicMock(), directory)
-    assert [mount["Target"] for mount in mounts] == ["/models", "/datasets"]
-    for mount, root in zip(mounts, ("models", "datasets"), strict=True):
+    # The run's /workspace/datasets is its writable skeleton, not a mount
+    assert [mount["Target"] for mount in mounts] == [
+        "/competition/models",
+        "/workspace/models",
+        "/competition/datasets",
+    ]
+    for mount in mounts:
+        root = mount["Target"].rsplit("/", 1)[-1]
         assert mount["Source"] == "lavbench_hf_cache"
         assert mount["VolumeOptions"]["Subpath"] == f"{'b' * 64}/{root}"
         assert mount["ReadOnly"] is True
@@ -392,30 +407,133 @@ def test_one_notebook_runs_unchanged_in_the_sandbox_and_the_workspace(
         archive.extractall(workspace)
     in_workspace = _run_cells(str(workspace / "sentiment/solution.ipynb"), workspace / "sentiment")
 
-    # Sandbox: /app holds data/ and the public files; /models and /datasets come from the cache
-    sandbox = tmp_path / "sandbox"
-    app_dir = sandbox / "app"
-    (app_dir / "data").mkdir(parents=True)
-    _write(app_dir / "data" / "train.csv", b"a\nb\n")
-    link_public_files(str(app_dir / "data"), str(app_dir), reserved={"submission.parquet"})
+    # Sandbox: the run's /workspace seed holds the task folder; HF data is mounted beside it
+    layout = RunLayout(str(tmp_path / "run"), "sentiment")
+    _write(os.path.join(layout.public_dir, "train.csv"), b"a\nb\n")
     hf_dir = wu.ensure_hf_cache(
-        sha256, len(data), task.hf_unpacked_bytes, [], local_zip=hf_zip.hf_zip_path(sha256)
+        sha256,
+        len(data),
+        task.hf_unpacked_bytes,
+        [],
+        metadata=serve_zip(monkeypatch, hf_zip.hf_zip_path(sha256)),
     )
+    layout.stage(["print(1)"], hf_dir)
     monkeypatch.setattr(wu, "_own_container_mounts", lambda client: None)
     for mount in wu.hf_sandbox_mounts(MagicMock(), hf_dir):
-        os.symlink(mount["Source"], sandbox / mount["Target"].lstrip("/"))
-    in_sandbox = _run_cells(task.baseline_notebook_path, app_dir)
+        if mount["Target"].startswith("/workspace/"):
+            os.symlink(mount["Source"], os.path.join(layout.seed_dir, mount["Target"][11:]))
+    in_sandbox = _run_cells(task.baseline_notebook_path, layout.task_dir)
 
     assert in_workspace["rows"] == in_sandbox["rows"] == ["a", "b"]
     assert in_workspace["model"] == in_sandbox["model"] == "bert"
 
 
-def test_public_files_link_beside_the_code_without_shadowing_outputs(tmp_path):
-    data = tmp_path / "run" / "data"
-    data.mkdir(parents=True)
-    _write(data / "train.csv", b"x")
-    _write(data / "submission.parquet", b"stale")
-    link_public_files(str(data), str(tmp_path / "run"), reserved={"submission.parquet"})
-    assert (tmp_path / "run" / "train.csv").read_bytes() == b"x"
-    assert os.stat(tmp_path / "run" / "train.csv").st_ino == os.stat(data / "train.csv").st_ino
-    assert not (tmp_path / "run" / "submission.parquet").exists()
+def test_the_run_layout_mirrors_the_workspace(tmp_path):
+    layout = RunLayout(str(tmp_path / "run"), "my-task")
+    _write(os.path.join(layout.public_dir, "train.csv"), b"x")
+    _write(os.path.join(layout.public_dir, "submission.parquet"), b"stale")
+    layout.stage(["a = 1", "print(a)"], None)
+    task_dir = tmp_path / "run" / "workspace" / "my-task"
+    # The task files sit beside the notebook, as hard links of the read-only snapshot
+    assert (task_dir / "train.csv").read_bytes() == b"x"
+    assert (
+        os.stat(task_dir / "train.csv").st_ino
+        == os.stat(os.path.join(layout.public_dir, "train.csv")).st_ino
+    )
+    assert not (task_dir / "submission.parquet").exists()
+    assert sorted(os.listdir(tmp_path / "run" / "workspace")) == [".lavbench", ".tmp", "my-task"]
+    notebook = json.loads((task_dir / "solution.ipynb").read_text())
+    assert [cell["source"] for cell in notebook["cells"]] == ["a = 1", "print(a)"]
+    assert [cell["id"] for cell in notebook["cells"]] == ["cell-1", "cell-2"]
+    assert notebook["metadata"]["kernelspec"]["name"] == "python3"
+    assert (tmp_path / "run" / "driver" / "notebook_driver.py").is_file()
+    assert layout.mounts() == [
+        (str(tmp_path / "run" / "competition"), "/competition"),
+        (str(tmp_path / "run" / "driver"), "/opt/lavbench"),
+    ]
+    assert layout.working_dir == "/workspace/my-task"
+    assert not (tmp_path / "run" / "workspace" / "data").exists()
+
+
+# ── The writable datasets skeleton ──
+COMMIT = "datasets/acme___reviews/default/0.0.0/abc123"
+
+
+def test_the_run_gets_a_writable_datasets_skeleton_over_the_read_only_data(tmp_path):
+    hf_dir = tmp_path / "hf"
+    (hf_dir / COMMIT).mkdir(parents=True)
+    (hf_dir / "models/acme/tiny").mkdir(parents=True)
+    _write(hf_dir / COMMIT / "dataset_info.json", b"{}")
+    _write(hf_dir / COMMIT / "reviews-train.arrow", b"x")
+    layout = RunLayout(str(tmp_path / "run"), "my-task")
+    layout.stage(["print(1)"], str(hf_dir))
+    seed = tmp_path / "run" / "workspace"
+    entries = sorted((seed / "datasets").rglob("*"))
+    links = [entry for entry in entries if entry.is_symlink()]
+    # Real, writable folders, and one symlink per file into the read-only mount
+    assert all(
+        entry.is_dir() and os.access(entry, os.W_OK) for entry in entries if entry not in links
+    )
+    assert [os.readlink(link) for link in links] == [
+        f"/competition/{COMMIT}/dataset_info.json",
+        f"/competition/{COMMIT}/reviews-train.arrow",
+    ]
+    # Models stay a read-only mount, and /competition only gets the mount points
+    assert not (seed / "models").exists()
+    assert os.listdir(tmp_path / "run" / "competition" / "datasets") == []
+
+
+LOAD_BY_NAME = """
+from datasets import load_dataset
+train = load_dataset("acme/reviews", split="train").map(lambda row: {"n": len(row["text"])})
+print(train["n"])
+"""
+
+
+def _prepared_cache(tmp_path, root):
+    """A prepared Arrow cache of acme/reviews in *root*, as an HF ZIP import would ship it."""
+    build = tmp_path / "build"
+    pd.DataFrame({"text": ["a", "bb", "ccc"]}).to_parquet(tmp_path / "train.parquet")
+    code = (
+        "from datasets import load_dataset\n"
+        f"load_dataset('parquet', data_files={{'train': {str(tmp_path / 'train.parquet')!r}}},"
+        f" cache_dir={str(build)!r})"
+    )
+    subprocess.run([sys.executable, "-I", "-c", code], check=True, capture_output=True)  # noqa: S603
+    (built,) = build.glob("parquet/*/*/*/dataset_info.json")
+    commit = root / COMMIT.split("/", 1)[1]
+    commit.mkdir(parents=True)
+    info = json.loads(built.read_text())
+    info.update(config_name="default", dataset_name="reviews")
+    (commit / "dataset_info.json").write_text(json.dumps(info))
+    (commit / "reviews-train.arrow").write_bytes(
+        (built.parent / "parquet-train.arrow").read_bytes()
+    )
+
+
+def _load_by_name(tmp_path, cache):
+    environment = {**os.environ, "HF_HUB_OFFLINE": "1", "HF_HOME": str(tmp_path / "home")}
+    environment["HF_DATASETS_CACHE"] = str(cache)
+    return subprocess.run(  # noqa: S603
+        [sys.executable, "-I", "-c", LOAD_BY_NAME], env=environment, capture_output=True, text=True
+    )
+
+
+def test_a_dataset_loads_by_name_through_the_skeleton(tmp_path):
+    if os.geteuid() == 0:
+        pytest.skip("root writes through read-only folder modes")
+    mounted = tmp_path / "mounted"
+    _prepared_cache(tmp_path, mounted)
+    folders = [str(mounted)] + [str(path) for path in mounted.rglob("*") if path.is_dir()]
+    for folder in folders:
+        os.chmod(folder, 0o555)  # noqa: S103
+    try:
+        # Read-only, the load fails on its lock file; through the skeleton map writes too
+        assert "Permission denied" in _load_by_name(tmp_path, mounted).stderr
+        link_tree(str(mounted), str(tmp_path / "skeleton"), str(mounted))
+        loaded = _load_by_name(tmp_path, tmp_path / "skeleton")
+        assert loaded.returncode == 0, loaded.stderr
+        assert loaded.stdout.strip() == "Column([1, 2, 3])"
+    finally:
+        for folder in folders:
+            os.chmod(folder, 0o755)  # noqa: S103

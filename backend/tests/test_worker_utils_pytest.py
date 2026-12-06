@@ -211,9 +211,12 @@ class TestFetchSubmissionRunContent:
     def test_returns_content_from_server(self, mock_headers, mock_get):
         mock_resp = mock_get.return_value
         mock_resp.status_code = 200
-        mock_resp.json.return_value = {"user_code": "print(1)"}
+        mock_resp.json.return_value = {"cells": ["a = 1", "print(a)"], "folder": "my-task"}
         metadata = {"submission_id": "sub-1", "main_server_url": "http://server:5000"}
-        assert fetch_submission_run_content(metadata) == "print(1)"
+        assert fetch_submission_run_content(metadata) == {
+            "cells": ["a = 1", "print(a)"],
+            "folder": "my-task",
+        }
         url = mock_get.call_args[0][0]
         assert url == "http://server:5000/api/worker/submission-run-content/sub-1"
         assert mock_get.call_args[1]["headers"]["X-Worker-Token"] == "signed-token"
@@ -237,6 +240,27 @@ class TestFetchSubmissionRunContent:
     def test_raises_without_server_url(self):
         with pytest.raises(RuntimeError, match="no main_server_url"):
             fetch_submission_run_content({"submission_id": "sub-1"})
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            {"user_code": "print(1)"},
+            {"cells": [], "folder": "my-task"},
+            {"cells": ["print(1)"], "folder": "../etc"},
+            {"cells": ["print(1)"], "folder": "models"},
+            {"cells": [1], "folder": "my-task"},
+        ],
+    )
+    @patch("utils.worker_utils.requests.get")
+    @patch(
+        "utils.worker_utils.worker_request_headers",
+        return_value={"X-Worker-Token": "t", "X-Worker-Capability": "c"},
+    )
+    def test_no_cells_or_an_unsafe_folder_gives_nothing_to_run(self, mock_headers, mock_get, body):
+        mock_get.return_value.status_code = 200
+        mock_get.return_value.json.return_value = body
+        metadata = {"submission_id": "sub-1", "main_server_url": "http://server:5000"}
+        assert fetch_submission_run_content(metadata) is None
 
 
 class TestAssetsCache:
@@ -487,8 +511,12 @@ class TestRunCommandStreaming:
             "test:latest",
             ["echo", "hello"],
             seed_dir=str(seed),
-            collect_files=[("/app/submission.parquet", str(tmp_path / "out.parquet"))],
+            seed_target="/workspace",
+            collect_files=[
+                ("/workspace/my-task/submission.parquet", str(tmp_path / "out.parquet"))
+            ],
             logs_list=logs,
+            working_dir="/workspace/my-task",
         )
         assert retcode == 0
         assert is_timeout is False
@@ -498,8 +526,13 @@ class TestRunCommandStreaming:
         assert create_kwargs["network_mode"] == "none"
         assert create_kwargs["cap_drop"] == ["ALL"]
         assert create_kwargs["security_opt"] == ["no-new-privileges:true"]
-        assert create_kwargs["pids_limit"] == 64
+        # An idle kernel and its client run about 18 threads, which the pids limit counts
+        assert create_kwargs["pids_limit"] == 256
+        assert [(u["Name"], u["Soft"], u["Hard"]) for u in create_kwargs["ulimits"]] == [
+            ("nofile", 1024, 1024)
+        ]
         assert create_kwargs["tmpfs"] == {"/tmp": "noexec,nosuid,size=128m"}
+        assert create_kwargs["working_dir"] == "/workspace/my-task"
         assert create_kwargs["user"] == "65534:65534"
         assert create_kwargs["read_only"] is True
         assert create_kwargs["storage_opt"] == {"size": Config.WORKER_SANDBOX_STORAGE_OPT}
@@ -507,14 +540,14 @@ class TestRunCommandStreaming:
         seed_mount = create_kwargs["mounts"][0]
         assert (seed_mount["Source"], seed_mount["Target"], seed_mount["Type"]) == (
             "lavbench_seed_vol",
-            "/app",
+            "/workspace",
             "volume",
         )
         assert seed_mount["VolumeOptions"] == {"NoCopy": True}
         assert "volumes" not in create_kwargs
         # Before the run, a root helper with only CAP_CHOWN gives the volume to the sandbox user
         helper = mock_client.containers.run.call_args.kwargs
-        assert helper["entrypoint"] == ["/bin/chown", "65534:65534", "/app"]
+        assert helper["entrypoint"] == ["/bin/chown", "65534:65534", "/workspace"]
         assert (helper["user"], helper["cap_drop"], helper["cap_add"]) == (
             "0:0",
             ["ALL"],
@@ -789,9 +822,8 @@ class TestSeededRunCommandStreaming:
     def test_seed_dir_streams_via_put_archive(self, mocker, tmp_path):
         seed = tmp_path / "seed"
         seed.mkdir()
-        (seed / "submission_sub_1.py").write_text("print(1)\n")
-        (seed / "data").mkdir()
-        (seed / "data" / "features.csv").write_text("x,y\n")
+        (seed / "my-task").mkdir()
+        (seed / "my-task" / "features.csv").write_text("x,y\n")
 
         mock_client = mocker.MagicMock()
         mock_container = self._make_mock_container(mocker, files={"submission.parquet": b"parquet"})
@@ -803,10 +835,14 @@ class TestSeededRunCommandStreaming:
         retcode, _stdout, _stderr, is_timeout = run_command_streaming(
             mock_client,
             "test:latest",
-            ["python", "-u", "submission_sub_1.py"],
+            ["python", "-I", "/opt/lavbench/notebook_driver.py"],
             [],
             seed_dir=str(seed),
-            collect_files=[("/app/submission.parquet", str(tmp_path / "out.parquet"))],
+            seed_target="/workspace",
+            working_dir="/workspace/my-task",
+            collect_files=[
+                ("/workspace/my-task/submission.parquet", str(tmp_path / "out.parquet"))
+            ],
         )
 
         assert retcode == 0
@@ -819,7 +855,10 @@ class TestSeededRunCommandStreaming:
         assert create_kwargs["mounts"][0]["Source"] == "lavbench_seed_vol"
         mock_container.put_archive.assert_called_once()
         call = mock_container.put_archive.call_args
-        assert call.args[0] == "/app"
+        # The seed fills the whole /workspace; the run starts in its task folder
+        assert call.args[0] == "/workspace"
+        assert create_kwargs["mounts"][0]["Target"] == "/workspace"
+        assert create_kwargs["working_dir"] == "/workspace/my-task"
         mock_container.start.assert_called_once()
         assert (tmp_path / "out.parquet").read_bytes() == b"parquet"
         mock_container.remove.assert_called()

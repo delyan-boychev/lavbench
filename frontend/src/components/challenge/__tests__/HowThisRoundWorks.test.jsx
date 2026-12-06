@@ -115,6 +115,19 @@ describe('HowThisRoundWorks', () => {
     expect(screen.queryByText(/Upload your notebook/)).not.toBeInTheDocument();
   });
 
+  it('tells a file task to submit its Parquet, not to pick cells', () => {
+    renderPanel({ task: { ...task, evaluation_mode: 'file' } });
+    expect(screen.getByText(/submit the submission.parquet it wrote/)).toBeVisible();
+    expect(screen.queryByText(/code cells/)).toBeNull();
+  });
+
+  it('says only the sent cells run, against fresh task files', () => {
+    renderPanel();
+    expect(
+      screen.getByText(/other files in your folder and data you changed are not used/),
+    ).toBeVisible();
+  });
+
   it('names no closing time for a stage without an end', () => {
     renderPanel({ task: { ...task, window: { ...task.window, ends_at: null, closes_at: null } } });
     expect(

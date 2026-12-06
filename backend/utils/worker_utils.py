@@ -26,17 +26,18 @@ from config import Config
 from services import hf_zip
 from utils.files import file_sha256, task_file_visibility
 from utils.metadata import hf_prep_seconds
-from utils.text import keep_log_tail
+from utils.text import is_valid_folder_name, keep_log_tail
 from utils.worker_auth import worker_request_headers
 
 logger = logging.getLogger(__name__)
 
 
-def fetch_submission_run_content(metadata: dict[str, Any]) -> str | None:
-    """Fetch the code a worker runs for a submission from the server.
+def fetch_submission_run_content(metadata: dict[str, Any]) -> dict[str, Any] | None:
+    """Fetch what a worker runs for a submission: its code cells in order and task folder.
 
     Messages do not embed the (potentially large) user code; the worker fetches it on
-    demand with a signed token bound to the submission just before execution.
+    demand with a signed token bound to the submission just before execution. None when
+    the answer names no cells or no valid folder.
     """
     submission_id = metadata.get("submission_id", "unknown")
     main_url = metadata.get("main_server_url")
@@ -56,27 +57,32 @@ def fetch_submission_run_content(metadata: dict[str, Any]) -> str | None:
     if resp.status_code != 200:
         raise RuntimeError(f"Server returned {resp.status_code} for run-content fetch")
     data = resp.json()
-    code = data.get("user_code")
-    return code if isinstance(code, str) else None
+    cells, folder = data.get("cells"), data.get("folder")
+    if not isinstance(cells, list) or not all(isinstance(cell, str) for cell in cells):
+        return None
+    # The folder becomes a sandbox path, so only a valid workspace folder name passes
+    if not cells or not isinstance(folder, str) or not is_valid_folder_name(folder):
+        return None
+    return {"cells": cells, "folder": folder}
 
 
 # Server answers that end the hand-off for good: the server already ended the run
 _OUTPUT_FINAL_STATUSES = frozenset({400, 404, 409, 413})
 
 
-def upload_submission_output(metadata: dict[str, Any], path: str) -> bool:
-    """Send a run's Parquet to the server, which keeps it and queues its score job.
+def _upload_run_file(metadata: dict[str, Any], path: str, route: str, operation: str) -> bool:
+    """POST one file of a run to ``/api/worker/<route>/<submission id>`` with its sha256.
 
-    True once the server has the run: it took the file, or refused it and ended the run or
-    no longer owns it. False when the server could not be reached.
+    True once the server has answered for good: it took the file, or refused it and ended
+    the run or no longer owns it. False when the server could not be reached.
     """
     submission_id = metadata.get("submission_id", "unknown")
-    url = f"{metadata.get('main_server_url')}/api/worker/submission-output/{submission_id}"
+    url = f"{metadata.get('main_server_url')}/api/worker/{route}/{submission_id}"
     sha256 = file_sha256(path)
     size = os.path.getsize(path)
     for attempt in range(Config.WORKER_REPORT_MAX_RETRIES):
         try:
-            headers = worker_request_headers(metadata, "submission_output")
+            headers = worker_request_headers(metadata, operation)
             headers["Content-Type"] = "application/octet-stream"
             headers["X-Content-SHA256"] = sha256
             headers["Content-Length"] = str(size)
@@ -91,23 +97,42 @@ def upload_submission_output(metadata: dict[str, Any], path: str) -> bool:
                 return True
             if res.status_code in _OUTPUT_FINAL_STATUSES:
                 logger.warning(
-                    "Server refused the output of submission %s (%s)",
+                    "Server refused the %s of submission %s (%s)",
+                    route,
                     submission_id,
                     res.status_code,
                 )
                 return True
-            logger.warning("Output upload of %s got %s", submission_id, res.status_code)
+            logger.warning("Upload of %s for %s got %s", route, submission_id, res.status_code)
         except (OSError, requests.RequestException) as e:
             logger.warning(
-                "Output upload of %s failed (attempt %s): %s", submission_id, attempt + 1, e
+                "Upload of %s for %s failed (attempt %s): %s", route, submission_id, attempt + 1, e
             )
         if attempt < Config.WORKER_REPORT_MAX_RETRIES - 1:
             time.sleep(2**attempt)
     return False
 
 
+def upload_submission_output(metadata: dict[str, Any], path: str) -> bool:
+    """Send a run's Parquet to the server, which keeps it and queues its score job."""
+    return _upload_run_file(metadata, path, "submission-output", "submission_output")
+
+
+def upload_executed_notebook(metadata: dict[str, Any], path: str) -> bool:
+    """Send a run's executed notebook, kept for staff, before the run's end is reported."""
+    return _upload_run_file(metadata, path, "executed-notebook", "executed_notebook")
+
+
 SANDBOX_UID = 65534
 SANDBOX_GID = 65534
+# The workspace's paths: the run's writable copy, the read-only task data and the driver
+WORKSPACE_DIR = "/workspace"
+COMPETITION_DIR = "/competition"
+DRIVER_DIR = "/opt/lavbench"
+# A kernel and its client run about 18 threads idle, and the pids controller counts threads
+SANDBOX_PIDS_LIMIT = 256
+# The kernel's ZeroMQ sockets come on top of the notebook's own files
+SANDBOX_NOFILE = 1024
 
 
 def _normalize_seed_tar_member(member: tarfile.TarInfo) -> tarfile.TarInfo:
@@ -115,7 +140,7 @@ def _normalize_seed_tar_member(member: tarfile.TarInfo) -> tarfile.TarInfo:
 
     The seed dir lives on the host (e.g. a 0o700 mkdtemp owned by the worker
     user). When extracted via put_archive by the root daemon, host ownership
-    and modes would make /app unreadable/unwritable by the container's
+    and modes would make the run volume unreadable/unwritable by the container's
     ``nobody`` (65534) user, so rewrite uid/gid and expose world access.
     """
     member.uid = SANDBOX_UID
@@ -222,12 +247,6 @@ def _install_verified(
     finally:
         with contextlib.suppress(OSError):
             os.remove(tmp_path)
-
-
-def _file_chunks(path: str) -> Iterator[bytes]:
-    with open(path, "rb") as fh:
-        while chunk := fh.read(_DOWNLOAD_CHUNK):
-            yield chunk
 
 
 def download_file(
@@ -466,9 +485,11 @@ def run_command_streaming(
     network_mode: str = "none",
     cap_drop: list[str] | None = None,
     security_opt: list[str] | None = None,
-    pids_limit: int = 64,
+    pids_limit: int = SANDBOX_PIDS_LIMIT,
+    nofile: int = SANDBOX_NOFILE,
     tmpfs: dict[str, str] | None = None,
-    working_dir: str = "/app",
+    working_dir: str = WORKSPACE_DIR,
+    seed_target: str | None = None,
     environment: dict[str, str] | None = None,
     gpu_id: str | None = None,
     seed_dir: str,
@@ -483,18 +504,18 @@ def run_command_streaming(
     output to *logs_list* in real-time.
 
     The container is created (not started) and *seed_dir* is streamed into
-    *working_dir* via ``put_archive`` before starting — no host-path bind
+    *seed_target* (default *working_dir*) via ``put_archive`` before starting — no host-path bind
     mount is required, so the sandbox works regardless of where the daemon
     runs. After the run, each ``(container_path, host_path)`` pair in
     *collect_files* is pulled back with ``get_archive`` and written to
-    *host_path* (used to retrieve the submission output from a tmpfs-backed
-    /app). Use :func:`run_sandbox` for the hardened entry point.
+    *host_path* (used to retrieve the submission output from the run's
+    volume). Use :func:`run_sandbox` for the hardened entry point.
 
     Returns ``(returncode, stdout_str, stderr_str, is_timeout)``; raises
     ``SandboxStartError`` when the container never started.
     """
     ulimits = [
-        Ulimit(name="nofile", soft=256, hard=256),
+        Ulimit(name="nofile", soft=nofile, hard=nofile),
     ]
 
     # Only the one device the run locked, never every GPU on the host
@@ -525,18 +546,19 @@ def run_command_streaming(
     if storage_opt:
         run_kwargs["storage_opt"] = storage_opt
 
+    seed_target = seed_target or working_dir
     container: Any | None = None
     seed_volume: Any | None = None
     try:
         # Seed the sandbox through a per-run anonymous volume: the daemon
         # can't put_archive into a tmpfs on a not-yet-started container, so
-        # /app is a disposable volume that is removed after the run
+        # the seed target is a disposable volume that is removed after the run
         # Tar metadata is normalized to the sandbox user (65534) with
         # world-accessible modes — the seed dir is host-owned (e.g. 0o700
         # mkdtemp) and the container runs as non-root nobody
         seed_volume = docker_client.volumes.create(labels=run_kwargs["labels"])
-        _own_seed_volume(docker_client, image_tag, seed_volume.name, working_dir, run_kwargs)
-        run_kwargs["mounts"] = [_seed_mount(seed_volume.name, working_dir), *(mounts or [])]
+        _own_seed_volume(docker_client, image_tag, seed_volume.name, seed_target, run_kwargs)
+        run_kwargs["mounts"] = [_seed_mount(seed_volume.name, seed_target), *(mounts or [])]
         # A sandbox without an enforceable writable-layer quota can exhaust
         # the worker host, so unsupported storage drivers fail closed
         container = docker_client.containers.create(**run_kwargs)
@@ -546,7 +568,7 @@ def run_command_streaming(
             with tarfile.open(tar_path, "w") as tar:
                 tar.add(seed_dir, arcname=".", filter=_normalize_seed_tar_member)
             with open(tar_path, "rb") as tf:
-                container.put_archive(working_dir, tf)
+                container.put_archive(seed_target, tf)
         container.start()
     except Exception as exc:
         if container is not None:
@@ -713,7 +735,8 @@ def run_sandbox(
     time_limit: int | None = None,
     mem_limit: str | None = None,
     cpu_count: int = 2,
-    working_dir: str = "/app",
+    working_dir: str = WORKSPACE_DIR,
+    seed_target: str | None = None,
     environment: dict[str, str] | None = None,
     gpu_id: str | None = None,
     storage_opt: dict[str, str] | None = None,
@@ -726,10 +749,10 @@ def run_sandbox(
     full security policy (no network, all capabilities dropped,
     no-new-privileges, pids limit, tmpfs-backed /tmp, non-root ``nobody``
     user, read-only rootfs) on top of :func:`run_command_streaming`.
-    *seed_dir* is streamed into *working_dir* via ``put_archive`` and each
-    ``(container_path, host_path)`` pair in *collect_files* is pulled back
-    afterwards. The only other mounts are the read-only Hugging Face folders
-    (*mounts*, from :func:`hf_sandbox_mounts`).
+    *seed_dir* is streamed into *seed_target* (default *working_dir*) via
+    ``put_archive`` and each ``(container_path, host_path)`` pair in
+    *collect_files* is pulled back afterwards. The only other mounts are
+    read-only (*mounts*, from :func:`worker_path_mounts`).
 
     Returns ``(returncode, stdout_str, stderr_str, is_timeout)``.
     """
@@ -748,9 +771,11 @@ def run_sandbox(
         network_mode="none",
         cap_drop=["ALL"],
         security_opt=["no-new-privileges:true"],
-        pids_limit=64,
+        pids_limit=SANDBOX_PIDS_LIMIT,
+        nofile=SANDBOX_NOFILE,
         tmpfs={"/tmp": "noexec,nosuid,size=128m"},  # noqa: S108
         working_dir=working_dir,
+        seed_target=seed_target,
         environment=environment,
         gpu_id=gpu_id,
         user=f"{SANDBOX_UID}:{SANDBOX_GID}",
@@ -850,7 +875,7 @@ def report_task_problem(
 
 
 def report_status_to_server(
-    metadata: dict[str, Any] | None,
+    metadata: dict[str, Any],
     status: str,
     detailed_status: str,
     logs: str | list[str] | None = None,
@@ -862,7 +887,7 @@ def report_status_to_server(
     backoff_factor: int = 2,
 ) -> bool:
     """POST a run's progress or failure to the main server with exponential backoff retry."""
-    if not metadata or "main_server_url" not in metadata:
+    if "main_server_url" not in metadata:
         return False
 
     submission_id = metadata.get("submission_id", "unknown")
@@ -960,19 +985,20 @@ def _update_assets_manifest(task_id: Any, mutate: Callable[[dict[str, Any]], Non
     return True
 
 
-def sync_task_files_to_assets_cache(metadata: dict[str, Any] | None, logs: list[str]) -> bool:
+def sync_task_files_to_assets_cache(metadata: dict[str, Any], logs: list[str]) -> bool:
     """Synchronize task resource files into the persistent host-side cache.
 
     The cache lives at ``TASK_CACHE_DIR/task_{id}/data``; the runner snapshots
-    it into each sandbox (``/app/data``) at launch, so in-flight runs keep the
-    files they started with even when a rebuild re-syncs the cache mid-run.
+    it into each run (``/competition/<folder>`` and ``/workspace/<folder>``) at
+    launch, so in-flight runs keep the files they started with even when a rebuild
+    re-syncs the cache mid-run.
     Files are only transferred when the server-side ``saved_name`` differs from
     the cached one (uploads are stored under unique saved names, so a replaced
     file has a new saved name).
 
     Returns True when the cache is current; False when any download failed.
     """
-    if not metadata or not metadata.get("main_server_url"):
+    if not metadata.get("main_server_url"):
         return True
     task_id = metadata.get("task_id")
     if not task_id:
@@ -1138,14 +1164,12 @@ def ensure_hf_cache(
     unpacked_bytes: int | None,
     logs: list[str],
     *,
-    metadata: dict[str, Any] | None = None,
-    local_zip: str | None = None,
+    metadata: dict[str, Any],
 ) -> str:
     """``HF_CACHE_DIR/<sha256>/`` with the ZIP's visible files, fetched and extracted once.
 
-    The ZIP comes from the server (``metadata``) or the local upload folder, is checked
-    against its sha256 and size, extracted into a temp dir and renamed into place under a
-    per-hash lock. Raises ``HfCacheError``.
+    The ZIP comes from the server, is checked against its sha256 and size, extracted into
+    a temp dir and renamed into place under a per-hash lock. Raises ``HfCacheError``.
     """
     if not hf_zip.SHA256_RE.fullmatch(sha256):
         raise HfCacheError("invalid sha256", task_problem=True)
@@ -1170,21 +1194,16 @@ def ensure_hf_cache(
             zip_path = os.path.join(root, f"{DOWNLOAD_TEMP_PREFIX}{sha256}.zip")
             temp_dir = tempfile.mkdtemp(prefix=f".extract-{sha256[:12]}-", dir=root)
             try:
-                if metadata is not None:
-                    logs.append("Downloading the task's Hugging Face data...")
-                    url = f"{metadata.get('main_server_url')}/api/worker/hf-zip/{sha256}"
-                    download_file(
-                        url,
-                        worker_request_headers(metadata, "hf_zip"),
-                        zip_path,
-                        size_bytes=size_bytes,
-                        sha256=sha256,
-                        mode=0o600,
-                    )
-                elif local_zip and os.path.isfile(local_zip):
-                    _install_verified(_file_chunks(local_zip), zip_path, size_bytes, sha256, 0o600)
-                else:
-                    raise HfCacheError("the ZIP is missing", task_problem=True)
+                logs.append("Downloading the task's Hugging Face data...")
+                url = f"{metadata.get('main_server_url')}/api/worker/hf-zip/{sha256}"
+                download_file(
+                    url,
+                    worker_request_headers(metadata, "hf_zip"),
+                    zip_path,
+                    size_bytes=size_bytes,
+                    sha256=sha256,
+                    mode=0o600,
+                )
                 limit = unpacked_bytes if unpacked_bytes is not None else Config.HF_ZIP_MAX_BYTES
                 written = hf_zip.extract(zip_path, temp_dir, limit)
                 # The sandbox user (65534) reads the mounted folders
@@ -1224,58 +1243,73 @@ def _own_container_id() -> str | None:
 def _own_container_mounts(docker_client: DockerClient) -> list[dict[str, Any]] | None:
     """The mounts of the container this worker runs in; None when it runs on the host.
 
-    Raises ``HfCacheError`` in a container that cannot be identified or inspected, since
-    its own paths mean nothing to the daemon.
+    Raises ``SandboxStartError`` in a container that cannot be identified or inspected,
+    since its own paths mean nothing to the daemon.
     """
     container_id = _own_container_id()
     if container_id is None:
         if os.path.exists(DOCKERENV):
-            raise HfCacheError("the worker container could not be identified")
+            raise SandboxStartError("the worker container could not be identified")
         return None
     try:
         mounts: list[dict[str, Any]] = docker_client.containers.get(container_id).attrs["Mounts"]
     except Exception as exc:
-        raise HfCacheError(
+        raise SandboxStartError(
             f"the worker container {container_id[:12]} could not be inspected"
         ) from exc
     return mounts
 
 
-def hf_sandbox_mounts(docker_client: DockerClient, cache_dir: str) -> list[Mount]:
-    """Read-only ``/models`` and ``/datasets`` from one hash's cache, so ``../models/...``
-    resolves from the sandbox's ``/app`` as from a workspace task folder.
+def worker_path_mounts(docker_client: DockerClient, paths: list[tuple[str, str]]) -> list[Mount]:
+    """Read-only sandbox mounts of worker paths, given as ``(worker path, sandbox target)``.
 
-    A worker in a container reaches the daemon through its socket, so the source is the
-    volume behind ``HF_CACHE_DIR`` with a subpath (or the host path of a bind mount).
+    A worker in a container reaches the daemon through its socket, so each source is the
+    volume behind the path with a subpath (or the host path of a bind mount); a worker on
+    the host binds its own path. Raises ``SandboxStartError`` when no mount holds a path.
     """
-    root = os.path.realpath(Config.HF_CACHE_DIR)
     own_mounts = _own_container_mounts(docker_client)
-    backing = None
-    for mount in own_mounts or []:
-        destination = str(mount.get("Destination") or "")
-        covers = destination and (root == destination or root.startswith(destination + "/"))
-        if covers and (backing is None or len(destination) > len(str(backing["Destination"]))):
-            backing = mount
-    if own_mounts is not None and backing is None:
-        raise HfCacheError(f"no mount of the worker container holds {root}")
     mounts = []
-    for name in hf_zip.HF_ROOTS:
-        folder = os.path.join(cache_dir, name)
-        if not os.path.isdir(folder):
+    for path, target in paths:
+        real = os.path.realpath(path)
+        backing = None
+        for mount in own_mounts or []:
+            destination = str(mount.get("Destination") or "")
+            covers = destination and (real == destination or real.startswith(destination + "/"))
+            if covers and (backing is None or len(destination) > len(str(backing["Destination"]))):
+                backing = mount
+        if own_mounts is None:
+            mounts.append(Mount(target, real, type="bind", read_only=True))
             continue
-        target = f"/{name}"
         if backing is None:
-            mounts.append(Mount(target, folder, type="bind", read_only=True))
-            continue
-        relative = os.path.relpath(os.path.realpath(folder), str(backing["Destination"]))
+            raise SandboxStartError(f"no mount of the worker container holds {real}")
+        relative = os.path.relpath(real, str(backing["Destination"]))
         if backing.get("Type") == "volume":
+            subpath = None if relative == "." else relative
             mounts.append(
-                Mount(target, backing["Name"], type="volume", read_only=True, subpath=relative)
+                Mount(target, backing["Name"], type="volume", read_only=True, subpath=subpath)
             )
         else:
             source = os.path.join(str(backing["Source"]), relative)
-            mounts.append(Mount(target, source, type="bind", read_only=True))
+            mounts.append(Mount(target, os.path.normpath(source), type="bind", read_only=True))
     return mounts
+
+
+def hf_sandbox_mounts(docker_client: DockerClient, cache_dir: str) -> list[Mount]:
+    """One hash's ``models/`` and ``datasets/``, read-only at ``/competition/<name>`` as in a
+    workspace, and ``models/`` also at ``/workspace/models`` so ``../models/...`` resolves from
+    the task folder. ``/workspace/datasets`` is the run's writable skeleton (``link_tree``).
+    """
+    paths = []
+    for name in hf_zip.HF_ROOTS:
+        folder = os.path.join(cache_dir, name)
+        if os.path.isdir(folder):
+            paths.append((folder, f"{COMPETITION_DIR}/{name}"))
+            if name != hf_zip.HF_DATASETS:
+                paths.append((folder, f"{WORKSPACE_DIR}/{name}"))
+    try:
+        return worker_path_mounts(docker_client, paths)
+    except SandboxStartError as exc:
+        raise HfCacheError(str(exc)) from exc
 
 
 def run_hf_cache_sweep(logs: list[str] | None = None) -> int:
