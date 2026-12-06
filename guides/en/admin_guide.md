@@ -57,6 +57,15 @@ Competitions on LavBench are structured around **Stages** (e.g., *Qualification 
 - **Task Allocations**: Specific machine learning tasks assigned to the stage.
 - **Stage Navigation**: Competitors switch between active stages using the stage selector tab bar.
 
+### Stages and Tasks
+
+A competition without stages holds its tasks itself. Once it has a stage, the test stage included, every task belongs to one stage:
+
+- The task editor shows **Competition Stage** only then, and it is required. With exactly one stage that is not the test stage, that stage is chosen for you.
+- When the competition already has tasks, **Add Stage** for its first stage asks "Move the tasks into this stage?": **Create and move** creates the stage and moves every task of the competition into it.
+- A test stage cannot be the first stage while the competition has tasks: "The competition has tasks without a stage (N). Create a stage for them first: a test stage cannot hold them." (`ERR_TASKS_NEED_STAGE`). Add a regular stage first, then the test stage.
+- A stage that still has tasks cannot be deleted: "This stage still has tasks (N). Move them to another stage or delete them, then delete the stage." (`ERR_STAGE_HAS_TASKS`). To move a task, choose another **Competition Stage** in its editor. The same applies when you clear **Test Stage Start (optional)** and **Test Stage End (optional)** in the competition form: delete the test stage's warm-up task first.
+
 ### Lifecycle States
 
 | State | Condition / Indicator | System & Competitor Behavior |
@@ -89,8 +98,10 @@ Imports are rejected when any limit is exceeded. Validation also rejects duplica
 or normalized targets, encrypted or special-file entries, absolute/traversal/backslash paths,
 unexpected archive layouts, a missing `challenge.json`, and unsafe task-file extensions.
 Without evaluation workers or nanoColab, an archive with notebook tasks is refused
-(`ERR_NOTEBOOK_RUNS_UNAVAILABLE` or `ERR_NOTEBOOK_MODE_UNAVAILABLE`), as creating a notebook task is. The import does not take the environment and compute: set them
-again after the import.
+(`ERR_NOTEBOOK_RUNS_UNAVAILABLE` or `ERR_NOTEBOOK_MODE_UNAVAILABLE`), as creating a notebook task is. The import
+takes the Python version, the requirements, the machine and the GPU from the archive, and nanoColab checks
+them as on a save; student workspaces start off. An archive without them, or with a task without a valid
+folder name, is refused. In an archive with stages, every task needs one of its stages.
 
 The export leaves each task's Hugging Face ZIP out; `challenge.json` records its SHA-256, size and
 folders. An imported task shows "The Hugging Face data was not included in the import. Upload the
@@ -162,14 +173,16 @@ nanoColab builds every notebook environment, and evaluation workers run the note
 
 1. Open **Admin Panel** → **Create Competition**, or **Manage Competitions & Tasks** → **Edit** on the competition. The section **Python environment and compute** is part of the form, above **Student workspaces**.
 2. Choose the **Python version**. nanoColab offers one Python base per minor version, for example Python 3.12 (the default) and Python 3.13.
-3. Choose the **Machine**, one of nanoColab's CPU profiles with its vCPUs and memory, for example "CPU Compact (2 vCPU, 8 GiB memory)". A model must fit in the machine's memory, so pick a larger machine for bigger models.
-4. Choose a **GPU** only when the models need one. The field appears only when nanoColab offers GPU types, and **No GPU** is the default. With a GPU chosen and no GPU worker online, "No GPU worker online. GPU submissions wait in the queue until one connects." appears under it; it blocks nothing.
+3. Choose the **Machine**, one of nanoColab's CPU profiles with its vCPUs and memory, for example "CPU Compact (2 vCPU, 8 GiB memory)". The machine nanoColab marks as its default is chosen for you. A model must fit in the machine's memory, so pick a larger machine for bigger models. Every graded run gets exactly this machine's memory and CPU cores, so an evaluation worker must have room for it (see [Limits of a Run](#limits-of-a-run)).
+4. Choose a **GPU** only when the models need one. **No GPU** is the default. The list offers only the GPU types nanoColab offers and a live evaluation worker has (`WORKER_GPU_TYPE`, [section 8](#scoring-and-evaluation-workers)); the field is hidden when there is none. A GPU no live worker has is refused with "No live evaluation worker has this GPU, so graded runs could not use it. Start a worker with this GPU (WORKER_GPU_TYPE), or choose another." When a saved GPU is no longer available, the list shows it as "(unavailable now)" with "No live evaluation worker has this GPU now, or nanoColab no longer offers it. Graded runs end as platform errors until a worker with it connects."
 5. Fill in **Requirements**, one exact pin per line (see [Requirements](#requirements) below). Notebooks write `submission.parquet`, so include `pandas` and `pyarrow` (or another Parquet writer).
 6. Click **Create Competition** or **Save Changes**.
 
-If the Python versions and machines cannot load, the field says "Could not load the Python versions and machines from nanoColab." and **Retry** asks again.
+A new competition starts with nanoColab's default Python version and machine, no requirements and student workspaces off. Until nanoColab has checked them, for example while it cannot be reached when you create the competition, the badge says "Machine not checked yet" and its notebook tasks are not ready; saving the competition again once nanoColab answers checks them.
 
-Every stage starts with this environment and compute, the test stage included. A stage that keeps it follows your later changes until it starts or its workspaces are published. In a competition with stages, a task without a stage (possible while only a test stage exists, or for older tasks) runs in the competition's own environment, which has no workspaces.
+If the choices cannot load from nanoColab, the section says "Could not load the environment choices from nanoColab, so they cannot be changed now. Saving keeps the current environment; a new competition gets the default one once nanoColab can check it, and its notebook tasks are not ready until then." and **Retry** asks again. Other fields of the form still save. If the list of the competition's environments cannot load, the section says "The environments could not be loaded, so the environment and workspace settings cannot be changed now." with **Retry**.
+
+Every stage starts with this environment and compute, the test stage included. A stage that keeps it follows your later changes until it starts or its workspaces are published.
 
 ### Requirements
 
@@ -204,7 +217,7 @@ A refused value is shown under its field:
 
 ### Build States
 
-The build is shown as a badge next to the environment, with the Python version, the machine and the GPU, for example "Python 3.12 · CPU Compact (2 vCPU, 8 GiB memory)". You see it in three places: under the fields of **Python environment and compute** (one line per stage, or one for the whole competition), in a stage's **Environment and compute** section, and on each stage in the **Workspaces** view.
+The build is shown as a badge next to the environment, with the Python version, the machine and the GPU, for example "Python 3.12 · CPU Compact (2 vCPU, 8 GiB memory)", or "Machine not checked yet" until nanoColab has confirmed the machine. You see it in three places: under the fields of **Python environment and compute** (one line per stage, or one for the whole competition), in a stage's **Environment and compute** section, and on each stage in the **Workspaces** view.
 
 | Badge | Meaning |
 | :--- | :--- |
@@ -215,10 +228,12 @@ The build is shown as a badge next to the environment, with the Python version, 
 | **Testing the build** | nanoColab checks the built image. |
 | **Built** | The image is ready for notebook runs and workspaces. |
 | **Build failed** | The build failed; nanoColab's message is shown under it. |
+| **Unknown build state** | The page received a build state it does not know, for example right after an update of LavBench. Reload the page; if it stays, tell the operator. |
 
-When an image becomes **Built**, LavBench runs the baselines of the stage's notebook tasks again, and their results settle whether each task is ready ([section 5](#5-custom-evaluator-scripts-logic-and-baseline-verification)). Until then:
+When an image becomes **Built**, LavBench runs the baselines of the stage's notebook tasks again, and their results settle whether each task is ready ([section 5](#5-custom-evaluator-scripts-logic-and-baseline-verification)). A notebook task is ready only once its environment is built and nanoColab has confirmed its machine. Until then:
 
-- notebook submissions are refused with "The Python environment for this task is not built yet. Please try again once it is ready." (`ERR_ENVIRONMENT_NOT_READY`);
+- the task shows "The Python environment for this task is not built yet. Please try again once it is ready." under **Task Problems** (`ERR_ENVIRONMENT_NOT_READY`), and every notebook submission to it is refused, staff test runs included; students see "This task is not ready for submissions yet.";
+- the baseline waits and runs once the image is built;
 - the stage's workspaces cannot be published: the status chip stays **Preparing** ([section 10](#10-student-workspaces-nanocolab)).
 
 ### When a Build Fails
@@ -228,6 +243,10 @@ When an image becomes **Built**, LavBench runs the baselines of the stage's note
 3. Otherwise, for example after a temporary fault at nanoColab, click **Build again**. Only administrators see it. It also works once the stage has started, since the requirements stay the same.
 
 A failed build stays failed until you do one of the two. While it does, a stage with workspaces shows the status chip **Problem** with the same message, and **Publish** is refused (`ERR_ENVIRONMENT_BUILD_FAILED`).
+
+After a nanoColab upgrade that changes its own packages, you do not need to save again: LavBench resolves the same requirements once more against nanoColab's new packages and builds them. If they no longer resolve, the build fails with a code such as `REQUIREMENTS_CONFLICT` and the resolver's reason; change the requirements, or click **Build again** once the cause is fixed.
+
+If nanoColab loses the image of a stage whose workspaces are not published yet, LavBench builds it again by itself: the badge goes back to **Waiting to build**.
 
 ### Stage Environment and Compute
 
@@ -239,7 +258,6 @@ A stage can have its own Python version, requirements, machine and GPU, for exam
 4. Change what the stage needs and click **Save Changes**. The stage's environment is checked and built as above; its badge shows the build.
 5. To go back, turn **Use the competition's environment and compute** on again and save.
 
-- Until the competition has an environment, the section says "The competition has no environment and compute yet. Save them in the competition's settings first." with **Edit workspace settings**, and a stage change is refused with "Save the competition's Python environment first." (`ERR_ENVIRONMENT_NOT_SET`).
 - A stage's environment, image and compute freeze when the stage starts or its workspaces are published, whichever comes first, so every run of the stage uses the same environment. The section then says "This stage has started or its workspaces are published, so its environment and compute are locked.", and a change is refused on the field you changed with "The environment and compute are frozen: the stage has started or its workspaces are published." (`ERR_ENVIRONMENT_FROZEN`).
 - A change to the competition's **Python environment and compute** no longer reaches a stage that has started. Once every stage has started or is published, those fields are locked with "Every stage has started or is published, so the environment and compute are locked." The workspace settings below them stay editable until the workspaces are published.
 - In the **Workspaces** view, each stage says "Uses the competition's environment and compute" or "Has its own environment and compute".
@@ -253,8 +271,8 @@ The warm-up task that comes with a new test stage reads its data with pandas and
 ### Limits of a Run
 
 - **Time:** the task's own limit, **Override Timeout Limit (sec)** in the task editor's **Sandbox** tab, whose hint says "Memory, CPU and GPU come from the stage's environment and compute". A run that exceeds it ends with `TIMEOUT EXPIRED`.
-- **Memory and CPU cores** come from the stage's machine. Each worker caps them at its budget per sandbox (`CPU_RAM_PER_TASK_GB` / `GPU_RAM_PER_TASK_GB` and `CPU_CORES_PER_TASK` / `GPU_CORES_PER_TASK` in `worker.env`). A capped run says so in its log, for example "Note: this worker gives the run 8192 MB of memory, less than the 12288 MB of the stage's compute." Code that uses more memory is ended by the kernel's out-of-memory killer.
-- **GPU:** a run whose stage has a GPU goes to `gpu_queue` and gets one GPU; every other notebook run goes to `cpu_queue`. File tasks run no code, use no image and always go to `cpu_queue`.
+- **Memory and CPU cores** come from the stage's machine, exactly, so a notebook behaves as in the workspace. A worker whose sandbox is smaller (`CPU_RAM_PER_TASK_GB` / `GPU_RAM_PER_TASK_GB` and `CPU_CORES_PER_TASK` / `GPU_CORES_PER_TASK` in `worker.env`) refuses the run: its log says "Error: The stage's notebooks run with ... ; the worker that took this run gives ... This is a platform problem, so the run does not count.", it ends as **Platform error** and does not count against the student. Raise the worker's limits or choose a smaller machine; **System status** warns about a stage no worker can run (`ENVIRONMENT_NO_WORKER`, [Alerts](#alerts)). Code that uses more memory than the machine has is ended by the kernel's out-of-memory killer.
+- **GPU:** a run whose stage has a GPU goes to `gpu_queue` and gets one GPU; only a worker whose `WORKER_GPU_TYPE` is the stage's GPU type runs it, any other refuses it as above. Every other notebook run goes to `cpu_queue`. File tasks run no code, use no image and always go to `cpu_queue`.
 - **Image:** the run takes its stage's image and compute when it is sent to the queue, and the submission records the image's digest (`environment_digest` in the submission's API details, for administrators and the jury). The worker pulls the image by that digest (see [section 8](#8-worker-authentication-cli-setup-and-sse-telemetry)); a failed pull is a platform failure (**Platform error**) and does not count against the student.
 
 ### Sandbox Isolation Security
@@ -703,8 +721,10 @@ External workers only run notebooks; they never score. The former `internal` and
 
 The `make setup-worker` wizard guides you through:
 1. **Execution Engine Mode**: Docker sandbox container (recommended) or local environment.
-2. **GPU Configuration**: Select GPU IDs detected via `nvidia-smi`.
-3. **CPU Core Allocation**: Set CPU core limits per task container.
+2. **GPU Configuration**: Select GPU IDs detected via `nvidia-smi`, the GPU type as nanoColab names it (`WORKER_GPU_TYPE`, for example `nvidia-l4`), and the cores and RAM per GPU task.
+3. **CPU Core Allocation**: Set the cores and RAM per CPU task.
+
+The cores and RAM per task are the size of one sandbox, and a hard limit: a notebook run gets exactly its stage's machine, and a worker whose sandbox is smaller than the machine refuses the run as a platform failure ([Limits of a Run](#limits-of-a-run)). Size them for the largest machine your stages use.
 4. **Worker Concurrency**: Auto-calculates optimal worker concurrency based on GPU and CPU availability.
 
 #### Per-Worker Hardening Knobs
@@ -714,6 +734,8 @@ Workers are configured **individually** in `worker.env` — there is no server-s
 | Variable | Purpose |
 | :--- | :--- |
 | `WORKER_GPU_ID` | Comma-separated GPU IDs this worker may use (e.g. `0,1,3`), written by `scripts/setup-worker.sh`. Each GPU run locks one free device in Redis and pins it (`DeviceRequest(device_ids=[...])`), and the host runs one `gpu_queue` slot per listed device. A sandbox never gets every GPU of the host: a GPU run that cannot lock a device (none listed, Redis unavailable, or none free within `GPU_ACQUISITION_TIMEOUT`) ends as a platform failure with the code `gpu_unavailable`, which does not count toward the student's limits, and **System status** shows the worker's problem "no GPU device could be allocated". |
+| `WORKER_GPU_TYPE` | The GPU type of those devices, exactly as nanoColab names it (e.g. `nvidia-l4`), written by `scripts/setup-worker.sh`. The competition and stage forms offer only GPU types a live worker reports, and a GPU run on a worker of another type, or without one, is refused as a platform failure. |
+| `CPU_RAM_PER_TASK_GB`, `CPU_CORES_PER_TASK`, `GPU_RAM_PER_TASK_GB`, `GPU_CORES_PER_TASK` | The memory and cores of one sandbox, for CPU and GPU runs. A run whose stage's machine needs more is refused as a platform failure; it does not count against the student. |
 | `WORKER_SANDBOX_STORAGE_OPT`, `MAX_COLLECT_BUFFER_BYTES`, `MAX_EXTRACT_MEMBER_BYTES` | Per-worker task-execution caps mirroring the server defaults. All are hard limits; the Docker storage driver must enforce `storage-opt`. |
 | `MAX_WORKER_LOG_BYTES` | Rotation threshold for the worker remote log (`worker_remote.log` shipped to the server via `/api/workers/logs`). Default 10 MB. |
 | `ENVIRONMENT_REGISTRY` | The registry nanoColab pushes the environment images to, exactly as nanoColab names its images (locally `localhost:5050/nanocolab`, in the cloud for example a GCP Artifact Registry repository). Required for notebook runs: the worker runs only images pinned by digest under it. |
@@ -747,7 +769,7 @@ The page has three levels:
 - **Components** say what users feel: **Website and API**, **Scoring** and **Workspaces (nanoColab)**, each **Operational**, **Degraded performance**, **Partial outage** or **Major outage**, with the reasons. Workspaces have no status, and the page says why, while nanoColab is not set up (`NANOCOLAB_API_URL` is empty) or no competition or stage with workspaces is open or within `NANOCOLAB_AUTO_PUBLISH_LEAD_HOURS` of its start.
 - **Checks** say whether each part is healthy: **Database**, **Broker Redis**, **Cache Redis**, **Scheduler**, **Backups**, **Server disk**, **Workers** and **nanoColab** (only when nanoColab is connected). Each shows **OK**, **Warning**, **Error** or **Unknown**, the values read (for example "Last tick 30 seconds ago") and "Reading from ...", the time of that reading: the last scheduler tick, the last database backup, the last nanoColab contact, or the moment of the check. **No reading** means the value could not be read.
 
-Below them are the **Submissions** counts (queued, running of the slots of the evaluation workers and the score worker, the oldest wait, and completions, failures and platform failures in the last 15 minutes), the **Queues** (consumers and waiting runs of `score`, `cpu_queue` and `gpu_queue`, only `score` without evaluation workers, and any other queue a worker reports), the **Workers** (one card per worker with its status, type, queues, version, free disk, last heartbeat, concurrency, CPU cores, RAM, GPU and the last problem) and the **Workspaces** of the competitions. Workers send a heartbeat every 30 seconds (`WORKER_HEARTBEAT_SECONDS`) and count as stale after 90 seconds (`WORKER_HEARTBEAT_STALE_SECONDS`); a worker that stops cleanly removes itself from the list.
+Below them are the **Submissions** counts (queued, running of the slots of the evaluation workers and the score worker, the oldest wait, and completions, failures and platform failures in the last 15 minutes), the **Queues** (consumers and waiting runs of `score`, `cpu_queue` and `gpu_queue`, only `score` without evaluation workers, and any other queue a worker reports), the **Workers** (one card per worker with its status, type, queues, version, free disk, last heartbeat, concurrency, CPU cores, RAM, **Each run gets** (the memory and CPU cores of one sandbox), GPU and the last problem; a GPU worker without `WORKER_GPU_TYPE` shows "GPU, type not set (WORKER_GPU_TYPE)") and the **Workspaces** of the competitions. Workers send a heartbeat every 30 seconds (`WORKER_HEARTBEAT_SECONDS`) and count as stale after 90 seconds (`WORKER_HEARTBEAT_STALE_SECONDS`); a worker that stops cleanly removes itself from the list.
 
 #### Alerts
 
@@ -771,6 +793,7 @@ A link under an alert opens the section to act in: **Open the submission queue**
 | "The workspaces for ... report a problem." | Error | Open the competition's **Workspaces**; the reason is under the chip (section 10). |
 | "The workspaces for ... should be published by now" | Error | The stage has started without a publish. Publish it. |
 | "The workspaces for ... are not ready yet." | Warning | Published workspaces are still preparing, or their status is out of date. Check nanoColab. |
+| "No live evaluation worker can run the notebooks of ... with ... GiB of memory and ... CPU cores per run." (with "on a ... GPU" for a GPU stage) | Error from the stage's start, warning before | No online worker has a sandbox large enough for the stage's machine, or the stage's GPU type. Its runs end as platform errors and do not count. Raise `CPU_RAM_PER_TASK_GB` and `CPU_CORES_PER_TASK` (or `GPU_RAM_PER_TASK_GB`, `GPU_CORES_PER_TASK` and `WORKER_GPU_TYPE`) on a worker, or choose a smaller machine for the stage. The jury of that competition sees this alert too. |
 | "The last backup failed." | Error | Read the backend log and click **Force Backup Now**. The alert clears after a successful backup or after 7 days. |
 | "The backup disk has ... GiB free" | Error | Free space on the backup disk. |
 | "The last database backup is ... min old." | Warning, error after three intervals | Check `celery_beat` and the long-task worker. |
@@ -779,7 +802,7 @@ A link under an alert opens the section to act in: **Open the submission queue**
 | "Worker ... runs version ...; the server runs ..." | Warning | Update the worker. It still evaluates; this is only a warning. |
 | "Worker ... uses other queue priorities than the server" | Error | Update the worker now: it skips some runs. |
 | "Worker ... has ... GiB of disk free." | Warning below 2 GiB (`STATUS_WORKER_DISK_WARN_GIB`), error below 1 GiB | Free space on that worker (Hugging Face cache, environment images). |
-| "Worker ... recently failed a run" | Warning | Its last run failed on the platform: the Hugging Face cache, a file sync, the pull of the environment image, or another platform failure. It clears after the worker's next normal run or after an hour. |
+| "Worker ... recently failed a run" | Warning | Its last run failed on the platform: the Hugging Face cache, a file sync, the pull of the environment image, a stage's machine or GPU the worker cannot give, or another platform failure. It clears after the worker's next normal run or after an hour. |
 | "Task ... in ...: ..." | Error while the competition runs, warning before | The task has a problem under **Task Problems** (section 2). Fix the task. |
 | "The evaluator of task ... in ... failed on ... runs in the last 15 min." | Error | The task's custom evaluator stopped with an error, ran out of time or memory, or returned no valid metric; each run's log says which. Correct the evaluator on the task's **Evaluation** tab, where the self-test checks it before saving. These runs have no score and do not count against the students. The jury of that competition sees this alert too. |
 | "... messages could not be delivered and wait in the dead-letter list." | Warning | Celery tasks that failed for good in the last 24 hours. Read them with `GET /api/admin/dead-letters`. |
@@ -867,7 +890,9 @@ You choose the workspace setting once per competition. Every stage, the test sta
 
 The setting applies to every stage; the line under the section title says "Applies to every stage. Published stages keep their settings.", or "Applies to the whole competition." when the competition has no stages. Stages that are not published yet follow later changes; published stages keep the setting they were published with, and the form names them under the storage field, for example "Round 1 is published and keeps 13 GiB". When every stage is published, the section shows "All stages are published, so these settings are locked." (without stages: "The workspaces are published, so these settings are locked.") and its fields are disabled (`ERR_ENVIRONMENT_LOCKED`). While the form is still checking this, the fields stay disabled for a moment. Stages have no workspace setting of their own (only their own environment and compute, [Stage Environment and Compute](#stage-environment-and-compute)): the stage form says "Workspaces use the competition's settings." with an **Edit workspace settings** button that opens the competition's form at its **Student workspaces** section.
 
-Adding the first stage to a competition moves the workspaces from the competition to its stages, and deleting the last stage moves them back. Once a competition without stages has published its workspaces, it can no longer get stages (`ERR_ENVIRONMENT_LOCKED`).
+Adding the first stage to a competition moves its tasks and its workspaces to the stage ([Stages and Tasks](#stages-and-tasks)). The competition's own workspaces, not published yet, are turned off and kept, so deleting the last stage later turns them on again. Once a competition without stages has published its workspaces, it can no longer get stages, the test stage included (`ERR_ENVIRONMENT_LOCKED`).
+
+Turning **Give students a workspace** off before publishing keeps the stage's draft at nanoColab, so you can turn the workspaces on again. When a stage (or a competition without stages) ends without being published, LavBench cancels its draft at nanoColab automatically.
 
 ### Publishing
 
@@ -907,7 +932,7 @@ The chip says how ready nanoColab is; under it, "Checked 20 seconds ago" tells h
 | **Uploading** | The task files are being packaged and uploaded. | Wait until **Ready**. |
 | **Preparing** (**Preparing for N min** after publishing) | nanoColab is preparing the workspaces. A red flag and "Preparing is taking longer than expected. Check nanoColab." appear after `NANOCOLAB_PREPARING_ALERT_MINUTES` (10 by default). | Wait until **Ready**; if the flag appears, check nanoColab or contact its team. |
 | **Ready** | Before publishing: ready to publish. After publishing: students can open their workspaces during the window. | Publish, or let automatic publishing do it. |
-| **Problem** | The reason is shown under the chip, with nanoColab's details. | Fix what is shown, often the task files. The next check, within a minute, picks up the fix. |
+| **Problem** | The reason is shown under the chip, with nanoColab's details. | Fix what is shown, often the task files. The next check, within a minute, picks up the fix. For "nanoColab runs a different image in these workspaces than notebook runs use, so runs wait until both match again.", see below. |
 | **Unknown** | The status from nanoColab is out of date; the line under the chip says "Last update ..." | It refreshes by itself; if it stays, check that the workers and the beat scheduler run. Students can still try to open their workspace. |
 
 ### Errors and Troubleshooting
@@ -923,6 +948,7 @@ A refused value in **Student workspaces** is shown under its field and in a noti
 - **Stuck in Preparing:** the chip flags it after `NANOCOLAB_PREPARING_ALERT_MINUTES`. LavBench cannot fix this itself; check nanoColab.
 - **"The workspaces have no free places left."** The places are the registered students plus a `NANOCOLAB_ATTENDANCE_HEADROOM_PERCENT` margin, fixed at publish. Students registered after publishing use up that margin, so register students before you publish.
 - **Problem** states name their cause: no task files to package, a package too large, more than 16 tasks, a package nanoColab rejected, a failed environment build ([When a Build Fails](#when-a-build-fails)), or a failed sync with nanoColab's message. Fix the cause; the next check retries.
+- **"nanoColab runs a different image in these workspaces than notebook runs use, so runs wait until both match again."** (`ERR_ENVIRONMENT_DIGEST_MISMATCH`) nanoColab reports another image for the published workspaces than the one LavBench's notebook runs use. Notebook submissions and baselines of that stage are paused until the two match again; students' workspaces are not affected. LavBench cannot fix this itself: contact the nanoColab operator, who must restore the image the stage was published with. Before publishing, LavBench builds the image again by itself instead.
 
 ---
 
@@ -951,10 +977,10 @@ The task editor disables these fields and says why. The time limit and the impor
 ### Creating a Notebook Task
 
 1. Open **Manage Competitions & Tasks** and click **Add Task** on the competition.
-2. Leave **Evaluation mode** on **Notebook**. Fill in the **Task Title**; the **Workspace folder** is made from the title unless you type one.
+2. Leave **Evaluation mode** on **Notebook**. Fill in the **Task Title**; the **Workspace folder** is made from the title unless you type one. When the competition has stages, choose the **Competition Stage** ([Stages and Tasks](#stages-and-tasks)).
 3. Set the scoring in **Evaluation**, and the time limit and the import rules in **Sandbox**. The Python environment, memory, CPU and GPU come from the task's stage ([section 2](#2-python-environment-compute-and-the-sandbox)).
 4. In **Files**, drop the baseline notebook and the data students need into **Students get these**, and `labels.parquet` into **Hidden: labels, baseline submission**. Models and datasets go in **Environment** as one ZIP ([section 3](#3-hugging-face-data-one-zip-per-task)).
-5. Click **Create Task**. The task is saved with its baseline notebook, then the data files upload in the upload list ([The Upload List](#the-upload-list)). The baseline notebook runs once the stage's environment is **Built**; the task opens for submissions once it completes.
+5. Click **Create Task**. The task is saved with its baseline notebook, then the data files upload in the upload list ([The Upload List](#the-upload-list)). The baseline notebook runs once the stage's environment is **Built** and its machine is checked; the task opens for submissions once it completes.
 
 ### Creating a File Task
 

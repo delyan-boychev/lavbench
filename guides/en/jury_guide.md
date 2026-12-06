@@ -122,7 +122,8 @@ The platform enforces double-blind privacy controls during active competition:
 1. Navigate to the **Submissions** tab.
 2. View real-time state changes (`Queued` → `Running` → `Evaluating` → `Completed` / `Failed`).
    A failure caused by the platform rather than the competitor's code (the submission could not be
-   enqueued, no worker took it, its worker was lost, or the environment could not be prepared) also
+   enqueued, no worker took it, its worker was lost, its worker cannot give the stage's machine, or the
+   environment could not be prepared) also
    shows a **Platform error** badge (`failed_infra`); it never counts toward the competitor's limits.
    So does a run that the task's custom evaluator failed to score (`evaluator_error`): the competitor
    sees "The task's scoring script failed on this submission." **System status** names the task in an
@@ -141,7 +142,7 @@ The platform enforces double-blind privacy controls during active competition:
 **System status** in the sidebar shows how scoring and the workspaces of your competitions are doing, with the number of alerts next to it. It refreshes every 15 seconds while the tab is visible and says how old the data is. The jury sees a reduced view:
 
 - the overall status and the components **Website and API**, **Scoring** and **Workspaces (nanoColab)**, each **Operational**, **Degraded performance**, **Partial outage** or **Major outage**, with the reasons;
-- the scoring alerts ("The scoring worker is down", "No evaluation worker is online.", "Scoring is stuck", "Scoring is delayed", runs that failed for platform reasons) and the workspace, task and failing-evaluator alerts of your own competitions, with **Open the submission queue** or **Open the competition** where there is something to look at;
+- the scoring alerts ("The scoring worker is down", "No evaluation worker is online.", "Scoring is stuck", "Scoring is delayed", runs that failed for platform reasons) and the workspace, task, failing-evaluator and "No live evaluation worker can run the notebooks of ..." alerts of your own competitions, with **Open the submission queue** or **Open the competition** where there is something to look at;
 - the **Submissions** counts: queued, running, the oldest wait, and completions, failures and platform failures in the last 15 minutes;
 - the **Workspaces** of your own competitions.
 
@@ -178,7 +179,7 @@ During competition monitoring, jury members must quickly identify whether a fail
 
 ### Checking a Problem Step by Step
 
-1. **Check the environment.** Open **Workspaces** on the competition card (section 9). Until a stage's environment is **Built**, its notebook submissions are refused with "The Python environment for this task is not built yet. Please try again once it is ready."; **Build failed** shows nanoColab's message. Only an administrator changes an environment or clicks **Build again**.
+1. **Check the environment.** Open **Workspaces** on the competition card (section 9). Until a stage's environment is **Built** and its machine is checked (not "Machine not checked yet"), its notebook tasks show "The Python environment for this task is not built yet. Please try again once it is ready." under **Task Problems** and refuse submissions; **Build failed** shows nanoColab's message, and a **Problem** chip with "nanoColab runs a different image in these workspaces than notebook runs use, so runs wait until both match again." pauses the stage's notebook runs until the nanoColab operator restores the image. Only an administrator changes an environment or clicks **Build again**.
 2. **Check the task.** Open the task's **Edit Config**. **Task Problems** lists its problem codes; **`ERR_BASELINE_FAILED`** means the baseline run failed, was killed or was cleared from the queue.
 3. **Read the logs.** Click the failed submission row to show it in the submission viewer and read its **Execution Log**. A **Platform error** run names the step that failed, for example "The environment image is not available".
 4. **Tell an administrator.** Copy the build message, the problem code or the log line. When the environment is built again, or the task is fixed and saved, the baseline runs again, and its success clears the task's baseline problem.
