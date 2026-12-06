@@ -35,7 +35,6 @@ from models import (
 from schemas.environment import WORKSPACE_DEFAULT_GIB
 from services import environment_build as builds
 from services.audit_service import log_action
-from services.contest_rules import NOT_STARTED, window_state
 from services.environment_package import (
     PackageError,
     build,
@@ -631,12 +630,15 @@ def setting_locked(envs: list[Environment | None]) -> bool:
     return bool(envs) and all(env is not None and env.is_published for env in envs)
 
 
+def started_or_published(env: Environment | None, owner: Owner) -> bool:
+    """True once the owner's start has passed or its workspaces are published."""
+    return (env is not None and env.is_published) or utcnow() >= owner.start
+
+
 def environment_frozen(env: Environment | None, owner: Owner) -> bool:
     """A chosen environment and compute freeze once the workspaces are published or the stage
     (or the competition without stages) starts; one not chosen yet still takes its first."""
-    if env is None or not env.lock:
-        return False
-    return env.is_published or window_state(owner.challenge, owner.stage).state != NOT_STARTED
+    return env is not None and bool(env.lock) and started_or_published(env, owner)
 
 
 def every_environment_frozen(rows: list[tuple[Environment | None, Owner]]) -> bool:

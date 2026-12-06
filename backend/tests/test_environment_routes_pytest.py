@@ -3057,6 +3057,21 @@ def test_the_environment_freezes_when_the_stage_starts(
     assert (env.workspace_gib, env.python_version) == (30, "3.13")
 
 
+def test_an_emergency_freeze_before_the_start_does_not_freeze_the_environment(
+    client, fake, queued, db_session, sample_challenge, stage, task, tokens, auth_headers
+):
+    admin = auth_headers(tokens.admin)
+    _not_started(db_session, stage)
+    assert _set_workspace(client, admin, sample_challenge).status_code == 200
+    sample_challenge.is_frozen = True
+    db_session.commit()
+    listed = _environments(client, admin, sample_challenge).get_json()
+    assert (listed["environment_locked"], listed["environments"][0]["locked"]) == (False, False)
+    own = {"use_default": False, "python_version": "3.13", "requirements": "polars==1.35.2"}
+    changed = _set_stage(client, admin, sample_challenge, stage, **own)
+    assert changed.status_code == 200, changed.get_json()
+
+
 def test_a_frozen_environment_takes_its_first_choice_and_builds_again(
     client, fake, queued, monkeypatch, sample_challenge, stage, task, tokens, auth_headers
 ):
