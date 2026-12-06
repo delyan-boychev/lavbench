@@ -79,6 +79,7 @@ class Challenge(db.Model):  # type: ignore[misc, name-defined]
 
     def to_dict(self, view_role: str = "competitor") -> dict[str, Any]:
         from config import Config
+        from models.task import DEFAULT_PUBLIC_EVAL_PERCENTAGE
         from services.contest_rules import attach_windows
         from services.notebook_mode import notebook_mode_available
 
@@ -106,6 +107,10 @@ class Challenge(db.Model):  # type: ignore[misc, name-defined]
             "num_tasks": len(self.tasks),
             "deadline_grace_period_seconds": grace_period,
             "workspace": self.workspace_dict() if view_role in ("admin", "jury") else None,
+            # The new-task form starts from the server's default, never a client copy
+            "default_public_eval_percentage": DEFAULT_PUBLIC_EVAL_PERCENTAGE
+            if view_role in ("admin", "jury")
+            else None,
             # False without evaluation workers or nanoColab: notebook tasks cannot run
             "notebook_runs_available": notebook_mode_available(),
         }

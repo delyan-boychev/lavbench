@@ -64,7 +64,7 @@ function defaultStageId(challenge) {
   return regular.length === 1 ? String(regular[0].id) : '';
 }
 
-/** The form fields of a new task. */
+/** The form fields of a new task; the public split starts at the server's default. */
 function emptyForm(selectedChallenge) {
   return {
     title: '',
@@ -77,7 +77,7 @@ function emptyForm(selectedChallenge) {
     banned_imports: '',
     whitelisted_imports: '',
     metrics_config: '{"accuracy": {"weight": 1.0, "higher_is_better": true}}',
-    public_eval_percentage: 30,
+    public_eval_percentage: selectedChallenge?.default_public_eval_percentage,
     max_submissions_per_period: '',
     submission_period_hours: '',
     stage_id: defaultStageId(selectedChallenge),

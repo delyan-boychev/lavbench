@@ -30,8 +30,8 @@ vi.mock('../TaskForm', () => ({
   ),
 }));
 
-function renderNewTask(stages) {
-  const challenge = { id: 1, stages };
+function renderNewTask(stages, extra = {}) {
+  const challenge = { id: 1, stages, ...extra };
   renderWithProviders(
     <TaskManager
       mode="create"
@@ -58,6 +58,11 @@ describe('TaskManager', () => {
     );
 
     expect(screen.getByTestId('public-eval-percentage')).toHaveTextContent('0');
+  });
+
+  it("starts a new task's public split at the server's default", () => {
+    renderNewTask([], { default_public_eval_percentage: 25 });
+    expect(screen.getByTestId('public-eval-percentage')).toHaveTextContent('25');
   });
 
   it("starts a new task in the competition's only regular stage", () => {

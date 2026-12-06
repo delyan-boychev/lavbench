@@ -1120,3 +1120,18 @@ def test_staff_see_which_times_are_fixed_and_competitors_do_not(
     student = client.get(url, headers=auth_headers(tokens.competitor)).get_json()
     assert student["times_locked"] is None
     assert {row["times_locked"] for row in student["stages"]} == {None}
+
+
+def test_staff_get_the_new_task_public_split_from_the_server(
+    client, tokens, auth_headers, sample_challenge, sample_competitor
+):
+    from models.task import DEFAULT_PUBLIC_EVAL_PERCENTAGE
+
+    staff = client.get(f"/api/challenges/{sample_challenge.id}", headers=auth_headers(tokens.admin))
+    assert staff.status_code == 200
+    assert staff.get_json()["default_public_eval_percentage"] == DEFAULT_PUBLIC_EVAL_PERCENTAGE
+
+    listed = client.get("/api/challenges", headers=auth_headers(tokens.competitor))
+    assert listed.status_code == 200
+    (seen,) = listed.get_json()["items"]
+    assert seen["default_public_eval_percentage"] is None
