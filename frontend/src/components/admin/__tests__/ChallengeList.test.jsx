@@ -75,10 +75,14 @@ vi.mock('../../../services/ApiService', () => ({
 }));
 
 const catalogState = vi.hoisted(() => ({ isError: false, error: null, data: { available: true } }));
-const listState = vi.hoisted(() => ({ environments: [], setting_locked: false }));
+const listState = vi.hoisted(() => ({
+  environments: [],
+  setting_locked: false,
+  environment_locked: false,
+}));
 const resetCatalog = () => {
   Object.assign(catalogState, { isError: false, error: null, data: { available: true } });
-  Object.assign(listState, { environments: [], setting_locked: false });
+  Object.assign(listState, { environments: [], setting_locked: false, environment_locked: false });
 };
 vi.mock('../../../hooks/useEnvironmentQuery', async (importOriginal) => ({
   ...(await importOriginal()),
@@ -87,7 +91,16 @@ vi.mock('../../../hooks/useEnvironmentQuery', async (importOriginal) => ({
 }));
 
 vi.mock('../WorkspaceSettingsSection', () => ({
-  default: ({ draft, onChange, errors, reveal, hasStages, settingLocked, differences }) => (
+  default: ({
+    draft,
+    onChange,
+    errors,
+    reveal,
+    hasStages,
+    settingLocked,
+    environmentLocked,
+    differences,
+  }) => (
     <div
       data-testid="workspace-settings"
       data-draft={JSON.stringify(draft)}
@@ -96,6 +109,7 @@ vi.mock('../WorkspaceSettingsSection', () => ({
       data-reveal={String(reveal)}
       data-has-stages={String(hasStages)}
       data-locked={String(settingLocked)}
+      data-environment-locked={String(environmentLocked)}
     >
       <button type="button" onClick={() => onChange({ ...draft, workspace_gib: 30 })}>
         resize work space
@@ -373,6 +387,15 @@ describe('ChallengeList role-based actions', () => {
       expect(section).toHaveAttribute('data-has-stages', 'true');
       expect(section).toHaveAttribute('data-locked', 'false');
       expect(screen.getByRole('textbox', { name: /Title/i })).not.toHaveFocus();
+    });
+
+    it('locks the environment fields when every environment is frozen', () => {
+      listState.environment_locked = true;
+      const { header } = renderWith('admin');
+      fireEvent.click(within(header).getByRole('button', { name: 'Edit' }));
+      const section = screen.getByTestId('workspace-settings');
+      expect(section).toHaveAttribute('data-environment-locked', 'true');
+      expect(section).toHaveAttribute('data-locked', 'false');
     });
 
     it('opens the plain Edit form at its first field', () => {
