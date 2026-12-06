@@ -28,6 +28,9 @@ class TaskResponse(BaseModel):
     description: str | None = None
     files: list[FileInfo] = []
     time_limit_sec: int | None = None
+    effective_time_limit_sec: int | None = Field(
+        None, description="The run time limit a notebook run gets; null for a file task"
+    )
     ban_magic_commands: bool | None = None
     banned_imports: str | None = None
     whitelisted_imports: str | None = None

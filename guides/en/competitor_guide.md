@@ -79,7 +79,7 @@ On your first visit to each stage, the **How this stage works** panel opens abov
 - how many runs you have per task per day, and when the next day's runs start;
 - the task's own limit over a period of hours, if it has one;
 - how many of your runs can wait or run at the same time;
-- where you submit from (your workspace, an upload, or both). If a task says "This task offers no way to submit right now. Ask the organisers.", neither is open for it at the moment: ask the organisers;
+- where you submit from (your workspace, an upload, or both) and what you send: code cells in a notebook task, `submission.parquet` with `solution.ipynb` in a file task. If a task says "This task offers no way to submit right now. Ask the organisers.", neither is open for it at the moment: ask the organisers;
 - which runs count toward your limits, which submission counts for your result, and how ties are ranked;
 - when results appear.
 
@@ -208,10 +208,11 @@ After a submit, the **Submissions** page opens on your new run and shows its pla
 The run works like your workspace after **Restart Kernel and Run All Cells**:
 
 - The ticked cells run in order, in one fresh Python kernel, as in JupyterLab: variables carry over from cell to cell, and magics such as `%time` and shell commands such as `!ls` work unless the task bans them.
-- The notebook runs in its task folder, `/workspace/<folder>/`, next to copies of the task's public files, so `pd.read_csv("train.csv")` works as in the workspace. Use the file names as they are, without a folder such as `data/`. The original files are also read-only in `/competition/<folder>/`.
+- Only those cells are graded. The rest of your workspace folder does not come along: a helper file such as `utils.py`, a file you downloaded or a data file you edited is not there. Put every piece of code the solution needs in the cells you send.
+- The notebook runs in its task folder, `/workspace/<folder>/`, next to fresh copies of the task's public files, so `pd.read_csv("train.csv")` works as in the workspace. Use the file names as they are, without a folder such as `data/`. The original files are also read-only in `/competition/<folder>/`.
 - Write `submission.parquet` in the task folder: `submission.to_parquet("submission.parquet", index=False)`.
 - There is no internet and nobody to type: `input()` raises an error.
-- The task's time limit covers the whole run; cells have no limit of their own.
+- The time limit shown under **Resource Limits** on the task page covers the whole run; cells have no limit of their own.
 - Thread settings such as `OMP_NUM_THREADS` match the CPU cores of the stage, so libraries do not start more threads than the run has cores.
 
 ### AST Rule Checks

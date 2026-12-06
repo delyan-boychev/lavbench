@@ -549,6 +549,19 @@
             "default": null,
             "title": "Description"
           },
+          "effective_time_limit_sec": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The run time limit a notebook run gets; null for a file task",
+            "title": "Effective Time Limit Sec"
+          },
           "emergency_upload_enabled": {
             "default": false,
             "title": "Emergency Upload Enabled",
@@ -2811,6 +2824,19 @@
             ],
             "default": null,
             "title": "Description"
+          },
+          "effective_time_limit_sec": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The run time limit a notebook run gets; null for a file task",
+            "title": "Effective Time Limit Sec"
           },
           "emergency_upload_enabled": {
             "default": false,
@@ -5860,6 +5886,19 @@
             "default": null,
             "title": "Description"
           },
+          "effective_time_limit_sec": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The run time limit a notebook run gets; null for a file task",
+            "title": "Effective Time Limit Sec"
+          },
           "emergency_upload_enabled": {
             "default": false,
             "title": "Emergency Upload Enabled",
@@ -8021,6 +8060,19 @@
             "default": null,
             "title": "Description"
           },
+          "effective_time_limit_sec": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The run time limit a notebook run gets; null for a file task",
+            "title": "Effective Time Limit Sec"
+          },
           "emergency_upload_enabled": {
             "default": false,
             "title": "Emergency Upload Enabled",
@@ -9511,6 +9563,19 @@
             ],
             "default": null,
             "title": "Description"
+          },
+          "effective_time_limit_sec": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The run time limit a notebook run gets; null for a file task",
+            "title": "Effective Time Limit Sec"
           },
           "emergency_upload_enabled": {
             "default": false,
@@ -11441,6 +11506,19 @@
             ],
             "default": null,
             "title": "Description"
+          },
+          "effective_time_limit_sec": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The run time limit a notebook run gets; null for a file task",
+            "title": "Effective Time Limit Sec"
           },
           "emergency_upload_enabled": {
             "default": false,
@@ -15756,6 +15834,19 @@
             ],
             "default": null,
             "title": "Description"
+          },
+          "effective_time_limit_sec": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The run time limit a notebook run gets; null for a file task",
+            "title": "Effective Time Limit Sec"
           },
           "emergency_upload_enabled": {
             "default": false,

@@ -602,12 +602,6 @@ def watchdog_stuck_submissions() -> dict[str, Any]:
         overdue: list[tuple[Any, str, str | None, Any, bool, str]] = []
         # Chain() streams both queries lazily (yield_per) without materializing
         for sub in chain(timed_out_candidates, running_candidates):
-            task_time_limit = (
-                sub.time_limit_snapshot
-                or (sub.task.time_limit_sec if sub.task else None)
-                or (sub.challenge.time_limit_sec if sub.challenge else None)
-                or 300
-            )
             # The runner enforces the time limit inside the sandbox, so a run still
             # going at 1.5x the limit means its worker was lost; like a submission no
             # worker ever took, that is the platform's failure and costs no quota
@@ -616,11 +610,16 @@ def watchdog_stuck_submissions() -> dict[str, Any]:
                 if score_reason is None:
                     continue
                 reason = score_reason
+            elif sub.executed_at and sub.time_limit_snapshot is None:
+                # Dispatch records the limit on every run, so its absence is a platform bug
+                logger.error("Watchdog: running submission %s has no time limit snapshot", sub.id)
+                reason = "the run has no time limit recorded at dispatch"
             elif sub.executed_at:
-                max_runtime = timedelta(seconds=int(task_time_limit * 1.5) + HANDOFF_SECONDS)
+                limit = sub.time_limit_snapshot
+                max_runtime = timedelta(seconds=int(limit * 1.5) + HANDOFF_SECONDS)
                 if now - sub.executed_at <= max_runtime:
                     continue
-                reason = f"worker lost, run time limit ({task_time_limit}s) exceeded"
+                reason = f"worker lost, run time limit ({limit}s) exceeded"
             elif sub.status == QUEUED:
                 # A queued run waits however long the queue is, unless its message is gone
                 if sub.id not in lost:

@@ -44,6 +44,8 @@ class _BaselineFixture:
 
     def _baseline(self, status="running", detailed_status=None, retries=0, **fields):
         fields.setdefault("celery_task_id", f"attempt-{uuid.uuid4().hex}")
+        # Dispatch records the limit on every run
+        fields.setdefault("time_limit_snapshot", 300)
         sub = Submission(
             user_id=self.admin.id,
             challenge_id=self.challenge.id,

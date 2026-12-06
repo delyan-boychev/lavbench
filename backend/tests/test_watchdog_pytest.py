@@ -55,20 +55,20 @@ class TestWatchdogStuckSubmissions:
         db.session.add(self.competitor)
         db.session.commit()
 
-    def _create_submission(self, status, executed_at=None, created_at=None, time_limit=None):
+    def _create_submission(self, status, executed_at=None, created_at=None, time_limit=300):
         kwargs = {
             "challenge_id": self.challenge.id,
             "task_id": self.task.id,
             "user_id": self.competitor.id,
             "status": status,
             "code_cells": "[]",
+            # Dispatch records the limit on every run
+            "time_limit_snapshot": time_limit,
         }
         if executed_at is not None:
             kwargs["executed_at"] = executed_at
         if created_at is not None:
             kwargs["created_at"] = created_at
-        if time_limit is not None:
-            self.task.time_limit_sec = time_limit
         sub = Submission(**kwargs)
         sub.celery_task_id = f"attempt-{sub.id or 'pending'}-{status}"
         db.session.add(sub)
@@ -128,6 +128,18 @@ class TestWatchdogStuckSubmissions:
         db.session.commit()
         result = watchdog_stuck_submissions()
         assert result.get("timed_out", 0) == 0
+
+    def test_a_running_submission_without_a_snapshot_is_a_platform_failure(self):
+        # A generous task limit must not be read in its place
+        self.task.time_limit_sec = 3600
+        db.session.commit()
+        self._create_submission(
+            "running", executed_at=utcnow() - timedelta(seconds=10), time_limit=None
+        )
+        assert watchdog_stuck_submissions().get("timed_out", 0) == 1
+        sub = Submission.query.first()
+        assert (sub.status, sub.detailed_status) == ("failed", "failed_infra")
+        assert "no time limit recorded" in sub.logs
 
     def test_respects_snapshot_when_shrunk_below_runtime(self):
         sub = self._create_submission("running", executed_at=utcnow() - timedelta(seconds=1000))

@@ -1924,6 +1924,12 @@ export interface components {
              */
             description: string | null;
             /**
+             * Effective Time Limit Sec
+             * @description The run time limit a notebook run gets; null for a file task
+             * @default null
+             */
+            effective_time_limit_sec: number | null;
+            /**
              * Emergency Upload Enabled
              * @default false
              */
@@ -2932,6 +2938,12 @@ export interface components {
              * @default null
              */
             description: string | null;
+            /**
+             * Effective Time Limit Sec
+             * @description The run time limit a notebook run gets; null for a file task
+             * @default null
+             */
+            effective_time_limit_sec: number | null;
             /**
              * Emergency Upload Enabled
              * @default false
@@ -4291,6 +4303,12 @@ export interface components {
              */
             description: string | null;
             /**
+             * Effective Time Limit Sec
+             * @description The run time limit a notebook run gets; null for a file task
+             * @default null
+             */
+            effective_time_limit_sec: number | null;
+            /**
              * Emergency Upload Enabled
              * @default false
              */
@@ -5328,6 +5346,12 @@ export interface components {
              */
             description: string | null;
             /**
+             * Effective Time Limit Sec
+             * @description The run time limit a notebook run gets; null for a file task
+             * @default null
+             */
+            effective_time_limit_sec: number | null;
+            /**
              * Emergency Upload Enabled
              * @default false
              */
@@ -6001,6 +6025,12 @@ export interface components {
              * @default null
              */
             description: string | null;
+            /**
+             * Effective Time Limit Sec
+             * @description The run time limit a notebook run gets; null for a file task
+             * @default null
+             */
+            effective_time_limit_sec: number | null;
             /**
              * Emergency Upload Enabled
              * @default false
@@ -6842,6 +6872,12 @@ export interface components {
              * @default null
              */
             description: string | null;
+            /**
+             * Effective Time Limit Sec
+             * @description The run time limit a notebook run gets; null for a file task
+             * @default null
+             */
+            effective_time_limit_sec: number | null;
             /**
              * Emergency Upload Enabled
              * @default false
@@ -8770,6 +8806,12 @@ export interface components {
              * @default null
              */
             description: string | null;
+            /**
+             * Effective Time Limit Sec
+             * @description The run time limit a notebook run gets; null for a file task
+             * @default null
+             */
+            effective_time_limit_sec: number | null;
             /**
              * Emergency Upload Enabled
              * @default false
