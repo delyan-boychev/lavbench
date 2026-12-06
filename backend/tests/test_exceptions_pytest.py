@@ -340,6 +340,11 @@ class TestBackendExceptionAndErrorCases:
             "attempt_id": "attempt-callback-failure",
             "task_id": 2,
             "user_code": "def predict(x): return 1",
+            # Dispatch always sends the environment and compute of a notebook run
+            "environment_image": mock_image.return_value,
+            "memory_gib": 4,
+            "cpu_cores": 1,
+            "gpu_type": None,
         }
 
         with patch(
