@@ -126,6 +126,10 @@ DEFAULT_ERROR_MESSAGES = {
         "The competition has tasks without a stage. Create a stage for them first: a test "
         "stage cannot hold them."
     ),
+    "ERR_FIRST_STAGE_AFTER_START": (
+        "The competition has started, so it cannot get its first stage: its tasks would move "
+        "into a new window."
+    ),
     "ERR_TOO_MANY_FILES": "You can upload a maximum of 5 files per task.",
     "ERR_INVALID_LABELS_SCHEMA": "Invalid labels.parquet schema.",
     "ERR_LABELS_PARSE_FAILED": "Failed to parse labels.parquet.",

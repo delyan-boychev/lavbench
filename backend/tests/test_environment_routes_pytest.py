@@ -1921,6 +1921,9 @@ def test_first_stage_takes_the_tasks_and_replaces_the_competition_environment(
     client, fake, queued, db_session, sample_challenge, tokens, auth_headers
 ):
     admin = auth_headers(tokens.admin)
+    # A first stage comes before the competition starts
+    sample_challenge.start_time = utcnow() + timedelta(minutes=15)
+    db_session.commit()
     task = _task(db_session, sample_challenge, None)
     own_id = _ready_environment(client, admin, sample_challenge, None)
     external_id = f"challenge-{sample_challenge.id}"
@@ -1986,16 +1989,22 @@ def test_a_competition_that_gains_stages_keeps_one_way_to_submit_each_task(
         "test_stage_start_time",
     )
     assert Stage.query.filter_by(challenge_id=sample_challenge.id).count() == 0
+    # A first stage comes before the competition starts; then both open at the original start
+    sample_challenge.start_time = utcnow() + timedelta(hours=1)
+    db_session.commit()
     created = client.post(
         f"{url}/stages",
         json={
             "title": "Round 1",
-            "start_time": start.isoformat(),
+            "start_time": sample_challenge.start_time.isoformat(),
             "end_time": sample_challenge.end_time.isoformat(),
         },
         headers=admin,
     )
     assert created.status_code == 201, created.get_json()
+    sample_challenge.start_time = start
+    db_session.get(Stage, created.get_json()["id"]).start_time = start
+    db_session.commit()
     assert client.put(url, json=test_stage, headers=admin).status_code == 200
     task = db_session.get(Task, task.id)
     env = environment_service.environment_for_task(task)

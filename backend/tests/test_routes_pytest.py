@@ -1321,15 +1321,16 @@ class TestRouteLevelLogic:
 
         jury_token = generate_token(jury.id, "jury")
 
-        self.challenge.start_time = utcnow() - timedelta(hours=5)
+        # The first stage comes before the competition starts
+        self.challenge.start_time = utcnow() + timedelta(hours=1)
         self.challenge.end_time = utcnow() + timedelta(hours=24)
         db.session.commit()
 
         payload = {
             "title": "Stage 1",
             "stage_number": 1,
-            "start_time": (utcnow() - timedelta(hours=1)).isoformat(),
-            "end_time": (utcnow() + timedelta(hours=1)).isoformat(),
+            "start_time": (utcnow() + timedelta(hours=2)).isoformat(),
+            "end_time": (utcnow() + timedelta(hours=3)).isoformat(),
         }
         res = self.client.post(
             f"/api/challenges/{self.challenge.id}/stages",
@@ -1341,6 +1342,8 @@ class TestRouteLevelLogic:
         stage_data = res.get_json()
         stage_id = stage_data["id"]
         assert stage_data["title"] == "Stage 1"
+        self.challenge.start_time = utcnow() - timedelta(hours=5)
+        db.session.commit()
 
         payload_update = {"title": "Stage 1 Updated"}
         res = self.client.put(

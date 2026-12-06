@@ -100,6 +100,42 @@ def iso(delta: dt.timedelta) -> str:
     return (dt.datetime.now(dt.UTC) + delta).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def create_staged(api: smoke.Api, challenge: dict, span: tuple, stage: tuple) -> tuple[dict, str]:
+    """Create a competition and its first stage a day later, then move both to their times."""
+    # The server takes a first stage only before the competition starts
+    shift = dt.timedelta(days=1)
+    start, end = span
+    code, ch = api.send(
+        "POST",
+        "/api/challenges",
+        {**challenge, "start_time": iso(start + shift), "end_time": iso(end + shift)},
+    )
+    if code != 201:
+        raise SystemExit(f"challenge create failed: HTTP {code} {ch}")
+    title, stage_start, stage_end = stage
+    code, st = api.send(
+        "POST",
+        f"/api/challenges/{ch['id']}/stages",
+        {
+            "title": title,
+            "start_time": iso(stage_start + shift),
+            "end_time": iso(stage_end + shift),
+        },
+    )
+    if code != 201:
+        raise SystemExit(f"stage create failed: HTTP {code} {st}")
+    moved = smoke.open_first_stage(
+        api,
+        ch["id"],
+        st["id"],
+        {"start_time": iso(start), "end_time": iso(end)},
+        {"start_time": iso(stage_start), "end_time": iso(stage_end)},
+    )
+    if not moved:
+        raise SystemExit(f"moving {challenge['title']} and its first stage failed")
+    return ch, st["id"]
+
+
 def notebook(cells: list[str]) -> bytes:
     return json.dumps(
         {
@@ -322,9 +358,21 @@ def seed_workspaces(api: smoke.Api, base: str, task_files: dict) -> dict:
             raise SystemExit(f"workspace challenge create failed: HTTP {code} {ch}")
         return ch["id"]
 
-    wid = create(WORKSPACE_TITLE, 4, 73)
-    stages = {}
-    for key, (title, start, end) in WORKSPACE_STAGES.items():
+    (first_key, (first_title, first_start, first_end)), *later_stages = WORKSPACE_STAGES.items()
+    ch, first_id = create_staged(
+        api,
+        {
+            "title": WORKSPACE_TITLE,
+            "description": "Students work in nanoColab workspaces.",
+            "timezone": "Europe/Sofia",
+            "max_eval_requests": 20,
+        },
+        (-dt.timedelta(hours=4), dt.timedelta(hours=73)),
+        (first_title, dt.timedelta(minutes=first_start), dt.timedelta(minutes=first_end)),
+    )
+    wid = ch["id"]
+    stages = {first_key: first_id}
+    for key, (title, start, end) in later_stages:
         code, st = api.send(
             "POST",
             f"/api/challenges/{wid}/stages",
@@ -522,20 +570,17 @@ def main() -> None:
     admin_user, admin_pass = smoke.read_admin_credentials(args.admin_credentials)
     api = login(args.base, admin_user, admin_pass)
 
-    code, ch = api.send(
-        "POST",
-        "/api/challenges",
+    ch, stage_id = create_staged(
+        api,
         {
             "title": CHALLENGE_TITLE,
             "description": "Qualifying round of the national olympiad in artificial intelligence.",
-            "start_time": iso(-dt.timedelta(hours=2)),
-            "end_time": iso(dt.timedelta(days=2)),
             "timezone": "Europe/Sofia",
             "max_eval_requests": 20,
         },
+        (-dt.timedelta(hours=2), dt.timedelta(days=2)),
+        (STAGE_TITLE, -dt.timedelta(hours=1), dt.timedelta(days=1)),
     )
-    if code != 201:
-        raise SystemExit(f"challenge create failed: HTTP {code} {ch}")
     if not ch.get("notebook_runs_available"):
         raise SystemExit(
             "notebook tasks need evaluation workers and nanoColab, and this stack lacks one"
@@ -543,18 +588,6 @@ def main() -> None:
             " the seed creates notebook tasks and runs, see scripts/ui_check/README.md"
         )
     cid = ch["id"]
-    code, st = api.send(
-        "POST",
-        f"/api/challenges/{cid}/stages",
-        {
-            "title": STAGE_TITLE,
-            "start_time": iso(-dt.timedelta(hours=1)),
-            "end_time": iso(dt.timedelta(days=1)),
-        },
-    )
-    if code != 201:
-        raise SystemExit(f"stage create failed: HTTP {code} {st}")
-    stage_id = st["id"]
     # Saved with workspaces off, so its Workspaces view shows Off
     build_environment(api, cid)
 

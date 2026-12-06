@@ -545,6 +545,15 @@ def read_admin_credentials(path: str) -> tuple[str, str]:
     return user, key
 
 
+def open_first_stage(api: Api, cid: str, sid: str, challenge_times: dict, stage_times: dict) -> bool:
+    """Move a competition and its first stage, both created before the start, to their times."""
+    code, _ = api.send("PUT", f"/api/challenges/{cid}", challenge_times)
+    if code != 200:
+        return False
+    code, _ = api.send("PUT", f"/api/challenges/{cid}/stages/{sid}", stage_times)
+    return code == 200
+
+
 def create_challenge_and_competitor(api: Api, base: str, title: str,
                                     now: str, future: str) -> tuple[str, str, str]:
     """Create a throwaway challenge + a fresh competitor in it.
@@ -582,7 +591,10 @@ def main() -> int:
     else:
         admin_user, admin_pass = read_admin_credentials(args.admin_credentials)
 
-    now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    started = datetime.datetime.now(datetime.timezone.utc)
+    now = started.strftime("%Y-%m-%dT%H:%M:%SZ")
+    # A first stage is created before its competition starts, then both move to `now`
+    later = (started + datetime.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     future = "2027-12-31T00:00:00Z"
     cid = tid = sid = stage_id = comp_user = comp_pass = jury_user = jury_pass = jury_id = comp_id = ""
     pipe_cid = pipe_uid = ""
@@ -626,7 +638,7 @@ def main() -> int:
     check("end<start → 422 ERR_INVALID_DATE_RANGE", code == 422 and expect_error(data, "ERR_INVALID_DATE_RANGE"))
     code, data = api.send("POST", "/api/challenges",
                           {"title": "smoke-test-challenge", "description": "created by api_smoke_test.py",
-                           "start_time": now, "end_time": future, "double_blind": False,
+                           "start_time": later, "end_time": future, "double_blind": False,
                            "max_eval_requests": 2})
     if code == 201 and isinstance(data, dict) and data.get("id"):
         cid = data["id"]
@@ -644,10 +656,12 @@ def main() -> int:
     # ── 4. Stages ──────────────────────────────────────────────────────
     section("4. Stages")
     code, data = api.send("POST", f"/api/challenges/{cid}/stages",
-                          {"title": "Main stage", "start_time": now, "end_time": future})
+                          {"title": "Main stage", "start_time": later, "end_time": future})
     if code == 201 and isinstance(data, dict) and data.get("id"):
         stage_id = data["id"]
     check("POST stages 201", code == 201 and bool(stage_id))
+    check("competition and first stage open now",
+          open_first_stage(api, cid, stage_id, {"start_time": now}, {"start_time": now}))
     code, data = api.send("PUT", f"/api/challenges/{cid}/stages/{stage_id}", {"title": "Main stage v2"})
     check("PUT stage 200", code == 200 and isinstance(data, dict) and data.get("title") == "Main stage v2")
 
@@ -1079,9 +1093,9 @@ def main() -> int:
     for label, method, path, payload, expect, *rest in matrix:
         matrix_run(label, method, path, payload, expect, clients,
                    files=rest[0] if rest else None)
+    # Upcoming, so the jury can add its first stage; then both move into the past
     code, data = api.send("POST", "/api/challenges",
-                          {"title": "role-throwaway", "start_time": "2024-01-01T00:00:00Z",
-                           "end_time": "2025-12-31T00:00:00Z"})
+                          {"title": "role-throwaway", "start_time": later, "end_time": future})
     role_cid = data.get("id", "") if isinstance(data, dict) else ""
     role_sid = ""
     jury2_id = ""
@@ -1104,10 +1118,12 @@ def main() -> int:
                         "password": data.get("generated_password", "")})
             clients["j2"] = jury2
             matrix_run("POST stages (jury on own challenge)", "POST", f"/api/challenges/{role_cid}/stages",
-                       {"title": "RS", "start_time": "2024-01-01T00:00:00Z",
-                        "end_time": "2025-12-31T00:00:00Z"}, {"j2": (201, None)}, clients)
+                       {"title": "RS", "start_time": later, "end_time": future}, {"j2": (201, None)}, clients)
             code, data = api.send("GET", f"/api/challenges/{role_cid}")
             role_sid = data.get("stages", [{}])[0].get("id", "") if isinstance(data, dict) else ""
+            past = {"start_time": "2024-01-01T00:00:00Z", "end_time": "2025-12-31T00:00:00Z"}
+            if role_sid and not open_first_stage(api, role_cid, role_sid, past, past):
+                check("role-throwaway: move into the past", False)
             if role_sid:
                 matrix_run("POST stage finalize (jury)", "POST",
                            f"/api/challenges/{role_cid}/stages/{role_sid}/finalize",
@@ -1942,7 +1958,7 @@ def main() -> int:
         warn("worker-contract: submission, capabilities, report and kill", NOTEBOOK_SKIP)
     else:
         wc_cid, wc_user, wc_pass = create_challenge_and_competitor(
-            api, args.base, "smoke-worker-contract", now, future)
+            api, args.base, "smoke-worker-contract", later, future)
         check("worker-contract: create challenge + competitor 201", bool(wc_cid) and bool(wc_user))
         wcomp = Api(args.base)
         code, data = wcomp.send("POST", "/api/auth/login",
@@ -1953,9 +1969,10 @@ def main() -> int:
         wc_sid = ""
         if wc_cid:
             code, data = api.send("POST", f"/api/challenges/{wc_cid}/stages",
-                                  {"title": "Contract stage", "start_time": now, "end_time": future})
+                                  {"title": "Contract stage", "start_time": later, "end_time": future})
             wc_sid = data.get("id", "") if code == 201 and isinstance(data, dict) else ""
-            check("worker-contract: create stage 201", code == 201 and bool(wc_sid))
+            check("worker-contract: create stage 201", code == 201 and bool(wc_sid)
+                  and open_first_stage(api, wc_cid, wc_sid, {"start_time": now}, {"start_time": now}))
         if wc_cid and wcomp.csrf and wc_sid:
             ensure_environment(api, wc_cid, "worker-contract: ")
             code, data = api.create_task(

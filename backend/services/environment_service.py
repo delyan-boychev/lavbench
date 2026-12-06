@@ -405,10 +405,13 @@ def stage_delete_blocked(owner: Owner) -> ErrorResult | None:
 def stage_create_blocked(
     challenge: Challenge, title: str, start: datetime, end: datetime
 ) -> ErrorResult | None:
-    """A published competition environment keeps its tasks; a new stage must not overlap."""
+    """A started or published competition gets no first stage; a new stage must not overlap."""
     env = Owner(challenge=challenge, stage=None).environment()
     if env is not None and env.is_published:
         return err("ERR_ENVIRONMENT_LOCKED", 409)
+    # A first stage would move the started competition's tasks into a new window
+    if challenge.is_started and not challenge.stages:
+        return err("ERR_FIRST_STAGE_AFTER_START", 409)
     if not challenge.workspace_setting.enabled:
         return None
     ends_at = end + grace_period()
