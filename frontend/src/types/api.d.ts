@@ -1988,11 +1988,8 @@ export interface components {
                     [key: string]: unknown;
                 };
             } | null;
-            /**
-             * Public Eval Percentage
-             * @default null
-             */
-            public_eval_percentage: number | null;
+            /** Public Eval Percentage */
+            public_eval_percentage: number;
             /**
              * Ram Limit Mb
              * @default null
@@ -2983,11 +2980,8 @@ export interface components {
                     [key: string]: unknown;
                 };
             } | null;
-            /**
-             * Public Eval Percentage
-             * @default null
-             */
-            public_eval_percentage: number | null;
+            /** Public Eval Percentage */
+            public_eval_percentage: number;
             /**
              * Ram Limit Mb
              * @default null
@@ -3289,9 +3283,9 @@ export interface components {
             pip_requirements: string | null;
             /**
              * Public Eval Percentage
-             * @default null
+             * @default 30
              */
-            public_eval_percentage: number | null;
+            public_eval_percentage: number;
             /**
              * Ram Limit Mb
              * @default null
@@ -4263,11 +4257,8 @@ export interface components {
                     [key: string]: unknown;
                 };
             } | null;
-            /**
-             * Public Eval Percentage
-             * @default null
-             */
-            public_eval_percentage: number | null;
+            /** Public Eval Percentage */
+            public_eval_percentage: number;
             /**
              * Ram Limit Mb
              * @default null
@@ -5237,11 +5228,8 @@ export interface components {
              * @default null
              */
             pip_requirements: string | null;
-            /**
-             * Public Eval Percentage
-             * @default null
-             */
-            public_eval_percentage: number | null;
+            /** Public Eval Percentage */
+            public_eval_percentage: number;
             /**
              * Ram Limit Mb
              * @default null
@@ -5954,11 +5942,8 @@ export interface components {
                     [key: string]: unknown;
                 };
             } | null;
-            /**
-             * Public Eval Percentage
-             * @default null
-             */
-            public_eval_percentage: number | null;
+            /** Public Eval Percentage */
+            public_eval_percentage: number;
             /**
              * Ram Limit Mb
              * @default null
@@ -6793,11 +6778,8 @@ export interface components {
                     [key: string]: unknown;
                 };
             } | null;
-            /**
-             * Public Eval Percentage
-             * @default null
-             */
-            public_eval_percentage: number | null;
+            /** Public Eval Percentage */
+            public_eval_percentage: number;
             /**
              * Ram Limit Mb
              * @default null
@@ -8667,11 +8649,8 @@ export interface components {
                     [key: string]: unknown;
                 };
             } | null;
-            /**
-             * Public Eval Percentage
-             * @default null
-             */
-            public_eval_percentage: number | null;
+            /** Public Eval Percentage */
+            public_eval_percentage: number;
             /**
              * Ram Limit Mb
              * @default null

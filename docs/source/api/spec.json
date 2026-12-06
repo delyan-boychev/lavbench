@@ -763,16 +763,8 @@
             "title": "Problem Fields"
           },
           "public_eval_percentage": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Public Eval Percentage"
+            "title": "Public Eval Percentage",
+            "type": "integer"
           },
           "ram_limit_mb": {
             "anyOf": [
@@ -897,7 +889,8 @@
         "required": [
           "id",
           "challenge_id",
-          "title"
+          "title",
+          "public_eval_percentage"
         ],
         "title": "TaskAdminResponse",
         "type": "object"
@@ -2983,16 +2976,8 @@
             "title": "Problem Fields"
           },
           "public_eval_percentage": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Public Eval Percentage"
+            "title": "Public Eval Percentage",
+            "type": "integer"
           },
           "ram_limit_mb": {
             "anyOf": [
@@ -3117,7 +3102,8 @@
         "required": [
           "id",
           "challenge_id",
-          "title"
+          "title",
+          "public_eval_percentage"
         ],
         "title": "TaskAdminResponse",
         "type": "object"
@@ -3608,18 +3594,11 @@
             "title": "Pip Requirements"
           },
           "public_eval_percentage": {
-            "anyOf": [
-              {
-                "maximum": 100,
-                "minimum": 0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Public Eval Percentage"
+            "default": 30,
+            "maximum": 100,
+            "minimum": 0,
+            "title": "Public Eval Percentage",
+            "type": "integer"
           },
           "ram_limit_mb": {
             "anyOf": [
@@ -5829,16 +5808,8 @@
             "title": "Problem Fields"
           },
           "public_eval_percentage": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Public Eval Percentage"
+            "title": "Public Eval Percentage",
+            "type": "integer"
           },
           "ram_limit_mb": {
             "anyOf": [
@@ -5963,7 +5934,8 @@
         "required": [
           "id",
           "challenge_id",
-          "title"
+          "title",
+          "public_eval_percentage"
         ],
         "title": "TaskAdminResponse",
         "type": "object"
@@ -7866,16 +7838,8 @@
             "title": "Pip Requirements"
           },
           "public_eval_percentage": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Public Eval Percentage"
+            "title": "Public Eval Percentage",
+            "type": "integer"
           },
           "ram_limit_mb": {
             "anyOf": [
@@ -8000,7 +7964,8 @@
         "required": [
           "id",
           "challenge_id",
-          "title"
+          "title",
+          "public_eval_percentage"
         ],
         "title": "TaskResponse",
         "type": "object"
@@ -9447,16 +9412,8 @@
             "title": "Problem Fields"
           },
           "public_eval_percentage": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Public Eval Percentage"
+            "title": "Public Eval Percentage",
+            "type": "integer"
           },
           "ram_limit_mb": {
             "anyOf": [
@@ -9581,7 +9538,8 @@
         "required": [
           "id",
           "challenge_id",
-          "title"
+          "title",
+          "public_eval_percentage"
         ],
         "title": "TaskAdminResponse",
         "type": "object"
@@ -11353,16 +11311,8 @@
             "title": "Problem Fields"
           },
           "public_eval_percentage": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Public Eval Percentage"
+            "title": "Public Eval Percentage",
+            "type": "integer"
           },
           "ram_limit_mb": {
             "anyOf": [
@@ -11487,7 +11437,8 @@
         "required": [
           "id",
           "challenge_id",
-          "title"
+          "title",
+          "public_eval_percentage"
         ],
         "title": "TaskAdminResponse",
         "type": "object"
@@ -15572,16 +15523,8 @@
             "title": "Problem Fields"
           },
           "public_eval_percentage": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Public Eval Percentage"
+            "title": "Public Eval Percentage",
+            "type": "integer"
           },
           "ram_limit_mb": {
             "anyOf": [
@@ -15706,7 +15649,8 @@
         "required": [
           "id",
           "challenge_id",
-          "title"
+          "title",
+          "public_eval_percentage"
         ],
         "title": "TaskAdminResponse",
         "type": "object"

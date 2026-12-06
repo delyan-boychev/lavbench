@@ -341,14 +341,9 @@ def score_frames(
     )
 
     metrics_cfg = _metrics_config(task)
-    percentage = (
-        task.public_eval_percentage
-        if task.public_eval_percentage is not None
-        else Config.DEFAULT_PUBLIC_EVAL_PERCENTAGE
-    )
     split_key = derive_task_split_key(Config.EVALUATION_SPLIT_SECRET, task.id)
     sub_pub, labels_pub, sub_priv, labels_priv = split_evaluation_frames(
-        df_sub, df_labels, percentage, split_key
+        df_sub, df_labels, task.public_eval_percentage, split_key
     )
     splits = [(sub_pub, labels_pub), (sub_priv, labels_priv)]
     scored = [index for index, split in enumerate(splits) if len(split[1]) > 0]

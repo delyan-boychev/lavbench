@@ -42,7 +42,7 @@ class TaskResponse(BaseModel):
     hf_applies: bool = True
     hf_unpacked_bytes: int | None = None
     hf_file_count: int | None = None
-    public_eval_percentage: int | None = None
+    public_eval_percentage: int
     max_submissions_per_period: int | None = None
     submission_period_hours: int | None = None
     stage_id: UUID | None = None

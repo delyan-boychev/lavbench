@@ -9,6 +9,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from config import Config
+from models.task import DEFAULT_PUBLIC_EVAL_PERCENTAGE
 from schemas.exceptions import SchemaError
 from utils.text import is_valid_folder_name
 
@@ -87,13 +88,6 @@ class _TaskMetaValidators:
         if v is None:
             return None
         return _coerce_bool(v)
-
-    @field_validator("public_eval_percentage", mode="before")
-    @classmethod
-    def _coerce_pct(cls, v: Any) -> int | None:
-        if v is None or str(v).strip() == "":
-            return None
-        return _coerce_int(v)
 
     @field_validator(
         "ram_limit_mb",
@@ -192,7 +186,7 @@ class _TaskMetaBase(_TaskMetaValidators, BaseModel):
     banned_imports: str | None = Field(default=None)
     whitelisted_imports: str | None = Field(default=None)
     metrics_config: dict[str, Any] | None = Field(default=None)
-    public_eval_percentage: int | None = Field(default=None, ge=0, le=100)
+    public_eval_percentage: int = Field(default=DEFAULT_PUBLIC_EVAL_PERCENTAGE, ge=0, le=100)
     max_submissions_per_period: int | None = Field(default=None, ge=1)
     submission_period_hours: int | None = Field(default=None, ge=1)
     stage_id: str | None = Field(default=None)
