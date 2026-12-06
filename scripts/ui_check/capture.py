@@ -437,6 +437,8 @@ def workspace_scenarios() -> list[tuple]:
     trial = view(w["challenge_title"])
     stage_titles = w["stages"]
     out = [
+        # The whole edit form of a competition with stages: its fields above the environment
+        ("admin", "competition-form-edit", "/admin", [edit(w["challenge_title"])], {}),
         (
             "admin",
             "competition-form-workspaces",
