@@ -92,7 +92,7 @@ datasets/<org>/<name>/
 
 A notebook behaves the same in the workspace and in the graded run only if both set the same process environment. This table is the contract: the workspace pod (request 28) and LavBench's runner (`sandbox_environment` in `tasks/task_modules/submission_runner.py`) both set every variable in the first group with exactly these values, and a LavBench test fails when the runner and this table differ.
 
-`N` is the CPU limit of the container, a whole number of cores: the `cpu_cores` of the stage's compute, which LavBench sends in the event's compute and the pod gets as its CPU limit. The graded run gets the same number, lowered only when the worker has fewer cores to give (the run's log then says so). `N` is at least 1. A CPU limit is a CFS quota, not a core count, so without these variables OpenMP, BLAS and NumExpr start one thread per host core and Python 3.13's `os.cpu_count()` reports the host's cores.
+`N` is the CPU limit of the container, a whole number of cores: the `cpu_cores` of the stage's compute, which LavBench sends in the event's compute and the pod gets as its CPU limit. The graded run gets the same number; a worker with fewer cores to give refuses the run as a platform failure. `N` is at least 1. A CPU limit is a CFS quota, not a core count, so without these variables OpenMP, BLAS and NumExpr start one thread per host core and Python 3.13's `os.cpu_count()` reports the host's cores.
 
 | Variable | Value | Why |
 |---|---|---|
