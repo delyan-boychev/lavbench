@@ -162,7 +162,6 @@ deploy_docker() {
     -e RESERVED_RAM_GB \
     -e RESERVED_CPU_CORES \
     -e RAM_CLAMP_FACTOR \
-    -e GPU_WORKER_CONCURRENCY="$GPU_COUNT" \
     -e CPU_WORKER_CONCURRENCY="$CPU_CONCURRENCY" \
     $( [ -n "${REDIS_SSL_CA_CERTS:-}" ] && echo "-e REDIS_SSL_CA_CERTS=${REDIS_SSL_CA_CERTS}" || true ) \
     $( [ -n "${REDIS_SSL_CERTFILE:-}" ] && echo "-e REDIS_SSL_CERTFILE=${REDIS_SSL_CERTFILE}" || true ) \

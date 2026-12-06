@@ -691,7 +691,6 @@ class TestRunCommandStreaming:
             seed_dir=str(seed),
             collect_files=[],
             logs_list=logs,
-            gpu_required=True,
             gpu_id="1",
         )
         call_kwargs = mock_client.containers.create.call_args[1]
@@ -700,7 +699,7 @@ class TestRunCommandStreaming:
         assert dr.device_ids == ["1"]
         assert ["gpu"] in dr.capabilities
 
-    def test_gpu_ids_not_configured_falls_back_to_all(self, mocker, tmp_path):
+    def test_without_a_device_the_sandbox_gets_no_gpu(self, mocker, tmp_path):
         seed = tmp_path / "seed"
         seed.mkdir()
         mock_client, _mock_container = self._make_mock_client(mocker, exit_code=0)
@@ -711,11 +710,8 @@ class TestRunCommandStreaming:
             seed_dir=str(seed),
             collect_files=[],
             logs_list=[],
-            gpu_required=True,
         )
-        dr = mock_client.containers.create.call_args[1]["device_requests"][0]
-        assert dr.device_ids == []
-        assert dr.count == -1
+        assert mock_client.containers.create.call_args[1]["device_requests"] is None
 
 
 class TestSeedTarNormalization:
