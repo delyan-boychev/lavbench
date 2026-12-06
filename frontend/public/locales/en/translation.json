@@ -823,6 +823,7 @@
     "competition_title": "Competition Title",
     "description": "Description",
     "daily_limits": "Daily Limits (Submissions/day)",
+    "server_default": "Server default",
     "time_limit_override": "Time limit override (sec)",
     "double_blind_eval": "Double-Blind Evaluation",
     "create_competition_btn": "Create Competition",

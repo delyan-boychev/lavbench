@@ -823,6 +823,7 @@
     "competition_title": "Заглавие на състезанието",
     "description": "Описание",
     "daily_limits": "Дневни лимити (решения/ден)",
+    "server_default": "По подразбиране на сървъра",
     "time_limit_override": "Промяна на лимита за време (сек)",
     "double_blind_eval": "Двойно сляпо оценяване",
     "create_competition_btn": "Създаване на състезание",

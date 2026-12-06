@@ -386,7 +386,10 @@ Two limits apply to every competitor, and a run is accepted only when both allow
    of runs each competitor may send to each task per day. Every task has its own allowance: with
    a limit of 5 and three tasks, a competitor may send 5 runs to each task. The count resets at
    midnight in the competition's time zone. A refused run creates nothing, and the server sends
-   the limit and the time it resets (`ERR_DAILY_LIMIT_REACHED`).
+   the limit and the time it resets (`ERR_DAILY_LIMIT_REACHED`). In **Create Competition**,
+   **Daily Limits (Submissions/day)** and **Time limit override (sec)** start empty with the
+   placeholder "Server default": left empty, the server applies its defaults, which **Edit** then
+   shows.
 2. **Rolling limit per task.** A task may also set a maximum number of runs per period of hours
    (`max_submissions_per_period` per `submission_period_hours`). It counts the runs of the last
    hours of that period, not a calendar day, and frees a run when the oldest one leaves the

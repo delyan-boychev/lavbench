@@ -19,6 +19,7 @@ const asLocal = (value) => (value ? String(value).substring(0, 16) : '');
  *   testStage?: { start_time?: string, end_time?: string, times_locked?: boolean | null } | null,
  *   errors?: Record<string, string>,
  *   onFieldEdit?: (name: string) => void,
+ *   limitsPlaceholder?: string,
  * }} props
  */
 export default function CompetitionFields({
@@ -28,11 +29,14 @@ export default function CompetitionFields({
   testStage = null,
   errors = {},
   onFieldEdit = undefined,
+  limitsPlaceholder = '',
 }) {
   const { t } = useTranslation();
   const timesLocked = Boolean(value.times_locked);
   const testLocked = Boolean(testStage?.times_locked);
-  const number = (key) => (e) => onChange({ [key]: parseInt(e.target.value) || 0 });
+  // An empty limit is left out of the request, so the server keeps or applies its value
+  const number = (key) => (e) =>
+    onChange({ [key]: e.target.value === '' ? undefined : Number(e.target.value) });
   // The edit form shows the existing test stage until its times are changed
   const testTime = (key, stageKey) =>
     value[key] !== undefined ? value[key] || '' : asLocal(testStage?.[stageKey]);
@@ -56,14 +60,16 @@ export default function CompetitionFields({
         <InputField
           label={t('admin.daily_limits')}
           type="number"
-          value={value.max_eval_requests}
+          value={value.max_eval_requests ?? ''}
           onChange={number('max_eval_requests')}
+          placeholder={limitsPlaceholder}
         />
         <InputField
           label={t('admin.time_limit_override')}
           type="number"
           value={value.time_limit_sec ?? ''}
           onChange={number('time_limit_sec')}
+          placeholder={limitsPlaceholder}
         />
       </div>
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">

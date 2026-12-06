@@ -98,6 +98,9 @@ describe('CompetitionFields', () => {
 
     fireEvent.change(screen.getByLabelText(/^Daily Limits/), { target: { value: '12' } });
     expect(onChange).toHaveBeenLastCalledWith({ max_eval_requests: 12 });
+    // A cleared limit is left out of the request
+    fireEvent.change(screen.getByLabelText(/^Daily Limits/), { target: { value: '' } });
+    expect(onChange).toHaveBeenLastCalledWith({ max_eval_requests: undefined });
 
     fireEvent.change(screen.getByLabelText(/^Test Stage Start/), {
       target: { value: '2026-04-20T10:00' },

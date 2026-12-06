@@ -69,8 +69,6 @@ describe('ChallengeConfig — test stage fields', () => {
   const baseChallenge = {
     title: '',
     description: '',
-    max_eval_requests: 10,
-    time_limit_sec: 300,
     start_time: '',
     end_time: '',
     is_frozen: false,
