@@ -44,6 +44,7 @@ from services.contest_rules import (
     task_window,
     window_state,
 )
+from services.environment_service import task_environments
 from services.submission_status import COMPLETED
 from services.task_data import problem_codes_by_task
 from services.task_locks import task_locks
@@ -796,7 +797,9 @@ def build_board(challenge: Challenge, version: int, audience: Audience) -> dict[
     stage_orders = _compute_stage_ranks(rows, tasks, audience.stage_ids, audience.points_stage_ids)
     orders = {OVERALL_VIEW: competitors, **stage_orders, **task_orders}
     locks = task_locks(tasks, audience.role)
-    problems = problem_codes_by_task(tasks) if audience.role in STAFF_ROLES else {}
+    environments = task_environments(tasks)
+    staff = audience.role in STAFF_ROLES
+    problems = problem_codes_by_task(tasks, environments) if staff else {}
     entry_model = (
         CompetitorLeaderboardEntry if audience.role == "competitor" else StaffLeaderboardEntry
     )
@@ -818,6 +821,7 @@ def build_board(challenge: Challenge, version: int, audience: Audience) -> dict[
                         view_role=audience.role,
                         locks=locks[str(t.id)],
                         problems=problems.get(str(t.id)),
+                        environments=environments,
                     ),
                     "window": windows[str(t.id)],
                 }

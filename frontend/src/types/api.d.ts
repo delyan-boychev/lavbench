@@ -1744,11 +1744,6 @@ export interface components {
             window: components["schemas"]["ArchiveResponse.7ed3705.WindowState"] | null;
             /** @default null */
             workspace: components["schemas"]["ArchiveResponse.7ed3705.WorkspaceSettingResponse"] | null;
-            /**
-             * Workspaces Enabled
-             * @default false
-             */
-            workspaces_enabled: boolean;
         };
         /** FileInfo */
         "ArchiveResponse.7ed3705.FileInfo": {
@@ -2722,11 +2717,6 @@ export interface components {
             window: components["schemas"]["ChallengeResponse.7ed3705.WindowState"] | null;
             /** @default null */
             workspace: components["schemas"]["ChallengeResponse.7ed3705.WorkspaceSettingResponse"] | null;
-            /**
-             * Workspaces Enabled
-             * @default false
-             */
-            workspaces_enabled: boolean;
         };
         /** FileInfo */
         "ChallengeResponse.7ed3705.FileInfo": {
@@ -4034,11 +4024,6 @@ export interface components {
             window: components["schemas"]["FinalizeChallengeResponse.7ed3705.WindowState"] | null;
             /** @default null */
             workspace: components["schemas"]["FinalizeChallengeResponse.7ed3705.WorkspaceSettingResponse"] | null;
-            /**
-             * Workspaces Enabled
-             * @default false
-             */
-            workspaces_enabled: boolean;
         };
         /** FileInfo */
         "FinalizeChallengeResponse.7ed3705.FileInfo": {
@@ -5674,11 +5659,6 @@ export interface components {
             window: components["schemas"]["PaginatedResponse[ChallengeResponse].3f28e93.WindowState"] | null;
             /** @default null */
             workspace: components["schemas"]["PaginatedResponse[ChallengeResponse].3f28e93.WorkspaceSettingResponse"] | null;
-            /**
-             * Workspaces Enabled
-             * @default false
-             */
-            workspaces_enabled: boolean;
         };
         /** FileInfo */
         "PaginatedResponse[ChallengeResponse].3f28e93.FileInfo": {
@@ -6490,11 +6470,6 @@ export interface components {
             window: components["schemas"]["RevealResultsResponse.7ed3705.WindowState"] | null;
             /** @default null */
             workspace: components["schemas"]["RevealResultsResponse.7ed3705.WorkspaceSettingResponse"] | null;
-            /**
-             * Workspaces Enabled
-             * @default false
-             */
-            workspaces_enabled: boolean;
         };
         /** FileInfo */
         "RevealResultsResponse.7ed3705.FileInfo": {

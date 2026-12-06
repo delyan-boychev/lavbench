@@ -16,7 +16,7 @@ from flask import Response
 from sqlalchemy import and_, func, or_
 
 from config import Config
-from models import Challenge, Stage, Submission, Task, db
+from models import Challenge, Environment, Stage, Submission, Task, db
 from models.base import uuid7
 from models.submission import ORIGINS
 from services.contest_rules import CLOSED, FROZEN, NOT_STARTED, is_selectable, window_state
@@ -556,15 +556,16 @@ WORKSPACE_PATH = "workspace"
 UPLOAD_PATH = "upload"
 
 
-def submit_paths(task: Task, challenge: Challenge, role: str) -> list[str]:
-    """How the viewer may submit to the task: from the workspace, by upload, or both.
+def submit_paths(task: Task, env: Environment | None, role: str) -> list[str]:
+    """How the viewer may submit to the task, whose owner's environment is ``env``: from the
+    workspace, by upload, or both.
 
     In a workspace round a competitor submits from the workspace, and uploads only while
     the organisers allow emergency uploads; file tasks always need one of the two.
     """
     from services.environment_service import workspaces_on
 
-    in_workspace = workspaces_on(challenge)
+    in_workspace = workspaces_on(env)
     if role in ("admin", "jury"):
         return [WORKSPACE_PATH, UPLOAD_PATH] if in_workspace else [UPLOAD_PATH]
     if not (in_workspace or task.is_file_mode):
@@ -618,6 +619,7 @@ def own_run_fields(
 def my_status(user_id: Any, challenge: Challenge, now: datetime | None = None) -> dict[str, Any]:
     """A competitor's runs left, active runs and queue places, from the same rules as the gate."""
     from services.contest_rules import FINAL_SELECTION_WINDOW, grace_period, scored_runs
+    from services.environment_service import task_environments
     from utils.task_visibility import competitor_visible_tasks
 
     now = now or utcnow()
@@ -628,7 +630,8 @@ def my_status(user_id: Any, challenge: Challenge, now: datetime | None = None) -
     scored = scored_runs(user_id, tasks, challenge)
     resets_at = iso_z(next_local_midnight_utc(challenge.timezone, now))
     limit = challenge.max_eval_requests
-    readiness = readiness_by_task(tasks)
+    environments = task_environments(tasks)
+    readiness = readiness_by_task(tasks, environments)
     rows = []
     for task in tasks:
         period = periods.get(str(task.id))
@@ -647,7 +650,7 @@ def my_status(user_id: Any, challenge: Challenge, now: datetime | None = None) -
                 "can_submit": block is None,
                 "blocked": block.to_dict() if block else None,
                 "scored_runs": scored[str(task.id)],
-                "submit_paths": submit_paths(task, challenge, "competitor"),
+                "submit_paths": submit_paths(task, environments[str(task.id)], "competitor"),
                 # The readiness gate refuses every submission, so the card says so first
                 "ready": not readiness[str(task.id)],
             }

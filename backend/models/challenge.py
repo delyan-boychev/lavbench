@@ -59,21 +59,27 @@ class Challenge(db.Model):  # type: ignore[misc, name-defined]
 
     def task_dicts(self, view_role: str) -> list[dict[str, Any]]:
         from models.task import STAFF_ROLES
+        from services.environment_service import task_environments
         from services.task_data import problem_codes_by_task
         from services.task_locks import task_locks
 
         tasks = list(self.tasks)
         locks = task_locks(tasks, view_role)
-        problems = problem_codes_by_task(tasks) if view_role in STAFF_ROLES else {}
+        environments = task_environments(tasks)
+        problems = problem_codes_by_task(tasks, environments) if view_role in STAFF_ROLES else {}
         return [
-            t.to_dict(view_role=view_role, locks=locks[str(t.id)], problems=problems.get(str(t.id)))
+            t.to_dict(
+                view_role=view_role,
+                locks=locks[str(t.id)],
+                problems=problems.get(str(t.id)),
+                environments=environments,
+            )
             for t in tasks
         ]
 
     def to_dict(self, view_role: str = "competitor") -> dict[str, Any]:
         from config import Config
         from services.contest_rules import attach_windows
-        from services.environment_service import workspaces_on
         from services.notebook_mode import notebook_mode_available
 
         grace_period = Config.DEADLINE_GRACE_PERIOD_SECONDS
@@ -100,8 +106,6 @@ class Challenge(db.Model):  # type: ignore[misc, name-defined]
             "num_tasks": len(self.tasks),
             "deadline_grace_period_seconds": grace_period,
             "workspace": self.workspace_dict() if view_role in ("admin", "jury") else None,
-            # Every role reads this, so students skip environment requests that would fail
-            "workspaces_enabled": workspaces_on(self),
             # False without evaluation workers or nanoColab: notebook tasks cannot run
             "notebook_runs_available": notebook_mode_available(),
         }

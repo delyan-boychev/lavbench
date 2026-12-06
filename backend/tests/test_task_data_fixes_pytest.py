@@ -95,11 +95,6 @@ def _task(db_session, challenge, title="BERT", folder="bert", mode="notebook", s
     return task
 
 
-def _environments_on(db_session, challenge):
-    challenge.workspace_setting.enabled = True
-    db_session.commit()
-
-
 def _sha(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -274,8 +269,10 @@ def test_a_superseded_zip_stays_while_a_run_uses_it(
     assert os.path.isfile(hf_zip.hf_zip_path(_sha(new)))
 
 
-def test_an_identical_upload_keeps_the_stored_file(client, admin, db_session, sample_challenge):
-    _environments_on(db_session, sample_challenge)
+def test_an_identical_upload_keeps_the_stored_file(
+    workspaces_on, client, admin, db_session, sample_challenge
+):
+    workspaces_on(sample_challenge)
     task = _task(db_session, sample_challenge)
     data = hf_zip_bytes()
     assert _put_zip(client, admin, task, data).status_code == 200
@@ -409,9 +406,11 @@ def _stages(db_session, challenge):
     return stages
 
 
-def test_moving_a_task_checks_the_target_package(client, admin, db_session, sample_challenge):
-    _environments_on(db_session, sample_challenge)
+def test_moving_a_task_checks_the_target_package(
+    workspaces_on, client, admin, db_session, sample_challenge
+):
     first_stage, second_stage = _stages(db_session, sample_challenge)
+    workspaces_on(sample_challenge)
     first = _task(db_session, sample_challenge, stage=first_stage)
     second = _task(db_session, sample_challenge, title="Two", folder="two", stage=second_stage)
     assert _put_zip(client, admin, first, hf_zip_bytes()).status_code == 200
@@ -434,11 +433,11 @@ def test_moving_a_task_checks_the_target_package(client, admin, db_session, samp
 
 
 def test_a_held_target_lock_refuses_a_stage_move(
-    client, admin, db_session, sample_challenge, monkeypatch
+    workspaces_on, client, admin, db_session, sample_challenge, monkeypatch
 ):
     monkeypatch.setattr("utils.uploads.STORE_LOCK_WAIT_SECONDS", 0)
-    _environments_on(db_session, sample_challenge)
     first_stage, second_stage = _stages(db_session, sample_challenge)
+    workspaces_on(sample_challenge)
     task = _task(db_session, sample_challenge, stage=second_stage)
     with cache_lock(f"upload_store:owner:{sample_challenge.id}:{first_stage.id}") as got:
         assert got
@@ -454,13 +453,13 @@ def test_a_held_target_lock_refuses_a_stage_move(
 
 
 def test_a_stage_move_holds_the_target_lock_until_it_commits(
-    client, admin, db_session, sample_challenge
+    workspaces_on, client, admin, db_session, sample_challenge
 ):
     from sqlalchemy import event
     from sqlalchemy.orm import Session
 
-    _environments_on(db_session, sample_challenge)
     first_stage, second_stage = _stages(db_session, sample_challenge)
+    workspaces_on(sample_challenge)
     task = _task(db_session, sample_challenge, stage=second_stage)
     key = f"upload_store:owner:{sample_challenge.id}:{first_stage.id}"
     held = []
@@ -634,7 +633,7 @@ def test_runs_past_a_sync_step_clear_its_failure_without_a_rebuild(
 
 
 def test_refusals_send_the_fields_their_texts_use(
-    client, admin, db_session, sample_challenge, monkeypatch
+    workspaces_on, client, admin, db_session, sample_challenge, monkeypatch
 ):
     task = _task(db_session, sample_challenge)
     invalid = _put_zip(client, admin, task, hf_zip_bytes({"weights/acme/tiny/a.bin": b"x"}))
@@ -642,7 +641,7 @@ def test_refusals_send_the_fields_their_texts_use(
     assert (body["file"], body["detail"]) == ("weights/acme/tiny/a.bin", body["error"])
     assert body["reason"] == "outside_folders"
 
-    _environments_on(db_session, sample_challenge)
+    workspaces_on(sample_challenge)
     monkeypatch.setitem(FALLBACK_LIMITS["assets"], "zip_max_bytes", 10)
     large = _put_zip(client, admin, task, hf_zip_bytes())
     body = large.get_json()
@@ -672,22 +671,24 @@ def test_a_failed_package_keeps_its_fields_for_the_status(db_session, sample_cha
 
 
 def test_hf_applies_to_notebook_runs_and_to_file_tasks_with_workspaces(
-    client, admin, tokens, csrf_headers, db_session, sample_challenge
+    workspaces_on, client, admin, tokens, csrf_headers, db_session, sample_challenge
 ):
     notebook = _task(db_session, sample_challenge)
     file_task = _task(db_session, sample_challenge, title="File", folder="file", mode="file")
     student = csrf_headers(tokens.competitor)
     assert _view(client, student, notebook)["hf_applies"] is True
     assert _view(client, student, file_task)["hf_applies"] is False
-    _environments_on(db_session, sample_challenge)
+    workspaces_on(sample_challenge)
     assert _view(client, admin, file_task)["hf_applies"] is True
 
 
 # ── No ZIP reads on the web host ──
 
 
-def test_the_environment_view_reads_no_zip(client, admin, db_session, sample_challenge):
-    _environments_on(db_session, sample_challenge)
+def test_the_environment_view_reads_no_zip(
+    workspaces_on, client, admin, db_session, sample_challenge
+):
+    workspaces_on(sample_challenge)
     task = _task(db_session, sample_challenge)
     task.baseline_notebook_path = None
     assert _put_zip(client, admin, task, hf_zip_bytes()).status_code == 200
@@ -704,13 +705,14 @@ def test_the_environment_view_reads_no_zip(client, admin, db_session, sample_cha
 
 
 def test_an_unchanged_package_is_not_unzipped_by_the_sync(
-    db_session, sample_challenge, client, admin
+    workspaces_on, db_session, sample_challenge, client, admin
 ):
-    _environments_on(db_session, sample_challenge)
+    workspaces_on(sample_challenge)
     task = _task(db_session, sample_challenge)
     assert _put_zip(client, admin, task, hf_zip_bytes()).status_code == 200
     owner = environment_service.owner_of_task(db.session.get(Task, task.id))
-    env = Environment(challenge_id=sample_challenge.id, enabled=True, image_id="py")
+    env = owner.environment()
+    env.image_id = "py"
     env.package_fingerprint = environment_package.fingerprint(
         environment_package.package_plan(owner.tasks())
     )

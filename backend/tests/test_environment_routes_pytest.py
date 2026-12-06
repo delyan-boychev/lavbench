@@ -182,16 +182,6 @@ def test_image_list_answers_unavailable_without_url(client, tokens, auth_headers
     assert (body["python_versions"], body["profiles"], body["gpu_types"]) == ([], [], [])
 
 
-def test_challenge_reports_workspaces_off_without_url(
-    client, sample_challenge, tokens, auth_headers
-):
-    response = client.get(
-        f"/api/challenges/{sample_challenge.id}", headers=auth_headers(tokens.competitor)
-    )
-    assert response.status_code == 200
-    assert response.get_json()["workspaces_enabled"] is False
-
-
 def test_enabling_workspaces_without_nanocolab_is_a_field_error(
     client, sample_challenge, tokens, auth_headers
 ):
@@ -229,8 +219,7 @@ def test_setting_derives_each_stage_environment_and_queues_a_sync(
     assert (env.python_version, env.build_state, env.image_digest) == ("3.12", "WAITING", None)
     assert "pandas==2.3.3" in env.lock
     assert env.follows_default is True
-    own = Environment.query.filter_by(challenge_id=sample_challenge.id).one()
-    assert queued == [env.id, own.id]
+    assert queued == [env.id]
     body = _get(client, admin, sample_challenge, stage).get_json()
     assert body["folders"] == ["image-classification"]
     assert (body["python_version"], body["build"]["state"]) == ("3.12", "WAITING")
@@ -354,14 +343,16 @@ def test_field_errors_name_the_field_and_the_allowed_values(
     assert Environment.query.count() == 0
 
 
-def test_challenge_reports_workspaces_on_once_enabled(
+def test_each_task_reports_whether_its_stage_has_workspaces(
     client, fake, queued, sample_challenge, stage, task, tokens, auth_headers
 ):
     student = auth_headers(tokens.competitor)
     url = f"/api/challenges/{sample_challenge.id}"
-    assert client.get(url, headers=student).get_json()["workspaces_enabled"] is False
+    assert client.get(url, headers=student).get_json()["tasks"][0]["submit_paths"] == ["upload"]
     assert _set_workspace(client, auth_headers(tokens.admin), sample_challenge).status_code == 200
-    assert client.get(url, headers=student).get_json()["workspaces_enabled"] is True
+    body = client.get(url, headers=student).get_json()
+    assert "workspaces_enabled" not in body
+    assert body["tasks"][0]["submit_paths"] == ["workspace"]
 
 
 def test_profiles_come_from_nanocolab_with_a_built_in_fallback(
@@ -629,18 +620,14 @@ def test_jury_reads_but_cannot_write(
     assert listing.status_code == 200
 
 
-def test_competition_with_stages_keeps_its_environment_only_for_tasks_without_a_stage(
+def test_a_competition_with_stages_has_no_environment_of_its_own(
     client, fake, queued, sample_challenge, stage, tokens, auth_headers
 ):
     admin = auth_headers(tokens.admin)
     assert _set_workspace(client, admin, sample_challenge).status_code == 200
     rows = _environments(client, admin, sample_challenge).get_json()["environments"]
     assert [row["stage_id"] for row in rows] == [str(stage.id)]
-    own = Environment.query.filter_by(challenge_id=sample_challenge.id).one()
-    assert own.enabled is False
-    assert own.lock == Environment.query.filter_by(stage_id=stage.id).one().lock
-    environment_service.sync_environment(own.id)
-    assert f"challenge-{sample_challenge.id}" not in fake.events
+    assert Environment.query.filter_by(challenge_id=sample_challenge.id).count() == 0
 
 
 def test_overlapping_stages_are_refused_while_workspaces_are_on(
@@ -1724,11 +1711,14 @@ def test_competition_without_stages_owns_its_environment(
     assert stage.get_json()["code"] == "ERR_ENVIRONMENT_LOCKED"
 
 
-def test_first_stage_takes_over_from_an_unpublished_competition_environment(
+def test_first_stage_takes_the_tasks_and_replaces_the_competition_environment(
     client, fake, queued, db_session, sample_challenge, tokens, auth_headers
 ):
     admin = auth_headers(tokens.admin)
-    own_id = _save(client, admin, sample_challenge, None).get_json()["id"]
+    task = _task(db_session, sample_challenge, None)
+    own_id = _ready_environment(client, admin, sample_challenge, None)
+    external_id = f"challenge-{sample_challenge.id}"
+    assert not fake.events[external_id].get("cancelled_at")
     created = client.post(
         f"/api/challenges/{sample_challenge.id}/stages",
         json={
@@ -1739,14 +1729,63 @@ def test_first_stage_takes_over_from_an_unpublished_competition_environment(
         headers=admin,
     )
     assert created.status_code == 201, created.get_json()
-    assert db_session.get(Environment, own_id).enabled is False
-    stage_env = Environment.query.filter_by(stage_id=created.get_json()["id"]).one()
+    stage_id = created.get_json()["id"]
+    assert str(db_session.get(Task, task.id).stage_id) == stage_id
+    entry = AuditLog.query.filter_by(target_type="stage", action_type="create").one()
+    assert entry.details["moved_task_ids"] == [str(task.id)]
+    # The competition's draft event goes with its environment
+    assert db_session.get(Environment, own_id) is None
+    assert fake.events[external_id]["cancelled_at"]
+    stage_env = Environment.query.filter_by(stage_id=stage_id).one()
     assert stage_env.enabled
-    deleted = client.delete(
-        f"/api/challenges/{sample_challenge.id}/stages/{created.get_json()['id']}", headers=admin
+    paths = client.get(f"/api/tasks/{task.id}", headers=admin).get_json()["submit_paths"]
+    assert paths == ["workspace", "upload"]
+
+
+def test_a_competition_that_gains_stages_keeps_one_way_to_submit_each_task(
+    client, fake, queued, db_session, sample_challenge, tokens, auth_headers
+):
+    admin = auth_headers(tokens.admin)
+    task = _task(db_session, sample_challenge, None)
+    assert _set_workspace(client, admin, sample_challenge).status_code == 200
+    url = f"/api/challenges/{sample_challenge.id}"
+    start = sample_challenge.start_time
+    test_stage = {
+        "test_stage_start_time": (start - timedelta(hours=2)).isoformat(),
+        "test_stage_end_time": (start - timedelta(hours=1)).isoformat(),
+    }
+    # A test stage cannot hold the competition's tasks, so it is never their first stage
+    refused = client.put(url, json=test_stage, headers=admin)
+    assert refused.status_code == 409
+    body = refused.get_json()
+    assert (body["code"], body["count"], body["field"]) == (
+        "ERR_TASKS_NEED_STAGE",
+        1,
+        "test_stage_start_time",
     )
-    assert deleted.status_code == 200
-    assert db_session.get(Environment, own_id).enabled is True
+    assert Stage.query.filter_by(challenge_id=sample_challenge.id).count() == 0
+    created = client.post(
+        f"{url}/stages",
+        json={
+            "title": "Round 1",
+            "start_time": start.isoformat(),
+            "end_time": sample_challenge.end_time.isoformat(),
+        },
+        headers=admin,
+    )
+    assert created.status_code == 201, created.get_json()
+    assert client.put(url, json=test_stage, headers=admin).status_code == 200
+    task = db_session.get(Task, task.id)
+    env = environment_service.environment_for_task(task)
+    assert env.stage_id == task.stage_id and environment_service.workspaces_on(env)
+    student = client.get(url, headers=auth_headers(tokens.competitor)).get_json()
+    row = next(each for each in student["tasks"] if each["id"] == str(task.id))
+    assert row["submit_paths"] == ["workspace"]
+    # Removing the test stage would leave its warm-up task without a stage
+    removed = client.put(
+        url, json={"test_stage_start_time": None, "test_stage_end_time": None}, headers=admin
+    )
+    assert (removed.status_code, removed.get_json()["code"]) == (409, "ERR_STAGE_HAS_TASKS")
 
 
 def _edit_task(client, admin, task, **fields):
@@ -1903,10 +1942,14 @@ def test_deleting_a_stage_cancels_its_event(
     admin = auth_headers(tokens.admin)
     _ready_environment(client, admin, sample_challenge, stage)
     external_id = f"stage-{stage.id}"
+    url = f"/api/challenges/{sample_challenge.id}/stages/{stage.id}"
+    # A stage keeps its tasks: deleting it would leave them without a stage
+    refused = client.delete(url, headers=admin)
+    assert refused.status_code == 409
+    assert (refused.get_json()["code"], refused.get_json()["count"]) == ("ERR_STAGE_HAS_TASKS", 1)
     assert not fake.events[external_id].get("cancelled_at")
-    response = client.delete(
-        f"/api/challenges/{sample_challenge.id}/stages/{stage.id}", headers=admin
-    )
+    assert client.delete(f"/api/tasks/{task.id}", headers=admin).status_code == 200
+    response = client.delete(url, headers=admin)
     assert response.status_code == 200, response.get_json()
     assert fake.events[external_id]["cancelled_at"]
 

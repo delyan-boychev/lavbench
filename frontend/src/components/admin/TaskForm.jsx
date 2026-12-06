@@ -189,7 +189,8 @@ export default function TaskForm({
   const evaluatorLocked = !isAdmin;
   // The server reports when competitor runs lock the scoring of this task
   const scoringLocked = Boolean(editingTask?.scoring_locked);
-  const workspacesOn = Boolean(taskChallenge?.workspaces_enabled);
+  // The server decides per task whether its stage has workspaces
+  const workspacesOn = (editingTask?.submit_paths ?? []).includes('workspace');
   const notebookModeAvailable = notebookModeOn(taskChallenge);
   const visibleTabs = MODE_TABS[fileMode ? 'file' : 'notebook'];
   // Without workers or nanoColab only file tasks run; a stored notebook task keeps its mode

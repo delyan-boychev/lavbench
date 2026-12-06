@@ -94,7 +94,7 @@ export default function Home() {
                   {isCompetitor && (
                     <WorkspaceCard
                       task={selectedTask}
-                      enabled={Boolean(selectedChallenge.workspaces_enabled)}
+                      enabled={(selectedTask.submit_paths ?? []).includes('workspace')}
                       timezone={selectedChallenge.timezone || 'UTC'}
                     />
                   )}

@@ -277,22 +277,24 @@ describe('TaskForm', () => {
       expect(onToggleEmergency).toHaveBeenCalledWith(true);
     });
 
-    it('is offered on a notebook task while the competition uses workspaces', () => {
+    it('is offered on a notebook task while its stage uses workspaces', () => {
       renderTaskForm({
-        editingTask: { ...fileTask, evaluation_mode: 'notebook' },
+        editingTask: {
+          ...fileTask,
+          evaluation_mode: 'notebook',
+          submit_paths: ['workspace', 'upload'],
+        },
         isCreatingTask: false,
         isAdmin: true,
-        taskChallenge: { id: 1, workspaces_enabled: true },
       });
       expect(screen.getByTestId('emergency-upload')).toBeInTheDocument();
     });
 
     it('is not offered on a notebook task without workspaces, where uploads are the way in', () => {
       renderTaskForm({
-        editingTask: { ...fileTask, evaluation_mode: 'notebook' },
+        editingTask: { ...fileTask, evaluation_mode: 'notebook', submit_paths: ['upload'] },
         isCreatingTask: false,
         isAdmin: true,
-        taskChallenge: { id: 1, workspaces_enabled: false },
       });
       expect(screen.queryByTestId('emergency-upload')).not.toBeInTheDocument();
     });

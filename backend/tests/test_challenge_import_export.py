@@ -285,6 +285,7 @@ class TestImportChallenge:
         payload["tasks"] = [
             {
                 "id": task_id,
+                "stage_id": 100,
                 "title": "Task",
                 "folder_name": "task",
                 "baseline_notebook_path": solution_path,
@@ -440,6 +441,14 @@ class TestImportChallenge:
         assert ch.tasks[0].title == "Task 1"
         assert len(ch.stages) == 1
         assert ch.stages[0].title == "Preliminary"
+        assert ch.tasks[0].stage_id == ch.stages[0].id
+
+    def test_import_refuses_a_task_without_a_stage_next_to_stages(self, client, tokens, db_session):
+        payload = {**self.EXPORT_PAYLOAD}
+        payload["tasks"] = [{**payload["tasks"][0], "stage_id": None}]
+        res = self._import_zip(client, {"Authorization": f"Bearer {tokens.admin}"}, payload)
+        assert (res.status_code, res.get_json()["code"]) == (400, "ERR_INVALID_IMPORT_DATA")
+        assert Challenge.query.filter_by(title="Imported Challenge").count() == 0
 
     def test_import_challenge_missing_title(self, client, tokens):
         payload = dict(self.EXPORT_PAYLOAD)

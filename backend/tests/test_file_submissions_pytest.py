@@ -478,8 +478,13 @@ def test_quota_is_per_task_shared_across_routes_and_skips_baselines_and_platform
 ):
     sample_challenge.max_eval_requests = 1
     file_task.emergency_upload_enabled = True
+    # Workspaces are on, so the notebook upload is an emergency one
     notebook_task = Task(
-        challenge_id=sample_challenge.id, title="Notebook", folder_name="nb", files=LABELLED
+        challenge_id=sample_challenge.id,
+        title="Notebook",
+        folder_name="nb",
+        files=LABELLED,
+        emergency_upload_enabled=True,
     )
     db_session.add(notebook_task)
     yesterday = utcnow() - timedelta(days=1, hours=1)
@@ -895,9 +900,10 @@ def test_every_route_states_its_origin(
     )
     db_session.add(notebook_task)
     db_session.commit()
+    # Staff submit cells directly even in a workspace round
     cells = client.post(
         f"/api/tasks/{notebook_task.id}/submit",
-        headers=_student(tokens, csrf_headers),
+        headers=csrf_headers(tokens.admin),
         json={"selected_cells": [{"source": "print(1)"}]},
     )
     assert db_session.get(Submission, cells.get_json()["submission_id"]).origin == "cells"
@@ -1568,9 +1574,9 @@ def test_upload_in_a_workspace_round_needs_the_emergency_switch(
 
 
 def test_the_switch_does_not_apply_outside_a_workspace_round(
-    client, tokens, csrf_headers, notebook_task, db_session
+    client, tokens, csrf_headers, notebook_task, environment, db_session
 ):
-    notebook_task.challenge.workspace_setting.enabled = False
+    environment.enabled = False
     db_session.commit()
     response = client.put(
         f"/api/tasks/{notebook_task.id}/emergency-upload",
@@ -1583,20 +1589,23 @@ def test_the_switch_does_not_apply_outside_a_workspace_round(
     )
 
 
-def test_submit_paths_per_role(notebook_task, db_session):
-    challenge = notebook_task.challenge
-    assert submit_paths(notebook_task, challenge, "competitor") == ["workspace"]
-    assert submit_paths(notebook_task, challenge, "admin") == ["workspace", "upload"]
-    assert submit_paths(notebook_task, challenge, "jury") == ["workspace", "upload"]
+def test_submit_paths_per_role(notebook_task, environment, db_session):
+    env = environment
+    assert submit_paths(notebook_task, env, "competitor") == ["workspace"]
+    assert submit_paths(notebook_task, env, "admin") == ["workspace", "upload"]
+    assert submit_paths(notebook_task, env, "jury") == ["workspace", "upload"]
     notebook_task.emergency_upload_enabled = True
-    assert submit_paths(notebook_task, challenge, "competitor") == ["workspace", "upload"]
-    challenge.workspace_setting.enabled = False
-    db_session.commit()
+    assert submit_paths(notebook_task, env, "competitor") == ["workspace", "upload"]
     notebook_task.emergency_upload_enabled = False
-    assert submit_paths(notebook_task, challenge, "competitor") == ["upload"]
+    # Without nanoColab, or for an owner whose environment is off or missing, students upload
+    with patch.object(Config, "NANOCOLAB_API_URL", ""):
+        assert submit_paths(notebook_task, env, "competitor") == ["upload"]
+    env.enabled = False
+    for off in (env, None):
+        assert submit_paths(notebook_task, off, "competitor") == ["upload"]
     notebook_task.evaluation_mode = "file"
-    assert submit_paths(notebook_task, challenge, "competitor") == []
-    assert submit_paths(notebook_task, challenge, "admin") == ["upload"]
+    assert submit_paths(notebook_task, env, "competitor") == []
+    assert submit_paths(notebook_task, env, "admin") == ["upload"]
 
 
 def test_task_payload_carries_the_viewers_submit_paths(client, tokens, csrf_headers, notebook_task):

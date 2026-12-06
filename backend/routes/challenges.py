@@ -44,7 +44,7 @@ from schemas.stage import (
     RevealResultsSchema,
     UpdateStageSchema,
 )
-from services import contest_rules, environment_service
+from services import contest_rules, environment_service, stage_service
 from services.audit_service import challenge_audit_conditions
 from services.file_submission import labels_sha256, prune_label_cache
 from services.file_validation import validate_extension
@@ -550,6 +550,8 @@ def update_challenge(
     else:
         test_end = None
     refused = _test_stage_refusal(test_end, effective_start)
+    if "test_stage_start_time" in fields or "test_stage_end_time" in fields:
+        refused = refused or _test_stage_change_refusal(challenge, json, timezone)
     if refused:
         return refused
 
@@ -600,8 +602,7 @@ def update_challenge(
         else:
             existing = Stage.query.filter_by(challenge_id=challenge.id, is_test=True).first()
             if existing:
-                db.session.delete(existing)
-                db.session.commit()
+                _remove_stage(existing)
 
     db.session.commit()
     workspace_audit = _save_workspace(challenge, workspace)
@@ -617,6 +618,35 @@ def update_challenge(
     invalidate_entity_cache(challenge_id)
 
     return challenge.to_dict(view_role="admin")
+
+
+def _test_stage_change_refusal(
+    challenge: Challenge, json: UpdateChallengeSchema, timezone: str
+) -> tuple[FlaskResponse, int] | None:
+    """Adding the test stage as the first stage, or removing it, follows the stage rules."""
+    existing = Stage.query.filter_by(challenge_id=challenge.id, is_test=True).first()
+    if json.test_stage_start_time and json.test_stage_end_time:
+        if existing is not None:
+            return None
+        start = _to_utc(json.test_stage_start_time, timezone)
+        end = _to_utc(json.test_stage_end_time, timezone)
+        return stage_service.test_stage_refusal(
+            challenge.id
+        ) or environment_service.stage_create_blocked(challenge, "Test Stage", start, end)
+    if existing is None:
+        return None
+    return environment_service.delete_blocked(
+        [existing.environment]
+    ) or stage_service.delete_refusal(existing)
+
+
+def _remove_stage(stage: Stage) -> None:
+    """Delete a stage the stage rules allow, with its snapshots, and cancel its event."""
+    event_ids = environment_service.synced_external_ids([stage.environment])
+    ResultSnapshot.query.filter_by(stage_id=stage.id).delete(synchronize_session=False)
+    db.session.delete(stage)
+    db.session.commit()
+    environment_service.cancel_events(event_ids, "The stage was deleted")
 
 
 def _stage_windows(
@@ -1009,15 +1039,13 @@ def create_stage(
     )
 
     db.session.add(stage)
-    db.session.commit()
-
-    log_audit(
-        request.user["user_id"],
-        "create",
-        "stage",
-        target_id=stage.id,
-        details={"title": stage.title, "challenge_id": challenge_id},
-    )
+    db.session.flush()
+    # The first stage takes the competition's tasks, in the same transaction
+    moved = stage_service.take_stageless_tasks(stage)
+    details: dict[str, Any] = {"title": stage.title, "challenge_id": challenge_id}
+    if moved:
+        details["moved_task_ids"] = moved
+    log_audit(request.user["user_id"], "create", "stage", target_id=stage.id, details=details)
     db.session.commit()
     environment_service.apply_workspace_setting(challenge)
 
@@ -1169,20 +1197,12 @@ def delete_stage(challenge_id: Any, stage_id: Any) -> MessageResponse | tuple[Fl
     challenge = db.get_or_404(Challenge, challenge_id)
 
     stage = Stage.query.filter_by(id=stage_id, challenge_id=challenge_id).first_or_404()
-    blocked = environment_service.delete_blocked([stage.environment])
+    blocked = environment_service.delete_blocked(
+        [stage.environment]
+    ) or stage_service.delete_refusal(stage)
     if blocked:
         return blocked
-    event_ids = environment_service.synced_external_ids([stage.environment])
-
-    # Nullify stage_id for tasks belonging to this stage
-    tasks = Task.query.filter_by(stage_id=stage_id).all()
-    for t in tasks:
-        t.stage_id = None
-    ResultSnapshot.query.filter_by(stage_id=stage_id).delete(synchronize_session=False)
-
-    db.session.delete(stage)
-    db.session.commit()
-    environment_service.cancel_events(event_ids, "The stage was deleted")
+    _remove_stage(stage)
 
     log_audit(
         request.user["user_id"],

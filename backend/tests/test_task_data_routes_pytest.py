@@ -57,11 +57,6 @@ def _task(db_session, challenge, title="BERT", folder="bert", mode="notebook", s
     return task
 
 
-def _environments_on(db_session, challenge):
-    challenge.workspace_setting.enabled = True
-    db_session.commit()
-
-
 def _publish(db_session, challenge):
     env = Environment(
         challenge_id=challenge.id,
@@ -267,9 +262,9 @@ def test_hf_data_locks_with_the_published_environment(client, admin, db_session,
 
 
 def test_the_same_folder_with_other_files_conflicts_in_one_environment(
-    client, admin, db_session, sample_challenge
+    workspaces_on, client, admin, db_session, sample_challenge
 ):
-    _environments_on(db_session, sample_challenge)
+    workspaces_on(sample_challenge)
     first = _task(db_session, sample_challenge)
     second = _task(db_session, sample_challenge, title="Second", folder="second")
     assert _put_zip(client, admin, first, hf_zip_bytes()).status_code == 200
@@ -285,9 +280,8 @@ def test_the_same_folder_with_other_files_conflicts_in_one_environment(
 
 
 def test_conflicts_only_count_within_the_same_environment_owner(
-    client, admin, db_session, sample_challenge
+    workspaces_on, client, admin, db_session, sample_challenge
 ):
-    _environments_on(db_session, sample_challenge)
     stages = []
     for number in (1, 2):
         stage = Stage(
@@ -300,6 +294,7 @@ def test_conflicts_only_count_within_the_same_environment_owner(
         db_session.add(stage)
         stages.append(stage)
     db_session.commit()
+    workspaces_on(sample_challenge)
     first = _task(db_session, sample_challenge, stage=stages[0])
     second = _task(db_session, sample_challenge, title="S2", folder="s2", stage=stages[1])
     assert _put_zip(client, admin, first, hf_zip_bytes()).status_code == 200
@@ -308,9 +303,9 @@ def test_conflicts_only_count_within_the_same_environment_owner(
 
 
 def test_the_projected_package_must_fit_the_caps(
-    client, admin, db_session, sample_challenge, monkeypatch
+    workspaces_on, client, admin, db_session, sample_challenge, monkeypatch
 ):
-    _environments_on(db_session, sample_challenge)
+    workspaces_on(sample_challenge)
     task = _task(db_session, sample_challenge)
     monkeypatch.setitem(FALLBACK_LIMITS["assets"], "zip_max_bytes", 100)
     data = hf_zip_bytes({"models/acme/tiny/w.bin": os.urandom(500)}, compression=0)
@@ -470,9 +465,9 @@ def test_file_limits_names_and_count(client, admin, db_session, sample_challenge
 
 
 def test_public_files_count_in_the_projected_package(
-    client, admin, db_session, sample_challenge, monkeypatch
+    workspaces_on, client, admin, db_session, sample_challenge, monkeypatch
 ):
-    _environments_on(db_session, sample_challenge)
+    workspaces_on(sample_challenge)
     task = _task(db_session, sample_challenge)
     monkeypatch.setitem(FALLBACK_LIMITS["assets"], "zip_max_bytes", 10)
     public = _put_file(client, admin, task, "big.csv", b"x" * 20)

@@ -65,6 +65,24 @@ def ready_execution_environment(request, monkeypatch):
     monkeypatch.setattr("services.notebook_mode.nanocolab_enabled", lambda: True)
 
 
+@pytest.fixture
+def workspaces_on(db_session, monkeypatch):
+    """Turns workspaces on for a competition's current owners; call it again after adding
+    stages. NanoColab counts as on without a client, so nothing calls it."""
+    from services import environment_service
+
+    monkeypatch.setattr(environment_service, "nanocolab_enabled", lambda: True)
+
+    def turn_on(challenge):
+        challenge.workspace_setting.enabled = True
+        for owner in environment_service.workspace_owners(challenge):
+            env = owner.environment() or environment_service.new_environment(owner)
+            env.enabled = True
+        db_session.commit()
+
+    return turn_on
+
+
 @pytest.fixture(autouse=True)
 def offline_resolver(monkeypatch):
     """Saving an environment resolves its pins with uv over the network; tests never do."""

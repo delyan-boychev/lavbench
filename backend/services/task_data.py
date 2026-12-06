@@ -8,7 +8,7 @@ import os
 import time
 from typing import Any
 
-from models import Submission, Task, db
+from models import Environment, Submission, Task, db
 from services import hf_zip
 from services.submission_status import ACTIVE_STATUSES
 from utils.cache_utils import cache_lock
@@ -132,17 +132,22 @@ def sweep_task_dirs(now: float | None = None) -> int:
     return removed
 
 
-def readiness_by_task(tasks: list[Task]) -> dict[str, list[str]]:
+def readiness_by_task(
+    tasks: list[Task], environments: dict[str, Environment | None] | None = None
+) -> dict[str, list[str]]:
     """Codes that refuse submissions, per task: the stored ones, the scoring files a task lacks
     (labels.parquet, and a file task's baseline_submission.parquet), and for a notebook task
     what the platform lacks or an environment image not built yet; the derived ones are never
-    stored. The environments come from one query, so a list costs no query per task."""
+    stored. The environments come from one query (or the caller's ``task_environments``), so a
+    list costs no query per task."""
     from services.environment_service import task_environments
     from services.notebook_mode import environment_ready, notebook_mode_problem
 
     platform = notebook_mode_problem()
     notebook_tasks = [task for task in tasks if not task.is_file_mode]
-    envs = task_environments(notebook_tasks) if notebook_tasks and platform is None else {}
+    envs = environments
+    if envs is None:
+        envs = task_environments(notebook_tasks) if notebook_tasks and platform is None else {}
     result = {}
     for task in tasks:
         codes = {c for c in task.problem_codes or [] if isinstance(c, str)}
@@ -164,10 +169,12 @@ def readiness_problems(task: Task) -> list[str]:
     return readiness_by_task([task])[str(task.id)]
 
 
-def problem_codes_by_task(tasks: list[Task]) -> dict[str, list[str]]:
+def problem_codes_by_task(
+    tasks: list[Task], environments: dict[str, Environment | None] | None = None
+) -> dict[str, list[str]]:
     """Readiness problems plus one staff see without a refusal: an HF ZIP missing from the
     server (e.g. after a restore)."""
-    result = readiness_by_task(tasks)
+    result = readiness_by_task(tasks, environments)
     for task in tasks:
         if task.hf_zip_sha256 and not os.path.isfile(hf_zip.hf_zip_path(str(task.hf_zip_sha256))):
             result[str(task.id)] = sorted({*result[str(task.id)], "ERR_HF_ZIP_MISSING"})

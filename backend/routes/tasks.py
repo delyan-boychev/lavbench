@@ -71,6 +71,7 @@ from services.file_submission import (
 )
 from services.notebook_mode import notebook_mode_available, notebook_mode_unavailable
 from services.scoring import end_as_too_large, receive_output
+from services.stage_service import task_stage_refusal
 from services.submission_service import (
     UPLOAD_PATH,
     create_submission,
@@ -360,20 +361,10 @@ def create_task(
     public_eval_percentage = form.public_eval_percentage
     max_submissions_per_period = form.max_submissions_per_period
     submission_period_hours = form.submission_period_hours
-    stage_id = form.stage_id
-    if stage_id == "":
-        stage_id = None
-
-    if stage_id:
-        st = Stage.query.filter_by(id=stage_id, challenge_id=challenge_id).first()
-        if not st:
-            return err("ERR_INVALID_STAGE_ID", 400)
-    else:
-        regular_stage_count = Stage.query.filter_by(
-            challenge_id=challenge_id, is_test=False
-        ).count()
-        if regular_stage_count > 0:
-            return err("ERR_STAGE_REQUIRED", 400)
+    stage_id = form.stage_id or None
+    refused = task_stage_refusal(challenge_id, stage_id)
+    if refused:
+        return refused
 
     locked = environment_service.task_files_locked(challenge, [stage_id])
     if locked:
@@ -595,16 +586,22 @@ def _environment_change_blocked(
         )
     ):
         return err("ERR_TASK_FOLDER_TAKEN", 409)
-    if moved and environment_service.environments_on(task.challenge):
+    if moved:
         return _projected_after_move(task, target_stage)
     return None
 
 
-def _projected_after_move(task: Task, target_stage: Any) -> tuple[FlaskResponse, int] | None:
-    """The target owner's package caps and HF conflicts with the task moved in; the caller
-    holds the target owner's lock until the move commits."""
+def _target_owner(task: Task, target_stage: Any) -> environment_service.Owner:
     stage = db.session.get(Stage, target_stage) if target_stage else None
-    owner = environment_service.Owner(challenge=task.challenge, stage=stage)
+    return environment_service.Owner(challenge=task.challenge, stage=stage)
+
+
+def _projected_after_move(task: Task, target_stage: Any) -> tuple[FlaskResponse, int] | None:
+    """The target owner's package caps and HF conflicts with the task moved in, when it has
+    workspaces; the caller holds the target owner's lock until the move commits."""
+    owner = _target_owner(task, target_stage)
+    if not environment_service.workspaces_on(owner.environment()):
+        return None
     tasks = [each for each in owner.tasks() if str(each.id) != str(task.id)] + [task]
     try:
         check_projected(tasks, task)
@@ -637,7 +634,9 @@ def update_task(
     task = db.get_or_404(Task, task_id)
     target_stage = _target_stage(task, form, form.model_fields_set)
     with contextlib.ExitStack() as move_lock:
-        if _moved(task, target_stage) and environment_service.environments_on(task.challenge):
+        if _moved(task, target_stage) and environment_service.workspaces_on(
+            _target_owner(task, target_stage).environment()
+        ):
             # Held from the projected checks to the commit, so two moves cannot both pass
             if not move_lock.enter_context(store_lock(owner_lock(task, target_stage or ""))):
                 return busy()
@@ -750,8 +749,6 @@ def _update_task(
     if "submission_period_hours" in fields:
         task.submission_period_hours = form.submission_period_hours
     if "stage_id" in fields:
-        from models import Stage
-
         stage_id_val = form.stage_id
         if stage_id_val == "":
             stage_id_val = None
@@ -779,20 +776,11 @@ def _update_task(
                 update_savepoint.rollback()
                 return err("ERR_CANNOT_MOVE_HAS_MANUAL_POINTS", 400)
 
-        if stage_id_val:
-            st = Stage.query.filter_by(id=stage_id_val, challenge_id=task.challenge_id).first()
-            if not st:
-                update_savepoint.rollback()
-                return err("ERR_INVALID_STAGE_ID", 400)
-            task.stage_id = stage_id_val
-        else:
-            regular_stage_count = Stage.query.filter_by(
-                challenge_id=task.challenge_id, is_test=False
-            ).count()
-            if regular_stage_count > 0:
-                update_savepoint.rollback()
-                return err("ERR_STAGE_REQUIRED", 400)
-            task.stage_id = None
+        refused = task_stage_refusal(task.challenge_id, stage_id_val)
+        if refused:
+            update_savepoint.rollback()
+            return refused
+        task.stage_id = stage_id_val
 
     task_upload_dir = os.path.join(current_app.config["UPLOAD_FOLDER"], f"task_{task.id}")
     os.makedirs(task_upload_dir, exist_ok=True)
@@ -1120,10 +1108,11 @@ def submit_task(
     """Submit code cells for execution under a specific task."""
     task = db.get_or_404(Task, task_id)
     role = request.user["role"]
-    if not task.is_file_mode and UPLOAD_PATH not in submit_paths(task, task.challenge, role):
+    env = environment_service.environment_for_task(task)
+    if not task.is_file_mode and UPLOAD_PATH not in submit_paths(task, env, role):
         return err("ERR_EMERGENCY_UPLOAD_DISABLED", 403)
     # A competitor's upload in a workspace round is the emergency path
-    in_workspace = role == "competitor" and environment_service.workspaces_on(task.challenge)
+    in_workspace = role == "competitor" and environment_service.workspaces_on(env)
     result = create_submission(
         task,
         task.challenge,
@@ -1404,8 +1393,8 @@ def _save_upload(field: str, directory: str, name: str) -> _SavedUpload | ErrorR
 def submit_file(task_id: Any) -> tuple[SubmitResponse, int] | ErrorResult:
     """Emergency path: upload submission.parquet and solution.ipynb while the admin allows it."""
     task = db.get_or_404(Task, task_id)
-    paths = submit_paths(task, task.challenge, request.user["role"])
-    if task.is_file_mode and UPLOAD_PATH not in paths:
+    env = environment_service.environment_for_task(task)
+    if task.is_file_mode and UPLOAD_PATH not in submit_paths(task, env, request.user["role"]):
         return err("ERR_EMERGENCY_UPLOAD_DISABLED", 403)
     blocked = _file_task_gate(task)
     if blocked:
@@ -1460,7 +1449,8 @@ def set_emergency_upload(task_id: Any, json: EmergencyUploadSchema) -> dict[str,
     """Let a task of a workspace round take direct uploads during a nanoColab outage."""
     task = db.get_or_404(Task, task_id)
     # A notebook task outside a workspace round takes uploads anyway
-    if not task.is_file_mode and not environment_service.workspaces_on(task.challenge):
+    in_workspace = environment_service.workspaces_on(environment_service.environment_for_task(task))
+    if not task.is_file_mode and not in_workspace:
         return err("ERR_EMERGENCY_NOT_APPLICABLE", 409)
     if json.enabled and not json.reason:
         return err("ERR_REASON_REQUIRED", 400)

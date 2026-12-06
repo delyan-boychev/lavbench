@@ -118,6 +118,14 @@ DEFAULT_ERROR_MESSAGES = {
     "ERR_POINTS_OUT_OF_BOUNDS": "Points must be between 0 and 100.",
     "ERR_INVALID_STAGE_ID": "Invalid stage_id for this challenge.",
     "ERR_STAGE_REQUIRED": "Task must be assigned to a stage when the competition has stages.",
+    "ERR_STAGE_HAS_TASKS": (
+        "This stage still has tasks. Move them to another stage or delete them, then delete "
+        "the stage."
+    ),
+    "ERR_TASKS_NEED_STAGE": (
+        "The competition has tasks without a stage. Create a stage for them first: a test "
+        "stage cannot hold them."
+    ),
     "ERR_TOO_MANY_FILES": "You can upload a maximum of 5 files per task.",
     "ERR_INVALID_LABELS_SCHEMA": "Invalid labels.parquet schema.",
     "ERR_LABELS_PARSE_FAILED": "Failed to parse labels.parquet.",

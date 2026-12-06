@@ -157,10 +157,16 @@ def import_challenge_from_dict(
         {key: workspace[key] for key in IMPORTED_CHOICE}
     )
 
+    stage_ids = {s_data.get("id") for s_data, _, _ in parsed_stages} - {None}
     for t_data in data.get("tasks", []):
+        if not t_data.get("title"):
+            continue
         folder = t_data.get("folder_name")
-        if t_data.get("title") and not (isinstance(folder, str) and is_valid_folder_name(folder)):
+        if not (isinstance(folder, str) and is_valid_folder_name(folder)):
             raise ValueError(f"Invalid folder_name in import: {folder!r}")
+        # The rule of stages_of: once there are stages, every task belongs to one
+        if parsed_stages and t_data.get("stage_id") not in stage_ids:
+            raise ValueError("Every imported task needs one of the imported stages.")
 
     challenge = Challenge(
         title=title,

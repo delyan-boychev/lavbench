@@ -61,6 +61,7 @@ from services.nanocolab_problems import (
     nanocolab_error,
     sync_failed,
 )
+from services.stage_service import stages_of
 from utils.cache_utils import cache_lock, get_cached, get_coordination_client, set_cached
 from utils.dates import parse_iso_utc, to_tz_iso, utcnow
 from utils.error_utils import err, with_retry_after
@@ -173,14 +174,11 @@ def nanocolab_enabled() -> bool:
     return bool(Config.NANOCOLAB_API_URL)
 
 
-def environments_on(challenge: Challenge) -> bool:
-    """The competition's workspace setting is on, so task data ships in a package."""
-    return bool(challenge.workspace_setting.enabled)
-
-
-def workspaces_on(challenge: Challenge) -> bool:
-    """Students of this competition work in nanoColab workspaces."""
-    return nanocolab_enabled() and environments_on(challenge)
+def workspaces_on(env: Environment | None) -> bool:
+    """Students of the environment's owner work in nanoColab workspaces, so its tasks' data
+    ships in a package; pass the owner's environment (``Owner.environment``,
+    ``environment_for_task`` or ``task_environments`` for many)."""
+    return nanocolab_enabled() and env is not None and bool(env.enabled)
 
 
 def owner_of(env: Environment) -> Owner:
@@ -192,11 +190,7 @@ def owner_of(env: Environment) -> Owner:
 
 def workspace_owners(challenge: Challenge) -> list[Owner]:
     """Every stage of the competition, or the competition itself when it has none."""
-    stages = (
-        Stage.query.filter_by(challenge_id=challenge.id)
-        .order_by(Stage.start_time, Stage.stage_number)
-        .all()
-    )
+    stages = stages_of(challenge.id)
     if not stages:
         return [Owner(challenge=challenge, stage=None)]
     return [Owner(challenge=challenge, stage=stage) for stage in stages]
@@ -904,24 +898,30 @@ def apply_workspace_setting(challenge: Challenge, actor_id: Any = None) -> None:
     """Derive every unpublished environment of the competition from its setting, then sync."""
     setting = challenge.workspace_setting
     owners = workspace_owners(challenge)
-    staged = owners[0].stage is not None
-    if staged:
-        # Tasks without a stage still run in the competition's own environment
-        owners.append(Owner(challenge=challenge, stage=None))
+    dropped = _drop_competition_environment(challenge) if owners[0].stage is not None else []
     to_sync = []
     for owner in owners:
         env = owner.environment(for_update=True) or new_environment(owner)
         if not env.is_published:
             _derive(env, owner, setting, actor_id)
-            if staged and owner.stage is None:
-                # Once the competition has stages, its own environment has no workspaces
-                env.enabled = False
         if needs_sync(env):
             to_sync.append(env)
     db.session.commit()
     for env in to_sync:
         enqueue_sync(env.id)
+    cancel_events(dropped, "The competition's tasks moved into its stages")
     publish_environment_update(challenge.id)
+
+
+def _drop_competition_environment(challenge: Challenge) -> list[str]:
+    """Once a competition has stages they own its tasks, so its own environment goes; a
+    published one cannot exist, since the first stage is refused then. Returns its event."""
+    env = Owner(challenge=challenge, stage=None).environment(for_update=True)
+    if env is None or env.is_published:
+        return []
+    event_ids = synced_external_ids([env])
+    db.session.delete(env)
+    return event_ids
 
 
 def stage_choice_values(env: Environment) -> dict[str, Any]:
@@ -1566,7 +1566,7 @@ def launch_workspace(task: Task, user_id: Any) -> dict[str, Any] | ErrorResult:
     """
     owner = owner_of_task(task)
     env = owner.environment()
-    if env is None or not env.enabled:
+    if env is None or not workspaces_on(env):
         return err("ERR_ENVIRONMENT_NOT_ENABLED", 409)
     now = utcnow()
     if not env.is_published or not owner.start <= now < owner.ends_at:
@@ -1649,7 +1649,7 @@ def published_environment(task: Task) -> Environment | ErrorResult:
     if not nanocolab_enabled():
         return err("ERR_NANOCOLAB_DISABLED", 404)
     env = environment_for_task(task)
-    if env is None or not env.enabled or not env.is_published:
+    if env is None or not workspaces_on(env) or not env.is_published:
         return err("ERR_TASK_NOT_WORKSPACE_BACKED", 409)
     return env
 

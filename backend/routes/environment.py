@@ -455,7 +455,7 @@ def get_task_environment(task_id: Any) -> dict[str, Any] | ErrorResult:
         return task
     owner = envs.owner_of_task(task)
     env = owner.environment()
-    if env is None or not env.enabled:
+    if env is None or not envs.workspaces_on(env):
         return err("ERR_ENVIRONMENT_NOT_ENABLED", 409)
     timezone = owner.challenge.timezone or "UTC"
     body = {
@@ -522,7 +522,7 @@ def restart_task_environment(task_id: Any) -> tuple[dict[str, Any], int] | Error
         return task
     owner = envs.owner_of_task(task)
     env = owner.environment()
-    if env is None or not env.enabled:
+    if env is None or not envs.workspaces_on(env):
         return err("ERR_ENVIRONMENT_NOT_ENABLED", 409)
     if envs.student_status(env, owner) in ("not_open", "closed"):
         return err("ERR_ENVIRONMENT_NOT_OPEN", 409)

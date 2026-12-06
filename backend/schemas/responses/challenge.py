@@ -55,7 +55,6 @@ class ChallengeResponse(BaseModel):
     num_tasks: int = 0
     deadline_grace_period_seconds: int = 180
     workspace: WorkspaceSettingResponse | None = None
-    workspaces_enabled: bool = False
     notebook_runs_available: bool = Field(
         default=True,
         description="Notebook tasks can run; without evaluation workers or nanoColab, file only",

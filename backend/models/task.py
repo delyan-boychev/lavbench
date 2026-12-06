@@ -91,36 +91,29 @@ class Task(db.Model):  # type: ignore[misc, name-defined]
     def is_file_mode(self) -> bool:
         return bool(self.evaluation_mode == "file")
 
-    @property
-    def hf_applies(self) -> bool:
-        """HF data reaches a notebook run's sandbox, and a file task only through workspaces."""
-        if not self.is_file_mode:
-            return True
-        from services.environment_service import environments_on
-
-        return self.challenge is not None and environments_on(self.challenge)
-
     def _window(self, view_role: str) -> dict[str, Any] | None:
         from services.contest_rules import task_window
 
         challenge = self.challenge
         return task_window(self, challenge).to_dict(view_role) if challenge is not None else None
 
-    def _submit_paths(self, view_role: str) -> list[str]:
-        from services.submission_service import submit_paths
-
-        return submit_paths(self, self.challenge, view_role) if self.challenge else []
-
     def to_dict(
         self,
         view_role: str = "competitor",
         locks: dict[str, bool] | None = None,
         problems: list[str] | None = None,
+        environments: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Serialize the task; when listing many, pass ``locks`` from ``task_locks`` and staff
-        ``problems`` from ``problem_codes_by_task``."""
+        """Serialize the task; when listing many, pass ``locks`` from ``task_locks``, staff
+        ``problems`` from ``problem_codes_by_task`` and ``environments`` from
+        ``task_environments``."""
+        from services.environment_service import task_environments, workspaces_on
+        from services.submission_service import submit_paths
         from services.task_data import problem_codes_by_task, problem_fields
 
+        if environments is None:
+            environments = task_environments([self])
+        env = environments[str(self.id)]
         if locks is None:
             from services.task_locks import task_locks
 
@@ -215,7 +208,8 @@ class Task(db.Model):  # type: ignore[misc, name-defined]
             "baseline_notebook_path": self.baseline_notebook_path if show_internal else None,
             "solution_notebook_path": self.solution_notebook_path if show_internal else None,
             "hf_folders": list(self.hf_folders or []),
-            "hf_applies": self.hf_applies,
+            # HF data reaches a notebook run's sandbox, and a file task only through workspaces
+            "hf_applies": not self.is_file_mode or workspaces_on(env),
             "hf_unpacked_bytes": self.hf_unpacked_bytes,
             "hf_file_count": self.hf_file_count,
             "hf_zip_sha256": self.hf_zip_sha256 if show_internal else None,
@@ -230,7 +224,7 @@ class Task(db.Model):  # type: ignore[misc, name-defined]
             "stage_id": self.stage_id,
             "submission_deadline": window["closes_at"] if window else None,
             "window": window,
-            "submit_paths": self._submit_paths(view_role),
+            "submit_paths": submit_paths(self, env, view_role),
         }
 
 
