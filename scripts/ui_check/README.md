@@ -93,11 +93,11 @@ capture phases (`capture.py`):
 | `live` | a long-running submission | live log streaming, the admin kill button and its confirmation, the queue with a running item |
 | `actions` | (runs once each) | final selection saved, manual points saved, backup created, competitor registered, CSV import, leaderboard updating live over SSE |
 | `frozen` | emergency freeze on | frozen challenge, submit blocked |
-| `grace` | stage deadline just passed, a submission made in grace | the grace timer and the grace submission in the list |
+| `grace` | stage deadline just passed, a submission made in grace | the grace timer, the grace submission in the list, and the staff list with the grace badge and no Finalize (jury) |
 | `archived` | empty challenge archived (runs while the grace window closes) | login refused for its competitor |
 | `after-grace` | grace window over | the grace submission still viewable, submission closed after the deadline, the stage finalize modal (jury; the admin sees no Finalize) |
-| `ended` | the jury's points entered, the stage final with results revealed, the challenge ended | the challenge finalize modal (jury), the ended challenge, stage results revealed to competitors, private stage scores for the jury |
-| `final` | challenge finalised, results revealed | final leaderboards (private scores visible to the jury), locked submissions, read-only manual points |
+| `ended` | the jury's points entered, the stage final with results revealed, the challenge ended and its grace over | the challenge finalize modal (jury), the ended challenge, stage results revealed to competitors, private stage scores for the jury |
+| `final` | challenge finalised, results revealed | final leaderboards (private scores visible to the jury), locked submissions, read-only manual points, the staff list with the published results (admin, jury) |
 
 ## Reviewing
 

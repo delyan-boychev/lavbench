@@ -44,7 +44,7 @@ every action by commit SHA and are checked with zizmor. Run the dependency check
 locally with:
 
 ```bash
-cd backend && pip-audit -r requirements.txt
+cd backend && pip-audit -r requirements.txt && pip-audit -r dev-requirements.txt && pip-audit -r evaluator-requirements.txt
 cd ../frontend && npm run audit:security
 ```
 

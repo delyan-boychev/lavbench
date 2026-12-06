@@ -184,6 +184,8 @@ python3 scripts/translate_gemini.py --check
 
 # Dependencies (when requirements or package.json change)
 pip-audit -r backend/requirements.txt
+pip-audit -r backend/dev-requirements.txt
+pip-audit -r backend/evaluator-requirements.txt
 cd frontend && npm run audit:security
 ```
 
@@ -200,7 +202,7 @@ Depending on the change, also:
 | `comment-style` | `check_comments.py` (advisory — never a required check) |
 | `frontend-comment-style` | `npm run lint:comments` (advisory — never a required check) |
 | `backend-types` | `mypy backend/ --no-incremental` |
-| `dependency-security` | `pip-audit` on the backend requirements, `npm run audit:security`, and a Trivy repository scan |
+| `dependency-security` | `pip-audit` on the three backend locks (`requirements.txt`, `dev-requirements.txt`, `evaluator-requirements.txt`), `npm run audit:security`, and a Trivy repository scan |
 | `frontend-lint` | `npm run lint` |
 | `frontend-format` | `npm run format:check` |
 | `frontend-tests` | `npm run test:coverage` |

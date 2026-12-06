@@ -249,7 +249,7 @@ For tasks incorporating subjective or qualitative evaluation (e.g., code efficie
 
 ### Finalizing a Stage or the Competition
 
-1. Open **Manage Competitions & Tasks**. A stage that has ended shows **Finalize** on its row; a competition that has ended shows **Finalize** on its card, available once every stage is finalized.
+1. Open **Manage Competitions & Tasks**. Each competition and stage shows the badge of its window as the server reports it (for example **Grace period**, **Results pending** or **Results published**). Once the deadline and its grace period are over, a stage shows **Finalize** on its row and the competition shows **Finalize** on its card. The competition does not wait for its stages to be finalized, and its test stage never counts.
 2. Click **Finalize**. A dialog opens over the list (**Finalize Stage** or **Finalize Competition** with its title).
 3. Choose with the switch whether competitors see the results now (for a stage: **Reveal results and points to competitors (otherwise finalization is jury-internal only)**, on by default; for the competition: **Reveal private scores and competitor identities immediately**, off by default).
 4. Click **Finalize Stage** or **Finalize** to confirm, or **Cancel**.

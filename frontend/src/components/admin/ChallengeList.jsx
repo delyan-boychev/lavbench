@@ -23,6 +23,7 @@ import {
 import { useDeleteTask } from '../../hooks/useTaskMutations';
 import { useAdminChallengesQuery } from '../../hooks/useAdminChallengesQuery';
 import Badge from '../ui/Badge';
+import WindowBadge from '../ui/WindowBadge';
 import Button from '../ui/Button';
 import { buttonClassName } from '../ui/buttonStyles';
 import FileDropZone from '../ui/FileDropZone';
@@ -700,28 +701,11 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
                   <div>
                     <h2 className="text-lg font-bold text-white flex items-center gap-2">
                       {c.title}
-                      {(() => {
-                        const now = new Date();
-                        const start = c.start_time ? new Date(c.start_time) : null;
-                        const end = c.end_time ? new Date(c.end_time) : null;
-                        let compStatus;
-                        if (c.is_archived) {
-                          compStatus = 'archived';
-                        } else if (c.is_frozen) {
-                          compStatus = 'frozen';
-                        } else if (c.scores_finalized && c.reveal_results) {
-                          compStatus = 'public';
-                        } else if (c.scores_finalized && !c.reveal_results) {
-                          compStatus = 'internal';
-                        } else if (start && now < start) {
-                          compStatus = 'future';
-                        } else if (end && now > end) {
-                          compStatus = 'grading';
-                        } else {
-                          compStatus = 'active';
-                        }
-                        return <Badge status={compStatus} />;
-                      })()}
+                      {c.is_archived ? (
+                        <Badge status="archived" />
+                      ) : (
+                        <WindowBadge window={c.window} />
+                      )}
                     </h2>
                     <p className="text-xs text-slate-400 mt-1">
                       {c.description || t('admin.no_description')}
@@ -762,8 +746,7 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
                       </Button>
                     )}
 
-                    {(c.scores_finalized ||
-                      (c.end_time ? new Date(c.end_time) <= new Date() : false)) && (
+                    {(c.scores_finalized || c.window?.state === 'closed') && (
                       <Button
                         variant="accent"
                         onClick={() => handleDownloadSubmissionsZip(c.id, c.title)}
@@ -801,22 +784,11 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
                         </Button>
                       </>
                     )}
-                    {isJury &&
-                      !c.scores_finalized &&
-                      (c.end_time ? new Date(c.end_time) <= new Date() : false) && (
-                        <Button
-                          variant="accent"
-                          onClick={() => handleFinalizeSetup(c)}
-                          disabled={c.stages && c.stages.some((st) => !st.is_finalized)}
-                          title={
-                            c.stages && c.stages.some((st) => !st.is_finalized)
-                              ? t('leaderboard.finalize_disabled_tooltip')
-                              : ''
-                          }
-                        >
-                          {t('admin.finalize_short', 'Finalize')}
-                        </Button>
-                      )}
+                    {isJury && !c.scores_finalized && c.window?.state === 'closed' && (
+                      <Button variant="accent" onClick={() => handleFinalizeSetup(c)}>
+                        {t('admin.finalize_short', 'Finalize')}
+                      </Button>
+                    )}
                     <Button
                       variant="secondary"
                       onClick={() => handleExportChallenge(c.id, c.title)}
@@ -962,24 +934,7 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
                               {formatDateTime(st.start_time, c.timezone)} {t('common.to')}{' '}
                               {formatDateTime(st.end_time, c.timezone)}
                             </span>
-                            {(() => {
-                              const now = new Date();
-                              const start = new Date(st.start_time);
-                              const end = new Date(st.end_time);
-                              let stageStatus;
-                              if (st.is_finalized && st.reveal_results) {
-                                stageStatus = 'public';
-                              } else if (st.is_finalized && !st.reveal_results) {
-                                stageStatus = 'internal';
-                              } else if (now < start) {
-                                stageStatus = 'future';
-                              } else if (now > end) {
-                                stageStatus = 'grading';
-                              } else {
-                                stageStatus = 'active';
-                              }
-                              return <Badge status={stageStatus} />;
-                            })()}
+                            <WindowBadge window={st.window} />
                           </div>
                           <div className="flex flex-wrap gap-2">
                             <Button
@@ -990,17 +945,15 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
                             >
                               {t('admin.stages.edit')}
                             </Button>
-                            {isJury &&
-                              !st.is_finalized &&
-                              (st.end_time ? new Date(st.end_time) <= new Date() : false) && (
-                                <Button
-                                  variant="accent"
-                                  className="py-1 px-2.5"
-                                  onClick={() => initFinalizeStage(c.id, st)}
-                                >
-                                  {t('admin.stages.finalize')}
-                                </Button>
-                              )}
+                            {isJury && !st.is_finalized && st.window?.state === 'closed' && (
+                              <Button
+                                variant="accent"
+                                className="py-1 px-2.5"
+                                onClick={() => initFinalizeStage(c.id, st)}
+                              >
+                                {t('admin.stages.finalize')}
+                              </Button>
+                            )}
                             {st.is_finalized && (
                               <Button
                                 variant="secondary"
@@ -1019,7 +972,7 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
 
                             {(c.scores_finalized ||
                               st.is_finalized ||
-                              (st.end_time ? new Date(st.end_time) <= new Date() : false)) && (
+                              st.window?.state === 'closed') && (
                               <Button
                                 variant="accent"
                                 className="py-1 px-2.5"
