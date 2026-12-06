@@ -1,7 +1,7 @@
 """submission executed notebook
 
 Revision ID: 20261207_01
-Revises: 20261206_01
+Revises: 20261206_02
 Create Date: 2026-12-07 00:00:00
 """
 
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20261207_01"
-down_revision: str | Sequence[str] | None = "20261206_01"
+down_revision: str | Sequence[str] | None = "20261206_02"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
