@@ -65,6 +65,12 @@ def uuid7() -> uuid.UUID:
     return uuid.UUID(int=value | _UUID7_FLAGS)
 
 
+def new_id() -> str:
+    """A new primary key: a UUIDv7 as the string GUID loads, so the identity key of a new row
+    equals the one of the same row loaded again."""
+    return str(uuid7())
+
+
 class GUID(TypeDecorator[Any]):
     """Platform-independent GUID type.
     Uses PostgreSQL's UUID type, otherwise uses CHAR(36), storing as standard UUID strings.

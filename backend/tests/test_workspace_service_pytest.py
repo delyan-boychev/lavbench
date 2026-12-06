@@ -7,7 +7,7 @@ import pytest
 from config import Config
 from services import workspace_service as ws
 from tests.helpers.nanocolab_fake import install
-from utils.cache_utils import delete_cached
+from utils.cache_utils import delete_cached, get_redis_client
 
 
 def _row(server="RUNNING", **extra):
@@ -169,6 +169,56 @@ def test_two_thousand_students_are_two_pages_fetched_once(app, fake):
         again = ws.live_workspaces(external_id)
     assert (len(live.rows), len(again.rows), live.stale) == (2000, 2000, False)
     assert fake.calls.count(list_call) == 2
+
+
+class _Spy:
+    """A Redis client that records every command it is sent."""
+
+    def __init__(self, real, sent):
+        self._real, self._sent = real, sent
+
+    def __getattr__(self, name):
+        method = getattr(self._real, name)
+
+        def call(*args, **kwargs):
+            self._sent.append((name, *args))
+            return method(*args, **kwargs)
+
+        return call
+
+
+def test_a_card_reads_only_the_head_and_its_own_row(app, fake, monkeypatch):
+    fake, external_id = fake
+    fake._create(external_id, ["u2", "u3"])
+    with app.app_context():
+        ws.live_workspaces(external_id)
+        sent = []
+        real = get_redis_client()
+        monkeypatch.setattr(ws, "get_redis_client", lambda: _Spy(real, sent))
+        card = ws.live_workspaces(external_id, ["u2"])
+    assert (set(card.rows), card.stale, card.fresh_status) == ({"u2"}, False, True)
+    assert sent == [("hmget", ws._list_key(external_id), ["head", "u:u2"])]
+
+
+def test_an_action_rewrites_only_its_row_and_a_refresh_the_whole_list(app, fake, monkeypatch):
+    fake, external_id = fake
+    fake._create(external_id, ["u2", "u3"])
+    key = ws._list_key(external_id)
+    with app.app_context():
+        ws.live_workspaces(external_id)
+        r = get_redis_client()
+        before = r.hgetall(key)
+        changed = {**ws.live_workspaces(external_id, ["u2"]).rows["u2"], "restarted": True}
+        ws._remember(external_id, {"u2": changed})
+        after = r.hgetall(key)
+        assert {k for k in after if after[k] != before[k]} == {b"u:u2"}
+        # The next read lists u3 no more, and its field goes with the old copy
+        gone = next(w for w, row in fake.workspaces.items() if row["external_user_id"] == "u3")
+        del fake.workspaces[gone]
+        monkeypatch.setattr(ws, "LIST_FRESH_SECONDS", -1)
+        ws.live_workspaces(external_id)
+        assert set(r.hkeys(key)) == {b"head", b"u:u1", b"u:u2"}
+        assert 0 < r.ttl(key) <= ws.LIST_KEEP_SECONDS
 
 
 def test_bulk_concurrency_never_exceeds_the_calls_of_one_process(monkeypatch):

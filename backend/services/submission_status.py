@@ -29,25 +29,29 @@ BUILDING_ENV = "building_env"
 RUNNING_INFERENCE = "running_inference"
 EVALUATING = "evaluating"
 # Why a run failed: stopped by a person, or by the platform (enqueue failure, never picked
-# up, lost worker, file sync, GPU, Docker, image build or a failing evaluator). A platform
-# failure never counts toward a quota (R16, R60, Q22)
+# up, lost worker, file sync, GPU, Docker, environment image or a failing evaluator). A
+# platform failure never counts toward a quota (R16, R60, Q22)
 KILLED = "killed"
 INFRA_FAILURE = "failed_infra"
 FAILURE_DETAILS: tuple[str, ...] = (KILLED, INFRA_FAILURE)
 
 # ── Failure codes ──
-# Why a failed run failed, for a one-line verdict: a worker reports WORKER_FAILURE_CODES or
-# gpu_unavailable, the score step invalid_output, metric_missing, evaluator_error or
-# scoring_error, and failure_code() adds killed and platform
+# Why a failed run failed, for a one-line verdict: a worker reports WORKER_FAILURE_CODES,
+# gpu_unavailable or worker_capacity, the score step invalid_output, metric_missing,
+# evaluator_error or scoring_error, and failure_code() adds killed and platform
 EVALUATOR_ERROR = "evaluator_error"
 SCORING_ERROR = "scoring_error"
 GPU_UNAVAILABLE = "gpu_unavailable"
+# A worker refused a run whose stage needs more memory, CPUs or another GPU than it gives
+WORKER_CAPACITY = "worker_capacity"
 # What a worker may report: never a scoring verdict, which only the server reaches
 WORKER_FAILURE_CODES: tuple[str, ...] = ("timeout", "memory", "runtime_error", "missing_output")
 # What a worker may report with failed_infra: a platform failure, which uses no quota
-_WORKER_PLATFORM_CODES = frozenset({GPU_UNAVAILABLE})
+_WORKER_PLATFORM_CODES = frozenset({GPU_UNAVAILABLE, WORKER_CAPACITY})
+# Platform failures of the server's scoring: a new run of the same output fails the same way
+NON_RETRYABLE_PLATFORM_CODES = frozenset({EVALUATOR_ERROR, SCORING_ERROR})
 # Platform failures that keep their own verdict instead of "platform"
-_PLATFORM_VERDICTS = frozenset({EVALUATOR_ERROR, SCORING_ERROR, GPU_UNAVAILABLE})
+_PLATFORM_VERDICTS = NON_RETRYABLE_PLATFORM_CODES | _WORKER_PLATFORM_CODES
 _DETAIL_FAILURE_CODES = {KILLED: "killed", INFRA_FAILURE: "platform"}
 
 
@@ -63,9 +67,9 @@ def failure_code(
 ) -> str | None:
     """The verdict of a failed run: a kill or platform failure, else what was reported.
 
-    A failing evaluator, an unexpected scoring error or a GPU no worker could allocate ends a
-    run as ``failed_infra`` (it uses no quota) but keeps its own verdict, so students and
-    staff see which step failed.
+    A failing evaluator, an unexpected scoring error, a GPU no worker could allocate or a
+    worker too small for the stage ends a run as ``failed_infra`` (it uses no quota) but keeps
+    its own verdict, so students and staff see which step failed.
     """
     if status != FAILED:
         return None

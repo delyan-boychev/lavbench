@@ -189,6 +189,59 @@ describe('AdminPanel – challenge selection states', () => {
   });
 });
 
+describe('AdminPanel – create competition', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useAuth.mockReturnValue({ currentUser: { id: 1, username: 'admin', role: 'admin' } });
+    useApp.mockReturnValue({ ...baseAppContext });
+    global.EventSource = makeEventSource({});
+  });
+
+  const open = async () => {
+    renderWithProviders(<AdminPanel />);
+    await act(async () =>
+      fireEvent.click(screen.getByRole('button', { name: 'Create Competition' })),
+    );
+  };
+
+  const submit = async (limits = []) => {
+    fireEvent.change(screen.getByLabelText(/^Competition Title/), { target: { value: 'Cup' } });
+    fireEvent.change(screen.getByLabelText(/^Start Time/), {
+      target: { value: '2027-05-01T09:00' },
+    });
+    fireEvent.change(screen.getByLabelText(/^End Time/), {
+      target: { value: '2027-05-02T09:00' },
+    });
+    for (const [label, value] of limits) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    }
+    await act(async () => fireEvent.submit(screen.getByLabelText(/^Competition Title/).form));
+    return api.post.mock.calls.find(([url]) => url === '/challenges')[1];
+  };
+
+  it('starts the run limits empty and leaves them to the server', async () => {
+    await open();
+    for (const label of [/^Daily Limits/, /^Time limit override/]) {
+      expect(screen.getByLabelText(label)).toHaveValue(null);
+      expect(screen.getByLabelText(label)).toHaveAttribute('placeholder', 'Server default');
+    }
+    const body = await submit();
+    expect(body).not.toHaveProperty('max_eval_requests');
+    expect(body).not.toHaveProperty('time_limit_sec');
+    // The switches keep their visible starting state
+    expect(body).toMatchObject({ title: 'Cup', double_blind: true, is_frozen: false });
+  });
+
+  it('sends the run limits the admin fills in', async () => {
+    await open();
+    const body = await submit([
+      [/^Daily Limits/, '4'],
+      [/^Time limit override/, '90'],
+    ]);
+    expect(body).toMatchObject({ max_eval_requests: 4, time_limit_sec: 90 });
+  });
+});
+
 describe('AdminPanel – system status tab', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -223,36 +276,32 @@ describe('AdminPanel – system status tab', () => {
   });
 });
 
-describe('AdminPanel – isChallengeStarted logic', () => {
-  it('returns true when challenge start_time is in the past', () => {
-    const challenges = [{ id: 1, start_time: '2020-01-01T00:00:00Z' }];
-    const isChallengeStarted = (challengeId) => {
-      if (!challengeId) return false;
-      const challenge = challenges.find((c) => c.id.toString() === challengeId.toString());
-      if (!challenge || !challenge.start_time) return false;
-      return new Date() >= new Date(challenge.start_time);
-    };
-    expect(isChallengeStarted(1)).toBe(true);
+describe('AdminPanel – the jury roster lock follows the server window', () => {
+  async function openRegistrations({ window, start_time }) {
+    useAuth.mockReturnValue({ currentUser: { id: 2, username: 'jury', role: 'jury' } });
+    const challenge = { ...mockChallenge, start_time, window };
+    useApp.mockReturnValue({
+      ...baseAppContext,
+      challenges: [challenge],
+      selectedChallenge: challenge,
+    });
+    renderWithProviders(<AdminPanel />);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    fireEvent.click(screen.getByText('Competitor Registrations'));
+  }
+
+  it('locks once the server says the competition started, whatever this clock says', async () => {
+    await openRegistrations({ window: { state: 'open' }, start_time: '2099-01-01T00:00:00Z' });
+    expect(await screen.findByPlaceholderText('Search by alias only...')).toBeInTheDocument();
   });
 
-  it('returns false when challenge start_time is in the future', () => {
-    const challenges = [{ id: 2, start_time: '2099-01-01T00:00:00Z' }];
-    const isChallengeStarted = (challengeId) => {
-      if (!challengeId) return false;
-      const challenge = challenges.find((c) => c.id.toString() === challengeId.toString());
-      if (!challenge || !challenge.start_time) return false;
-      return new Date() >= new Date(challenge.start_time);
-    };
-    expect(isChallengeStarted(2)).toBe(false);
-  });
-
-  it('returns false for null/missing challengeId', () => {
-    const isChallengeStarted = (challengeId) => {
-      if (!challengeId) return false;
-      return true;
-    };
-    expect(isChallengeStarted(null)).toBe(false);
-    expect(isChallengeStarted(undefined)).toBe(false);
-    expect(isChallengeStarted('')).toBe(false);
+  it('stays open while the server says not started, whatever this clock says', async () => {
+    await openRegistrations({
+      window: { state: 'not_started' },
+      start_time: '2020-01-01T00:00:00Z',
+    });
+    expect(await screen.findByPlaceholderText('Search competitor...')).toBeInTheDocument();
   });
 });

@@ -13,11 +13,12 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from tests.helpers.environment import TEST_ENVIRONMENT_IMAGE
 from utils.dates import utcnow
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from models import Challenge, Submission, Task, User, db
+from models import Challenge, Environment, Submission, Task, User, db
 from services.evaluation import EvaluationError, evaluate_predictions, validate_parquet_schema
 from utils.auth_utils import generate_token
 
@@ -52,6 +53,9 @@ class TestUnifiedParquetEvaluation:
             is_frozen=False,
         )
         db.session.add(self.challenge)
+        db.session.commit()
+        # A run gets its environment's compute; a run without one fails as a platform error
+        db.session.add(Environment(challenge_id=self.challenge.id, cpu_cores=1, memory_gib=4))
         db.session.commit()
 
         self.competitor = User(
@@ -124,7 +128,11 @@ class TestUnifiedParquetEvaluation:
                 return_value=True,
             ),
             patch("tasks.task_modules.submission_runner._get_client", return_value=MagicMock()),
-            patch("tasks.task_modules.image_builder.ensure_task_image", return_value=True),
+            patch(
+                "tasks.task_modules.submission_runner.ensure_environment_image",
+                return_value=TEST_ENVIRONMENT_IMAGE,
+            ),
+            patch("tasks.task_modules.submission_runner.note_use"),
             patch("tasks.task_modules.submission_runner.run_sandbox", side_effect=sandbox),
             patch("tasks.app", self.app),
         ):
@@ -145,7 +153,11 @@ class TestUnifiedParquetEvaluation:
                 return_value=True,
             ),
             patch("tasks.task_modules.submission_runner._get_client", return_value=MagicMock()),
-            patch("tasks.task_modules.image_builder.ensure_task_image", return_value=True),
+            patch(
+                "tasks.task_modules.submission_runner.ensure_environment_image",
+                return_value=TEST_ENVIRONMENT_IMAGE,
+            ),
+            patch("tasks.task_modules.submission_runner.note_use"),
             patch("tasks.task_modules.submission_runner.run_sandbox", side_effect=sandbox),
             patch("tasks.score_submission.apply_async") as score_job,
             patch("tasks.app", self.app),

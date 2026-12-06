@@ -27,7 +27,13 @@ function useWorkerFacts(updatedAt, timeZone) {
       ? worker.vram_gb != null
         ? `${worker.gpu_type} (${formatGigabytes(worker.vram_gb, locale)})`
         : worker.gpu_type
-      : t('status.workers.no_gpu');
+      : t(worker.type === 'gpu' ? 'status.workers.gpu_type_unset' : 'status.workers.no_gpu');
+    // A notebook worker reports what one run gets; the server matches stages against it
+    const sandbox = worker.queues.includes('gpu_queue')
+      ? worker.gpu_sandbox
+      : worker.queues.includes('cpu_queue')
+        ? worker.cpu_sandbox
+        : undefined;
     return {
       problem: problem
         ? t('status.workers.last_problem', {
@@ -84,6 +90,20 @@ function useWorkerFacts(updatedAt, timeZone) {
           value: worker.ram_gb != null ? formatGigabytes(worker.ram_gb, locale) : na,
         },
         { key: 'gpu', label: t('status.workers.gpu'), value: gpu },
+        ...(sandbox === undefined
+          ? []
+          : [
+              {
+                key: 'run',
+                label: t('status.workers.per_run'),
+                value: sandbox
+                  ? t('status.workers.per_run_value', {
+                      memory: sandbox.memory_gib,
+                      cpus: sandbox.cpu_cores,
+                    })
+                  : na,
+              },
+            ]),
       ],
     };
   };

@@ -23,6 +23,7 @@ import {
 import { useDeleteTask } from '../../hooks/useTaskMutations';
 import { useAdminChallengesQuery } from '../../hooks/useAdminChallengesQuery';
 import Badge from '../ui/Badge';
+import WindowBadge from '../ui/WindowBadge';
 import Button from '../ui/Button';
 import { buttonClassName } from '../ui/buttonStyles';
 import FileDropZone from '../ui/FileDropZone';
@@ -34,6 +35,8 @@ import { Plus, AlertTriangle } from 'lucide-react';
 import CompetitionFields from './CompetitionFields';
 import FinalizeDialog from './FinalizeDialog';
 import { useFinalizeStatusQuery } from '../../hooks/useFinalizeStatusQuery';
+import StageEnvironmentSection from './StageEnvironmentSection';
+import TimesLockedNotice from './TimesLockedNotice';
 import WorkspaceSettingsSection from './WorkspaceSettingsSection';
 import WorkspacesPanel from './WorkspacesPanel';
 import {
@@ -42,7 +45,12 @@ import {
   workspacesOffered,
 } from '../../hooks/useEnvironmentQuery';
 import { useFieldErrors } from '../../hooks/useFieldErrors';
-import { workspaceDraft, workspacePayload } from '../../utils/workspaceSetting';
+import {
+  stageEnvironmentDraft,
+  stageEnvironmentPayload,
+  workspaceDraft,
+  workspacePayload,
+} from '../../utils/workspaceSetting';
 import { formatDateTime, toDateTimeLocal } from '../../utils/formatDate';
 import { saveBlob } from '../../utils/download';
 import { useApiError, useTaskProblemText } from '../../hooks/useApiError';
@@ -108,6 +116,12 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
     start_time: '',
     end_time: '',
   });
+  // The edited stage's environment and compute, null until its environment row arrives
+  const [stageEnv, setStageEnv] = useState(
+    /** @type {import('../../utils/workspaceSetting').StageEnvironmentDraft | null} */ (null),
+  );
+  const [stageEnvSnapshot, setStageEnvSnapshot] = useState('');
+  const stageEnvErrors = useFieldErrors('environment.');
 
   // Views read the list's copies, which refetch after an extension moves the end
   const latest = (challenge) =>
@@ -120,16 +134,34 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
   const editedStage =
     editingStage &&
     (stageChallenge?.stages?.find((st) => st.id === editingStage.id) || editingStage);
+  // Fixed times show the server's latest values, which Extend may have moved, and are never sent
+  const stageTimesLocked = Boolean(editedStage?.times_locked);
+  const challengeEditValue =
+    editingChallenge && editedChallenge?.times_locked
+      ? {
+          ...editingChallenge,
+          start_time: editedChallenge.start_time,
+          end_time: editedChallenge.end_time,
+          times_locked: true,
+          can_extend: editedChallenge.can_extend,
+        }
+      : editingChallenge;
 
-  const workspaceCatalog = useWorkspaceCatalogQuery(isAdmin && Boolean(editingChallenge));
-  const workspaceList = useEnvironmentListQuery(editingChallenge?.id, {
-    enabled: isAdmin && workspacesOffered(workspaceCatalog),
-  });
-  const workspaceLocked = workspaceList.data
-    ? workspaceList.data.setting_locked
-    : workspaceList.isError
-      ? false
-      : null;
+  const workspaceCatalog = useWorkspaceCatalogQuery(
+    isAdmin && Boolean(editingChallenge || editingStage),
+  );
+  // The competition form lists every environment; the stage form reads its stage's row
+  const workspaceList = useEnvironmentListQuery(
+    editingChallenge?.id ?? (editingStage ? stageChallengeId : null),
+    { enabled: isAdmin && workspacesOffered(workspaceCatalog) },
+  );
+  // Null while the list loads or after it failed keeps the fields disabled: unknown is not unlocked
+  const listedLock = (/** @type {string} */ key) =>
+    workspaceList.data ? workspaceList.data[key] : null;
+  const listFailed = workspaceList.isError && !workspaceList.data;
+  const retryList = () => workspaceList.refetch();
+  const workspaceLocked = listedLock('setting_locked');
+  const environmentLocked = listedLock('environment_locked');
 
   /** @param {any} challenge @param {{ workspace?: boolean }} [options] */
   const openEditChallenge = (challenge, { workspace = false } = {}) => {
@@ -278,6 +310,7 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
     setStageChallengeId(challenge.id);
     setStageChallengeAtOpen(challenge);
     setEditingStage(null);
+    setStageEnv(null);
     const form = {
       title: '',
       stage_number: '',
@@ -294,6 +327,8 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
     setStageChallengeId(challenge.id);
     setStageChallengeAtOpen(challenge);
     setEditingStage(stage);
+    setStageEnv(null);
+    stageEnvErrors.reset();
     const form = {
       title: stage.title || '',
       stage_number:
@@ -306,7 +341,18 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
     setStageForm(form);
     setStageSnapshot(JSON.stringify(form));
   };
-  const stageDirty = JSON.stringify(stageForm) !== stageSnapshot;
+  const stageEnvRow =
+    editingStage && !editingChallenge
+      ? workspaceList.data?.environments.find((env) => env.stage_id === editingStage.id)
+      : undefined;
+  // The draft starts from the row once the list arrives, during render so it never flickers
+  if (isAdmin && stageEnvRow && stageEnv === null) {
+    const draft = stageEnvironmentDraft(stageEnvRow);
+    setStageEnv(draft);
+    setStageEnvSnapshot(JSON.stringify(draft));
+  }
+  const stageEnvChanged = stageEnv !== null && JSON.stringify(stageEnv) !== stageEnvSnapshot;
+  const stageDirty = JSON.stringify(stageForm) !== stageSnapshot || stageEnvChanged;
 
   const closeStageForm = () => {
     setIsCreatingStage(false);
@@ -321,6 +367,18 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
 
   const handleSaveCreateStage = async (e) => {
     e.preventDefault();
+    // The server moves a competition's tasks into its first stage
+    const moving = stageChallenge?.stages?.length ? 0 : (stageChallenge?.tasks?.length ?? 0);
+    if (
+      moving > 0 &&
+      !(await confirm({
+        title: t('admin.confirm.first_stage_title'),
+        message: t('admin.confirm.first_stage_message', { count: moving }),
+        confirmText: t('admin.confirm.first_stage_confirm'),
+      }))
+    ) {
+      return;
+    }
     const payload = {
       title: stageForm.title,
       stage_number: stageForm.stage_number ? parseInt(stageForm.stage_number) : null,
@@ -346,10 +404,13 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
       title: stageForm.title,
       stage_number: stageForm.stage_number ? parseInt(stageForm.stage_number) : null,
     };
-    // Unchanged times stay out: the form drops their seconds, which would move a locked window
-    for (const key of ['start_time', 'end_time']) {
+    // Unchanged times stay out: the form drops their seconds, which would move the window
+    for (const key of stageTimesLocked ? [] : ['start_time', 'end_time']) {
       if (stageForm[key] !== toDateTimeLocal(editedStage[key])) payload[key] = stageForm[key];
     }
+    // Only an admin's change is sent: the jury may not set it, and a published stage refuses it
+    if (isAdmin && stageEnvChanged) payload.environment = stageEnvironmentPayload(stageEnv);
+    stageEnvErrors.reset();
     try {
       const res = await updateStageAct({
         challengeId: stageChallengeId,
@@ -363,6 +424,7 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
         showApiError(res.data, 'admin.notifications.stage_update_failed');
       }
     } catch (error) {
+      stageEnvErrors.capture(error);
       showApiError(error, 'admin.notifications.network_error_update_stage');
     }
   };
@@ -529,9 +591,12 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
     if (isUpdatingChallenge) return;
     const body = { ...editingChallenge };
     delete body.workspace;
-    // As for stages, unchanged times stay out of the update
+    // As for stages, unchanged or fixed times stay out of the update
     for (const key of ['start_time', 'end_time']) {
-      if (toDateTimeLocal(body[key]) === toDateTimeLocal(editedChallenge[key])) {
+      if (
+        editedChallenge.times_locked ||
+        toDateTimeLocal(body[key]) === toDateTimeLocal(editedChallenge[key])
+      ) {
         delete body[key];
       }
     }
@@ -575,10 +640,10 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
           autoFocus={!revealWorkspace}
         >
           <CompetitionFields
-            value={editingChallenge}
+            value={challengeEditValue}
             onChange={(patch) => setEditingChallenge({ ...editingChallenge, ...patch })}
             idPrefix="edit"
-            testStage={editingChallenge.stages?.find((s) => s.is_test)}
+            testStage={editedChallenge?.stages?.find((s) => s.is_test)}
             errors={fieldErrors.errors}
             onFieldEdit={fieldErrors.clear}
           />
@@ -589,7 +654,11 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
             timezone={editingChallenge.timezone || 'UTC'}
             environments={workspaceList.data?.environments}
             settingLocked={workspaceLocked}
+            environmentLocked={environmentLocked}
+            listFailed={listFailed}
+            onRetryList={retryList}
             hasStages={(editingChallenge.stages?.length ?? 0) > 0}
+            differences={editedChallenge?.workspace?.test_stage_differences}
             reveal={revealWorkspace}
             errors={workspaceErrors.errors}
             onFieldEdit={workspaceErrors.clear}
@@ -606,6 +675,7 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
           onSubmit={isCreatingStage ? handleSaveCreateStage : handleSaveUpdateStage}
           onCancel={closeStageForm}
           dirty={stageDirty}
+          errors={stageEnvErrors.errors}
           submitLabel={
             isCreatingStage
               ? t('admin.stages.create_stage_btn')
@@ -630,18 +700,30 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
             <InputField
               label={t('admin.stages.start_time_label')}
               type="datetime-local"
-              value={stageForm.start_time}
+              value={
+                stageTimesLocked ? toDateTimeLocal(editedStage.start_time) : stageForm.start_time
+              }
               onChange={(e) => setStageForm({ ...stageForm, start_time: e.target.value })}
+              disabled={stageTimesLocked}
               required
             />
             <InputField
               label={t('admin.stages.end_time_label')}
               type="datetime-local"
-              value={stageForm.end_time}
+              value={stageTimesLocked ? toDateTimeLocal(editedStage.end_time) : stageForm.end_time}
               onChange={(e) => setStageForm({ ...stageForm, end_time: e.target.value })}
+              disabled={stageTimesLocked}
               required
             />
           </div>
+          {stageTimesLocked && (
+            <TimesLockedNotice
+              owner={editedStage}
+              challengeId={stageChallengeId}
+              stageId={editedStage.id}
+              timezone={stageChallenge?.timezone || 'UTC'}
+            />
+          )}
           {stageChallenge?.workspace?.enabled && (
             <Notice>
               {t('admin.stages.workspace_hint')}{' '}
@@ -656,6 +738,18 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
                 </button>
               )}
             </Notice>
+          )}
+          {isAdmin && editingStage && (
+            <StageEnvironmentSection
+              draft={stageEnv}
+              onChange={setStageEnv}
+              row={stageEnvRow}
+              catalog={workspaceCatalog}
+              listFailed={listFailed}
+              onRetryList={retryList}
+              errors={stageEnvErrors.errors}
+              onFieldEdit={stageEnvErrors.clear}
+            />
           )}
         </FormView>
       ) : (
@@ -700,28 +794,11 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
                   <div>
                     <h2 className="text-lg font-bold text-white flex items-center gap-2">
                       {c.title}
-                      {(() => {
-                        const now = new Date();
-                        const start = c.start_time ? new Date(c.start_time) : null;
-                        const end = c.end_time ? new Date(c.end_time) : null;
-                        let compStatus;
-                        if (c.is_archived) {
-                          compStatus = 'archived';
-                        } else if (c.is_frozen) {
-                          compStatus = 'frozen';
-                        } else if (c.scores_finalized && c.reveal_results) {
-                          compStatus = 'public';
-                        } else if (c.scores_finalized && !c.reveal_results) {
-                          compStatus = 'internal';
-                        } else if (start && now < start) {
-                          compStatus = 'future';
-                        } else if (end && now > end) {
-                          compStatus = 'grading';
-                        } else {
-                          compStatus = 'active';
-                        }
-                        return <Badge status={compStatus} />;
-                      })()}
+                      {c.is_archived ? (
+                        <Badge status="archived" />
+                      ) : (
+                        <WindowBadge window={c.window} />
+                      )}
                     </h2>
                     <p className="text-xs text-slate-400 mt-1">
                       {c.description || t('admin.no_description')}
@@ -762,8 +839,7 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
                       </Button>
                     )}
 
-                    {(c.scores_finalized ||
-                      (c.end_time ? new Date(c.end_time) <= new Date() : false)) && (
+                    {(c.scores_finalized || c.window?.state === 'closed') && (
                       <Button
                         variant="accent"
                         onClick={() => handleDownloadSubmissionsZip(c.id, c.title)}
@@ -801,22 +877,11 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
                         </Button>
                       </>
                     )}
-                    {isJury &&
-                      !c.scores_finalized &&
-                      (c.end_time ? new Date(c.end_time) <= new Date() : false) && (
-                        <Button
-                          variant="accent"
-                          onClick={() => handleFinalizeSetup(c)}
-                          disabled={c.stages && c.stages.some((st) => !st.is_finalized)}
-                          title={
-                            c.stages && c.stages.some((st) => !st.is_finalized)
-                              ? t('leaderboard.finalize_disabled_tooltip')
-                              : ''
-                          }
-                        >
-                          {t('admin.finalize_short', 'Finalize')}
-                        </Button>
-                      )}
+                    {isJury && !c.scores_finalized && c.window?.state === 'closed' && (
+                      <Button variant="accent" onClick={() => handleFinalizeSetup(c)}>
+                        {t('admin.finalize_short', 'Finalize')}
+                      </Button>
+                    )}
                     <Button
                       variant="secondary"
                       onClick={() => handleExportChallenge(c.id, c.title)}
@@ -962,24 +1027,7 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
                               {formatDateTime(st.start_time, c.timezone)} {t('common.to')}{' '}
                               {formatDateTime(st.end_time, c.timezone)}
                             </span>
-                            {(() => {
-                              const now = new Date();
-                              const start = new Date(st.start_time);
-                              const end = new Date(st.end_time);
-                              let stageStatus;
-                              if (st.is_finalized && st.reveal_results) {
-                                stageStatus = 'public';
-                              } else if (st.is_finalized && !st.reveal_results) {
-                                stageStatus = 'internal';
-                              } else if (now < start) {
-                                stageStatus = 'future';
-                              } else if (now > end) {
-                                stageStatus = 'grading';
-                              } else {
-                                stageStatus = 'active';
-                              }
-                              return <Badge status={stageStatus} />;
-                            })()}
+                            <WindowBadge window={st.window} />
                           </div>
                           <div className="flex flex-wrap gap-2">
                             <Button
@@ -990,17 +1038,15 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
                             >
                               {t('admin.stages.edit')}
                             </Button>
-                            {isJury &&
-                              !st.is_finalized &&
-                              (st.end_time ? new Date(st.end_time) <= new Date() : false) && (
-                                <Button
-                                  variant="accent"
-                                  className="py-1 px-2.5"
-                                  onClick={() => initFinalizeStage(c.id, st)}
-                                >
-                                  {t('admin.stages.finalize')}
-                                </Button>
-                              )}
+                            {isJury && !st.is_finalized && st.window?.state === 'closed' && (
+                              <Button
+                                variant="accent"
+                                className="py-1 px-2.5"
+                                onClick={() => initFinalizeStage(c.id, st)}
+                              >
+                                {t('admin.stages.finalize')}
+                              </Button>
+                            )}
                             {st.is_finalized && (
                               <Button
                                 variant="secondary"
@@ -1019,7 +1065,7 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
 
                             {(c.scores_finalized ||
                               st.is_finalized ||
-                              (st.end_time ? new Date(st.end_time) <= new Date() : false)) && (
+                              st.window?.state === 'closed') && (
                               <Button
                                 variant="accent"
                                 className="py-1 px-2.5"
@@ -1039,7 +1085,8 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
                               variant="danger"
                               className="py-1 px-2.5"
                               onClick={() => handleDeleteStage(c.id, st.id, st.title)}
-                              disabled={isDeletingStage}
+                              disabled={isDeletingStage || Boolean(st.times_locked)}
+                              title={st.times_locked ? t('admin.stages.delete_locked') : undefined}
                               isLoading={isDeletingStage}
                             >
                               {t('admin.stages.delete')}

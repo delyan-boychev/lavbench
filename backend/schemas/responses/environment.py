@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -25,15 +25,33 @@ class EnvironmentStatusResponse(BaseModel):
     fetched_at: str | None = None
 
 
+class StageDifferenceResponse(BaseModel):
+    stage_title: str
+    differs: list[Literal["python_version", "packages", "compute"]]
+
+
 class WorkspaceSettingResponse(BaseModel):
     enabled: bool
     auto_publish: bool
-    image_id: str
-    profile_id: str
-    cpu_cores: int
-    memory_gib: int
+    python_version: str
+    requirements: str
+    profile_id: str | None = Field(description="Null until nanoColab has confirmed the machine")
+    cpu_cores: int | None
+    memory_gib: int | None
+    gpu_type: str | None = None
     workspace_gib: int
     archive_until: str | None = None
+    test_stage_differences: list[StageDifferenceResponse] = Field(
+        default_factory=list,
+        description="Contest stages whose environment or compute differs from the test stage's",
+    )
+
+
+class EnvironmentBuildResponse(BaseModel):
+    state: Literal["NONE", "WAITING", "QUEUED", "BUILDING", "TESTING", "READY", "FAILED"]
+    error_code: str | None = None
+    error: str | None = None
+    digest: str | None = Field(None, description="The built image, pinned by digest")
 
 
 class EnvironmentResponse(BaseModel):
@@ -44,9 +62,18 @@ class EnvironmentResponse(BaseModel):
     enabled: bool
     auto_publish: bool
     published_at: str | None = None
+    follows_default: bool = Field(
+        description="The stage uses the competition's environment and compute"
+    )
+    locked: bool = Field(
+        description="The environment and compute are frozen: published, or the stage started"
+    )
+    python_version: str
+    requirements: str
+    profile_id: str | None = Field(description="Null until nanoColab has confirmed the machine")
     compute_kind: str
-    cpu_cores: int
-    memory_gib: int
+    cpu_cores: int | None
+    memory_gib: int | None
     workspace_gib: int
     data_gib: int
     disk_gib: int
@@ -55,12 +82,12 @@ class EnvironmentResponse(BaseModel):
     )
     gpu_type: str | None = None
     image_id: str
-    image_name: str | None = None
     image_digest: str | None = None
+    build: EnvironmentBuildResponse
     archive_until: str
-    max_attendance: int
+    max_attendance: int | None = Field(description="Unknown until nanoColab sends its limits")
     starts_at: str
-    ends_at: str
+    closes_at: str = Field(description="When the workspaces close: the end plus the grace")
     asset_version: str | None = None
     folders: list[str | None]
     status: EnvironmentStatusResponse
@@ -72,23 +99,17 @@ class EnvironmentResponse(BaseModel):
 
 class EnvironmentListResponse(BaseModel):
     environments: list[EnvironmentResponse]
-    setting_locked: bool
+    setting_locked: bool = Field(description="Every stage is published")
+    environment_locked: bool = Field(description="Every stage's environment and compute are frozen")
 
     model_config = RESPONSE_CONFIG
 
 
-class WorkspacePackageResponse(BaseModel):
+class PythonVersionResponse(BaseModel):
+    version: str = Field(description="The minor version an environment stores, e.g. 3.12")
+    python: str = Field(description="The exact Python of nanoColab's base")
     name: str
-    version: str
-
-
-class WorkspaceImageResponse(BaseModel):
-    image_id: str
-    name: str
-    description: str = ""
-    packages: list[WorkspacePackageResponse] = []
     default: bool = False
-    digest: str | None = None
 
 
 class WorkspaceProfileResponse(BaseModel):
@@ -96,6 +117,7 @@ class WorkspaceProfileResponse(BaseModel):
     name: str
     cpu_cores: int
     memory_gib: int
+    default: bool = Field(description="The profile an empty choice gets")
 
 
 class WorkspaceSizeResponse(BaseModel):
@@ -106,13 +128,13 @@ class WorkspaceSizeResponse(BaseModel):
 
 class WorkspaceImagesResponse(BaseModel):
     available: bool
-    images: list[WorkspaceImageResponse]
+    python_versions: list[PythonVersionResponse]
     profiles: list[WorkspaceProfileResponse]
-    workspace_gib: WorkspaceSizeResponse
-    auto_publish_lead_hours: int
-    limits: dict[str, Any] = Field(
-        description="nanoColab's GET /v1/limits as last cached, or its built-in defaults"
+    gpu_types: list[str]
+    workspace_gib: WorkspaceSizeResponse | None = Field(
+        description="nanoColab's range; null when it is not set up"
     )
+    auto_publish_lead_hours: int
 
     model_config = RESPONSE_CONFIG
 
@@ -231,10 +253,10 @@ class StudentWorkspaceResponse(BaseModel):
 class TaskEnvironmentResponse(BaseModel):
     status: str
     overdue: bool = False
-    folder_name: str | None = None
+    folder_name: str
     open_path: str
     starts_at: str
-    ends_at: str
+    closes_at: str = Field(description="When the workspace closes: the end plus the grace")
     workspace: StudentWorkspaceResponse | None = Field(
         None, description="The live workspace, inside the window only"
     )

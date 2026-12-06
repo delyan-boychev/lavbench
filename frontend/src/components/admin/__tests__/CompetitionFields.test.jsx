@@ -7,12 +7,10 @@ const value = {
   title: 'Spring Cup',
   description: 'Machine learning',
   max_eval_requests: 5,
-  ram_limit_mb: null,
   time_limit_sec: 600,
   start_time: '2026-05-01T09:00:00Z',
   end_time: '2026-05-03T18:00:00Z',
   timezone: 'Europe/Sofia',
-  gpu_required: false,
   is_frozen: false,
 };
 
@@ -76,7 +74,6 @@ describe('CompetitionFields', () => {
 
   it('gives the toggles ids from idPrefix', () => {
     const { container } = renderFields({ idPrefix: 'create' });
-    expect(container.querySelector('#create-gpu-req')).toBeInTheDocument();
     expect(container.querySelector('#create-double-blind')).toBeInTheDocument();
     expect(container.querySelector('#create-is-frozen')).toBeInTheDocument();
   });
@@ -84,7 +81,12 @@ describe('CompetitionFields', () => {
   it('defaults double-blind evaluation to on', () => {
     renderFields();
     expect(screen.getByLabelText('Double-Blind Evaluation')).toBeChecked();
-    expect(screen.getByLabelText('Requires GPU Workers')).not.toBeChecked();
+  });
+
+  it('leaves memory and GPU to the environment and compute', () => {
+    renderFields();
+    expect(screen.queryByText(/RAM Limit|Requires GPU/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/^Time limit override/)).toHaveValue(600);
   });
 
   it('patches only the edited field', () => {
@@ -96,6 +98,9 @@ describe('CompetitionFields', () => {
 
     fireEvent.change(screen.getByLabelText(/^Daily Limits/), { target: { value: '12' } });
     expect(onChange).toHaveBeenLastCalledWith({ max_eval_requests: 12 });
+    // A cleared limit is left out of the request
+    fireEvent.change(screen.getByLabelText(/^Daily Limits/), { target: { value: '' } });
+    expect(onChange).toHaveBeenLastCalledWith({ max_eval_requests: undefined });
 
     fireEvent.change(screen.getByLabelText(/^Test Stage Start/), {
       target: { value: '2026-04-20T10:00' },
@@ -117,5 +122,18 @@ describe('CompetitionFields', () => {
     fireEvent.change(screen.getByPlaceholderText('Search...'), { target: { value: 'Tokyo' } });
     fireEvent.click(screen.getByRole('option', { name: 'Asia/Tokyo' }));
     expect(onChange).toHaveBeenLastCalledWith({ timezone: 'Asia/Tokyo' });
+  });
+
+  it('greys out the times the API fixed, the competition and the test stage alike', () => {
+    renderFields({
+      value: { ...value, times_locked: true, can_extend: false },
+      testStage: { ...testStage, times_locked: true },
+    });
+    expect(screen.getByLabelText(/^Start Time/)).toBeDisabled();
+    expect(screen.getByLabelText(/^End Time/)).toBeDisabled();
+    expect(screen.getByLabelText(/^Test Stage Start/)).toBeDisabled();
+    expect(screen.getByLabelText(/^Test Stage End/)).toBeDisabled();
+    expect(screen.getByText(/grace period have passed/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Extend' })).not.toBeInTheDocument();
   });
 });

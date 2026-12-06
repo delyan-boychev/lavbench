@@ -11,17 +11,17 @@ import pytest
 import utils.worker_utils as wu
 from services.submission_status import WORKER_FAILURE_CODES
 from tasks.task_modules import submission_runner as sr
+from tests.helpers.environment import TEST_ENVIRONMENT_IMAGE
 
 
 def _base_metadata(**overrides):
     metadata = {
         "task_id": 456,
         "time_limit": 30,
-        "ram_limit": 4096,
-        "gpu_required": False,
-        "base_docker_image": "python:3.10-slim",
-        "apt_packages": "",
-        "pip_requirements": "",
+        "memory_gib": 4,
+        "cpu_cores": 1,
+        "gpu_type": None,
+        "environment_image": TEST_ENVIRONMENT_IMAGE,
         "challenge_id": 789,
         "user_code": "print('hello')",
         "submission_id": "sub_meta_1",
@@ -57,7 +57,8 @@ class TestRunEvalSubmissionMetadataMode:
 
         mocker.patch.object(sr, "check_docker_available", return_value=True)
         mocker.patch.object(sr, "_get_client", return_value=MagicMock())
-        mocker.patch("tasks.task_modules.image_builder.ensure_task_image", return_value=True)
+        mocker.patch.object(sr, "ensure_environment_image", return_value=TEST_ENVIRONMENT_IMAGE)
+        mocker.patch.object(sr, "note_use")
         mocker.patch.object(sr, "run_sandbox", return_value=(0, "", "", False))
         mocker.patch.object(sr, "sync_task_files_to_assets_cache", return_value=True)
         self.uploaded = []
@@ -161,7 +162,7 @@ class TestRunEvalSubmissionMetadataMode:
         mocker.patch.object(
             sr, "sync_task_files_to_assets_cache", wu.sync_task_files_to_assets_cache
         )
-        mocker.patch.object(Config, "TASK_IMAGES_DIR", str(tmp_path / "images"))
+        mocker.patch.object(Config, "TASK_CACHE_DIR", str(tmp_path / "cache"))
         mocker.patch.object(wu, "worker_request_headers", return_value={})
         urls = []
 
@@ -313,13 +314,17 @@ class TestRunEvalSubmissionMetadataMode:
         assert failed[0]["failure_code"] in WORKER_FAILURE_CODES
         self.upload.assert_not_called()
 
-    def test_build_failure_reports_failed_and_returns_none(self, mocker, tmp_path):
+    def test_unavailable_environment_image_is_an_infrastructure_failure(self, mocker, tmp_path):
         mock_report = self._setup_happy(mocker, tmp_path)
-        mocker.patch("tasks.task_modules.image_builder.ensure_task_image", return_value=False)
+        mocker.patch.object(
+            sr, "ensure_environment_image", side_effect=sr.EnvironmentImageError("pull failed")
+        )
         result = self._run(_base_metadata())
         assert result is None
         failed = self._reports_with_status(mock_report, "failed")
-        assert len(failed) >= 1
+        assert failed and failed[-1]["detailed_status"] == "failed_infra"
+        assert "environment image is not available: pull failed" in failed[-1]["logs"]
+        sr.run_sandbox.assert_not_called()
 
 
 class TestFileModeRunner:

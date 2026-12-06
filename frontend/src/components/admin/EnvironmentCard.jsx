@@ -3,14 +3,15 @@ import { useTranslation } from 'react-i18next';
 import Button from '../ui/Button';
 import Disclosure from '../ui/Disclosure';
 import SummaryList from '../ui/SummaryList';
+import EnvironmentBuild from './EnvironmentBuild';
 import EnvironmentStatus from './EnvironmentStatus';
-import ExtendEnvironmentModal from './ExtendEnvironmentModal';
+import ExtendEndButton from './ExtendEndButton';
 import WorkspaceList from './WorkspaceList';
 import { useApp } from '../../context/AppContext';
 import { useApiError } from '../../hooks/useApiError';
-import { useExtendEnvironment, usePublishEnvironment } from '../../hooks/useEnvironmentMutations';
-import { useFieldErrors } from '../../hooks/useFieldErrors';
+import { usePublishEnvironment } from '../../hooks/useEnvironmentMutations';
 import { formatDateTime } from '../../utils/formatDate';
+import { environmentSummary } from '../../utils/workspaceSetting';
 
 const TICK_MS = 30_000;
 
@@ -32,13 +33,13 @@ function phaseLine(env, t, timezone) {
     case 'published':
       return t('environment.view.phase.published', { start: at(env.starts_at) });
     case 'open':
-      return t('environment.view.phase.open', { end: at(env.ends_at) });
+      return t('environment.view.phase.open', { end: at(env.closes_at) });
     case 'ended':
       return t(
         env.published_at
           ? 'environment.view.phase.ended'
           : 'environment.view.phase.ended_unpublished',
-        { end: at(env.ends_at) },
+        { end: at(env.closes_at) },
       );
     default:
       return t('environment.view.phase.off');
@@ -58,15 +59,11 @@ export default function EnvironmentCard({ env, challenge, readOnly, refetchInter
   const { t } = useTranslation();
   const { confirm, showToast } = useApp();
   const { showApiError } = useApiError();
-  const extendErrors = useFieldErrors();
-  const [extending, setExtending] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const publish = usePublishEnvironment(challenge.id);
-  const extend = useExtendEnvironment(challenge.id);
   const timezone = challenge.timezone || 'UTC';
   const published = Boolean(env.published_at);
-  const endsAtMs = Date.parse(env.ends_at);
   const owner = challenge.stages?.find((stage) => stage.id === env.stage_id) || challenge;
   const title = env.stage_title || t('environment.view.competition');
 
@@ -76,27 +73,17 @@ export default function EnvironmentCard({ env, challenge, readOnly, refetchInter
     return () => clearInterval(timer);
   }, []);
 
-  // Re-render once the window closes, so Extend disappears when the backend would refuse it
-  useEffect(() => {
-    const remaining = endsAtMs - Date.now();
-    if (Number.isNaN(remaining) || remaining <= 0 || remaining > 2 ** 31 - 1) return undefined;
-    const timer = setTimeout(() => setNowMs(Date.now()), remaining + 50);
-    return () => clearTimeout(timer);
-  }, [endsAtMs]);
-
   const canPublish = !readOnly && env.enabled && !published && env.status?.state === 'ready';
-  const canExtend = !readOnly && env.enabled && published && nowMs < endsAtMs;
+  // The server says whether the end can still move: its clock, not this computer's
+  const canExtend = !readOnly && Boolean(owner.can_extend);
 
   const openWindow = t('environment.window_value', {
     start: formatDateTime(env.starts_at, timezone),
-    end: formatDateTime(env.ends_at, timezone),
+    end: formatDateTime(env.closes_at, timezone),
   });
-  const image = env.image_name || env.image_id || '—';
-  const machine = t('environment.resources_value', {
-    cpu: env.cpu_cores,
-    memory: env.memory_gib,
-    disk: env.disk_gib,
-  });
+  // The view loads no catalog, so the machine is named by its size
+  const runs = environmentSummary(env, undefined, t);
+  const disk = t('environment.disk_value', { disk: env.disk_gib });
   const folders = (env.folders || []).filter(Boolean);
 
   const handlePublish = async () => {
@@ -109,8 +96,8 @@ export default function EnvironmentCard({ env, challenge, readOnly, refetchInter
           <SummaryList
             className="grid grid-cols-1 gap-2"
             items={[
-              { key: 'image', label: t('environment.image'), value: image },
-              { key: 'machine', label: t('environment.setting.profile'), value: machine },
+              { key: 'environment', label: t('environment.environment'), value: runs },
+              { key: 'disk', label: t('environment.disk'), value: disk },
             ]}
           />
           <p>
@@ -134,18 +121,6 @@ export default function EnvironmentCard({ env, challenge, readOnly, refetchInter
     }
   };
 
-  const handleExtend = async (body) => {
-    extendErrors.reset();
-    try {
-      await extend.mutateAsync({ environmentId: env.id, ...body });
-      setExtending(false);
-      showToast(t('environment.extended'));
-    } catch (error) {
-      extendErrors.capture(error);
-      showApiError(error, 'environment.extend_failed');
-    }
-  };
-
   return (
     <div
       className="flex flex-col gap-4 border-t border-white/5 pt-5"
@@ -161,13 +136,13 @@ export default function EnvironmentCard({ env, challenge, readOnly, refetchInter
         {/* Readiness means nothing once a stage is over, and ended stages are no longer synced */}
         {env.phase !== 'ended' && <EnvironmentStatus status={env.status} nowMs={nowMs} />}
       </div>
+      <EnvironmentBuild env={env} readOnly={readOnly} />
       {env.enabled && (
         <>
           <SummaryList
             items={[
               { key: 'window', label: t('environment.window'), value: openWindow },
-              { key: 'image', label: t('environment.image'), value: image },
-              { key: 'machine', label: t('environment.setting.profile'), value: machine },
+              { key: 'disk', label: t('environment.disk'), value: disk },
               { key: 'places', label: t('environment.places'), value: env.max_attendance },
               {
                 key: 'folders',
@@ -204,15 +179,12 @@ export default function EnvironmentCard({ env, challenge, readOnly, refetchInter
             </Button>
           )}
           {canExtend && (
-            <Button
-              variant="secondary"
-              onClick={() => {
-                extendErrors.reset();
-                setExtending(true);
-              }}
-            >
-              {t('environment.extend')}
-            </Button>
+            <ExtendEndButton
+              challengeId={challenge.id}
+              stageId={env.stage_id}
+              currentEnd={owner.end_time}
+              timezone={timezone}
+            />
           )}
         </div>
       )}
@@ -222,17 +194,6 @@ export default function EnvironmentCard({ env, challenge, readOnly, refetchInter
           environmentId={env.id}
           timezone={timezone}
           refetchInterval={refetchInterval}
-        />
-      )}
-      {extending && (
-        <ExtendEnvironmentModal
-          currentEnd={owner.end_time}
-          timezone={timezone}
-          isPending={extend.isPending}
-          errors={extendErrors.errors}
-          onFieldEdit={extendErrors.clear}
-          onClose={() => setExtending(false)}
-          onSubmit={handleExtend}
         />
       )}
     </div>

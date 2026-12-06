@@ -7,9 +7,9 @@ import os
 import pytest
 
 from services.environment_package import PackageError, check_caps
-from services.nanocolab_limits import FALLBACK_LIMITS
+from tests.helpers.environment import LIMITS
 
-MAX_ENTRIES = FALLBACK_LIMITS["assets"]["files_max"]
+MAX_ENTRIES = LIMITS["assets"]["files_max"]
 
 BACKEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOCALES = os.path.join(BACKEND, "..", "frontend", "public", "locales")
@@ -63,7 +63,7 @@ def test_every_reason_has_a_text(language):
     assert all(texts[reason].strip() for reason in _reasons())
 
 
-def test_the_file_cap_sends_numbers_and_its_reason():
+def test_the_file_cap_sends_numbers_and_its_reason(nanocolab_limits):
     with pytest.raises(PackageError) as raised:
         check_caps(MAX_ENTRIES + 1, 0)
     assert raised.value.fields == {

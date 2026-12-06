@@ -37,15 +37,11 @@ import { useDiscardGuard } from '../hooks/useUnsavedChanges';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-/** A blank competition: in the browser's time zone, on CPU workers. */
+/** A blank competition, in the browser's time zone; the run limits are left to the server. */
 function newChallengeForm() {
   return {
     title: '',
     description: '',
-    max_eval_requests: 10,
-    ram_limit_mb: 8192,
-    time_limit_sec: 300,
-    gpu_required: false,
     start_time: '',
     end_time: '',
     is_frozen: false,
@@ -87,11 +83,11 @@ export default function AdminPanel() {
   const csvErrors = useFieldErrors();
   const [bulkResetChoices, setBulkResetChoices] = useState(null);
 
+  // The jury's roster locks once the server's window leaves not_started, never by this clock
   const isChallengeStarted = (challengeId) => {
     if (!challengeId) return false;
     const challenge = challenges.find((c) => c.id.toString() === challengeId.toString());
-    if (!challenge || !challenge.start_time) return false;
-    return new Date() >= new Date(challenge.start_time);
+    return Boolean(challenge?.window) && challenge.window.state !== 'not_started';
   };
 
   // Competition Creation (ChallengeConfig tab)

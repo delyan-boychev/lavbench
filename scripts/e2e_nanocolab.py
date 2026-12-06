@@ -19,6 +19,7 @@ from api_smoke_test import (
     FAIL,
     PASS,
     SCORED_BASELINE_IPYNB,
+    SMOKE_REQUIREMENTS,
     TINY_LABELS,
     Api,
     check,
@@ -115,10 +116,10 @@ def main() -> int:
     if not available:
         print(f"\nnanoColab is off, stopping: {len(PASS)} passed, {len(FAIL)} failed")
         return 1
-    images = catalog["images"]
     setting = {
         "enabled": True,
-        "image_id": next((i for i in images if i.get("default")), images[0])["image_id"],
+        "python_version": catalog["python_versions"][0]["version"],
+        "requirements": SMOKE_REQUIREMENTS,
         "profile_id": catalog["profiles"][0]["id"],
         "workspace_gib": catalog["workspace_gib"]["default"],
         "auto_publish": False,
@@ -132,7 +133,6 @@ def main() -> int:
             "start_time": iso(now - datetime.timedelta(minutes=5)),
             "end_time": iso(now + datetime.timedelta(hours=3)),
             "timezone": "UTC",
-            "gpu_required": False,
         },
     )
     cid = data.get("id", "") if isinstance(data, dict) else ""
@@ -196,6 +196,7 @@ def main() -> int:
     )
     # Workspaces are one competition-level setting; every stage derives its environment from it
     code, data = admin.send("PUT", f"/api/challenges/{cid}", {"workspace": setting})
+    # Saving resolves the pins and asks nanoColab to build the environment image
     check("save the workspace setting once", code == 200, str(data))
     code, env = stage_environment(admin, cid, sid)
     eid = env.get("id") or ""
@@ -208,7 +209,12 @@ def main() -> int:
         lambda d: d["status"]["state"] in ("ready", "problem"),
         args.ready_timeout,
     )
-    check("package uploaded, draft ready", env.get("status", {}).get("state") == "ready", str(env))
+    check(
+        "image built, package uploaded, draft ready",
+        env.get("build", {}).get("state") == "READY"
+        and env.get("status", {}).get("state") == "ready",
+        str(env),
+    )
     publish = f"/api/challenges/{cid}/environments/{eid}/publish"
     code, data = retry(lambda: admin.send("POST", publish), args.ready_timeout)
     check(

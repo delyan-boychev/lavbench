@@ -20,15 +20,12 @@ describe('EnvironmentService', () => {
 
   it('calls the environment actions and the student routes', () => {
     EnvironmentService.publish('c1', 'e1');
-    EnvironmentService.extend('c1', 'e1', { end_time: 'x', reason: 'y' });
+    EnvironmentService.retryBuild('c1', 'e1');
     EnvironmentService.getWorkspaces('c1', 'e1');
     EnvironmentService.getForTask('t1');
     EnvironmentService.launch('t1');
     expect(api.post).toHaveBeenCalledWith('/challenges/c1/environments/e1/publish');
-    expect(api.post).toHaveBeenCalledWith('/challenges/c1/environments/e1/extension', {
-      end_time: 'x',
-      reason: 'y',
-    });
+    expect(api.post).toHaveBeenCalledWith('/challenges/c1/environments/e1/build');
     expect(api.get).toHaveBeenCalledWith('/challenges/c1/environments/e1/workspaces');
     expect(api.get).toHaveBeenCalledWith('/tasks/t1/environment');
     expect(api.post).toHaveBeenCalledWith('/tasks/t1/environment/launch');

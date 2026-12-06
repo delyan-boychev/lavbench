@@ -12,11 +12,12 @@ import pandas as pd
 import pytest
 
 from config import Config
-from models import AuditLog, Environment, Stage, Task, WorkspaceSetting
+from models import AuditLog, Environment, Stage, Task
 from services import hf_zip
-from services.nanocolab_limits import FALLBACK_LIMITS
+from services.nanocolab_limits import LIMITS_KEY
 from tests.helpers.hf import CONFIG, hf_zip_bytes
 from utils.auth_utils import generate_token
+from utils.cache_utils import delete_cached
 from utils.dates import utcnow
 from utils.uploads import incoming_dir
 
@@ -55,11 +56,6 @@ def _task(db_session, challenge, title="BERT", folder="bert", mode="notebook", s
     db_session.add(task)
     db_session.commit()
     return task
-
-
-def _environments_on(db_session, challenge):
-    db_session.add(WorkspaceSetting(challenge_id=challenge.id, enabled=True, image_id="py"))
-    db_session.commit()
 
 
 def _publish(db_session, challenge):
@@ -267,9 +263,9 @@ def test_hf_data_locks_with_the_published_environment(client, admin, db_session,
 
 
 def test_the_same_folder_with_other_files_conflicts_in_one_environment(
-    client, admin, db_session, sample_challenge
+    workspaces_on, client, admin, db_session, sample_challenge
 ):
-    _environments_on(db_session, sample_challenge)
+    workspaces_on(sample_challenge)
     first = _task(db_session, sample_challenge)
     second = _task(db_session, sample_challenge, title="Second", folder="second")
     assert _put_zip(client, admin, first, hf_zip_bytes()).status_code == 200
@@ -285,9 +281,8 @@ def test_the_same_folder_with_other_files_conflicts_in_one_environment(
 
 
 def test_conflicts_only_count_within_the_same_environment_owner(
-    client, admin, db_session, sample_challenge
+    workspaces_on, client, admin, db_session, sample_challenge
 ):
-    _environments_on(db_session, sample_challenge)
     stages = []
     for number in (1, 2):
         stage = Stage(
@@ -300,6 +295,7 @@ def test_conflicts_only_count_within_the_same_environment_owner(
         db_session.add(stage)
         stages.append(stage)
     db_session.commit()
+    workspaces_on(sample_challenge)
     first = _task(db_session, sample_challenge, stage=stages[0])
     second = _task(db_session, sample_challenge, title="S2", folder="s2", stage=stages[1])
     assert _put_zip(client, admin, first, hf_zip_bytes()).status_code == 200
@@ -308,11 +304,11 @@ def test_conflicts_only_count_within_the_same_environment_owner(
 
 
 def test_the_projected_package_must_fit_the_caps(
-    client, admin, db_session, sample_challenge, monkeypatch
+    workspaces_on, client, admin, db_session, sample_challenge, nanocolab_limits
 ):
-    _environments_on(db_session, sample_challenge)
+    workspaces_on(sample_challenge)
     task = _task(db_session, sample_challenge)
-    monkeypatch.setitem(FALLBACK_LIMITS["assets"], "zip_max_bytes", 100)
+    nanocolab_limits(assets={"zip_max_bytes": 100})
     data = hf_zip_bytes({"models/acme/tiny/w.bin": os.urandom(500)}, compression=0)
     response = _put_zip(client, admin, task, data)
     assert response.status_code == 413
@@ -320,19 +316,28 @@ def test_the_projected_package_must_fit_the_caps(
     assert body["code"] == "ERR_ENVIRONMENT_PACKAGE_TOO_LARGE"
     assert "larger than" in body["error"]
     assert body["limit"]
-    monkeypatch.setitem(FALLBACK_LIMITS["assets"], "zip_max_bytes", 10**9)
-    monkeypatch.setitem(FALLBACK_LIMITS["assets"], "files_max", 2)
+    nanocolab_limits(assets={"zip_max_bytes": 10**9, "files_max": 2})
     many = hf_zip_bytes({f"datasets/acme/d/{i}.txt": b"x" for i in range(3)})
     response = _put_zip(client, admin, task, many)
     assert response.status_code == 413
     assert "3 files" in response.get_json()["error"]
 
 
+def test_without_nanocolab_limits_the_caps_wait_for_the_sync(
+    workspaces_on, client, admin, db_session, sample_challenge
+):
+    delete_cached(LIMITS_KEY)
+    workspaces_on(sample_challenge)
+    task = _task(db_session, sample_challenge)
+    # The sync and publish check the package once nanoColab has sent its limits
+    assert _put_zip(client, admin, task, hf_zip_bytes()).status_code == 200
+
+
 def test_without_environments_the_package_caps_do_not_apply(
-    client, admin, db_session, sample_challenge, monkeypatch
+    client, admin, db_session, sample_challenge, nanocolab_limits
 ):
     task = _task(db_session, sample_challenge)
-    monkeypatch.setitem(FALLBACK_LIMITS["assets"], "zip_max_bytes", 1)
+    nanocolab_limits(assets={"zip_max_bytes": 1})
     assert _put_zip(client, admin, task, hf_zip_bytes()).status_code == 200
 
 
@@ -470,11 +475,11 @@ def test_file_limits_names_and_count(client, admin, db_session, sample_challenge
 
 
 def test_public_files_count_in_the_projected_package(
-    client, admin, db_session, sample_challenge, monkeypatch
+    workspaces_on, client, admin, db_session, sample_challenge, nanocolab_limits
 ):
-    _environments_on(db_session, sample_challenge)
+    workspaces_on(sample_challenge)
     task = _task(db_session, sample_challenge)
-    monkeypatch.setitem(FALLBACK_LIMITS["assets"], "zip_max_bytes", 10)
+    nanocolab_limits(assets={"zip_max_bytes": 10})
     public = _put_file(client, admin, task, "big.csv", b"x" * 20)
     assert public.get_json()["code"] == "ERR_ENVIRONMENT_PACKAGE_TOO_LARGE"
     assert _put_file(client, admin, task, "big.csv", b"x" * 20, "hidden").status_code == 200

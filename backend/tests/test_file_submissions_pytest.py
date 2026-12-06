@@ -17,10 +17,10 @@ from models import (
     Submission,
     Task,
     Workspace,
-    WorkspaceSetting,
 )
 from services import environment_package, file_submission, nanocolab_client
-from services.submission_service import resolve_gpu_required, submit_paths
+from services.notebook_mode import ExecutionEnvironment
+from services.submission_service import submit_paths
 from services.submission_status import INFRA_FAILURE, QUEUED, RUNNING, transition
 from tests.helpers.nanocolab_fake import install
 from tests.helpers.task_files import LABELLED
@@ -478,8 +478,13 @@ def test_quota_is_per_task_shared_across_routes_and_skips_baselines_and_platform
 ):
     sample_challenge.max_eval_requests = 1
     file_task.emergency_upload_enabled = True
+    # Workspaces are on, so the notebook upload is an emergency one
     notebook_task = Task(
-        challenge_id=sample_challenge.id, title="Notebook", folder_name="nb", files=LABELLED
+        challenge_id=sample_challenge.id,
+        title="Notebook",
+        folder_name="nb",
+        files=LABELLED,
+        emergency_upload_enabled=True,
     )
     db_session.add(notebook_task)
     yesterday = utcnow() - timedelta(days=1, hours=1)
@@ -531,11 +536,16 @@ def test_quota_is_per_task_shared_across_routes_and_skips_baselines_and_platform
     assert upload.get_json()["code"] == "ERR_DAILY_LIMIT_REACHED"
 
 
-def test_file_tasks_never_need_a_gpu(file_task, sample_challenge, db_session):
-    file_task.gpu_required = True
-    sample_challenge.gpu_required = True
-    db_session.commit()
-    assert resolve_gpu_required(file_task, sample_challenge) is False
+def test_file_tasks_go_to_the_score_queue_with_no_image_whatever_the_compute(
+    client, tokens, csrf_headers, file_task, workspace, enqueued, db_session, monkeypatch
+):
+    gpu = ExecutionEnvironment(image="unused", cpu_cores=4, memory_gib=16, gpu_type="nvidia-l4")
+    monkeypatch.setattr("services.submission_service.execution_environment", lambda task: gpu)
+    response = _submit(client, _student(tokens, csrf_headers), file_task)
+    assert response.status_code == 202, response.get_json()
+    submission = db_session.get(Submission, response.get_json()["submission_id"])
+    assert (submission.queue_name, submission.environment_digest) == ("score", None)
+    assert enqueued.call_args.kwargs["queue"] == "score"
 
 
 def test_file_tasks_still_run_without_a_notebook_runner(
@@ -824,7 +834,7 @@ def test_jury_downloads_by_alias_while_double_blind(
 
 
 def test_hidden_files_never_ship_or_reach_competitors(
-    client, tokens, csrf_headers, file_task, db_session
+    client, tokens, csrf_headers, file_task, db_session, nanocolab_limits
 ):
     for mode in ("file", "notebook"):
         file_task.evaluation_mode = mode
@@ -890,9 +900,10 @@ def test_every_route_states_its_origin(
     )
     db_session.add(notebook_task)
     db_session.commit()
+    # Staff submit cells directly even in a workspace round
     cells = client.post(
         f"/api/tasks/{notebook_task.id}/submit",
-        headers=_student(tokens, csrf_headers),
+        headers=csrf_headers(tokens.admin),
         json={"selected_cells": [{"source": "print(1)"}]},
     )
     assert db_session.get(Submission, cells.get_json()["submission_id"]).origin == "cells"
@@ -1476,7 +1487,7 @@ NOTEBOOK_SHA = hashlib.sha256(NOTEBOOK_BYTES).hexdigest()
 @pytest.fixture
 def notebook_task(db_session, file_task, workspace, fake, sample_challenge):
     file_task.evaluation_mode = "notebook"
-    db_session.add(WorkspaceSetting(challenge_id=sample_challenge.id, enabled=True, image_id="py"))
+    sample_challenge.workspace_setting.enabled = True
     db_session.commit()
     fake.put_file(workspace, f"{FOLDER}/solution.ipynb", NOTEBOOK_BYTES)
     return file_task
@@ -1563,9 +1574,9 @@ def test_upload_in_a_workspace_round_needs_the_emergency_switch(
 
 
 def test_the_switch_does_not_apply_outside_a_workspace_round(
-    client, tokens, csrf_headers, notebook_task, db_session
+    client, tokens, csrf_headers, notebook_task, environment, db_session
 ):
-    WorkspaceSetting.query.delete()
+    environment.enabled = False
     db_session.commit()
     response = client.put(
         f"/api/tasks/{notebook_task.id}/emergency-upload",
@@ -1578,21 +1589,23 @@ def test_the_switch_does_not_apply_outside_a_workspace_round(
     )
 
 
-def test_submit_paths_per_role(notebook_task, db_session):
-    challenge = notebook_task.challenge
-    assert submit_paths(notebook_task, challenge, "competitor") == ["workspace"]
-    assert submit_paths(notebook_task, challenge, "admin") == ["workspace", "upload"]
-    assert submit_paths(notebook_task, challenge, "jury") == ["workspace", "upload"]
+def test_submit_paths_per_role(notebook_task, environment, db_session):
+    env = environment
+    assert submit_paths(notebook_task, env, "competitor") == ["workspace"]
+    assert submit_paths(notebook_task, env, "admin") == ["workspace", "upload"]
+    assert submit_paths(notebook_task, env, "jury") == ["workspace", "upload"]
     notebook_task.emergency_upload_enabled = True
-    assert submit_paths(notebook_task, challenge, "competitor") == ["workspace", "upload"]
-    WorkspaceSetting.query.delete()
-    db_session.commit()
-    db_session.expire_all()
+    assert submit_paths(notebook_task, env, "competitor") == ["workspace", "upload"]
     notebook_task.emergency_upload_enabled = False
-    assert submit_paths(notebook_task, challenge, "competitor") == ["upload"]
+    # Without nanoColab, or for an owner whose environment is off or missing, students upload
+    with patch.object(Config, "NANOCOLAB_API_URL", ""):
+        assert submit_paths(notebook_task, env, "competitor") == ["upload"]
+    env.enabled = False
+    for off in (env, None):
+        assert submit_paths(notebook_task, off, "competitor") == ["upload"]
     notebook_task.evaluation_mode = "file"
-    assert submit_paths(notebook_task, challenge, "competitor") == []
-    assert submit_paths(notebook_task, challenge, "admin") == ["upload"]
+    assert submit_paths(notebook_task, env, "competitor") == []
+    assert submit_paths(notebook_task, env, "admin") == ["upload"]
 
 
 def test_task_payload_carries_the_viewers_submit_paths(client, tokens, csrf_headers, notebook_task):

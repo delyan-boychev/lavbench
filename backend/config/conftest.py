@@ -32,6 +32,11 @@ from werkzeug.security import generate_password_hash  # noqa: E402
 
 from app import create_app  # noqa: E402
 from models import Challenge, JuryChallenge, Stage, Submission, Task, User, db  # noqa: E402
+from tests.helpers.environment import (  # noqa: E402
+    TEST_ENVIRONMENT_IMAGE,
+    cache_limits,
+    fake_lock,
+)
 from utils.auth_utils import generate_token  # noqa: E402
 
 
@@ -46,6 +51,58 @@ def download_nltk_data():
 
 
 # ── App & Context ──
+
+
+@pytest.fixture(autouse=True)
+def ready_execution_environment(request, monkeypatch):
+    """Notebook runs need nanoColab and a built image; tests of that gate opt out with a marker."""
+    if request.node.get_closest_marker("real_execution_environment"):
+        return
+    from services.notebook_mode import ExecutionEnvironment
+
+    ready = ExecutionEnvironment(
+        image=TEST_ENVIRONMENT_IMAGE, cpu_cores=2, memory_gib=8, gpu_type=None
+    )
+    monkeypatch.setattr("services.submission_service.execution_environment", lambda task: ready)
+    monkeypatch.setattr("services.notebook_mode.environment_ready", lambda env: True)
+    # NanoColab counts as on; whether workers run notebooks stays NOTEBOOK_RUNNER's answer
+    monkeypatch.setattr("services.notebook_mode.nanocolab_enabled", lambda: True)
+
+
+@pytest.fixture
+def workspaces_on(db_session, monkeypatch):
+    """Turns workspaces on for a competition's current owners; call it again after adding
+    stages. NanoColab counts as on without a client, so nothing calls it."""
+    from services import environment_service
+
+    monkeypatch.setattr(environment_service, "nanocolab_enabled", lambda: True)
+
+    def turn_on(challenge):
+        challenge.workspace_setting.enabled = True
+        for owner in environment_service.workspace_owners(challenge):
+            env = owner.environment() or environment_service.new_environment(owner)
+            env.enabled = True
+        db_session.commit()
+
+    return turn_on
+
+
+@pytest.fixture
+def nanocolab_limits():
+    """Cache nanoColab's limits, with overrides such as ``assets={"zip_max_bytes": 10}``;
+    nothing reads them before nanoColab sends them."""
+    from services.nanocolab_limits import LIMITS_KEY
+    from utils.cache_utils import delete_cached
+
+    cache_limits()
+    yield cache_limits
+    delete_cached(LIMITS_KEY)
+
+
+@pytest.fixture(autouse=True)
+def offline_resolver(monkeypatch):
+    """Saving an environment resolves its pins with uv over the network; tests never do."""
+    monkeypatch.setattr("services.environment_build.resolve_lock", fake_lock)
 
 
 @pytest.fixture(scope="session")
@@ -317,9 +374,7 @@ def sample_task(db_session, sample_challenge):
     task = Task(
         title="Sample Task",
         challenge_id=sample_challenge.id,
-        base_docker_image="python:3.10-slim",
         time_limit_sec=300,
-        ram_limit_mb=512,
         max_submissions_per_period=10,
     )
     db_session.add(task)

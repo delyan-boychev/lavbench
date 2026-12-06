@@ -50,7 +50,7 @@ class TestRegisterWorkerSpecs:
         assert spec["concurrency"] == 4
         assert spec["cpu_cores"] == 8
         assert spec["ram_gb"] == 8.0
-        assert spec["gpu_type"] == "N/A"
+        assert spec["gpu_type"] is None
         assert "last_seen" in spec
         assert spec["queues"] == ["celery", "cpu_queue"]
         assert spec["version"] == sr.BUILD_VERSION
@@ -59,12 +59,30 @@ class TestRegisterWorkerSpecs:
         self.start_heartbeat.assert_called_once_with(sender)
 
     def test_registers_gpu_spec_by_worker_name(self, mocker):
+        mocker.patch.object(sr.Config, "WORKER_GPU_TYPE", "nvidia-l4")
         mock_r, sender = self._setup(mocker, hostname="gpu-worker-2", concurrency=2)
         register_worker_specs(sender)
         spec = json.loads(mock_r.set.call_args.args[1])
         assert spec["type"] == "GPU"
-        assert spec["gpu_type"] == "NVIDIA GPU"
+        # The GPU type is nanoColab's name, set by the operator, not the device model
+        assert spec["gpu_type"] == "nvidia-l4"
         assert spec["vram_gb"] == 8.0
+
+    def test_reports_what_one_run_gets(self, mocker):
+        mocker.patch.multiple(
+            sr.Config,
+            CPU_RAM_PER_TASK_GB=6,
+            CPU_CORES_PER_TASK=0,
+            RESERVED_CPU_CORES=1,
+            GPU_RAM_PER_TASK_GB=24,
+            GPU_CORES_PER_TASK=4,
+        )
+        mock_r, sender = self._setup(mocker)
+        register_worker_specs(sender)
+        spec = json.loads(mock_r.set.call_args.args[1])
+        # CPU_CORES_PER_TASK=0 gives a run every core but the reserved one
+        assert spec["cpu_sandbox"] == {"memory_gib": 6, "cpu_cores": 7}
+        assert spec["gpu_sandbox"] == {"memory_gib": 24, "cpu_cores": 4}
 
     def test_no_client_returns_early(self, mocker):
         mocker.patch.object(sr, "get_coordination_client", return_value=None)

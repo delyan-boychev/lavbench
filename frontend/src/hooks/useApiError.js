@@ -21,6 +21,8 @@ const INTERPOLATED_FIELDS = [
   'expected_ids',
   'missing_ids',
   'unexpected_ids',
+  'line',
+  'package',
 ];
 
 /**

@@ -728,7 +728,9 @@ def test_scoring_locks_after_a_competitor_submission(
         "rescore_required",
     )
     # Limits still change: they decide which future runs succeed, not how runs score
-    assert _update(client, csrf_headers(tokens.admin), task, ram_limit_mb="2048").status_code == 200
+    assert (
+        _update(client, csrf_headers(tokens.admin), task, time_limit_sec="120").status_code == 200
+    )
 
 
 def test_labels_lock_with_scoring(

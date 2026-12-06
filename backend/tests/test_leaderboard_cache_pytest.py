@@ -229,6 +229,7 @@ def test_query_count_does_not_grow_with_competitors(
         return len(statements)
 
     before = queries()
-    assert before <= (13 if cold else 6)
+    # A cold build reads every task's environment once, for its submit paths
+    assert before <= (14 if cold else 6)
     _add_scored_competitors(db_session, board["challenge"], sample_task, create_user, 6)
     assert queries() == before

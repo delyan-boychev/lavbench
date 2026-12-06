@@ -17,7 +17,7 @@ import { toDateTimeLocal } from '../../utils/formatDate';
  *   onSubmit: (body: { end_time: string, reason: string }) => void,
  * }} props
  */
-export default function ExtendEnvironmentModal({
+export default function ExtendEndModal({
   currentEnd,
   timezone,
   isPending,
@@ -32,6 +32,8 @@ export default function ExtendEnvironmentModal({
 
   const submit = (e) => {
     e.preventDefault();
+    // React bubbles through the portal, so a form around Extend must not submit too
+    e.stopPropagation();
     if (isPending) return;
     onSubmit({ end_time: endTime, reason: reason.trim() });
   };

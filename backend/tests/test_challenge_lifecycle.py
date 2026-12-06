@@ -316,14 +316,14 @@ class TestArchiveChallengePytest:
         # Restoring is its own action on the same target, not "archive" on a "restore" target
         assert logged[-2:] == [("archive", "challenge"), ("unarchive", "challenge")]
 
-    def test_archive_sets_computed_status(self, client, db_session, sample_challenge, tokens):
+    def test_archive_closes_the_window(self, client, db_session, sample_challenge, tokens):
         headers = {"Authorization": f"Bearer {tokens.admin}"}
         res = client.post(
             f"/api/challenges/{sample_challenge.id}/archive",
             headers=headers,
         )
         assert res.status_code == 200
-        assert res.get_json()["challenge"]["status"] == "archived"
+        assert res.get_json()["challenge"]["window"]["state"] == "closed"
 
     def test_archive_challenge_persisted(self, client, db_session, sample_challenge, tokens):
         headers = {"Authorization": f"Bearer {tokens.admin}"}
@@ -639,7 +639,7 @@ class TestTestStageScoring:
 
 
 class TestTaskStageAssignment:
-    """Tasks must be assigned to a stage when regular stages exist."""
+    """Tasks must be assigned to a stage once the competition has any stage."""
 
     def test_task_requires_stage_id_when_stages_exist(
         self, client, db_session, sample_challenge, tokens
@@ -717,7 +717,7 @@ class TestTaskStageAssignment:
             err = res.get_json()["error"].lower()
             assert "must be assigned to a stage" not in err
 
-    def test_task_without_stage_id_allowed_when_only_test_stage(
+    def test_task_without_stage_id_refused_when_only_test_stage(
         self, client, db_session, sample_future_challenge, tokens
     ):
         from datetime import timedelta
@@ -760,9 +760,11 @@ class TestTaskStageAssignment:
             headers=headers,
             data=data,
         )
-        if res.status_code == 400:
-            err = res.get_json()["error"].lower()
-            assert "must be assigned to a stage" not in err
+        assert res.status_code == 400
+        assert (res.get_json()["code"], res.get_json()["field"]) == (
+            "ERR_STAGE_REQUIRED",
+            "stage_id",
+        )
 
 
 class TestResultSnapshots:

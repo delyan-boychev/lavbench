@@ -26,11 +26,11 @@ export function isEnvironmentHidden(error) {
 }
 
 /**
- * False only when the catalog says nanoColab is switched off on this platform.
+ * True once the catalog has loaded and says nanoColab is on; never while it loads or fails.
  * @param {{ data?: { available?: boolean } }} catalog
  */
 export function workspacesOffered(catalog) {
-  return catalog.data?.available !== false;
+  return catalog.data?.available === true;
 }
 
 export const dataOf = (promise) => promise.then(requireOk).then((res) => res.data);
@@ -43,11 +43,11 @@ export const dataOf = (promise) => promise.then(requireOk).then((res) => res.dat
  * }} LiveOptions
  */
 
-/** @typedef {{ environments: any[], setting_locked: boolean }} EnvironmentList */
+/** @typedef {{ environments: any[], setting_locked: boolean, environment_locked: boolean }} EnvironmentList */
 
 /**
  * The environment list: each stage's environment, or the competition's when it has no stages,
- * and whether the competition's setting is locked.
+ * whether the competition's setting is locked and whether every environment is frozen.
  * @param {string} challengeId
  * @param {LiveOptions} [options]
  */
@@ -61,6 +61,7 @@ export function useEnvironmentListQuery(challengeId, options = {}) {
           /** @type {EnvironmentList} */ ({
             environments: data.environments || [],
             setting_locked: Boolean(data.setting_locked),
+            environment_locked: Boolean(data.environment_locked),
           }),
       ),
     enabled: enabled && !!challengeId,
@@ -101,8 +102,8 @@ export function useWorkspacesQuery(challengeId, environmentId, options = {}) {
 }
 
 /**
- * nanoColab's images and profiles and the work space limits; `available: false` means
- * workspaces are off on this platform.
+ * nanoColab's Python versions, machines and GPU types and the work space limits;
+ * `available: false` means the platform has no nanoColab.
  * @param {boolean} enabled
  */
 export function useWorkspaceCatalogQuery(enabled) {

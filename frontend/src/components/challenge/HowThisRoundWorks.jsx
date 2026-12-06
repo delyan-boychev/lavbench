@@ -2,8 +2,10 @@ import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CircleHelp, X } from 'lucide-react';
 import Button from '../ui/Button';
+import Notice from '../ui/Notice';
 import { useGuide } from '../../context/GuideContext';
 import { formatClock, formatDateTime } from '../../utils/formatDate';
+import { submitPaths } from '../../utils/submitPaths';
 
 // The competitor guide's section on stages, times and limits
 const GUIDE_SECTION = '2';
@@ -42,12 +44,16 @@ export default function HowThisRoundWorks({ storageKey, challenge, task, myStatu
 
   const tz = challenge.timezone || 'UTC';
   const stageWindow = task?.window ?? challenge.window;
-  const paths = taskRow?.submit_paths ?? task?.submit_paths ?? [];
+  const paths = submitPaths(task, taskRow);
   const where = paths.includes('workspace')
     ? paths.includes('upload')
       ? 'workspace_and_upload'
       : 'workspace'
-    : 'upload';
+    : paths.includes('upload')
+      ? 'upload'
+      : null;
+  // A task that offers no way to submit says so instead of describing one
+  const noWay = Boolean(task) && where === null;
   const minutes = Math.round((myStatus?.final_selection_window_seconds ?? 0) / 60);
 
   const dismiss = () => {
@@ -75,7 +81,7 @@ export default function HowThisRoundWorks({ storageKey, challenge, task, myStatu
       }),
     taskRow?.period_limit != null && t('challenge.howto.period', { count: taskRow.period_limit }),
     myStatus && t('challenge.howto.active', { count: myStatus.max_active_runs }),
-    t(`challenge.howto.where_${where}`),
+    where && t(`challenge.howto.where_${where}`),
     t('challenge.howto.failed'),
     // The server closes the choice this long after the end plus the grace, or after the last run
     stageWindow?.closes_at
@@ -108,6 +114,7 @@ export default function HowThisRoundWorks({ storageKey, challenge, task, myStatu
           <X size={16} />
         </button>
       </div>
+      {noWay && <Notice tone="warning">{t('challenge.howto.where_none')}</Notice>}
       <ul className="list-disc pl-5 flex flex-col gap-1.5 text-xs text-slate-300">
         {rules.map((rule) => (
           <li key={rule}>{rule}</li>

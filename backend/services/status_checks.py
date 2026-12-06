@@ -14,10 +14,11 @@ from typing import Any, get_args
 from config import Config
 from schemas.responses.status import StatusWord
 from utils.cache_utils import EVALUATION_QUEUES, SCORE_QUEUE
+from utils.worker_utils import sandbox_fits
 
 GIB = 1024**3
 # Notebook runs; listed only on a platform with evaluation workers
-CPU_QUEUE = EVALUATION_QUEUES[0]
+CPU_QUEUE, GPU_QUEUE = EVALUATION_QUEUES
 INTERNAL_QUEUE = "internal"
 INTERNAL_LONG_QUEUE = "internal_long"
 STATUS_ORDER: tuple[str, ...] = get_args(StatusWord)
@@ -44,6 +45,7 @@ COMPETITION_ALERT_CODES = frozenset(
         "ENVIRONMENT_PROBLEM",
         "ENVIRONMENT_OVERDUE",
         "ENVIRONMENT_SLOW",
+        "ENVIRONMENT_NO_WORKER",
         "TASK_PROBLEM",
         "EVALUATOR_FAILING",
     }
@@ -103,6 +105,20 @@ class EnvironmentReading:
 
 
 @dataclass(frozen=True)
+class MachineReading:
+    """The compute a running or coming owner's notebook runs get, from its environment."""
+
+    environment_id: str
+    challenge_id: str
+    challenge_title: str
+    stage_title: str | None
+    cpu_cores: int
+    memory_gib: int
+    gpu_type: str | None
+    in_window: bool
+
+
+@dataclass(frozen=True)
 class TaskProblemReading:
     task_id: str
     task_title: str
@@ -144,6 +160,7 @@ class Readings:
     server_version: str
     # Whether evaluation workers run notebooks here (NOTEBOOK_RUNNER=workers)
     uses_workers: bool = True
+    machines: list[MachineReading] = field(default_factory=list)
 
 
 @dataclass
@@ -648,6 +665,46 @@ def _workers(r: Readings, ev: Evaluation) -> None:
     )
 
 
+def _serves(worker: dict[str, Any], machine: MachineReading) -> bool:
+    """A live worker takes the machine's queue and gives each run its whole compute."""
+    gpu = machine.gpu_type is not None
+    queue = GPU_QUEUE if gpu else CPU_QUEUE
+    size = worker.get("gpu_sandbox" if gpu else "cpu_sandbox")
+    if not worker["online"] or queue not in worker["queues"] or size is None:
+        return False
+    need = {
+        "memory_gib": machine.memory_gib,
+        "cpu_cores": machine.cpu_cores,
+        "gpu_type": machine.gpu_type,
+    }
+    return sandbox_fits(need, size, worker.get("gpu_type"))
+
+
+def _machines(r: Readings, ev: Evaluation) -> None:
+    """Warn when no live worker can run a stage's notebooks with the stage's compute."""
+    if not r.uses_workers or r.broker is None:
+        return
+    for machine in r.machines:
+        if any(_serves(worker, machine) for worker in r.workers):
+            continue
+        ev.alerts.append(
+            _alert(
+                "ENVIRONMENT_NO_WORKER",
+                "error" if machine.in_window else "warning",
+                "competition-mgmt",
+                key=f"ENVIRONMENT_NO_WORKER:{machine.environment_id}",
+                params={
+                    "challenge": machine.challenge_title,
+                    "stage": machine.stage_title,
+                    "memory_gib": machine.memory_gib,
+                    "cpu_cores": machine.cpu_cores,
+                    "gpu_type": machine.gpu_type,
+                },
+                challenge_id=machine.challenge_id,
+            )
+        )
+
+
 def _task_problems(r: Readings, ev: Evaluation) -> None:
     for task in r.task_problems:
         for code in task.codes:
@@ -721,6 +778,7 @@ def evaluate(r: Readings) -> Evaluation:
     _backups(r, ev)
     _server_disk(r, ev)
     _workers(r, ev)
+    _machines(r, ev)
     _task_problems(r, ev)
     _evaluator_failures(r, ev)
     _dead_letters(r, ev)

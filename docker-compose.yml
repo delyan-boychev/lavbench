@@ -23,7 +23,7 @@ x-internal-env: &internal-env
   CACHE_REDIS_URL: "redis://:${REDIS_PASSWORD}@redis-cache:6379/1"
   WORKER_ENCRYPTION_KEY: "${WORKER_ENCRYPTION_KEY:-${ENCRYPTION_KEY}}"
   HF_CACHE_DIR: "/var/lib/lavbench/hf_cache"
-  TASK_IMAGES_DIR: "/var/lib/lavbench/task_images"
+  TASK_CACHE_DIR: "/var/lib/lavbench/task_cache"
   LAVBENCH_WORKSPACE_DIR: "/var/lib/lavbench/workspace"
   UPLOAD_FOLDER: "/app/uploads"
   REDIS_SSL_CA_CERTS: "${REDIS_SSL_CA_CERTS:-}"
@@ -59,7 +59,6 @@ x-internal-env: &internal-env
 x-dispatch-env: &dispatch-env
   NOTEBOOK_RUNNER: "${NOTEBOOK_RUNNER:-workers}"
   DEFAULT_TIME_LIMIT_SEC:
-  DEFAULT_RAM_LIMIT_MB:
   CUSTOM_EVALUATOR_TIME_LIMIT_SECONDS:
   CELERY_TASK_SOFT_TIME_LIMIT:
   CELERY_TASK_TIME_LIMIT:
@@ -128,7 +127,7 @@ x-internal-worker: &internal-worker
     - backups_data:/backups
     - logs_data:/app/logs
     - hf_cache:/var/lib/lavbench/hf_cache
-    - task_images_data:/var/lib/lavbench/task_images
+    - task_cache_data:/var/lib/lavbench/task_cache
     - workspace_data:/var/lib/lavbench/workspace
     - ./certs:/etc/ssl/certs/redis:ro
     - ./secrets:/run/secrets/lavbench:ro
@@ -522,6 +521,6 @@ volumes:
   uploads_data:
   backups_data:
   logs_data:
-  task_images_data:
+  task_cache_data:
   workspace_data:
   beat_schedule_data:

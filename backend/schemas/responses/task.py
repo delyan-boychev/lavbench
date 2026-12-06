@@ -17,7 +17,7 @@ class TaskResponse(BaseModel):
     id: UUID
     challenge_id: UUID
     title: str
-    folder_name: str | None = None
+    folder_name: str
     evaluation_mode: str = "notebook"
     emergency_upload_enabled: bool = False
     mode_locked: bool = False
@@ -27,12 +27,7 @@ class TaskResponse(BaseModel):
     files_locked: bool = False
     description: str | None = None
     files: list[FileInfo] = []
-    ram_limit_mb: int | None = None
     time_limit_sec: int | None = None
-    gpu_required: bool | None = None
-    base_docker_image: str | None = None
-    apt_packages: str | None = None
-    pip_requirements: str | None = None
     ban_magic_commands: bool | None = None
     banned_imports: str | None = None
     whitelisted_imports: str | None = None

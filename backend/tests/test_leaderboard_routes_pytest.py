@@ -66,9 +66,7 @@ class TestChallengeLeaderboardGetEndpoint:
             challenge_id=self.challenge.id,
             title="LB Task",
             description="Task for leaderboard testing",
-            ram_limit_mb=4096,
             time_limit_sec=60,
-            gpu_required=False,
             files="[]",
         )
         db_session.add(self.task)
@@ -526,9 +524,7 @@ class TestManualPointsEndpoint:
             challenge_id=self.challenge.id,
             title="MP Task",
             description="Task for manual points",
-            ram_limit_mb=4096,
             time_limit_sec=60,
-            gpu_required=False,
             files="[]",
         )
         db_session.add(self.task)
@@ -716,7 +712,6 @@ class TestManualPointsEndpoint:
             challenge_id=99999,
             title="Orphan Task",
             description="Not in this challenge",
-            ram_limit_mb=1024,
             time_limit_sec=60,
         )
         db_session.add(other_task)

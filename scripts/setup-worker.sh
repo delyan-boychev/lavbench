@@ -138,7 +138,7 @@ fi
 RESERVED_CORES=1
 RESERVED_RAM=4
 
-WORKER_KEYS_RE='^(WORKER_ROLE|WORKER_ENCRYPTION_KEY|WORKER_MODE|WORKER_GPU_ID|WORKER_SANDBOX_STORAGE_OPT|CELERY_TASK_SOFT_TIME_LIMIT|CELERY_TASK_TIME_LIMIT|MAX_WORKER_LOG_BYTES|MAX_COLLECT_BUFFER_BYTES|MAX_EXTRACT_MEMBER_BYTES|GPU_CORES_PER_TASK|CPU_CORES_PER_TASK|GPU_RAM_PER_TASK_GB|CPU_RAM_PER_TASK_GB|CELERY_WORKER_CONCURRENCY|RESERVED_RAM_GB|RESERVED_CPU_CORES|RAM_CLAMP_FACTOR)='
+WORKER_KEYS_RE='^(WORKER_ROLE|WORKER_ENCRYPTION_KEY|WORKER_MODE|WORKER_GPU_ID|WORKER_GPU_TYPE|WORKER_SANDBOX_STORAGE_OPT|CELERY_TASK_SOFT_TIME_LIMIT|CELERY_TASK_TIME_LIMIT|MAX_WORKER_LOG_BYTES|MAX_COLLECT_BUFFER_BYTES|MAX_EXTRACT_MEMBER_BYTES|GPU_CORES_PER_TASK|CPU_CORES_PER_TASK|GPU_RAM_PER_TASK_GB|CPU_RAM_PER_TASK_GB|CELERY_WORKER_CONCURRENCY|RESERVED_RAM_GB|RESERVED_CPU_CORES)='
 
 # ── Interactive configuration ─────────────────────────────────────
 if [ -f "worker.env" ]; then
@@ -159,7 +159,7 @@ fi
 
 CONFIG_OK=false
 while [ "$CONFIG_OK" = "false" ]; do
-  unset WORKER_MODE WORKER_GPU_ID GPU_CORES_PER_TASK CPU_CORES_PER_TASK
+  unset WORKER_MODE WORKER_GPU_ID WORKER_GPU_TYPE GPU_CORES_PER_TASK CPU_CORES_PER_TASK
   unset GPU_RAM_PER_TASK_GB CPU_RAM_PER_TASK_GB CELERY_WORKER_CONCURRENCY
   unset GPU_ID NUM_GPUS GPU_COUNT_VAL CPU_COUNT_VAL
 
@@ -235,6 +235,10 @@ while [ "$CONFIG_OK" = "false" ]; do
       done
       if [ -n "$GPU_ID" ]; then
         WORKER_GPU_ID="$GPU_ID"
+        # The server offers a GPU stage only the types its live workers name
+        while [ -z "${WORKER_GPU_TYPE:-}" ]; do
+          read -p "  GPU type as nanoColab names it (e.g. nvidia-l4): " WORKER_GPU_TYPE
+        done
         NUM_GPUS=$(echo "$GPU_ID" | tr ',' '\n' | wc -l | tr -d ' ')
         echo "    ${TOTAL_CORES} CPU cores, ${TOTAL_RAM_GB} GB RAM, ${NUM_GPUS} GPU(s) selected"
         DEFAULT_GPU_CORES=$(( CORES_AVAILABLE / NUM_GPUS / 2 * 2 ))
@@ -320,7 +324,7 @@ while [ "$CONFIG_OK" = "false" ]; do
   echo "    Reserved (system):   ${RESERVED_CORES} core, ${RESERVED_RAM} GB"
   echo "    Available:           ${CORES_AVAILABLE} cores, ${RAM_AVAILABLE} GB"
   if [ -n "${WORKER_GPU_ID:-}" ]; then
-    echo "    GPU IDs:             ${WORKER_GPU_ID}"
+    echo "    GPU IDs:             ${WORKER_GPU_ID} (${WORKER_GPU_TYPE})"
     echo "    GPU tasks:           ${GPU_COUNT_VAL} × (${GPU_CORES_PER_TASK} cores, ${GPU_RAM_PER_TASK_GB} GB)"
   fi
   if [ "$CPU_COUNT_VAL" -gt 0 ]; then
@@ -362,6 +366,7 @@ fi
   echo "WORKER_MODE=$WORKER_MODE"
   if [ -n "${WORKER_GPU_ID:-}" ]; then
     echo "WORKER_GPU_ID=$WORKER_GPU_ID"
+    echo "WORKER_GPU_TYPE=$WORKER_GPU_TYPE"
     echo "GPU_CORES_PER_TASK=$GPU_CORES_PER_TASK"
     echo "GPU_RAM_PER_TASK_GB=$GPU_RAM_PER_TASK_GB"
   fi
@@ -374,7 +379,6 @@ fi
   echo "CELERY_WORKER_CONCURRENCY=$CELERY_WORKER_CONCURRENCY"
   echo "RESERVED_RAM_GB=${RESERVED_RAM}"
   echo "RESERVED_CPU_CORES=${RESERVED_CORES}"
-  echo "RAM_CLAMP_FACTOR=1.05"
   # Optional per-worker hardening knobs — preserved only if explicitly set
   # (each worker is configured individually; there is no server inheritance).
   for _ek in WORKER_SANDBOX_STORAGE_OPT CELERY_TASK_SOFT_TIME_LIMIT CELERY_TASK_TIME_LIMIT MAX_WORKER_LOG_BYTES MAX_COLLECT_BUFFER_BYTES MAX_EXTRACT_MEMBER_BYTES; do

@@ -7,7 +7,8 @@ file submission through it), three competitors (a 1.0 score, a lower score, a tr
 platform-failure submission, a jury member, and an empty challenge with its own competitor.
 A small competition with a daily limit of two runs holds a competitor who used both and a
 second competitor tied with her, for the runs-left, final-choice and tie screens.
-When the stack has nanoColab on, it also seeds two competitions with workspace environments.
+Notebook tasks need nanoColab, so the stack's backend must reach one; the seed also adds two
+competitions with workspace environments.
 Writes seed.json plus the upload fixtures (an oversized notebook, a competitor CSV, a Hugging
 Face ZIP) to --out.
 
@@ -97,6 +98,52 @@ def login(base: str, user: str, password: str) -> smoke.Api:
 
 def iso(delta: dt.timedelta) -> str:
     return (dt.datetime.now(dt.UTC) + delta).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def create_competition(
+    api: smoke.Api, challenge: dict, span: tuple, setting: dict, stage: tuple | None = None
+) -> tuple[dict, str | None]:
+    """Create a competition (and its first stage) a day later, save its environment, then move
+    it to its times."""
+    # The server takes a first stage and an environment choice only before the start
+    shift = dt.timedelta(days=1)
+    start, end = span
+    code, ch = api.send(
+        "POST",
+        "/api/challenges",
+        {**challenge, "start_time": iso(start + shift), "end_time": iso(end + shift)},
+    )
+    if code != 201:
+        raise SystemExit(f"challenge create failed: HTTP {code} {ch}")
+    cid = ch["id"]
+    stage_id = None
+    if stage:
+        title, stage_start, stage_end = stage
+        code, st = api.send(
+            "POST",
+            f"/api/challenges/{cid}/stages",
+            {
+                "title": title,
+                "start_time": iso(stage_start + shift),
+                "end_time": iso(stage_end + shift),
+            },
+        )
+        if code != 201:
+            raise SystemExit(f"stage create failed: HTTP {code} {st}")
+        stage_id = st["id"]
+    # Saving resolves the pins against the package index
+    code, data = api.send("PUT", f"/api/challenges/{cid}", {"workspace": setting}, timeout=120.0)
+    if code != 200:
+        raise SystemExit(f"environment save failed: HTTP {code} {data}")
+    times = {"start_time": iso(start), "end_time": iso(end)}
+    if stage:
+        stage_times = {"start_time": iso(stage_start), "end_time": iso(stage_end)}
+        moved = smoke.open_first_stage(api, cid, stage_id, times, stage_times)
+    else:
+        moved = api.send("PUT", f"/api/challenges/{cid}", times)[0] == 200
+    if not moved:
+        raise SystemExit(f"moving {challenge['title']} to its times failed")
+    return ch, stage_id
 
 
 def notebook(cells: list[str]) -> bytes:
@@ -216,11 +263,7 @@ def create_task(
             "title": title,
             "description": description,
             "stage_id": stage_id or "",
-            "gpu_required": "false",
-            "ram_limit_mb": "512",
             "time_limit_sec": str(time_limit),
-            "base_docker_image": "python:3.12-slim",
-            "pip_requirements": "pandas\npyarrow",
             "metrics_config": json.dumps({"accuracy": {"weight": 1.0, "higher_is_better": True}}),
             "public_eval_percentage": "50",
         },
@@ -255,6 +298,13 @@ def create_file_task(
     return task["id"]
 
 
+def wait_for_environment(api: smoke.Api, cid: str) -> None:
+    """Wait for nanoColab's image of the competition's environment."""
+    ready, detail = smoke.wait_for_environment(api, cid)
+    if not ready:
+        raise SystemExit(f"environment image not built: {detail}")
+
+
 def wait_for_baseline(api: smoke.Api, tid: str, timeout: float = 300) -> None:
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -282,45 +332,38 @@ def answered(code: int) -> bool:
     return code not in (429, 503)
 
 
-def seed_workspaces(api: smoke.Api, base: str, cid: str, task_files: dict) -> dict | None:
+def seed_workspaces(api: smoke.Api, base: str, task_files: dict) -> dict:
     """Stage environments in every state a seeded stack reaches, and one without stages."""
     code, catalog = api.send("GET", "/api/environment/images")
     if code != 200 or not catalog.get("available"):
-        reason = catalog.get("code") if isinstance(catalog, dict) else f"HTTP {code}"
-        print(f"nanoColab is off on this stack ({reason}): no workspace seed", flush=True)  # noqa: T201
-        return None
-    images = catalog["images"]
-    image = next((i for i in images if i.get("default")), images[0])["image_id"]
+        raise SystemExit(f"nanoColab image list unavailable: HTTP {code} {catalog}")
+    # The main competition's environment, so every competition shares one image
     setting = {
         "enabled": True,
-        "image_id": image,
-        "profile_id": catalog["profiles"][0]["id"],
+        "python_version": "",
+        "requirements": smoke.SMOKE_REQUIREMENTS,
+        "profile_id": "",
         "workspace_gib": catalog["workspace_gib"]["default"],
         "auto_publish": False,
         "archive_until": None,
     }
 
-    def create(title: str, hours_before: int, hours_after: int) -> str:
-        code, ch = api.send(
-            "POST",
-            "/api/challenges",
-            {
-                "title": title,
-                "description": "Students work in nanoColab workspaces.",
-                "start_time": iso(-dt.timedelta(hours=hours_before)),
-                "end_time": iso(dt.timedelta(hours=hours_after)),
-                "timezone": "Europe/Sofia",
-                "gpu_required": False,
-                "max_eval_requests": 20,
-            },
-        )
-        if code != 201:
-            raise SystemExit(f"workspace challenge create failed: HTTP {code} {ch}")
-        return ch["id"]
-
-    wid = create(WORKSPACE_TITLE, 4, 73)
-    stages = {}
-    for key, (title, start, end) in WORKSPACE_STAGES.items():
+    (first_key, (first_title, first_start, first_end)), *later_stages = WORKSPACE_STAGES.items()
+    workspace_challenge = {
+        "description": "Students work in nanoColab workspaces.",
+        "timezone": "Europe/Sofia",
+        "max_eval_requests": 20,
+    }
+    ch, first_id = create_competition(
+        api,
+        {**workspace_challenge, "title": WORKSPACE_TITLE},
+        (-dt.timedelta(hours=4), dt.timedelta(hours=73)),
+        smoke.environment_setting(),
+        (first_title, dt.timedelta(minutes=first_start), dt.timedelta(minutes=first_end)),
+    )
+    wid = ch["id"]
+    stages = {first_key: first_id}
+    for key, (title, start, end) in later_stages:
         code, st = api.send(
             "POST",
             f"/api/challenges/{wid}/stages",
@@ -348,7 +391,13 @@ def seed_workspaces(api: smoke.Api, base: str, cid: str, task_files: dict) -> di
     )
     # Published with the environment below, so its task form shows the HF data locked
     hf_live = upload_hf_zip(api, tasks["live"], hf_zip())
-    bid = create(WORKSPACE_PRACTICE_TITLE, 1, 48)
+    practice, _ = create_competition(
+        api,
+        {**workspace_challenge, "title": WORKSPACE_PRACTICE_TITLE},
+        (-dt.timedelta(hours=1), dt.timedelta(hours=48)),
+        smoke.environment_setting(),
+    )
+    bid = practice["id"]
     create_task(api, bid, None, WORKSPACE_PRACTICE_TASK, "Practice only.", 60, task_files)
 
     student = register(api, wid, "Nikol", "Hristova", "Sofia High School of Mathematics")
@@ -367,11 +416,9 @@ def seed_workspaces(api: smoke.Api, base: str, cid: str, task_files: dict) -> di
         raise SystemExit(f"workspace jury create failed: HTTP {code} {data}")
     jury = {"user": data["generated_username"], "password": data["generated_password"]}
 
-    # The main competition saves the setting switched off, so its Workspaces view shows Off
-    choices = (("main", cid, False), ("trial", wid, True), ("practice", bid, True))
-    for key, challenge_id, enabled in choices:
-        body = {"workspace": {**setting, "enabled": enabled}}
-        code, data = api.send("PUT", f"/api/challenges/{challenge_id}", body)
+    # Workspaces go on once the tasks have their data, so each stage packages it once
+    for key, challenge_id in (("trial", wid), ("practice", bid)):
+        code, data = api.send("PUT", f"/api/challenges/{challenge_id}", {"workspace": setting})
         if code != 200:
             raise SystemExit(f"workspace setting {key} save failed: HTTP {code} {data}")
     code, data = api.send(
@@ -426,21 +473,18 @@ def seed_workspaces(api: smoke.Api, base: str, cid: str, task_files: dict) -> di
 
 def seed_limits(api: smoke.Api, base: str, task_files: dict, source: str) -> dict:
     """Two runs a day: one competitor uses both, a second ties with her best score."""
-    code, ch = api.send(
-        "POST",
-        "/api/challenges",
+    ch, _ = create_competition(
+        api,
         {
             "title": LIMIT_TITLE,
             "description": "Every task allows two runs a day.",
-            "start_time": iso(-dt.timedelta(hours=1)),
-            "end_time": iso(dt.timedelta(days=2)),
             "timezone": "Europe/Sofia",
-            "gpu_required": False,
             "max_eval_requests": LIMIT_RUNS_PER_DAY,
         },
+        (-dt.timedelta(hours=1), dt.timedelta(days=2)),
+        smoke.environment_setting(),
     )
-    if code != 201:
-        raise SystemExit(f"limits challenge create failed: HTTP {code} {ch}")
+    wait_for_environment(api, ch["id"])
     tid = create_task(api, ch["id"], None, LIMIT_TASK_TITLE, "Two runs a day.", 60, task_files)
     used = register(api, ch["id"], "Daria", "Angelova", "Sofia High School of Mathematics")
     tied = register(api, ch["id"], "Boyan", "Marinov", "Plovdiv English Language School")
@@ -471,7 +515,6 @@ def seed_crowd(api: smoke.Api, container: str, task_files: dict) -> dict:
             "start_time": iso(-dt.timedelta(hours=1)),
             "end_time": iso(dt.timedelta(days=2)),
             "timezone": "Europe/Sofia",
-            "gpu_required": False,
         },
     )
     if code != 201:
@@ -522,34 +565,27 @@ def main() -> None:
     admin_user, admin_pass = smoke.read_admin_credentials(args.admin_credentials)
     api = login(args.base, admin_user, admin_pass)
 
-    code, ch = api.send(
-        "POST",
-        "/api/challenges",
+    # Saved with workspaces off, so its Workspaces view shows Off
+    ch, stage_id = create_competition(
+        api,
         {
             "title": CHALLENGE_TITLE,
             "description": "Qualifying round of the national olympiad in artificial intelligence.",
-            "start_time": iso(-dt.timedelta(hours=2)),
-            "end_time": iso(dt.timedelta(days=2)),
             "timezone": "Europe/Sofia",
-            "gpu_required": False,
             "max_eval_requests": 20,
         },
+        (-dt.timedelta(hours=2), dt.timedelta(days=2)),
+        smoke.environment_setting(),
+        (STAGE_TITLE, -dt.timedelta(hours=1), dt.timedelta(days=1)),
     )
-    if code != 201:
-        raise SystemExit(f"challenge create failed: HTTP {code} {ch}")
+    if not ch.get("notebook_runs_available"):
+        raise SystemExit(
+            "notebook tasks need evaluation workers and nanoColab, and this stack lacks one"
+            " (NOTEBOOK_RUNNER, NANOCOLAB_API_URL);"
+            " the seed creates notebook tasks and runs, see scripts/ui_check/README.md"
+        )
     cid = ch["id"]
-    code, st = api.send(
-        "POST",
-        f"/api/challenges/{cid}/stages",
-        {
-            "title": STAGE_TITLE,
-            "start_time": iso(-dt.timedelta(hours=1)),
-            "end_time": iso(dt.timedelta(days=1)),
-        },
-    )
-    if code != 201:
-        raise SystemExit(f"stage create failed: HTTP {code} {st}")
-    stage_id = st["id"]
+    wait_for_environment(api, cid)
 
     labels = pd.DataFrame({"id": list(range(1, 11)), "label": [0, 1, 0, 1, 0, 1, 1, 0, 0, 1]})
     labels_buf = io.BytesIO()
@@ -706,7 +742,6 @@ def main() -> None:
             "start_time": iso(-dt.timedelta(hours=1)),
             "end_time": iso(dt.timedelta(days=3)),
             "timezone": "Europe/Sofia",
-            "gpu_required": False,
         },
     )
     if code != 201:
@@ -763,7 +798,7 @@ def main() -> None:
         "file0": ("labels.parquet", labels_buf.getvalue()),
         "file1": ("train.csv", train_csv.encode()),
     }
-    workspaces = seed_workspaces(api, args.base, cid, workspace_files)
+    workspaces = seed_workspaces(api, args.base, workspace_files)
     limits = seed_limits(api, args.base, workspace_files, sources[0])
     crowd = seed_crowd(api, args.backend_container, workspace_files)
 
@@ -802,11 +837,10 @@ def main() -> None:
         "crowd_competitor": crowd["competitor"],
         "crowd_jury": crowd["jury"],
     }
-    if workspaces:
-        # The capture logs these roles in by their seed keys
-        seed["ws_competitor"] = workspaces["competitor"]
-        seed["ws_practice_competitor"] = workspaces["practice_competitor"]
-        seed["ws_jury"] = workspaces["jury"]
+    # The capture logs these roles in by their seed keys
+    seed["ws_competitor"] = workspaces["competitor"]
+    seed["ws_practice_competitor"] = workspaces["practice_competitor"]
+    seed["ws_jury"] = workspaces["jury"]
     (out / "seed.json").write_text(json.dumps(seed, indent=2))
     time.sleep(25)  # Let the beat rebuild the cached leaderboard
     print("seeded", cid, flush=True)  # noqa: T201

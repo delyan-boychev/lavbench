@@ -79,7 +79,7 @@ On your first visit to each stage, the **How this stage works** panel opens abov
 - how many runs you have per task per day, and when the next day's runs start;
 - the task's own limit over a period of hours, if it has one;
 - how many of your runs can wait or run at the same time;
-- where you submit from (your workspace, an upload, or both);
+- where you submit from (your workspace, an upload, or both). If a task says "This task offers no way to submit right now. Ask the organisers.", neither is open for it at the moment: ask the organisers;
 - which runs count toward your limits, which submission counts for your result, and how ties are ranked;
 - when results appear.
 
@@ -91,7 +91,7 @@ The **Challenge** page lists the competition's stages, each with its state (see 
 
 Clicking a task displays full details (on a narrow screen such as a phone, the page scrolls down to them):
 - **Problem Description & Rules**: Target objectives, input formats, evaluation metric weighting.
-- **Resource Allocations**: Container memory cap (RAM), wall-clock time limit, GPU hardware accelerator requirement, CPU core allocation.
+- **Resource Limits**: the time limit of a run. Notebook runs use the stage's Python environment and machine, as your workspace does.
 - **Security & Import Rules**: Banned modules (e.g., `os, sys, subprocess, requests`) or strict whitelisted libraries.
 - **Downloadable Assets**: Training/test datasets and the starter notebook.
 - **Hugging Face data**: models and datasets the organisers prepared for the task, listed with the path your notebook opens them by (see [Hugging Face Models and Datasets](#hugging-face-models-and-datasets)).
@@ -254,7 +254,7 @@ A failed run shows one line that says why:
 | The output file does not have the expected format | Compare its columns and ids with the task description. |
 | A required metric could not be computed | Check the prediction columns the task asks for. |
 
-When the task's scoring script finds a problem in your file, the log below gives its message. A platform failure has its own notice and does not count. If the task's own scoring script failed, the notice says so: "The task's scoring script failed on this submission. This is not a problem with your submission, and it does not count toward your submission limits." Tell an organiser. If the platform itself could not score the file, the notice says "The platform could not score this submission." and the run does not count either.
+When the task's scoring script finds a problem in your file, the log below gives its message. A platform failure has its own notice and does not count. If the task's own scoring script failed, the notice says so: "The task's scoring script failed on this submission. This is not a problem with your submission, and it does not count toward your submission limits." Tell an organiser. If the platform itself could not score the file, the notice says "The platform could not score this submission." and the run does not count either. If the worker that took the run cannot give it the stage's machine, the notice says "The worker that took this submission cannot give it the stage's memory, CPU cores or GPU. This is not a problem with your submission, and it does not count toward your submission limits." Submit again later, and tell an organiser if it repeats.
 
 ### Stopping a Run
 
@@ -338,9 +338,10 @@ When a stage closes, its state turns to **Results pending** while the jury check
 | `submission.parquet not found` | Notebook executed without error, but failed to create `submission.parquet` in root. | Ensure `submission.to_parquet("submission.parquet", index=False)` executes at the end of your selected cells. |
 | `Submission schema validation failed` | Output file exists but has incorrect columns, missing `id` column, or bad dtypes. | Compare your output DataFrame schema against task description specifications and baseline starter code. |
 | `TIMEOUT EXPIRED` | Wall-clock execution exceeded task time limit. | Optimize inference code, reduce batch overhead, or switch to lighter pre-trained backbone models. |
-| `Out of Memory (OOM)` | Memory footprint exceeded container RAM cap. | Free intermediate tensors, invoke `gc.collect()`, or process test data in smaller batches. |
+| `Out of Memory (OOM)` | Memory footprint exceeded the run's memory limit. | Free intermediate tensors, invoke `gc.collect()`, or process test data in smaller batches. |
 | "Your code breaks a rule of this task: ..." (banned import, forbidden call or attribute, library not allowed) | The AST rule checks refused the code. No submission is created. | Remove what the message names. Use the libraries the task allows. |
-| `ImportError: No module named 'X'` | Library requested is not pre-installed in container image. | Check task description for available image libraries. Package installation inside container is disabled (`--network none`). |
+| `ImportError: No module named 'X'` | The library is not in the stage's Python environment. | Use the libraries your workspace has: runs use the same environment. Installing packages in a run is impossible (`--network none`); ask the organisers if a library is missing. |
+| "This task is not ready for submissions yet. The organisers are preparing it; check back later." | The organisers are still preparing the task, for example its Python environment is still being built. Nothing is created, and no run is used. | Try again later. |
 | "Your code breaks a rule of this task: The code has a syntax error ..." | Selected cells contain invalid Python. No submission is created. | Run the notebook cleanly before submitting. |
 | "You have used all N runs for this task today. You can submit again from DATE, HH:MM (timezone)." / "... of this task's period ..." | The daily limit of the task, or its limit over a period of hours, is used up. | Wait until the date and time the message gives, in the competition's timezone. |
 | `ERR_TASK_NOT_READY` | The organisers' setup for this task has a recorded problem (for example, its reference solution failed). | Wait; the organisers fix the task and submissions open again. |
@@ -368,9 +369,11 @@ The card shows one status and one line under it; it updates by itself:
 | :--- | :--- | :--- |
 | **Not open yet** | "Opens ..." | The workspace opens at that time. Without a time, the organisers have not opened it yet; check again later. |
 | **Preparing** | "Starting your workspace" | Your workspace is being prepared. |
-| **Ready** | "Files in `image-classification/` · Closes ..." | Click **Open workspace**. The workspace closes at that time, which includes the grace period. |
+| **Ready** | "Files in `image-classification/` · Workspace closes at ..." | Click **Open workspace**. The workspace closes at that time, which includes the grace period. |
 | **Unknown** | "Status unavailable. You can still try to open it." | You can still click **Open workspace**. |
-| **Closed** | "Closed ..." | The stage and its grace period are over. |
+| **Closed** | "Workspace closed at ..." | The stage and its grace period are over, or the stage's results are final. |
+
+When the organisers pause submissions (the stage shows **Frozen**), the card adds "Submissions paused". Your workspace stays open: keep working, and submit once they resume.
 
 The countdown in the navbar shows how long the stage stays open.
 

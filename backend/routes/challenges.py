@@ -24,7 +24,7 @@ from werkzeug.utils import secure_filename
 from config import Config
 from models import AuditLog, Challenge, ResultSnapshot, Stage, Submission, Task, User, db
 from models.submission import remove_submission_files
-from schemas.challenge import CreateChallengeSchema, UpdateChallengeSchema
+from schemas.challenge import CreateChallengeSchema, ExtendEndSchema, UpdateChallengeSchema
 from schemas.environment import WorkspaceSettingSchema
 from schemas.exceptions import SchemaError
 from schemas.responses import (
@@ -44,11 +44,12 @@ from schemas.stage import (
     RevealResultsSchema,
     UpdateStageSchema,
 )
-from services import contest_rules, environment_service
+from services import contest_rules, environment_service, stage_service
 from services.audit_service import challenge_audit_conditions
 from services.file_submission import labels_sha256, prune_label_cache
 from services.file_validation import validate_extension
 from services.leaderboard_service import record_result_snapshot
+from services.notebook_mode import notebook_mode_available, notebook_mode_unavailable
 from services.submission_service import my_status
 from services.task_data import export_files, remove_unreferenced_hf_zip
 from utils.access import ensure_registered
@@ -91,19 +92,41 @@ def _check_workspace(
     if values["archive_until"] is not None:
         values["archive_until"] = _to_utc(values["archive_until"], timezone)
     ends_at = end_time + timedelta(seconds=Config.DEADLINE_GRACE_PERIOD_SECONDS)
-    return environment_service.check_workspace_setting(challenge, values, ends_at)
+    actor = environment_service.user_actor(request.user["user_id"])
+    return environment_service.check_workspace_setting(challenge, values, ends_at, actor)
+
+
+def _first_check(
+    challenge: Challenge, workspace: WorkspaceSettingSchema, timezone: str, end_time: datetime
+) -> dict[str, Any]:
+    """A new competition's choice as checked values, or none while nanoColab cannot check it:
+    the choice then stays unchecked and readiness reports its environments not ready."""
+    checked = _check_workspace(challenge, workspace, timezone, end_time)
+    if isinstance(checked, tuple):
+        logger.warning(
+            "Competition %s keeps an unchecked environment: %s",
+            challenge.title,
+            checked[0].get_json().get("code"),
+        )
+        return {}
+    return checked
 
 
 def _save_workspace(challenge: Challenge, values: dict[str, Any]) -> dict[str, Any] | None:
     """Store the setting and derive the environments; the audit summary when it changed."""
     changed = bool(values) and environment_service.save_workspace_setting(challenge, values)
-    if challenge.workspace_setting is None:
-        return None
     db.session.commit()
-    environment_service.apply_workspace_setting(challenge)
+    environment_service.apply_workspace_setting(challenge, request.user["user_id"])
     if not changed:
         return None
-    keys = ("enabled", "auto_publish", "image_id", "profile_id", "workspace_gib")
+    keys = (
+        "enabled",
+        "auto_publish",
+        "python_version",
+        "profile_id",
+        "gpu_type",
+        "workspace_gib",
+    )
     return {key: values[key] for key in keys}
 
 
@@ -279,10 +302,10 @@ def get_challenge(challenge_id: Any) -> dict[str, Any] | tuple[FlaskResponse, in
             lambda: db.get_or_404(Challenge, challenge_id).to_dict(view_role=user_role),
             timeout=600,
         )
-        # Windows follow the clock, so a cached copy gets fresh ones
-        contest_rules.attach_windows(
-            challenge_dict, db.get_or_404(Challenge, challenge_id), user_role
-        )
+        # Windows and time locks follow the clock, so a cached copy gets fresh ones
+        challenge = db.get_or_404(Challenge, challenge_id)
+        contest_rules.attach_windows(challenge_dict, challenge, user_role)
+        environment_service.attach_time_locks(challenge_dict, challenge)
 
     return challenge_dict
 
@@ -317,12 +340,8 @@ def get_my_status(challenge_id: Any) -> dict[str, Any] | tuple[FlaskResponse, in
 def create_challenge(json: CreateChallengeSchema) -> dict[str, Any] | tuple[FlaskResponse, int]:
     """Create a new competition with start/end times, resource limits, and privacy settings."""
     title, description = json.title, json.description
-    max_eval_requests, ram_limit_mb, time_limit_sec = (
-        json.max_eval_requests,
-        json.ram_limit_mb,
-        json.time_limit_sec,
-    )
-    gpu_required, double_blind, is_frozen = json.gpu_required, json.double_blind, json.is_frozen
+    max_eval_requests, time_limit_sec = json.max_eval_requests, json.time_limit_sec
+    double_blind, is_frozen = json.double_blind, json.is_frozen
     start_time, end_time = (
         _to_utc(json.start_time, json.timezone),
         _to_utc(json.end_time, json.timezone),
@@ -338,17 +357,16 @@ def create_challenge(json: CreateChallengeSchema) -> dict[str, Any] | tuple[Flas
         title=title,
         description=description,
         max_eval_requests=max_eval_requests,
-        ram_limit_mb=ram_limit_mb,
         time_limit_sec=time_limit_sec,
-        gpu_required=gpu_required,
         start_time=start_time,
         end_time=end_time,
         is_frozen=is_frozen,
         double_blind=double_blind,
         timezone=json.timezone,
     )
-    workspace: dict[str, Any] = {}
-    if json.workspace is not None:
+    if json.workspace is None:
+        workspace = _first_check(challenge, WorkspaceSettingSchema(), json.timezone, end_time)
+    else:
         checked = _check_workspace(challenge, json.workspace, json.timezone, end_time)
         if isinstance(checked, tuple):
             return checked
@@ -431,10 +449,6 @@ def _create_test_stage_for_challenge(challenge: Any, start_time: Any, end_time: 
         title=task_config.get("title", "Warm-up Test Task"),
         description=task_config.get("description"),
         custom_eval_code=None,
-        gpu_required=task_config.get("gpu_required"),
-        base_docker_image=task_config.get("base_docker_image"),
-        pip_requirements=task_config.get("pip_requirements"),
-        ram_limit_mb=task_config.get("ram_limit_mb"),
         time_limit_sec=task_config.get("time_limit_sec"),
         public_eval_percentage=task_config["public_eval_percentage"],
         ban_magic_commands=task_config.get("ban_magic_commands", True),
@@ -536,6 +550,8 @@ def update_challenge(
     else:
         test_end = None
     refused = _test_stage_refusal(test_end, effective_start)
+    if "test_stage_start_time" in fields or "test_stage_end_time" in fields:
+        refused = refused or _test_stage_change_refusal(challenge, json, timezone)
     if refused:
         return refused
 
@@ -563,12 +579,8 @@ def update_challenge(
         challenge.description = json.description
     if "max_eval_requests" in fields and json.max_eval_requests is not None:
         challenge.max_eval_requests = json.max_eval_requests
-    if "ram_limit_mb" in fields and json.ram_limit_mb is not None:
-        challenge.ram_limit_mb = json.ram_limit_mb
     if "time_limit_sec" in fields and json.time_limit_sec is not None:
         challenge.time_limit_sec = json.time_limit_sec
-    if "gpu_required" in fields:
-        challenge.gpu_required = json.gpu_required
 
     if "start_time" in fields:
         challenge.start_time = effective_start
@@ -590,8 +602,7 @@ def update_challenge(
         else:
             existing = Stage.query.filter_by(challenge_id=challenge.id, is_test=True).first()
             if existing:
-                db.session.delete(existing)
-                db.session.commit()
+                _remove_stage(existing)
 
     db.session.commit()
     workspace_audit = _save_workspace(challenge, workspace)
@@ -607,6 +618,72 @@ def update_challenge(
     invalidate_entity_cache(challenge_id)
 
     return challenge.to_dict(view_role="admin")
+
+
+_EXTEND_ERRORS = {
+    "HTTP_400": ErrorResponse,
+    "HTTP_404": ErrorResponse,
+    "HTTP_409": ErrorResponse,
+    "HTTP_422": ErrorResponse,
+    "HTTP_502": ErrorResponse,
+    "HTTP_503": ErrorResponse,
+}
+
+
+@challenges_bp.route("/<uuid:challenge_id>/extension", methods=["POST"])
+@role_required(["admin"])
+@api.validate(
+    json=ExtendEndSchema,
+    resp=Response(HTTP_200=ChallengeResponse, **_EXTEND_ERRORS),
+    tags=["Challenges"],
+    security=[{"cookieAuth": []}],
+)
+def extend_challenge(
+    challenge_id: Any, json: ExtendEndSchema
+) -> dict[str, Any] | tuple[FlaskResponse, int]:
+    """Move the competition's end later, with a reason; its times are otherwise fixed."""
+    challenge = db.get_or_404(Challenge, challenge_id)
+    owner = environment_service.Owner(challenge=challenge, stage=None)
+    new_end = _to_utc(json.end_time, challenge.timezone or "UTC")
+    error = environment_service.extend_end(owner, new_end, json.reason, request.user["user_id"])
+    if error:
+        return error
+    invalidate_entity_cache(challenge_id)
+    return challenge.to_dict(view_role="admin")
+
+
+def _test_stage_change_refusal(
+    challenge: Challenge, json: UpdateChallengeSchema, timezone: str
+) -> tuple[FlaskResponse, int] | None:
+    """Adding the test stage as the first stage, or removing it, follows the stage rules."""
+    existing = Stage.query.filter_by(challenge_id=challenge.id, is_test=True).first()
+    if json.test_stage_start_time and json.test_stage_end_time:
+        start = _to_utc(json.test_stage_start_time, timezone)
+        end = _to_utc(json.test_stage_end_time, timezone)
+        if existing is not None:
+            return environment_service.window_change_blocked(
+                existing.environment,
+                environment_service.Owner(challenge=challenge, stage=existing),
+                start,
+                end,
+            )
+        return stage_service.test_stage_refusal(
+            challenge.id
+        ) or environment_service.stage_create_blocked(challenge, "Test Stage", start, end)
+    if existing is None:
+        return None
+    return environment_service.stage_delete_blocked(
+        environment_service.Owner(challenge=challenge, stage=existing)
+    ) or stage_service.delete_refusal(existing)
+
+
+def _remove_stage(stage: Stage) -> None:
+    """Delete a stage the stage rules allow, with its snapshots, and cancel its event."""
+    event_ids = environment_service.synced_external_ids([stage.environment])
+    ResultSnapshot.query.filter_by(stage_id=stage.id).delete(synchronize_session=False)
+    db.session.delete(stage)
+    db.session.commit()
+    environment_service.cancel_events(event_ids, "The stage was deleted")
 
 
 def _stage_windows(
@@ -999,22 +1076,36 @@ def create_stage(
     )
 
     db.session.add(stage)
+    db.session.flush()
+    # The first stage takes the competition's tasks, in the same transaction
+    moved = stage_service.take_stageless_tasks(stage)
+    details: dict[str, Any] = {"title": stage.title, "challenge_id": challenge_id}
+    if moved:
+        details["moved_task_ids"] = moved
+    log_audit(request.user["user_id"], "create", "stage", target_id=stage.id, details=details)
     db.session.commit()
-
-    log_audit(
-        request.user["user_id"],
-        "create",
-        "stage",
-        target_id=stage.id,
-        details={"title": stage.title, "challenge_id": challenge_id},
-    )
-    db.session.commit()
-    if challenge.workspace_setting is not None:
-        environment_service.apply_workspace_setting(challenge)
+    environment_service.apply_workspace_setting(challenge)
 
     invalidate_entity_cache(challenge_id)
 
     return stage.to_dict(challenge.timezone or "UTC"), 201
+
+
+def _checked_stage_environment(
+    stage: Stage, json: UpdateStageSchema
+) -> dict[str, Any] | tuple[FlaskResponse, int] | None:
+    """The stage environment the request sets, checked; None when it sets none."""
+    if "environment" not in json.model_fields_set or json.environment is None:
+        return None
+    if request.user["role"] != "admin":
+        return err("ERR_ACCESS_DENIED", 403)
+    if not environment_service.nanocolab_enabled():
+        return err("ERR_NANOCOLAB_DISABLED", 422, field="environment.use_default")
+    return environment_service.check_stage_choice(
+        stage,
+        json.environment.model_dump(),
+        environment_service.user_actor(request.user["user_id"]),
+    )
 
 
 @challenges_bp.route("/<uuid:challenge_id>/stages/<uuid:stage_id>", methods=["PUT"])
@@ -1022,7 +1113,14 @@ def create_stage(
 @jury_access_required
 @api.validate(
     json=UpdateStageSchema,
-    resp=Response(HTTP_200=StageResponse, HTTP_400=ErrorResponse, HTTP_409=ErrorResponse),
+    resp=Response(
+        HTTP_200=StageResponse,
+        HTTP_400=ErrorResponse,
+        HTTP_403=ErrorResponse,
+        HTTP_409=ErrorResponse,
+        HTTP_422=ErrorResponse,
+        HTTP_503=ErrorResponse,
+    ),
     tags=["Challenges"],
     security=[{"cookieAuth": []}],
 )
@@ -1063,6 +1161,10 @@ def update_stage(
     if blocked:
         return blocked
 
+    checked_env = _checked_stage_environment(stage, json)
+    if isinstance(checked_env, tuple):
+        return checked_env
+
     if "title" in fields:
         stage.title = json.title
     if "stage_number" in fields:
@@ -1072,21 +1174,46 @@ def update_stage(
     if "end_time" in fields:
         stage.end_time = effective_end
 
+    details: dict[str, Any] = {"title": stage.title, "challenge_id": challenge_id}
+    if checked_env is not None and environment_service.save_stage_choice(
+        stage, checked_env, request.user["user_id"]
+    ):
+        details["environment"] = {
+            key: checked_env.get(key)
+            for key in ("use_default", "python_version", "profile_id", "gpu_type")
+        }
     db.session.commit()
 
-    log_audit(
-        request.user["user_id"],
-        "update",
-        "stage",
-        target_id=stage.id,
-        details={"title": stage.title, "challenge_id": challenge_id},
-    )
+    log_audit(request.user["user_id"], "update", "stage", target_id=stage.id, details=details)
     db.session.commit()
-    if challenge.workspace_setting is not None:
-        environment_service.apply_workspace_setting(challenge)
+    environment_service.apply_workspace_setting(challenge, request.user["user_id"])
 
     invalidate_entity_cache(challenge_id)
 
+    return stage.to_dict(challenge.timezone or "UTC")
+
+
+@challenges_bp.route("/<uuid:challenge_id>/stages/<uuid:stage_id>/extension", methods=["POST"])
+@role_required(["admin", "jury"])
+@jury_access_required
+@api.validate(
+    json=ExtendEndSchema,
+    resp=Response(HTTP_200=StageResponse, **_EXTEND_ERRORS),
+    tags=["Challenges"],
+    security=[{"cookieAuth": []}],
+)
+def extend_stage(
+    challenge_id: Any, stage_id: Any, json: ExtendEndSchema
+) -> dict[str, Any] | tuple[FlaskResponse, int]:
+    """Move the stage's end later, with a reason; its times are otherwise fixed."""
+    challenge = db.get_or_404(Challenge, challenge_id)
+    stage = Stage.query.filter_by(id=stage_id, challenge_id=challenge_id).first_or_404()
+    owner = environment_service.Owner(challenge=challenge, stage=stage)
+    new_end = _to_utc(json.end_time, challenge.timezone or "UTC")
+    error = environment_service.extend_end(owner, new_end, json.reason, request.user["user_id"])
+    if error:
+        return error
+    invalidate_entity_cache(challenge_id)
     return stage.to_dict(challenge.timezone or "UTC")
 
 
@@ -1131,20 +1258,12 @@ def delete_stage(challenge_id: Any, stage_id: Any) -> MessageResponse | tuple[Fl
     challenge = db.get_or_404(Challenge, challenge_id)
 
     stage = Stage.query.filter_by(id=stage_id, challenge_id=challenge_id).first_or_404()
-    blocked = environment_service.delete_blocked([stage.environment])
+    blocked = environment_service.stage_delete_blocked(
+        environment_service.Owner(challenge=challenge, stage=stage)
+    ) or stage_service.delete_refusal(stage)
     if blocked:
         return blocked
-    event_ids = environment_service.synced_external_ids([stage.environment])
-
-    # Nullify stage_id for tasks belonging to this stage
-    tasks = Task.query.filter_by(stage_id=stage_id).all()
-    for t in tasks:
-        t.stage_id = None
-    ResultSnapshot.query.filter_by(stage_id=stage_id).delete(synchronize_session=False)
-
-    db.session.delete(stage)
-    db.session.commit()
-    environment_service.cancel_events(event_ids, "The stage was deleted")
+    _remove_stage(stage)
 
     log_audit(
         request.user["user_id"],
@@ -1154,8 +1273,7 @@ def delete_stage(challenge_id: Any, stage_id: Any) -> MessageResponse | tuple[Fl
         details={"title": stage.title, "challenge_id": challenge_id},
     )
     db.session.commit()
-    if challenge.workspace_setting is not None:
-        environment_service.apply_workspace_setting(challenge)
+    environment_service.apply_workspace_setting(challenge)
 
     invalidate_entity_cache(challenge_id)
 
@@ -1348,7 +1466,15 @@ def import_challenge() -> tuple[dict[str, Any], int] | tuple[FlaskResponse, int]
         if not isinstance(import_data, dict):
             return err("ERR_INVALID_IMPORT_DATA", 400)
 
-        from services.challenge_service import import_challenge_from_dict
+        from services.challenge_service import (
+            IMPORTED_CHOICE,
+            import_challenge_from_dict,
+            imports_notebook_tasks,
+        )
+
+        # The same rule as creating a task: without workers or nanoColab only file tasks run
+        if imports_notebook_tasks(import_data) and not notebook_mode_available():
+            return notebook_mode_unavailable(422)
 
         try:
             challenge = import_challenge_from_dict(import_data, zip_ref=zip_ref)
@@ -1365,6 +1491,11 @@ def import_challenge() -> tuple[dict[str, Any], int] | tuple[FlaskResponse, int]
         with contextlib.suppress(OSError):
             os.unlink(archive_path)
 
+    imported = WorkspaceSettingSchema.model_validate(
+        {key: getattr(challenge.workspace_setting, key) for key in IMPORTED_CHOICE}
+    )
+    timezone = challenge.timezone or "UTC"
+    _save_workspace(challenge, _first_check(challenge, imported, timezone, challenge.end_time))
     log_audit(
         request.user["user_id"],
         "import",

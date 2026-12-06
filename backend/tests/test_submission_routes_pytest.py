@@ -43,9 +43,7 @@ class TestSelectFinalSubmission:
         self.task = Task(
             title="T1",
             challenge_id=self.challenge.id,
-            base_docker_image="python:3.10-slim",
             time_limit_sec=300,
-            ram_limit_mb=512,
             max_submissions_per_period=10,
             metrics_config='{"accuracy": {"weight": 1.0}}',
         )
@@ -469,9 +467,7 @@ class TestSubmitCode:
         self.task = Task(
             title="Submit T1",
             challenge_id=self.challenge.id,
-            base_docker_image="python:3.10-slim",
             time_limit_sec=300,
-            ram_limit_mb=512,
             max_submissions_per_period=10,
             metrics_config='{"accuracy": {"weight": 1.0}}',
             files=LABELLED,
@@ -844,7 +840,6 @@ class TestSubmitCode:
         other = Task(
             title="Submit T2",
             challenge_id=self.challenge.id,
-            base_docker_image="python:3.10-slim",
             metrics_config='{"accuracy": {"weight": 1.0}}',
             files=LABELLED,
         )
@@ -979,9 +974,7 @@ class TestGetSubmissions:
         self.task = Task(
             title="Get Subs T1",
             challenge_id=self.challenge.id,
-            base_docker_image="python:3.10-slim",
             time_limit_sec=300,
-            ram_limit_mb=512,
             max_submissions_per_period=10,
             metrics_config='{"accuracy": {"weight": 1.0}}',
         )
@@ -1144,9 +1137,7 @@ class TestGetSubmissionDetail:
         self.task = Task(
             title="Detail T1",
             challenge_id=self.challenge.id,
-            base_docker_image="python:3.10-slim",
             time_limit_sec=300,
-            ram_limit_mb=512,
             max_submissions_per_period=10,
             metrics_config='{"accuracy": {"weight": 1.0}}',
         )
@@ -1258,9 +1249,7 @@ class TestStreamSubmissionLogs:
         self.task = Task(
             title="Logs T1",
             challenge_id=self.challenge.id,
-            base_docker_image="python:3.10-slim",
             time_limit_sec=300,
-            ram_limit_mb=512,
             max_submissions_per_period=10,
             metrics_config='{"accuracy": {"weight": 1.0}}',
         )

@@ -17,14 +17,18 @@ from zoneinfo import ZoneInfo
 from config import Config
 from models import Challenge, Stage, Task, User, db, decrypt_field
 from models.task import DEFAULT_PUBLIC_EVAL_PERCENTAGE, EVALUATION_MODES
+from schemas.environment import EnvironmentChoiceSchema
 from schemas.exceptions import SchemaError
 from services.environment_service import unique_folder_name
 from services.file_validation import check_dangerous_extension
 from utils.dates import is_valid_timezone, utcnow
 from utils.files import copy_with_digest
-from utils.text import is_valid_folder_name, task_folder_name
+from utils.text import is_valid_folder_name
 
 logger = logging.getLogger(__name__)
+
+# The environment an export carries; workspaces start off in the imported competition
+IMPORTED_CHOICE = ("python_version", "requirements", "profile_id", "gpu_type")
 
 
 def generate_scores_csv(challenge: Challenge) -> str:
@@ -75,6 +79,19 @@ def generate_scores_csv(challenge: Challenge) -> str:
         line.extend([number(row["total_points"]), number(row["private_score"])])
         writer.writerow(line)
     return output.getvalue()
+
+
+def imported_mode(t_data: dict[str, Any]) -> str:
+    """An exported task's mode; exports from before file tasks hold notebook tasks."""
+    mode = t_data.get("evaluation_mode")
+    return mode if mode in EVALUATION_MODES else "notebook"
+
+
+def imports_notebook_tasks(data: dict[str, Any]) -> bool:
+    tasks = data.get("tasks")
+    return isinstance(tasks, list) and any(
+        isinstance(t, dict) and imported_mode(t) == "notebook" for t in tasks
+    )
 
 
 def import_challenge_from_dict(
@@ -133,13 +150,29 @@ def import_challenge_from_dict(
             raise ValueError("Imported stage dates must be within the challenge timeframe.")
         parsed_stages.append((s_data, stage_start, stage_end))
 
+    workspace = data.get("workspace")
+    if not isinstance(workspace, dict) or any(key not in workspace for key in IMPORTED_CHOICE):
+        raise ValueError("The import has no workspace environment.")
+    choice = EnvironmentChoiceSchema.model_validate(
+        {key: workspace[key] for key in IMPORTED_CHOICE}
+    )
+
+    stage_ids = {s_data.get("id") for s_data, _, _ in parsed_stages} - {None}
+    for t_data in data.get("tasks", []):
+        if not t_data.get("title"):
+            continue
+        folder = t_data.get("folder_name")
+        if not (isinstance(folder, str) and is_valid_folder_name(folder)):
+            raise ValueError(f"Invalid folder_name in import: {folder!r}")
+        # The rule of stages_of: once there are stages, every task belongs to one
+        if parsed_stages and t_data.get("stage_id") not in stage_ids:
+            raise ValueError("Every imported task needs one of the imported stages.")
+
     challenge = Challenge(
         title=title,
         description=data.get("description"),
         max_eval_requests=int(data.get("max_eval_requests", 10)),
-        ram_limit_mb=int(data.get("ram_limit_mb", 8192)),
         time_limit_sec=int(data.get("time_limit_sec", 300)),
-        gpu_required=bool(data.get("gpu_required", False)),
         is_active=bool(data.get("is_active", True)),
         is_archived=False,
         scores_finalized=False,
@@ -150,6 +183,9 @@ def import_challenge_from_dict(
         reveal_results=bool(data.get("reveal_results", True)),
         timezone=timezone_name,
     )
+    # Unchecked until the import route asks nanoColab, like a new competition's default
+    for key in IMPORTED_CHOICE:
+        setattr(challenge.workspace_setting, key, getattr(choice, key))
     db.session.add(challenge)
     db.session.flush()
 
@@ -228,29 +264,17 @@ def import_challenge_from_dict(
             files_str = json.dumps([])
 
         stage_id = old_to_new_stage.get(t_data.get("stage_id"))
-        folder_name = t_data.get("folder_name")
-        folder_name_custom = bool(t_data.get("folder_name_custom"))
-        if not isinstance(folder_name, str) or not is_valid_folder_name(folder_name):
-            folder_name, folder_name_custom = task_folder_name(t_data["title"]), False
+        folder_name = t_data["folder_name"]
         task = Task(
             challenge_id=challenge.id,
             stage_id=stage_id,
             title=t_data["title"],
-            evaluation_mode=(
-                t_data["evaluation_mode"]
-                if t_data.get("evaluation_mode") in EVALUATION_MODES
-                else "notebook"
-            ),
+            evaluation_mode=imported_mode(t_data),
             folder_name=unique_folder_name(challenge.id, stage_id, folder_name),
-            folder_name_custom=folder_name_custom,
+            folder_name_custom=bool(t_data.get("folder_name_custom")),
             description=t_data.get("description"),
             files=files_str,
-            ram_limit_mb=t_data.get("ram_limit_mb"),
             time_limit_sec=t_data.get("time_limit_sec"),
-            gpu_required=t_data.get("gpu_required"),
-            base_docker_image=t_data.get("base_docker_image"),
-            apt_packages=t_data.get("apt_packages"),
-            pip_requirements=t_data.get("pip_requirements"),
             ban_magic_commands=bool(t_data.get("ban_magic_commands", False)),
             banned_imports=t_data.get("banned_imports"),
             whitelisted_imports=t_data.get("whitelisted_imports"),

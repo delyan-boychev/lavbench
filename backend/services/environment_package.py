@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import os
 import shutil
@@ -16,11 +17,13 @@ from config import Config
 from models import Task
 from schemas.environment import GIB
 from services import hf_zip
-from services.nanocolab_limits import current_limits
+from services.nanocolab_limits import LimitsUnavailableError, current_limits
 from utils.error_utils import format_size
 from utils.files import file_sha256, task_file_visibility
 from utils.json_utils import safe_json_loads
-from utils.text import is_safe_path, is_valid_folder_name
+from utils.text import is_safe_path
+
+logger = logging.getLogger(__name__)
 
 BUILDER_VERSION = 1
 SOLUTION_NOTEBOOK = "solution.ipynb"
@@ -90,10 +93,6 @@ def check_folders(tasks: list[Task]) -> None:
     folders: set[str] = set()
     for task in tasks:
         folder = task.folder_name
-        if not folder or not is_valid_folder_name(folder):
-            raise PackageError(
-                "ERR_TASK_FOLDER_INVALID", f"The task {task.title} has no valid folder name."
-            )
         if folder in folders:
             raise PackageError("ERR_TASK_FOLDER_TAKEN", f"Two tasks use the folder {folder}.")
         folders.add(folder)
@@ -335,7 +334,11 @@ def check_projected(
         entries.append(file_entry(arcname, public_file[1]))
     override = {} if hf is _KEEP else {str(task.id): hf}
     files, size, _ = hf_plan(tasks, override, subject=task)
-    check_caps(len(entries) + files, sum(e.size for e in entries) + size)
+    try:
+        check_caps(len(entries) + files, sum(e.size for e in entries) + size)
+    except LimitsUnavailableError:
+        # The sync and publish check the caps again once nanoColab sends them
+        logger.info("Package caps of task %s not checked: no nanoColab limits", task.id)
 
 
 def package_plan(tasks: list[Task]) -> PackagePlan:
@@ -348,6 +351,13 @@ def package_plan(tasks: list[Task]) -> PackagePlan:
             "task and two per file task.",
             limit=str(most),
         )
+    plan = package_contents(tasks)
+    check_caps(plan.file_count, plan.total_bytes)
+    return plan
+
+
+def package_contents(tasks: list[Task]) -> PackagePlan:
+    """The structure checks and size of a package; needs none of nanoColab's limits."""
     check_folders(tasks)
     public = [entry for task in tasks for entry in public_entries(task)]
     for entry in public:
@@ -363,7 +373,6 @@ def package_plan(tasks: list[Task]) -> PackagePlan:
             "ERR_ENVIRONMENT_PACKAGE_EMPTY",
             "There are no task files to package for the workspaces.",
         )
-    check_caps(plan.file_count, plan.total_bytes)
     return plan
 
 

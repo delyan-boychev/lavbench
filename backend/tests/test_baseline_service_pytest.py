@@ -86,10 +86,10 @@ class _BaselineFixture:
 
 class TestApplyBaselineOutcome(_BaselineFixture):
     def test_completed_clears_the_code(self):
-        self._set_codes([BASELINE_FAILED, "ERR_TASK_BUILD_FAILED"])
+        self._set_codes([BASELINE_FAILED, "ERR_TASK_FILE_SYNC_FAILED"])
         sub = self._baseline(status="completed")
         apply_baseline_outcome(sub)
-        assert self._codes() == ["ERR_TASK_BUILD_FAILED"]
+        assert self._codes() == ["ERR_TASK_FILE_SYNC_FAILED"]
 
     def test_completed_clears_the_last_code(self):
         self._set_codes([BASELINE_FAILED])
@@ -103,10 +103,10 @@ class TestApplyBaselineOutcome(_BaselineFixture):
         assert self._codes() == [BASELINE_FAILED]
 
     def test_failed_keeps_other_codes(self):
-        self._set_codes(["ERR_TASK_BUILD_FAILED"])
+        self._set_codes(["ERR_TASK_FILE_SYNC_FAILED"])
         sub = self._baseline(status="failed", detailed_status="failed")
         apply_baseline_outcome(sub)
-        assert self._codes() == [BASELINE_FAILED, "ERR_TASK_BUILD_FAILED"]
+        assert self._codes() == [BASELINE_FAILED, "ERR_TASK_FILE_SYNC_FAILED"]
 
     @patch("tasks.execute_submission.apply_async")
     def test_infra_failure_reruns_as_a_new_row(self, mock_apply):
@@ -142,17 +142,23 @@ class TestApplyBaselineOutcome(_BaselineFixture):
         assert ended.executed_at == old_created
         assert ended.logs == "worker log"
 
+    @pytest.mark.parametrize("code", ["evaluator_error", "scoring_error"])
     @patch("tasks.execute_submission.apply_async")
-    def test_a_failing_evaluator_is_not_rerun(self, mock_apply):
-        # The evaluator fails every run the same way until it is replaced
-        ended = self._baseline(
-            status="failed", detailed_status="failed_infra", failure_code="evaluator_error"
-        )
+    def test_a_failing_evaluator_or_scorer_is_not_rerun(self, mock_apply, code):
+        # The evaluator or the scorer fails every run the same way until it is fixed
+        ended = self._baseline(status="failed", detailed_status="failed_infra", failure_code=code)
         assert baseline_service._needs_rerun(ended, self.task) is False
         apply_baseline_outcome(ended)
         mock_apply.assert_not_called()
         assert len(self._baselines()) == 1
         assert self._codes() == [BASELINE_FAILED]
+
+    def test_a_gpu_that_could_not_be_allocated_is_rerun(self):
+        # Busy devices or a Redis blip pass, so a new run may get a GPU
+        ended = self._baseline(
+            status="failed", detailed_status="failed_infra", failure_code="gpu_unavailable"
+        )
+        assert baseline_service._needs_rerun(ended, self.task) is True
 
     @patch("tasks.execute_submission.apply_async")
     def test_no_notebook_baseline_without_a_notebook_runner(self, mock_apply, monkeypatch):
@@ -193,12 +199,12 @@ class TestApplyBaselineOutcome(_BaselineFixture):
     @patch("tasks.execute_submission.apply_async")
     def test_no_rerun_when_the_task_is_blocked(self, mock_apply):
         # The worker reports a build failure before the run's failed_infra status
-        self._set_codes(["ERR_TASK_BUILD_FAILED"])
+        self._set_codes(["ERR_TASK_FILE_SYNC_FAILED"])
         ended = self._baseline(status="failed", detailed_status="failed_infra")
         apply_baseline_outcome(ended)
         mock_apply.assert_not_called()
         assert len(self._baselines()) == 1
-        assert self._codes() == [BASELINE_FAILED, "ERR_TASK_BUILD_FAILED"]
+        assert self._codes() == [BASELINE_FAILED, "ERR_TASK_FILE_SYNC_FAILED"]
 
     @patch("tasks.execute_submission.apply_async")
     def test_no_rerun_after_a_refused_enqueue(self, mock_apply):
@@ -380,11 +386,11 @@ class TestReportRoute(_BaselineFixture):
     def test_platform_failure_after_a_build_failure_is_not_rerun(self, mock_apply):
         sub = self._baseline(status="running")
         # The worker reports the build failure while the run is still active
-        self._set_codes(["ERR_TASK_BUILD_FAILED"])
+        self._set_codes(["ERR_TASK_FILE_SYNC_FAILED"])
         resp = self._report(sub, {"status": "failed", "detailed_status": "failed_infra"})
         assert resp.status_code == 200
         mock_apply.assert_not_called()
-        assert self._codes() == [BASELINE_FAILED, "ERR_TASK_BUILD_FAILED"]
+        assert self._codes() == [BASELINE_FAILED, "ERR_TASK_FILE_SYNC_FAILED"]
 
     def test_platform_failure_report_after_retries_sets_the_code(self):
         sub = self._baseline(status="running", retries=2)

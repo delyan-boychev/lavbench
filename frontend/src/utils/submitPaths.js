@@ -1,0 +1,10 @@
+/**
+ * The ways the server offers to submit to a task (`workspace`, `upload`): the competitor's
+ * status row when it has loaded, else the task's own list. Empty means no way is offered.
+ * @param {{ submit_paths?: string[] } | null | undefined} task
+ * @param {{ submit_paths?: string[] } | null | undefined} [row]
+ * @returns {string[]}
+ */
+export function submitPaths(task, row = null) {
+  return row?.submit_paths ?? task?.submit_paths ?? [];
+}

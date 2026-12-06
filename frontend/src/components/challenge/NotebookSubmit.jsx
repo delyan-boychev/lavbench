@@ -18,6 +18,8 @@ import { useSubmitted } from '../../hooks/useSubmitted';
 import { useMyStatusQuery, taskStatus } from '../../hooks/useMyStatusQuery';
 import { requireOk } from '../../services/apiResult';
 import { formatDateTime } from '../../utils/formatDate';
+import { notebookModeOn } from '../../utils/notebookMode';
+import { submitPaths } from '../../utils/submitPaths';
 
 // Large notebooks start collapsed so uploading does not syntax-highlight every cell at once
 const COLLAPSE_THRESHOLD = 20;
@@ -148,20 +150,37 @@ export default function NotebookSubmit({ task, challenge }) {
   }
 
   const taskRow = taskStatus(myStatus, task?.id);
-  if (task?.evaluation_mode === 'file') {
-    return <FileSubmit task={task} challenge={challenge} taskRow={taskRow} />;
-  }
-  if (challenge?.notebook_runs_available === false) {
+  const fileTask = task?.evaluation_mode === 'file';
+  if (!fileTask && !notebookModeOn(challenge)) {
     return (
       <div className="surface" style={{ padding: '22px 26px' }} data-testid="notebook-submit">
         <Notice tone="warning">{t('challenge.notebook.runs_unavailable')}</Notice>
       </div>
     );
   }
+  // The server refuses every submission until the task is ready, so nothing is picked first
+  if (taskRow?.ready === false) {
+    return (
+      <div className="surface" style={{ padding: '22px 26px' }} data-testid="task-not-ready">
+        <Notice tone="warning">{t('challenge.task_not_ready')}</Notice>
+      </div>
+    );
+  }
+  if (fileTask) {
+    return <FileSubmit task={task} challenge={challenge} taskRow={taskRow} />;
+  }
 
-  const paths = taskRow?.submit_paths ?? task?.submit_paths ?? [];
+  const paths = submitPaths(task, taskRow);
   const fromWorkspace = paths.includes('workspace');
   const canUpload = paths.includes('upload');
+  // The same words as "How this stage works", never an empty card
+  if (!fromWorkspace && !canUpload) {
+    return (
+      <div className="surface" style={{ padding: '22px 26px' }} data-testid="no-submit-path">
+        <Notice tone="warning">{t('challenge.howto.where_none')}</Notice>
+      </div>
+    );
+  }
   const busy = parseMutation.isPending || workspaceMutation.isPending || submitMutation.isPending;
   // The Notice in RunsLeft says why; nothing picked now could be sent
   const blocked = taskRow?.can_submit === false;
@@ -205,7 +224,7 @@ export default function NotebookSubmit({ task, challenge }) {
               : t('challenge.notebook.load_workspace')}
           </Button>
           <span className="text-xs text-slate-400">
-            {t('challenge.load_from_workspace_hint', { folder: task.folder_name || '' })}
+            {t('challenge.load_from_workspace_hint', { folder: task.folder_name })}
           </span>
         </div>
       )}

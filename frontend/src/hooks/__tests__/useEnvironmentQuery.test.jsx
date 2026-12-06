@@ -10,10 +10,10 @@ import {
   useEnvironmentsQuery,
   useWorkspaceCatalogQuery,
 } from '../useEnvironmentQuery';
-import { useExtendEnvironment, usePublishEnvironment } from '../useEnvironmentMutations';
+import { usePublishEnvironment } from '../useEnvironmentMutations';
 
 vi.mock('../../services/EnvironmentService', () => ({
-  default: { list: vi.fn(), getCatalog: vi.fn(), publish: vi.fn(), extend: vi.fn() },
+  default: { list: vi.fn(), getCatalog: vi.fn(), publish: vi.fn() },
 }));
 
 function setup(retry = false) {
@@ -60,16 +60,20 @@ describe('environment queries', () => {
     expect(EnvironmentService.list).toHaveBeenCalledWith('c1');
   });
 
-  it('carries the setting lock next to the environments', async () => {
+  it('carries the setting and environment locks next to the environments', async () => {
     EnvironmentService.list.mockResolvedValue({
       ok: true,
       status: 200,
-      data: { environments: [{ id: 'e1' }], setting_locked: true },
+      data: { environments: [{ id: 'e1' }], setting_locked: false, environment_locked: true },
     });
     const { wrapper } = setup();
     const { result } = renderHook(() => useEnvironmentListQuery('c1'), { wrapper });
     await waitFor(() =>
-      expect(result.current.data).toEqual({ environments: [{ id: 'e1' }], setting_locked: true }),
+      expect(result.current.data).toEqual({
+        environments: [{ id: 'e1' }],
+        setting_locked: false,
+        environment_locked: true,
+      }),
     );
   });
 
@@ -91,20 +95,5 @@ describe('environment queries', () => {
       setting_locked: false,
     });
     expect(EnvironmentService.list).not.toHaveBeenCalled();
-  });
-
-  it('refreshes the competitions after an extension moves the end', async () => {
-    EnvironmentService.extend.mockResolvedValue({ ok: true, status: 200, data: { id: 'e1' } });
-    const { client, wrapper } = setup();
-    const invalidate = vi.spyOn(client, 'invalidateQueries');
-    const { result } = renderHook(() => useExtendEnvironment('c1'), { wrapper });
-    await act(() =>
-      result.current.mutateAsync({ environmentId: 'e1', end_time: 'x', reason: 'because' }),
-    );
-    expect(EnvironmentService.extend).toHaveBeenCalledWith('c1', 'e1', {
-      end_time: 'x',
-      reason: 'because',
-    });
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['admin-challenges'] });
   });
 });

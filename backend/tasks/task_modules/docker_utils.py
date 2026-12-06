@@ -10,7 +10,7 @@ import logging
 
 import docker  # type: ignore[import-untyped]
 from docker import DockerClient
-from docker.errors import DockerException, ImageNotFound  # type: ignore[import-untyped]
+from docker.errors import DockerException  # type: ignore[import-untyped]
 
 logger = logging.getLogger(__name__)
 
@@ -37,24 +37,18 @@ def check_docker_available() -> bool:
         return False
 
 
-def image_exists(tag: str) -> bool:
-    """Return ``True`` if a Docker image with *tag* exists locally."""
-    try:
-        _get_client().images.get(tag)
-        return True
-    except ImageNotFound:
-        return False
-    except Exception:
-        return False
-
-
 def prune_images() -> dict[str, str]:
     """Prune unused Docker images and return a status dict."""
+    from .environment_image import prune_environment_images
+
     try:
-        result = _get_client().images.prune()
+        client = _get_client()
+        environments = prune_environment_images(client)
+        result = client.images.prune()
         output = (
             f"Reclaimed: {result.get('SpaceReclaimed', 0)} bytes, "
-            f"deleted: {len(result.get('ImagesDeleted', []))} images"
+            f"deleted: {len(result.get('ImagesDeleted', []))} images, "
+            f"{environments} unused environment images"
         )
         logger.info("Docker image prune succeeded: %s", output)
         return {"status": "success", "output": output}

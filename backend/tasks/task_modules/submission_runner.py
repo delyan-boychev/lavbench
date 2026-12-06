@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import math
 import os
 import shutil
 import socket
@@ -29,11 +30,13 @@ from services.submission_status import (
     RUNNING,
     RUNNING_INFERENCE,
     TERMINAL_STATUSES,
+    WORKER_CAPACITY,
     predecessors,
     transition,
 )
 from utils.cache_utils import (
     EVALUATION_PRIORITY_STEPS,
+    delete_if_value,
     get_coordination_client,
     redis_time,
     submission_fallback_key,
@@ -42,7 +45,6 @@ from utils.cache_utils import (
 )
 from utils.dates import utcnow
 from utils.files import task_file_visibility
-from utils.metadata import HANDOFF_SECONDS
 from utils.version import BUILD_VERSION
 from utils.worker_auth import (
     WorkerCapabilityClaimError,
@@ -50,6 +52,7 @@ from utils.worker_auth import (
 )
 from utils.worker_utils import (
     DOWNLOAD_TEMP_PREFIX,
+    SANDBOX_ORPHAN_GRACE_SECONDS,
     HfCacheError,
     MockModel,
     SandboxStartError,
@@ -58,14 +61,16 @@ from utils.worker_utils import (
     hf_sandbox_mounts,
     joined_log,
     report_status_to_server,
+    report_task_problem,
     run_sandbox,
+    sandbox_fits,
     sync_task_files_to_assets_cache,
     upload_submission_output,
     use_worker_server_url,
 )
 
 from .docker_utils import _get_client, check_docker_available
-from .image_builder import DEFAULT_BASE_IMAGE
+from .environment_image import EnvironmentImageError, ensure_environment_image, note_use
 
 logger = logging.getLogger(__name__)
 
@@ -96,7 +101,6 @@ WORKER_PROBLEM_TTL_SECONDS = 3600
 _pending_problem: str | None = None
 
 _WORKER_HOSTNAME = socket.gethostname()
-GPU_LOCK_TTL = 2700  # 45 minutes — longer than max task timeout
 # Competitors see this line only; the cause goes to the worker log
 HF_FAILED_LINE = (
     "Error: The task's Hugging Face data could not be prepared. This is a platform problem, "
@@ -108,27 +112,64 @@ SANDBOX_FAILED_LINE = (
 )
 
 
+# What a notebook run executes in, from the dispatch metadata
+EXECUTION_KEYS = ("environment_image", "cpu_cores", "memory_gib", "gpu_type")
+
+
+def local_execution(db_submission: Any) -> dict[str, Any]:
+    """A run without worker metadata: the digest recorded at dispatch, its stage's compute."""
+    from services.environment_service import environment_for_task
+
+    env = environment_for_task(db_submission.task) if db_submission.task else None
+    return {
+        "environment_image": db_submission.environment_digest,
+        "cpu_cores": env.cpu_cores if env else None,
+        "memory_gib": env.memory_gib if env else None,
+        "gpu_type": env.gpu_type if env else None,
+    }
+
+
+def sandbox_size(gpu: bool) -> dict[str, int]:
+    """The memory (GiB) and CPU cores one sandbox of this worker gets, for a GPU run or not."""
+    per_task = (
+        Config.GPU_CORES_PER_TASK
+        if gpu and Config.GPU_CORES_PER_TASK > 0
+        else Config.CPU_CORES_PER_TASK
+    )
+    return {
+        "memory_gib": Config.GPU_RAM_PER_TASK_GB if gpu else Config.CPU_RAM_PER_TASK_GB,
+        "cpu_cores": (
+            per_task if per_task > 0 else max(1, (os.cpu_count() or 1) - Config.RESERVED_CPU_CORES)
+        ),
+    }
+
+
+def _capacity_line(execution: dict[str, Any], size: dict[str, int]) -> str:
+    """The log line of a run refused for compute this worker cannot give."""
+    gpu = execution["gpu_type"]
+    needs = f"{execution['memory_gib']} GiB of memory, {execution['cpu_cores']} CPU cores"
+    gives = f"{size['memory_gib']} GiB, {size['cpu_cores']} CPU cores"
+    if gpu:
+        needs += f" and a {gpu} GPU"
+        gives += f" and GPU type {Config.WORKER_GPU_TYPE or 'none'}"
+    return (
+        f"Error: The stage's notebooks run with {needs}; the worker that took this run gives "
+        f"{gives}. This is a platform problem, so the run does not count."
+    )
+
+
 def _report_runtime_sync_failure(
     task_id: int | str, metadata: dict[str, Any] | None, problem_codes: list[str]
 ) -> None:
     """Arm task problem codes when a runtime asset/labels sync fails (worker mode).
 
-    Mirrors the build-time reporting in ``image_builder`` so a broken task
-    becomes "not ready" (403) instead of silently failing every submission.
+    A broken task becomes "not ready" (403) instead of silently failing every submission.
     No-op in local (non-worker) runs, which have no server to report to.
     """
     _note_problem("sync")
     if not metadata or not metadata.get("main_server_url"):
         return
-    from .image_builder import _report_build_error
-
-    _report_build_error(
-        str(task_id),
-        "Task resource synchronization failed; submissions are blocked until the task is fixed.",
-        str(metadata.get("main_server_url", "")),
-        metadata,
-        problem_codes=problem_codes,
-    )
+    report_task_problem(str(task_id), metadata, problem_codes)
 
 
 def _write_worker_spec(r: Any, worker_name: str, spec: dict[str, Any]) -> dict[str, Any]:
@@ -245,17 +286,13 @@ def _hand_off_output(
         return accepted is not None
 
 
-def _soft_time_limit(self_task: Any) -> float:
-    """The Celery soft limit of this delivery, as dispatched (the HF budget included)."""
-    limits = getattr(getattr(self_task, "request", None), "timelimit", None) or (None, None)
-    soft = limits[1] if isinstance(limits, (list, tuple)) and len(limits) > 1 else None
-    return float(soft or Config.CELERY_TASK_SOFT_TIME_LIMIT)
-
-
-def build_wait_budget(soft_limit: float, elapsed: float, time_limit: float) -> float:
-    """Seconds a run may wait for its image so the run and its hand-off fit the soft limit."""
-    room = soft_limit - elapsed - time_limit - HANDOFF_SECONDS
-    return max(0.0, min(float(Config.IMAGE_BUILD_WAIT_SECONDS), room))
+def gpu_lock_expiry(self_task: Any, run_started: float) -> float:
+    """When the run's GPU lock expires (monotonic): the hard limit it was dispatched with (the
+    HF budget included) plus the orphan grace."""
+    limits = getattr(getattr(self_task, "request", None), "timelimit", None)
+    hard = limits[0] if isinstance(limits, (list, tuple)) and len(limits) == 2 else None
+    # The reaper's own grace, so a killed worker's sandbox is gone before its lock expires
+    return run_started + float(hard or Config.CELERY_TASK_TIME_LIMIT) + SANDBOX_ORPHAN_GRACE_SECONDS
 
 
 def run_notebook_submission(
@@ -296,14 +333,10 @@ def run_notebook_submission(
             return f"Failed to fetch submission run content: {e}"
         if metadata.get("user_code") is None:
             return "Submission has no user code to execute."
+        execution: dict[str, Any] = {key: metadata.get(key) for key in EXECUTION_KEYS}
         task = MockModel(
             id=metadata.get("task_id"),
             time_limit_sec=metadata.get("time_limit"),
-            ram_limit_mb=metadata.get("ram_limit"),
-            gpu_required=metadata.get("gpu_required"),
-            base_docker_image=metadata.get("base_docker_image"),
-            apt_packages=metadata.get("apt_packages"),
-            pip_requirements=metadata.get("pip_requirements"),
             hf_zip_sha256=metadata.get("hf_zip_sha256"),
             hf_zip_size=metadata.get("hf_zip_size"),
             hf_unpacked_bytes=metadata.get("hf_unpacked_bytes"),
@@ -312,8 +345,6 @@ def run_notebook_submission(
         challenge = MockModel(
             id=metadata.get("challenge_id"),
             time_limit_sec=metadata.get("time_limit"),
-            ram_limit_mb=metadata.get("ram_limit"),
-            gpu_required=metadata.get("gpu_required"),
         )
         submission = MockModel(
             id=submission_id,
@@ -346,15 +377,6 @@ def run_notebook_submission(
             task = MockModel(
                 id=db_submission.task.id if db_submission.task else None,
                 time_limit_sec=db_submission.task.time_limit_sec if db_submission.task else None,
-                ram_limit_mb=db_submission.task.ram_limit_mb if db_submission.task else None,
-                gpu_required=db_submission.task.gpu_required if db_submission.task else None,
-                base_docker_image=(
-                    db_submission.task.base_docker_image if db_submission.task else None
-                ),
-                apt_packages=db_submission.task.apt_packages if db_submission.task else None,
-                pip_requirements=(
-                    db_submission.task.pip_requirements if db_submission.task else None
-                ),
                 # The ZIP recorded at dispatch; a later replace must not change this run
                 hf_zip_sha256=db_submission.hf_zip_sha256,
                 hf_zip_size=(
@@ -373,13 +395,8 @@ def run_notebook_submission(
                 time_limit_sec=(
                     db_submission.challenge.time_limit_sec if db_submission.challenge else None
                 ),
-                ram_limit_mb=(
-                    db_submission.challenge.ram_limit_mb if db_submission.challenge else None
-                ),
-                gpu_required=(
-                    db_submission.challenge.gpu_required if db_submission.challenge else None
-                ),
             )
+            execution = local_execution(db_submission)
             # Log file sizes before accessing file-backed properties
             for _field, path, label, limit_key in [
                 (
@@ -539,9 +556,9 @@ def run_notebook_submission(
 
     # 3. Start evaluation execution
     try:
-        # Pre-execution phase (image build / GPU acquisition). The server only
+        # Pre-execution phase (image pull / GPU acquisition). The server only
         # stamps executed_at once the container actually starts, so the watchdog
-        # clock excludes build/GPU wait time
+        # clock excludes pull/GPU wait time
         update_status(RUNNING, BUILDING_ENV)
 
         if getattr(task, "evaluation_mode", None) == "file":
@@ -594,6 +611,15 @@ def run_notebook_submission(
         logs.append(f"--- Starting execution sandbox at {utcnow()} ---")
         logs.append(f"Time limit: {time_limit} seconds.")
 
+        # The run gets its stage's compute exactly; a worker that cannot give it refuses
+        gpu_required = bool(execution["gpu_type"])
+        sandbox = sandbox_size(gpu_required)
+        if not sandbox_fits(execution, sandbox, Config.WORKER_GPU_TYPE or None):
+            _note_problem(WORKER_CAPACITY)
+            logs.append(_capacity_line(execution, sandbox))
+            update_status(FAILED, INFRA_FAILURE, logs_list=logs, failure=WORKER_CAPACITY)
+            return
+
         # Retrieve task files
         if metadata:
             sync_ok = sync_task_files_to_assets_cache(metadata, logs)
@@ -638,12 +664,27 @@ def run_notebook_submission(
                 report_status_to_server(metadata, FAILED, INFRA_FAILURE, logs=logs)
             return
 
-        # Determine resource requirements early
-        gpu_required = False
-        if task and task.gpu_required is not None:
-            gpu_required = task.gpu_required
-        elif challenge and challenge.gpu_required is not None:
-            gpu_required = challenge.gpu_required
+        # Docker and the image come before a GPU is taken, so a long pull holds no GPU
+        docker_available = check_docker_available()
+        if not docker_available:
+            logs.append(
+                "Error: Docker is not available on the worker node. Execution blocked for security."
+            )
+            update_status(FAILED, INFRA_FAILURE, logs_list=logs)
+            report_status_to_server(metadata, FAILED, INFRA_FAILURE, logs=logs)
+            return
+
+        # The environment nanoColab built, pinned by digest at dispatch
+        try:
+            image_tag = ensure_environment_image(_get_client(), execution.get("environment_image"))
+        except EnvironmentImageError as exc:
+            _note_problem("environment_image")
+            logs.append(f"Error: The environment image is not available: {exc}")
+            update_status(FAILED, INFRA_FAILURE, logs_list=logs)
+            report_status_to_server(metadata, FAILED, INFRA_FAILURE, logs=logs)
+            return
+        note_use(image_tag)
+        logs.append(f"Environment image {image_tag} is ready.")
 
         # Setup environment variables
         env = os.environ.copy()
@@ -651,7 +692,7 @@ def run_notebook_submission(
         if gpu_required:
             logs.append("Waiting for an available GPU device...")
             try:
-                gpu_id = _acquire_gpu(submission.id)
+                gpu_id = _acquire_gpu(submission_id, gpu_lock_expiry(self_task, run_started))
             except GpuUnavailableError as exc:
                 _note_problem("gpu")
                 logger.error("No GPU for submission %s: %s", submission_id, exc)
@@ -676,44 +717,6 @@ def run_notebook_submission(
             f.write(user_code)
             os.fchmod(f.fileno(), 0o644)
 
-        # Phase 2: Build / Prepare environment (image pre-built by worker startup)
-        docker_available = check_docker_available()
-        if not docker_available:
-            logs.append(
-                "Error: Docker is not available on the worker node. Execution blocked for security."
-            )
-            update_status(FAILED, INFRA_FAILURE, logs_list=logs)
-            report_status_to_server(metadata, FAILED, INFRA_FAILURE, logs=logs)
-            return
-
-        # Checked on every run, so changes reach workers that built an older image
-        build_meta: dict[str, Any] = {
-            "task_id": task.id,
-            "base_docker_image": task.base_docker_image or DEFAULT_BASE_IMAGE,
-            "pip_requirements": task.pip_requirements or "",
-            "apt_packages": task.apt_packages or "",
-            "task_files": metadata.get("task_files", []) if metadata else [],
-            "_main_server_url": metadata.get("main_server_url", "") if metadata else "",
-            "_worker_metadata": metadata if metadata and metadata.get("main_server_url") else {},
-        }
-        from .image_builder import ensure_task_image, task_image_tag
-
-        image_tag = task_image_tag(build_meta)
-        build_logs: list[str] = []
-        wait = build_wait_budget(
-            _soft_time_limit(self_task), time.monotonic() - run_started, time_limit
-        )
-        image_ready = ensure_task_image(
-            build_meta, log_callback=build_logs.append, wait_seconds=wait
-        )
-        logs.extend(build_logs)
-        if not image_ready:
-            logs.append(f"Docker sandbox image '{image_tag}' could not be built.")
-            update_status(FAILED, INFRA_FAILURE, logs_list=logs)
-            report_status_to_server(metadata, FAILED, INFRA_FAILURE, logs=logs)
-            return
-        logs.append(f"Docker sandbox image '{image_tag}' is ready.")
-
         # Update status: Running Inference
         # The task's HF data is ready here, which clears a recorded HF data failure
         update_status(RUNNING, RUNNING_INFERENCE, logs_list=logs, hf_ready=bool(hf_dir))
@@ -722,39 +725,6 @@ def run_notebook_submission(
         start_wall_time = time.time()
         stdout, stderr = "", ""
         process_timeout = False
-
-        ram_limit = 8192
-        if task and task.ram_limit_mb is not None:
-            ram_limit = task.ram_limit_mb
-        elif challenge and challenge.ram_limit_mb is not None:
-            ram_limit = challenge.ram_limit_mb
-
-        # ── RAM budget clamping ──────────────────────────────────────
-        budget_gb = int(Config.GPU_RAM_PER_TASK_GB if gpu_required else Config.CPU_RAM_PER_TASK_GB)
-        budget_mb = budget_gb * 1024
-        clamp_factor = Config.RAM_CLAMP_FACTOR
-
-        if ram_limit <= budget_mb:
-            pass
-        elif ram_limit <= int(budget_mb * clamp_factor):
-            logger.warning(
-                "Clamping ram_limit from %d MB to %d MB (task needs %d, budget is %d, factor=%.2f)",
-                ram_limit,
-                budget_mb,
-                ram_limit,
-                budget_mb,
-                clamp_factor,
-            )
-            ram_limit = budget_mb
-        else:
-            logger.warning(
-                "RAM limit of %d MB exceeds allowed worker budget limit of %d MB. "
-                "Clamping ram_limit to budget limit: %d MB.",
-                ram_limit,
-                int(budget_mb * clamp_factor),
-                budget_mb,
-            )
-            ram_limit = budget_mb
 
         environment = {
             # Sandbox runs as nobody with a read-only rootfs — user-level pip
@@ -769,19 +739,11 @@ def run_notebook_submission(
             "RESULTS_KEY": results_key,
         }
 
-        total_cpus = os.cpu_count() or 1
-        cpu_limit = (
-            Config.GPU_CORES_PER_TASK
-            if gpu_required and Config.GPU_CORES_PER_TASK > 0
-            else Config.CPU_CORES_PER_TASK
-            if Config.CPU_CORES_PER_TASK > 0
-            else max(1, total_cpus - Config.RESERVED_CPU_CORES)
-        )
         docker_client = _get_client()
         logs.append(
             f"Executing sandbox: image={image_tag}, "
             f"command=python -u {exec_file}, "
-            f"ram={ram_limit}M, cpus={cpu_limit}"
+            f"memory={execution['memory_gib']} GiB, cpus={execution['cpu_cores']}"
         )
         sub_parquet_path = os.path.join(temp_dir, "submission.parquet")
         task_id = metadata.get("task_id") if metadata else None
@@ -791,7 +753,7 @@ def run_notebook_submission(
             # re-sync can swap files under a running container. Copying at
             # launch keeps the in-flight run reading the files it started
             # with. Hidden files, labels included, never reach a worker
-            assets_dir = os.path.join(Config.TASK_IMAGES_DIR, f"task_{task_id}", "data")
+            assets_dir = os.path.join(Config.TASK_CACHE_DIR, f"task_{task_id}", "data")
             try:
                 snapshot_asset_cache(assets_dir, data_dir)
             except OSError:
@@ -815,8 +777,8 @@ def run_notebook_submission(
                 collect_files=[("/app/submission.parquet", sub_parquet_path)],
                 logs_list=logs,
                 time_limit=time_limit,
-                mem_limit=f"{ram_limit}m",
-                cpu_count=cpu_limit,
+                mem_limit=f"{int(execution['memory_gib']) * 1024}m",
+                cpu_count=int(execution["cpu_cores"]),
                 working_dir="/app",
                 environment=environment,
                 gpu_id=gpu_id,
@@ -889,7 +851,7 @@ def run_notebook_submission(
         raise
     finally:
         if gpu_id is not None:
-            _release_gpu(gpu_id)
+            _release_gpu(gpu_id, submission_id)
         if "temp_dir" in locals() and temp_dir:
             shutil.rmtree(temp_dir, ignore_errors=True)
 
@@ -925,8 +887,7 @@ def register_worker_specs(sender: Any, **kwargs: Any) -> None:
 
         gpu_id = Config.WORKER_GPU_ID or None
         has_gpu = gpu_id is not None or "gpu" in worker_name.lower()
-        gpu_type = "N/A"
-        vram_gb = "N/A"
+        vram_gb: float | str = "N/A"
 
         try:
             gpu_name_out = (
@@ -938,7 +899,6 @@ def register_worker_specs(sender: Any, **kwargs: Any) -> None:
             )
             if gpu_name_out:
                 has_gpu = True
-                gpu_type = gpu_name_out.split("\n")[0]
             vram_out = (
                 subprocess.check_output(
                     [  # noqa: S607
@@ -954,12 +914,7 @@ def register_worker_specs(sender: Any, **kwargs: Any) -> None:
                 vram_mb = int(vram_out.split("\n")[0])
                 vram_gb = round(vram_mb / 1024, 1)
         except Exception:
-            if not has_gpu:
-                gpu_type = "N/A"
-                vram_gb = "N/A"
-            else:
-                gpu_type = "NVIDIA GPU"
-                vram_gb = 8.0
+            vram_gb = 8.0 if has_gpu else "N/A"
 
         concurrency = 1
         try:
@@ -979,14 +934,15 @@ def register_worker_specs(sender: Any, **kwargs: Any) -> None:
             "type": "GPU" if has_gpu else "CPU",
             "concurrency": concurrency,
             "cpu_cores": cpu_cores,
-            "gpu_type": gpu_type,
+            # The server offers a GPU stage only the types its live workers name
+            "gpu_type": Config.WORKER_GPU_TYPE or None,
             "ram_gb": ram_gb,
             "vram_gb": vram_gb,
-            "gpu_ram_per_task_gb": Config.GPU_RAM_PER_TASK_GB,
-            "cpu_ram_per_task_gb": Config.CPU_RAM_PER_TASK_GB,
+            # What one run gets here; the server warns when no worker fits a stage
+            "cpu_sandbox": sandbox_size(gpu=False),
+            "gpu_sandbox": sandbox_size(gpu=True),
             "reserved_ram_gb": Config.RESERVED_RAM_GB,
             "reserved_cpu_cores": Config.RESERVED_CPU_CORES,
-            "ram_clamp_factor": Config.RAM_CLAMP_FACTOR,
             "queues": _consumer_queue_names(sender),
             # The server flags a worker whose queue priorities differ from its own
             "priority_steps": list(EVALUATION_PRIORITY_STEPS),
@@ -1001,9 +957,6 @@ def register_worker_specs(sender: Any, **kwargs: Any) -> None:
         _start_heartbeat(sender)
         _cached_worker_spec = _write_worker_spec(r, worker_name, spec)
         logger.info("Worker specs registered: %s", spec)
-
-        # Images are built on demand from the submission's scoped capabilities
-        # so workers never receive global task enumeration access
     except Exception as e:
         logger.error("Failed to register specs: %s", e)
 
@@ -1081,7 +1034,7 @@ def _gpu_lock_key(device: str) -> str:
     return f"gpu:lock:{_WORKER_HOSTNAME}:{device}"
 
 
-def _acquire_gpu(submission_id: Any) -> str:
+def _acquire_gpu(submission_id: Any, expires_at: float) -> str:
     """Lock one of this worker's GPU devices for a run, or raise; never hand out every GPU."""
     devices = [d.strip() for d in Config.WORKER_GPU_ID.split(",") if d.strip()]
     if not devices:
@@ -1093,7 +1046,8 @@ def _acquire_gpu(submission_id: Any) -> str:
     try:
         while True:
             for device in devices:
-                if r.set(_gpu_lock_key(device), str(submission_id), nx=True, ex=GPU_LOCK_TTL):
+                ttl = max(1, math.ceil(expires_at - time.monotonic()))
+                if r.set(_gpu_lock_key(device), str(submission_id), nx=True, ex=ttl):
                     return device
             if time.monotonic() > deadline:
                 raise GpuUnavailableError(
@@ -1104,11 +1058,12 @@ def _acquire_gpu(submission_id: Any) -> str:
         raise GpuUnavailableError("The GPU locks in Redis are unavailable.") from exc
 
 
-def _release_gpu(device: str) -> None:
+def _release_gpu(device: str, submission_id: Any) -> None:
+    """Unlock the device only while this run holds it: an expired lock may be another run's."""
     r = get_coordination_client()
     try:
         if r is not None:
-            r.delete(_gpu_lock_key(device))
+            delete_if_value(r, _gpu_lock_key(device), str(submission_id))
     except redis_lib.RedisError as exc:
         # The lock's TTL frees the device later
         logger.warning("Could not release GPU device %s: %s", device, exc)

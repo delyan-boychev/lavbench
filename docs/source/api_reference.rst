@@ -113,6 +113,6 @@ API Reference
    :members:
    :undoc-members:
 
-.. automodule:: tasks.task_modules.image_builder
+.. automodule:: tasks.task_modules.environment_image
    :members:
    :undoc-members:

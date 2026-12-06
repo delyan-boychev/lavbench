@@ -40,6 +40,7 @@ export default function ChallengeConfig({
         value={newChallenge}
         onChange={(patch) => setNewChallenge({ ...newChallenge, ...patch })}
         idPrefix="create"
+        limitsPlaceholder={t('admin.server_default')}
         errors={fieldErrors.errors}
         onFieldEdit={fieldErrors.clear}
       />
