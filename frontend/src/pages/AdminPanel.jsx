@@ -87,11 +87,11 @@ export default function AdminPanel() {
   const csvErrors = useFieldErrors();
   const [bulkResetChoices, setBulkResetChoices] = useState(null);
 
+  // The jury's roster locks once the server's window leaves not_started, never by this clock
   const isChallengeStarted = (challengeId) => {
     if (!challengeId) return false;
     const challenge = challenges.find((c) => c.id.toString() === challengeId.toString());
-    if (!challenge || !challenge.start_time) return false;
-    return new Date() >= new Date(challenge.start_time);
+    return Boolean(challenge?.window) && challenge.window.state !== 'not_started';
   };
 
   // Competition Creation (ChallengeConfig tab)

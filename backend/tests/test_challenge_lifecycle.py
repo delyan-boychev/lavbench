@@ -316,14 +316,14 @@ class TestArchiveChallengePytest:
         # Restoring is its own action on the same target, not "archive" on a "restore" target
         assert logged[-2:] == [("archive", "challenge"), ("unarchive", "challenge")]
 
-    def test_archive_sets_computed_status(self, client, db_session, sample_challenge, tokens):
+    def test_archive_closes_the_window(self, client, db_session, sample_challenge, tokens):
         headers = {"Authorization": f"Bearer {tokens.admin}"}
         res = client.post(
             f"/api/challenges/{sample_challenge.id}/archive",
             headers=headers,
         )
         assert res.status_code == 200
-        assert res.get_json()["challenge"]["status"] == "archived"
+        assert res.get_json()["challenge"]["window"]["state"] == "closed"
 
     def test_archive_challenge_persisted(self, client, db_session, sample_challenge, tokens):
         headers = {"Authorization": f"Bearer {tokens.admin}"}

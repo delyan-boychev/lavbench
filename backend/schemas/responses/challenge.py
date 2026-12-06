@@ -50,7 +50,6 @@ class ChallengeResponse(BaseModel):
     is_frozen: bool | None = None
     double_blind: bool | None = None
     timezone: str = "UTC"
-    status: str | None = None
     tasks: list[TaskAdminResponse] = Field(
         default_factory=list, description="The staff-only task fields are null for competitors"
     )

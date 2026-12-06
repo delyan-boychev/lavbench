@@ -1716,11 +1716,6 @@ export interface components {
              */
             start_time: string | null;
             /**
-             * Status
-             * @default null
-             */
-            status: string | null;
-            /**
              * Tasks
              * @description The staff-only task fields are null for competitors
              */
@@ -2710,11 +2705,6 @@ export interface components {
              * @default null
              */
             start_time: string | null;
-            /**
-             * Status
-             * @default null
-             */
-            status: string | null;
             /**
              * Tasks
              * @description The staff-only task fields are null for competitors
@@ -3990,11 +3980,6 @@ export interface components {
              * @default null
              */
             start_time: string | null;
-            /**
-             * Status
-             * @default null
-             */
-            status: string | null;
             /**
              * Tasks
              * @description The staff-only task fields are null for competitors
@@ -5656,11 +5641,6 @@ export interface components {
              */
             start_time: string | null;
             /**
-             * Status
-             * @default null
-             */
-            status: string | null;
-            /**
              * Tasks
              * @description The staff-only task fields are null for competitors
              */
@@ -6494,11 +6474,6 @@ export interface components {
              * @default null
              */
             start_time: string | null;
-            /**
-             * Status
-             * @default null
-             */
-            status: string | null;
             /**
              * Tasks
              * @description The staff-only task fields are null for competitors

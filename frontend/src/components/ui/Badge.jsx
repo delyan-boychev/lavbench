@@ -8,7 +8,6 @@ import {
   Settings,
   Activity,
   Snowflake,
-  Flag,
   Archive,
   CalendarClock,
   Lock,
@@ -39,16 +38,7 @@ const ICON = {
   building_env: Settings,
   running_inference: Loader2,
   evaluating: Settings,
-  active: Activity,
   archived: Archive,
-  not_started: Clock,
-  future: CalendarClock,
-  frozen: Snowflake,
-  ended: Flag,
-  finalized: Check,
-  grading: Clock,
-  internal: Lock,
-  public: Eye,
   operational: CircleCheck,
   degraded_performance: TriangleAlert,
   partial_outage: CircleAlert,
@@ -114,37 +104,7 @@ const CONFIG = {
     style: 'border-indigo-500/30 bg-indigo-500/10 text-indigo-400',
     key: 'badge.evaluating',
   },
-  active: {
-    style: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400',
-    key: 'badge.active',
-  },
   archived: { style: 'border-slate-500/40 bg-slate-800/60 text-slate-400', key: 'badge.archived' },
-  not_started: {
-    style: 'border-blue-500/30 bg-blue-500/10 text-blue-400',
-    key: 'badge.not_started',
-  },
-  future: {
-    style: 'border-purple-500/30 bg-purple-500/10 text-purple-400',
-    key: 'badge.future',
-  },
-  frozen: { style: 'border-cyan-500/30 bg-cyan-500/10 text-cyan-400', key: 'badge.frozen' },
-  ended: { style: 'border-amber-500/30 bg-amber-500/10 text-amber-400', key: 'badge.ended' },
-  finalized: {
-    style: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400',
-    key: 'badge.finalized',
-  },
-  grading: {
-    style: 'border-purple-500/30 bg-purple-500/10 text-purple-400',
-    key: 'badge.grading',
-  },
-  internal: {
-    style: 'border-amber-500/30 bg-amber-500/10 text-amber-400',
-    key: 'badge.internal',
-  },
-  public: {
-    style: 'border-sky-500/30 bg-sky-500/10 text-sky-400',
-    key: 'badge.public',
-  },
   // Statuspage component statuses, from best to worst, plus maintenance
   operational: {
     style: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400',
