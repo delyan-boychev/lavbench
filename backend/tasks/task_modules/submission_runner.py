@@ -276,16 +276,20 @@ def notebook_json(cells: list[str]) -> str:
 
 
 def sandbox_environment(cpus: int) -> dict[str, str]:
-    """The run's variables: the workspace's paths and offline flags, threads matching its CPUs."""
+    """The run's variables, as the "Run variables" contract in nanocolab-integration.md lists."""
     threads = str(cpus)
     environment = {
         "HOME": WORKSPACE_DIR,
         # On the run's volume: the tmpfs /tmp is small and counts toward the memory limit
         "TMPDIR": f"{WORKSPACE_DIR}/.tmp",
         "JOBLIB_TEMP_FOLDER": f"{WORKSPACE_DIR}/.tmp",
+        "PYTHONNOUSERSITE": "1",
+        "PIP_NO_INDEX": "1",
         # Images set JUPYTER_PLATFORM_DIRS, which would put the kernel's sockets in /run/user
         "JUPYTER_RUNTIME_DIR": "/tmp/jupyter-runtime",  # noqa: S108
         "HF_HUB_CACHE": f"{COMPETITION_DIR}/models",
+        # The Arrow files datasets writes need a writable folder; the packaged one is read-only
+        "HF_DATASETS_CACHE": f"{WORKSPACE_DIR}/.cache/huggingface/datasets",
         "HF_HUB_OFFLINE": "1",
         "HF_DATASETS_OFFLINE": "1",
         "TRANSFORMERS_OFFLINE": "1",

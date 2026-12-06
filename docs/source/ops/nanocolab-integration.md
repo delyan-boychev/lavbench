@@ -88,6 +88,40 @@ datasets/<org>/<name>/
 - **One Hub server per student.** Each student has one Hub server across all of LavBench's events (`allow_named_servers: false`), and the Hub answers 409 while another workspace runs. So LavBench refuses environment windows, from the start to the end plus grace, that overlap for the same student across all competitions.
 - **After the round,** nanoColab stops and archives the workspaces at `ends_at`. An admin can stop one earlier, and keep it closed, as above.
 
+## Run variables
+
+A notebook behaves the same in the workspace and in the graded run only if both set the same process environment. This table is the contract: the workspace pod (request 28) and LavBench's runner (`sandbox_environment` in `tasks/task_modules/submission_runner.py`) both set every variable in the first group with exactly these values, and a LavBench test fails when the runner and this table differ.
+
+`N` is the CPU limit of the container, a whole number of cores: the `cpu_cores` of the stage's compute, which LavBench sends in the event's compute and the pod gets as its CPU limit. The graded run gets the same number, lowered only when the worker has fewer cores to give (the run's log then says so). `N` is at least 1. A CPU limit is a CFS quota, not a core count, so without these variables OpenMP, BLAS and NumExpr start one thread per host core and Python 3.13's `os.cpu_count()` reports the host's cores.
+
+| Variable | Value | Why |
+|---|---|---|
+| `OMP_NUM_THREADS` | `N` | OpenMP pools (PyTorch, scikit-learn, LightGBM, XGBoost) |
+| `OPENBLAS_NUM_THREADS` | `N` | OpenBLAS (NumPy, SciPy wheels) |
+| `MKL_NUM_THREADS` | `N` | Intel MKL builds |
+| `BLIS_NUM_THREADS` | `N` | BLIS builds |
+| `NUMEXPR_NUM_THREADS` | `N` | NumExpr (pandas `eval`) |
+| `PYTHON_CPU_COUNT` | `N` | `os.cpu_count()` and `os.process_cpu_count()` on Python 3.13 and later |
+| `HOME` | `/workspace` | the student's files and caches live on the workspace volume |
+| `TMPDIR` | `/workspace/.tmp` | temporary files on the volume; a tmpfs `/tmp` counts toward the memory limit |
+| `JOBLIB_TEMP_FOLDER` | `/workspace/.tmp` | joblib's memory-mapped arrays, which otherwise default to `/dev/shm` |
+| `PYTHONNOUSERSITE` | `1` | no `~/.local` packages: the environment's lock is the only package set |
+| `PIP_NO_INDEX` | `1` | `pip install` cannot reach an index, so a notebook cannot depend on a package outside the lock |
+| `HF_HUB_CACHE` | `/competition/models` | the read-only models of the package |
+| `HF_DATASETS_CACHE` | `/workspace/.cache/huggingface/datasets` | the Arrow files `datasets` writes must go to a writable folder, not into the packaged `datasets/` |
+
+The graded run also sets these, which the workspace does not need:
+
+| Variable | Value | Why |
+|---|---|---|
+| `HF_HUB_OFFLINE` | `1` | the sandbox has no network, so the Hub client fails at once instead of retrying |
+| `HF_DATASETS_OFFLINE` | `1` | as above, for `datasets` |
+| `TRANSFORMERS_OFFLINE` | `1` | as above, for older `transformers` releases |
+| `JUPYTER_RUNTIME_DIR` | `/tmp/jupyter-runtime` | the kernel's connection file and Unix sockets, which `JUPYTER_PLATFORM_DIRS` would otherwise put in `/run/user` |
+| `PYTHONUNBUFFERED` | `1` | the driver streams the run's log line by line |
+
+The kernel itself comes from the image: `nbclient`, `jupyter_client` and `ipykernel` must be installed in every environment image whatever the student's lock says, because the graded run drives the `python3` kernel through them. nanoColab lists them in its `REQUIRED_PACKAGES` and runs one cell through `nbclient` in its image build before it marks the image ready (request 29); LavBench's resolver adds every required package to each lock at the version nanoColab names, and a requirement that pins another version is refused, so no lock can drop or change them.
+
 ## Submissions from the workspace
 
 | Task mode | What LavBench exports, and when | Then |
@@ -159,7 +193,7 @@ No nanoColab accounts are kept on standby.
 
 Contract 1.1 (nano-colab `dev` c4591ec) adds problem codes, `/v1/limits`, grow-only attendance and retention, the idle shutdown, the roster, the workspace list, stop with keep closed, release, restart, staff sessions and `export/describe`; the "At b13c73c" column below is kept as it stood before it.
 
-Rows 25-27 come from the environment builds. Rows 17-24 come from the end-to-end run of 2026-11-15, which ran Ivan's LavBench branch against b13c73c on a local stack. The first "us" PR (the local stack on Linux, export from the right workspace, pyarrow in the local image and the Hub texts) is being prepared now.
+Rows 28-29 come from the branching audit of 2026-12-05. Rows 25-27 come from the environment builds. Rows 17-24 come from the end-to-end run of 2026-11-15, which ran Ivan's LavBench branch against b13c73c on a local stack. The first "us" PR (the local stack on Linux, export from the right workspace, pyarrow in the local image and the Hub texts) is being prepared now.
 
 | # | Request | For April | Owner | At b13c73c |
 |---|---|---|---|---|
@@ -190,6 +224,8 @@ Rows 25-27 come from the environment builds. Rows 17-24 come from the end-to-end
 | 25 | **Check a lock without building:** there is no validate-only endpoint, so LavBench resolves with uv and relies on `POST /v1/images` as the check, which also queues a build | optional | nanoColab | not done |
 | 26 | **Delete an image:** there is no endpoint to remove a built image LavBench no longer uses (changed requirements, deleted stages); workers prune their own copies, the registry keeps them | later | nanoColab | not done |
 | 27 | **GPU profiles in `/v1/limits`:** only CPU profiles are listed, so LavBench combines a CPU profile with a GPU type from `compute.gpu_types` | optional | nanoColab | not done |
+| 28 | **Run variables in the pod:** the workspace pod sets the first table of "Run variables" with the same values, `N` being the pod's CPU limit, so thread counts, the package set and the caches match the graded run | needed | nanoColab | not done |
+| 29 | **Kernel packages in every image:** `nbclient`, `jupyter_client` and `ipykernel` in `REQUIRED_PACKAGES`, so a student's pin cannot break every graded run, and a build smoke test that executes one cell through `nbclient` | needed | nanoColab | not done |
 
 ## Venues (for the organisers)
 

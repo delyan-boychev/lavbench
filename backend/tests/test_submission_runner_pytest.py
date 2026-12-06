@@ -2,8 +2,10 @@
 
 import math
 import os
+import re
 import shutil
 import time
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -17,7 +19,7 @@ from services.evaluation import (
 )
 from services.scoring import calculate_weighted_score
 from services.submission_status import WORKER_FAILURE_CODES
-from tasks.task_modules.submission_runner import THREAD_VARIABLES
+from tasks.task_modules.submission_runner import THREAD_VARIABLES, sandbox_environment
 from tests.helpers.environment import TEST_ENVIRONMENT_IMAGE
 from tests.helpers.run_content import fake_run_content
 
@@ -896,3 +898,20 @@ class TestSnapshotAssetCache:
 
         snapshot_asset_cache(str(tmp_path / "absent"), str(tmp_path))
         assert os.listdir(tmp_path) == []
+
+
+# ── The run variables follow the integration contract ──
+CONTRACT = Path(__file__).resolve().parents[2] / "docs/source/ops/nanocolab-integration.md"
+
+
+def _contract_variables(cpus):
+    """Every row of the tables under "Run variables", with ``N`` replaced by *cpus*."""
+    section = CONTRACT.read_text(encoding="utf-8").split("## Run variables", 1)[1]
+    section = section.split("\n## ", 1)[0]
+    rows = re.findall(r"^\| `([A-Z0-9_]+)` \| `([^`]*)` \|", section, flags=re.MULTILINE)
+    return {name: str(cpus) if value == "N" else value for name, value in rows}
+
+
+@pytest.mark.parametrize("cpus", [1, 3])
+def test_the_runner_sets_exactly_the_documented_run_variables(cpus):
+    assert sandbox_environment(cpus) == _contract_variables(cpus)

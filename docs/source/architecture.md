@@ -234,10 +234,13 @@ All Cells* in JupyterLab works in the run:
 
 `<folder>` is the task's folder name (`Task.folder_name`), the one the workspace uses. There is no
 `data/` folder and no `/app`; a notebook that opens a missing path gets a hint naming the files the
-run sees. `HOME` is `/workspace`, and `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS`,
-`BLIS_NUM_THREADS`, `NUMEXPR_NUM_THREADS` and `PYTHON_CPU_COUNT` are set to the stage's CPUs, so
+run sees. The run's environment variables are the "Run variables" contract in
+`docs/source/ops/nanocolab-integration.md`, which the workspace pod follows too and a test pins the
+runner to: `HOME` is `/workspace`; `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS`,
+`BLIS_NUM_THREADS`, `NUMEXPR_NUM_THREADS` and `PYTHON_CPU_COUNT` are the run's CPU limit, so
 thread pools match the CPU quota instead of the host's cores (`PYTHON_CPU_COUNT` takes effect from
-Python 3.13).
+Python 3.13); `PYTHONNOUSERSITE` and `PIP_NO_INDEX` keep the environment's lock the only package
+set; and `HF_DATASETS_CACHE` is a writable folder under `/workspace/.cache`.
 
 ### Notebook run (`utils/notebook_driver.py`)
 

@@ -214,6 +214,7 @@ The run works like your workspace after **Restart Kernel and Run All Cells**:
 - There is no internet and nobody to type: `input()` raises an error.
 - The time limit shown under **Resource Limits** on the task page covers the whole run; cells have no limit of their own.
 - Thread settings such as `OMP_NUM_THREADS` match the CPU cores of the stage, so libraries do not start more threads than the run has cores.
+- Only the packages of the stage's environment are there: `pip install` cannot download anything, and packages in `~/.local` are ignored.
 
 ### AST Rule Checks
 
