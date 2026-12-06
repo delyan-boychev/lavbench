@@ -436,7 +436,7 @@ def _create_test_stage_for_challenge(challenge: Any, start_time: Any, end_time: 
         pip_requirements=task_config.get("pip_requirements"),
         ram_limit_mb=task_config.get("ram_limit_mb"),
         time_limit_sec=task_config.get("time_limit_sec"),
-        public_eval_percentage=task_config.get("public_eval_percentage", 30),
+        public_eval_percentage=task_config["public_eval_percentage"],
         ban_magic_commands=task_config.get("ban_magic_commands", True),
         whitelisted_imports=task_config.get("whitelisted_imports"),
         metrics_config=task_config.get("metrics_config"),

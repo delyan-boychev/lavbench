@@ -1988,11 +1988,8 @@ export interface components {
                     [key: string]: unknown;
                 };
             } | null;
-            /**
-             * Public Eval Percentage
-             * @default null
-             */
-            public_eval_percentage: number | null;
+            /** Public Eval Percentage */
+            public_eval_percentage: number;
             /**
              * Ram Limit Mb
              * @default null
@@ -2323,7 +2320,7 @@ export interface components {
             execution_time_ms: number | null;
             /**
              * Failure Code
-             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, killed or platform; null otherwise or unknown
+             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, killed or platform; null otherwise or unknown
              * @default null
              */
             failure_code: string | null;
@@ -2983,11 +2980,8 @@ export interface components {
                     [key: string]: unknown;
                 };
             } | null;
-            /**
-             * Public Eval Percentage
-             * @default null
-             */
-            public_eval_percentage: number | null;
+            /** Public Eval Percentage */
+            public_eval_percentage: number;
             /**
              * Ram Limit Mb
              * @default null
@@ -3289,9 +3283,9 @@ export interface components {
             pip_requirements: string | null;
             /**
              * Public Eval Percentage
-             * @default null
+             * @default 30
              */
-            public_eval_percentage: number | null;
+            public_eval_percentage: number;
             /**
              * Ram Limit Mb
              * @default null
@@ -4263,11 +4257,8 @@ export interface components {
                     [key: string]: unknown;
                 };
             } | null;
-            /**
-             * Public Eval Percentage
-             * @default null
-             */
-            public_eval_percentage: number | null;
+            /** Public Eval Percentage */
+            public_eval_percentage: number;
             /**
              * Ram Limit Mb
              * @default null
@@ -5237,11 +5228,8 @@ export interface components {
              * @default null
              */
             pip_requirements: string | null;
-            /**
-             * Public Eval Percentage
-             * @default null
-             */
-            public_eval_percentage: number | null;
+            /** Public Eval Percentage */
+            public_eval_percentage: number;
             /**
              * Ram Limit Mb
              * @default null
@@ -5954,11 +5942,8 @@ export interface components {
                     [key: string]: unknown;
                 };
             } | null;
-            /**
-             * Public Eval Percentage
-             * @default null
-             */
-            public_eval_percentage: number | null;
+            /** Public Eval Percentage */
+            public_eval_percentage: number;
             /**
              * Ram Limit Mb
              * @default null
@@ -6793,11 +6778,8 @@ export interface components {
                     [key: string]: unknown;
                 };
             } | null;
-            /**
-             * Public Eval Percentage
-             * @default null
-             */
-            public_eval_percentage: number | null;
+            /** Public Eval Percentage */
+            public_eval_percentage: number;
             /**
              * Ram Limit Mb
              * @default null
@@ -6995,7 +6977,7 @@ export interface components {
             execution_time_ms: number | null;
             /**
              * Failure Code
-             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, killed or platform; null otherwise or unknown
+             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, killed or platform; null otherwise or unknown
              * @default null
              */
             failure_code: string | null;
@@ -7637,7 +7619,7 @@ export interface components {
             execution_time_ms: number | null;
             /**
              * Failure Code
-             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, killed or platform; null otherwise or unknown
+             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, killed or platform; null otherwise or unknown
              * @default null
              */
             failure_code: string | null;
@@ -7957,7 +7939,7 @@ export interface components {
             execution_time_ms: number | null;
             /**
              * Failure Code
-             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, killed or platform; null otherwise or unknown
+             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, killed or platform; null otherwise or unknown
              * @default null
              */
             failure_code: string | null;
@@ -8667,11 +8649,8 @@ export interface components {
                     [key: string]: unknown;
                 };
             } | null;
-            /**
-             * Public Eval Percentage
-             * @default null
-             */
-            public_eval_percentage: number | null;
+            /** Public Eval Percentage */
+            public_eval_percentage: number;
             /**
              * Ram Limit Mb
              * @default null
@@ -8986,7 +8965,7 @@ export interface components {
             execution_time_ms: number | null;
             /**
              * Failure Code
-             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, killed or platform; null otherwise or unknown
+             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, killed or platform; null otherwise or unknown
              * @default null
              */
             failure_code: string | null;
