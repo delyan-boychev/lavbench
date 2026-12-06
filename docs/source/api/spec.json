@@ -6794,6 +6794,23 @@
             "default": null,
             "title": "Challenge Title"
           },
+          "editable_task_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Staff only: the tasks whose manual points may still change",
+            "title": "Editable Task Ids"
+          },
           "has_points": {
             "default": false,
             "title": "Has Points",
@@ -6862,6 +6879,19 @@
           "per_page": {
             "title": "Per Page",
             "type": "integer"
+          },
+          "points_reason_required": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Staff only: whether a change of manual points needs a reason",
+            "title": "Points Reason Required"
           },
           "reveal_results": {
             "default": true,
@@ -6982,6 +7012,15 @@
             },
             "default": {},
             "title": "Stage Ranks",
+            "type": "object"
+          },
+          "stage_scores": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/LeaderboardResponse.cc8acb7.LeaderboardViewSums"
+            },
+            "default": {},
+            "description": "Per stage: the row's summed scores and points over the stage's tasks",
+            "title": "Stage Scores",
             "type": "object"
           },
           "task_ranks": {
@@ -7200,6 +7239,41 @@
         "title": "LeaderboardUser",
         "type": "object"
       },
+      "LeaderboardResponse.cc8acb7.LeaderboardViewSums": {
+        "properties": {
+          "private_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Private Score"
+          },
+          "public_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Public Score"
+          },
+          "total_points": {
+            "default": 0,
+            "title": "Total Points",
+            "type": "number"
+          }
+        },
+        "title": "LeaderboardViewSums",
+        "type": "object"
+      },
       "LeaderboardResponse.cc8acb7.OwnLeaderboardRow": {
         "description": "The competitor's own row in this view, and the page that lists it.",
         "properties": {
@@ -7316,6 +7390,15 @@
             },
             "default": {},
             "title": "Stage Ranks",
+            "type": "object"
+          },
+          "stage_scores": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/LeaderboardResponse.cc8acb7.LeaderboardViewSums"
+            },
+            "default": {},
+            "description": "Per stage: the row's summed scores and points over the stage's tasks",
+            "title": "Stage Scores",
             "type": "object"
           },
           "task_ranks": {

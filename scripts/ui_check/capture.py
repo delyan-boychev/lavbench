@@ -1061,6 +1061,14 @@ def scenarios(phase: str) -> list[tuple]:
                 [("text", s["stage_title"])],
                 {},
             ),
+            # A revealed stage's points are read-only
+            (
+                "jury",
+                "stage-revealed-points-locked",
+                f"{C}/leaderboard",
+                [("text", s["stage_title"]), EXPAND_ROW],
+                {},
+            ),
         ]
     if phase == "archived":
         return [
@@ -1167,6 +1175,14 @@ def scenarios(phase: str) -> list[tuple]:
         ("jury", "challenges", "/challenges", [], {}),
         ("jury", "challenge-task", C, [], {}),
         ("jury", "leaderboard-private-hidden", f"{C}/leaderboard", [], {}),
+        # Stage sums come from the server; the jury edits points from a row's details
+        (
+            "jury",
+            "leaderboard-stage-tab",
+            f"{C}/leaderboard",
+            [("text", s["stage_title"]), EXPAND_ROW],
+            {},
+        ),
         (
             "jury",
             "leaderboard-task-tab",
@@ -1192,6 +1208,13 @@ def scenarios(phase: str) -> list[tuple]:
         ),
         ("admin", "challenge-task", C, [], {}),
         ("admin", "leaderboard", f"{C}/leaderboard", [], {}),
+        (
+            "admin",
+            "leaderboard-stage-tab",
+            f"{C}/leaderboard",
+            [("text", s["stage_title"])],
+            {},
+        ),
         (
             "admin",
             "manual-points-modal",
