@@ -251,8 +251,9 @@ kernel talks to the driver over Unix sockets (`transport = "ipc"`) in `JUPYTER_R
 raises `StdinNotImplementedError`, as in any headless run.
 
 - **The cells.** Every submission stores the ticked cells (`code_cells`) and the whole notebook.
-  The run executes exactly the ticked cells, in order; only a submission without stored cells runs
-  the code cells of its stored notebook. The worker fetches them, with the task's folder, from
+  The run executes exactly the ticked cells, in order, and never the stored notebook, which is kept
+  for review; a notebook submission without cells is refused when it is sent
+  (`ERR_INVALID_SELECTED_CELLS`). The worker fetches the cells, with the task's folder, from
   `GET /api/worker/submission-run-content/<id>` (`cells` and `folder`).
 - **The log.** Each cell starts with `--- Cell N of M ---`, and its output (stream text, plain text
   results, `[image/png output]` for rich ones, tracebacks without colour codes) follows as it

@@ -80,7 +80,6 @@ from services.submission_service import (
     own_run_fields,
     queue_positions,
     run_cells,
-    run_folder,
     submission_gate,
     submit_paths,
 )
@@ -2006,7 +2005,7 @@ def get_submission_run_content(submission_id: Any) -> tuple[WorkerRunContentResp
     ):
         return err("ERR_UNAUTHORIZED", 401)
     return WorkerRunContentResponse(
-        cells=run_cells(submission), folder=run_folder(submission.task)
+        cells=run_cells(submission), folder=submission.task.folder_name
     ), 200
 
 

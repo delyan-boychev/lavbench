@@ -7,7 +7,6 @@ import contextlib
 import json
 import logging
 import math
-import os
 from bisect import bisect_right
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -50,7 +49,6 @@ from utils.error_utils import (
 )
 from utils.json_utils import safe_json_loads
 from utils.task_visibility import competitor_task_access
-from utils.text import is_valid_folder_name, task_folder_name
 
 logger = logging.getLogger(__name__)
 
@@ -441,6 +439,13 @@ def create_submission(
 
     if task.is_file_mode != (files is not None):
         return err("ERR_TASK_MODE_MISMATCH", 409)
+    # A run executes only the ticked cells, so a notebook submission needs at least one
+    if files is None and not cells:
+        return err(
+            "ERR_INVALID_SELECTED_CELLS",
+            400,
+            message="A notebook submission needs at least one code cell.",
+        )
     if not is_baseline:
         blocked = submission_gate(task, challenge, user_id, user_role)
         if blocked:
@@ -725,20 +730,8 @@ def extract_code_from_notebook(filepath: str) -> list[str]:
 
 
 def run_cells(submission: Any) -> list[str]:
-    """The cells a notebook run executes, in order: the ticked cells, or for a submission
-    that stored none, every code cell of its stored notebook."""
-    cells = extract_code_from_cells(safe_json_loads(submission.code_cells or "[]", []))
-    if not cells and submission.notebook_path and os.path.isfile(submission.notebook_path):
-        cells = extract_code_from_notebook(submission.notebook_path)
-    return cells
-
-
-def run_folder(task: Any) -> str:
-    """The workspace folder a run of *task* executes in, as ``/workspace/<folder>``."""
-    folder = task.folder_name if task is not None else None
-    if folder and is_valid_folder_name(folder):
-        return str(folder)
-    return task_folder_name(task.title if task is not None else "")
+    """The cells a notebook run executes, in order: the ticked cells and nothing else."""
+    return extract_code_from_cells(safe_json_loads(submission.code_cells or "[]", []))
 
 
 class RuleViolation(str):
