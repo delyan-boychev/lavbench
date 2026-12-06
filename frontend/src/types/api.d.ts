@@ -3247,9 +3247,9 @@ export interface components {
             requirements: string;
             /**
              * Workspace Gib
-             * @default 10
+             * @default null
              */
-            workspace_gib: number;
+            workspace_gib: number | null;
         };
         /** CreateStageSchema */
         "CreateStageSchema.6aa1402": {
@@ -9446,9 +9446,9 @@ export interface components {
             requirements: string;
             /**
              * Workspace Gib
-             * @default 10
+             * @default null
              */
-            workspace_gib: number;
+            workspace_gib: number | null;
         };
         /** UpdateStageSchema */
         "UpdateStageSchema.6aa1402": {

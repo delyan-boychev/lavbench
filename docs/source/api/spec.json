@@ -3508,9 +3508,16 @@
             "type": "string"
           },
           "workspace_gib": {
-            "default": 10,
-            "title": "Workspace Gib",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Workspace Gib"
           }
         },
         "title": "WorkspaceSettingSchema",
@@ -17313,9 +17320,16 @@
             "type": "string"
           },
           "workspace_gib": {
-            "default": 10,
-            "title": "Workspace Gib",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Workspace Gib"
           }
         },
         "title": "WorkspaceSettingSchema",
