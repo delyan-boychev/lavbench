@@ -575,23 +575,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/challenges/{challenge_id}/environments/{environment_id}/extension": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Move the end of the stage or competition later, with a reason. */
-        post: operations["post__api_challenges_{challenge_id}_environments_{environment_id}_extension"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/challenges/{challenge_id}/environments/{environment_id}/idle-shutdown": {
         parameters: {
             query?: never;
@@ -756,6 +739,23 @@ export interface paths {
         get: operations["get__api_challenges_{challenge_id}_export"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/challenges/{challenge_id}/extension": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Move the competition's end later, with a reason; its times are otherwise fixed. */
+        post: operations["post__api_challenges_{challenge_id}_extension"];
         delete?: never;
         options?: never;
         head?: never;
@@ -939,6 +939,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/challenges/{challenge_id}/stages/{stage_id}/extension": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Move the stage's end later, with a reason; its times are otherwise fixed. */
+        post: operations["post__api_challenges_{challenge_id}_stages_{stage_id}_extension"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/challenges/{challenge_id}/stages/{stage_id}/finalize": {
         parameters: {
             query?: never;
@@ -1099,7 +1116,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List the Python versions nanoColab builds, its compute profiles and GPU types, its published limits, the work space range and the publish lead. */
+        /** List the Python versions nanoColab builds, its compute profiles and GPU types, the work space range and the publish lead. */
         get: operations["get__api_environment_images"];
         put?: never;
         post?: never;
@@ -1648,10 +1665,22 @@ export interface components {
         /** ChallengeResponse */
         "ArchiveResponse.7ed3705.ChallengeResponse": {
             /**
+             * Can Extend
+             * @description Staff only: the times are fixed and the end plus grace is still ahead
+             * @default null
+             */
+            can_extend: boolean | null;
+            /**
              * Deadline Grace Period Seconds
              * @default 180
              */
             deadline_grace_period_seconds: number;
+            /**
+             * Default Public Eval Percentage
+             * @description Staff only: the public split a new task starts with
+             * @default null
+             */
+            default_public_eval_percentage: number | null;
             /**
              * Description
              * @default null
@@ -1734,6 +1763,12 @@ export interface components {
              */
             time_limit_sec: number | null;
             /**
+             * Times Locked
+             * @description Staff only: started or published, so only Extend moves the end
+             * @default null
+             */
+            times_locked: boolean | null;
+            /**
              * Timezone
              * @default UTC
              */
@@ -1785,6 +1820,12 @@ export interface components {
         /** StageResponse */
         "ArchiveResponse.7ed3705.StageResponse": {
             /**
+             * Can Extend
+             * @description Staff only: the times are fixed and the end plus grace is still ahead
+             * @default null
+             */
+            can_extend: boolean | null;
+            /**
              * Challenge Id
              * Format: uuid
              */
@@ -1821,6 +1862,12 @@ export interface components {
              * @default null
              */
             start_time: string | null;
+            /**
+             * Times Locked
+             * @description Staff only: started or published, so only Extend moves the end
+             * @default null
+             */
+            times_locked: boolean | null;
             /** Title */
             title: string;
             /** @default null */
@@ -1891,11 +1938,8 @@ export interface components {
              * @default false
              */
             files_locked: boolean;
-            /**
-             * Folder Name
-             * @default null
-             */
-            folder_name: string | null;
+            /** Folder Name */
+            folder_name: string;
             /**
              * Hf Applies
              * @default true
@@ -2074,7 +2118,7 @@ export interface components {
             /** Auto Publish */
             auto_publish: boolean;
             /** Cpu Cores */
-            cpu_cores: number;
+            cpu_cores: number | null;
             /** Enabled */
             enabled: boolean;
             /**
@@ -2083,9 +2127,12 @@ export interface components {
              */
             gpu_type: string | null;
             /** Memory Gib */
-            memory_gib: number;
-            /** Profile Id */
-            profile_id: string;
+            memory_gib: number | null;
+            /**
+             * Profile Id
+             * @description Null until nanoColab has confirmed the machine
+             */
+            profile_id: string | null;
             /** Python Version */
             python_version: string;
             /** Requirements */
@@ -2318,7 +2365,7 @@ export interface components {
             execution_time_ms: number | null;
             /**
              * Failure Code
-             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, killed or platform; null otherwise or unknown
+             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, worker_capacity, killed or platform; null otherwise or unknown
              * @default null
              */
             failure_code: string | null;
@@ -2621,10 +2668,22 @@ export interface components {
         /** ChallengeResponse */
         "ChallengeResponse.7ed3705": {
             /**
+             * Can Extend
+             * @description Staff only: the times are fixed and the end plus grace is still ahead
+             * @default null
+             */
+            can_extend: boolean | null;
+            /**
              * Deadline Grace Period Seconds
              * @default 180
              */
             deadline_grace_period_seconds: number;
+            /**
+             * Default Public Eval Percentage
+             * @description Staff only: the public split a new task starts with
+             * @default null
+             */
+            default_public_eval_percentage: number | null;
             /**
              * Description
              * @default null
@@ -2707,6 +2766,12 @@ export interface components {
              */
             time_limit_sec: number | null;
             /**
+             * Times Locked
+             * @description Staff only: started or published, so only Extend moves the end
+             * @default null
+             */
+            times_locked: boolean | null;
+            /**
              * Timezone
              * @default UTC
              */
@@ -2758,6 +2823,12 @@ export interface components {
         /** StageResponse */
         "ChallengeResponse.7ed3705.StageResponse": {
             /**
+             * Can Extend
+             * @description Staff only: the times are fixed and the end plus grace is still ahead
+             * @default null
+             */
+            can_extend: boolean | null;
+            /**
              * Challenge Id
              * Format: uuid
              */
@@ -2794,6 +2865,12 @@ export interface components {
              * @default null
              */
             start_time: string | null;
+            /**
+             * Times Locked
+             * @description Staff only: started or published, so only Extend moves the end
+             * @default null
+             */
+            times_locked: boolean | null;
             /** Title */
             title: string;
             /** @default null */
@@ -2864,11 +2941,8 @@ export interface components {
              * @default false
              */
             files_locked: boolean;
-            /**
-             * Folder Name
-             * @default null
-             */
-            folder_name: string | null;
+            /** Folder Name */
+            folder_name: string;
             /**
              * Hf Applies
              * @default true
@@ -3047,7 +3121,7 @@ export interface components {
             /** Auto Publish */
             auto_publish: boolean;
             /** Cpu Cores */
-            cpu_cores: number;
+            cpu_cores: number | null;
             /** Enabled */
             enabled: boolean;
             /**
@@ -3056,9 +3130,12 @@ export interface components {
              */
             gpu_type: string | null;
             /** Memory Gib */
-            memory_gib: number;
-            /** Profile Id */
-            profile_id: string;
+            memory_gib: number | null;
+            /**
+             * Profile Id
+             * @description Null until nanoColab has confirmed the machine
+             */
+            profile_id: string | null;
             /** Python Version */
             python_version: string;
             /** Requirements */
@@ -3155,9 +3232,9 @@ export interface components {
             gpu_type: string | null;
             /**
              * Profile Id
-             * @default
+             * @default null
              */
-            profile_id: string;
+            profile_id: string | null;
             /**
              * Python Version
              * @default
@@ -3559,18 +3636,21 @@ export interface components {
              * Format: uuid
              */
             challenge_id: string;
+            /**
+             * Closes At
+             * @description When the workspaces close: the end plus the grace
+             */
+            closes_at: string;
             /** Compute Kind */
             compute_kind: string;
             /** Cpu Cores */
-            cpu_cores: number;
+            cpu_cores: number | null;
             /** Data Gib */
             data_gib: number;
             /** Disk Gib */
             disk_gib: number;
             /** Enabled */
             enabled: boolean;
-            /** Ends At */
-            closes_at: string;
             /** Folders */
             folders: (string | null)[];
             /**
@@ -3606,17 +3686,23 @@ export interface components {
              * @description The environment and compute are frozen: published, or the stage started
              */
             locked: boolean;
-            /** Max Attendance */
-            max_attendance: number;
+            /**
+             * Max Attendance
+             * @description Unknown until nanoColab sends its limits
+             */
+            max_attendance: number | null;
             /** Memory Gib */
-            memory_gib: number;
+            memory_gib: number | null;
             /**
              * Phase
              * @enum {string}
              */
             phase: "off" | "unpublished" | "overdue" | "published" | "open" | "ended";
-            /** Profile Id */
-            profile_id: string;
+            /**
+             * Profile Id
+             * @description Null until nanoColab has confirmed the machine
+             */
+            profile_id: string | null;
             /**
              * Published At
              * @default null
@@ -3721,18 +3807,21 @@ export interface components {
              * Format: uuid
              */
             challenge_id: string;
+            /**
+             * Closes At
+             * @description When the workspaces close: the end plus the grace
+             */
+            closes_at: string;
             /** Compute Kind */
             compute_kind: string;
             /** Cpu Cores */
-            cpu_cores: number;
+            cpu_cores: number | null;
             /** Data Gib */
             data_gib: number;
             /** Disk Gib */
             disk_gib: number;
             /** Enabled */
             enabled: boolean;
-            /** Ends At */
-            closes_at: string;
             /** Folders */
             folders: (string | null)[];
             /**
@@ -3768,17 +3857,23 @@ export interface components {
              * @description The environment and compute are frozen: published, or the stage started
              */
             locked: boolean;
-            /** Max Attendance */
-            max_attendance: number;
+            /**
+             * Max Attendance
+             * @description Unknown until nanoColab sends its limits
+             */
+            max_attendance: number | null;
             /** Memory Gib */
-            memory_gib: number;
+            memory_gib: number | null;
             /**
              * Phase
              * @enum {string}
              */
             phase: "off" | "unpublished" | "overdue" | "published" | "open" | "ended";
-            /** Profile Id */
-            profile_id: string;
+            /**
+             * Profile Id
+             * @description Null until nanoColab has confirmed the machine
+             */
+            profile_id: string | null;
             /**
              * Published At
              * @default null
@@ -3906,8 +4001,11 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /** ExtendEnvironmentSchema */
-        "ExtendEnvironmentSchema.7706a86": {
+        /**
+         * ExtendEndSchema
+         * @description A later end for a started or published stage or competition, with the reason.
+         */
+        "ExtendEndSchema.8145bef": {
             /**
              * End Time
              * Format: date-time
@@ -3928,10 +4026,22 @@ export interface components {
         /** ChallengeResponse */
         "FinalizeChallengeResponse.7ed3705.ChallengeResponse": {
             /**
+             * Can Extend
+             * @description Staff only: the times are fixed and the end plus grace is still ahead
+             * @default null
+             */
+            can_extend: boolean | null;
+            /**
              * Deadline Grace Period Seconds
              * @default 180
              */
             deadline_grace_period_seconds: number;
+            /**
+             * Default Public Eval Percentage
+             * @description Staff only: the public split a new task starts with
+             * @default null
+             */
+            default_public_eval_percentage: number | null;
             /**
              * Description
              * @default null
@@ -4014,6 +4124,12 @@ export interface components {
              */
             time_limit_sec: number | null;
             /**
+             * Times Locked
+             * @description Staff only: started or published, so only Extend moves the end
+             * @default null
+             */
+            times_locked: boolean | null;
+            /**
              * Timezone
              * @default UTC
              */
@@ -4065,6 +4181,12 @@ export interface components {
         /** StageResponse */
         "FinalizeChallengeResponse.7ed3705.StageResponse": {
             /**
+             * Can Extend
+             * @description Staff only: the times are fixed and the end plus grace is still ahead
+             * @default null
+             */
+            can_extend: boolean | null;
+            /**
              * Challenge Id
              * Format: uuid
              */
@@ -4101,6 +4223,12 @@ export interface components {
              * @default null
              */
             start_time: string | null;
+            /**
+             * Times Locked
+             * @description Staff only: started or published, so only Extend moves the end
+             * @default null
+             */
+            times_locked: boolean | null;
             /** Title */
             title: string;
             /** @default null */
@@ -4171,11 +4299,8 @@ export interface components {
              * @default false
              */
             files_locked: boolean;
-            /**
-             * Folder Name
-             * @default null
-             */
-            folder_name: string | null;
+            /** Folder Name */
+            folder_name: string;
             /**
              * Hf Applies
              * @default true
@@ -4354,7 +4479,7 @@ export interface components {
             /** Auto Publish */
             auto_publish: boolean;
             /** Cpu Cores */
-            cpu_cores: number;
+            cpu_cores: number | null;
             /** Enabled */
             enabled: boolean;
             /**
@@ -4363,9 +4488,12 @@ export interface components {
              */
             gpu_type: string | null;
             /** Memory Gib */
-            memory_gib: number;
-            /** Profile Id */
-            profile_id: string;
+            memory_gib: number | null;
+            /**
+             * Profile Id
+             * @description Null until nanoColab has confirmed the machine
+             */
+            profile_id: string | null;
             /** Python Version */
             python_version: string;
             /** Requirements */
@@ -4532,8 +4660,6 @@ export interface components {
              */
             alerts: components["schemas"]["JurySystemStatusResponse.a74769c.StatusAlert"][];
             components: components["schemas"]["JurySystemStatusResponse.a74769c.StatusComponents"];
-            /** Gpu Worker Online */
-            gpu_worker_online: boolean;
             /** Reasons */
             reasons: {
                 [key: string]: string[];
@@ -5164,11 +5290,8 @@ export interface components {
              * @default false
              */
             files_locked: boolean;
-            /**
-             * Folder Name
-             * @default null
-             */
-            folder_name: string | null;
+            /** Folder Name */
+            folder_name: string;
             /**
              * Hf Applies
              * @default true
@@ -5512,6 +5635,11 @@ export interface components {
              */
             period_used: number | null;
             /**
+             * Ready
+             * @description False while the task refuses submissions with ERR_TASK_NOT_READY
+             */
+            ready: boolean;
+            /**
              * Resets At
              * @description Next local midnight in the competition's timezone
              */
@@ -5563,10 +5691,22 @@ export interface components {
         /** ChallengeResponse */
         "PaginatedResponse[ChallengeResponse].3f28e93.ChallengeResponse": {
             /**
+             * Can Extend
+             * @description Staff only: the times are fixed and the end plus grace is still ahead
+             * @default null
+             */
+            can_extend: boolean | null;
+            /**
              * Deadline Grace Period Seconds
              * @default 180
              */
             deadline_grace_period_seconds: number;
+            /**
+             * Default Public Eval Percentage
+             * @description Staff only: the public split a new task starts with
+             * @default null
+             */
+            default_public_eval_percentage: number | null;
             /**
              * Description
              * @default null
@@ -5649,6 +5789,12 @@ export interface components {
              */
             time_limit_sec: number | null;
             /**
+             * Times Locked
+             * @description Staff only: started or published, so only Extend moves the end
+             * @default null
+             */
+            times_locked: boolean | null;
+            /**
              * Timezone
              * @default UTC
              */
@@ -5700,6 +5846,12 @@ export interface components {
         /** StageResponse */
         "PaginatedResponse[ChallengeResponse].3f28e93.StageResponse": {
             /**
+             * Can Extend
+             * @description Staff only: the times are fixed and the end plus grace is still ahead
+             * @default null
+             */
+            can_extend: boolean | null;
+            /**
              * Challenge Id
              * Format: uuid
              */
@@ -5736,6 +5888,12 @@ export interface components {
              * @default null
              */
             start_time: string | null;
+            /**
+             * Times Locked
+             * @description Staff only: started or published, so only Extend moves the end
+             * @default null
+             */
+            times_locked: boolean | null;
             /** Title */
             title: string;
             /** @default null */
@@ -5806,11 +5964,8 @@ export interface components {
              * @default false
              */
             files_locked: boolean;
-            /**
-             * Folder Name
-             * @default null
-             */
-            folder_name: string | null;
+            /** Folder Name */
+            folder_name: string;
             /**
              * Hf Applies
              * @default true
@@ -5989,7 +6144,7 @@ export interface components {
             /** Auto Publish */
             auto_publish: boolean;
             /** Cpu Cores */
-            cpu_cores: number;
+            cpu_cores: number | null;
             /** Enabled */
             enabled: boolean;
             /**
@@ -5998,9 +6153,12 @@ export interface components {
              */
             gpu_type: string | null;
             /** Memory Gib */
-            memory_gib: number;
-            /** Profile Id */
-            profile_id: string;
+            memory_gib: number | null;
+            /**
+             * Profile Id
+             * @description Null until nanoColab has confirmed the machine
+             */
+            profile_id: string | null;
             /** Python Version */
             python_version: string;
             /** Requirements */
@@ -6374,10 +6532,22 @@ export interface components {
         /** ChallengeResponse */
         "RevealResultsResponse.7ed3705.ChallengeResponse": {
             /**
+             * Can Extend
+             * @description Staff only: the times are fixed and the end plus grace is still ahead
+             * @default null
+             */
+            can_extend: boolean | null;
+            /**
              * Deadline Grace Period Seconds
              * @default 180
              */
             deadline_grace_period_seconds: number;
+            /**
+             * Default Public Eval Percentage
+             * @description Staff only: the public split a new task starts with
+             * @default null
+             */
+            default_public_eval_percentage: number | null;
             /**
              * Description
              * @default null
@@ -6460,6 +6630,12 @@ export interface components {
              */
             time_limit_sec: number | null;
             /**
+             * Times Locked
+             * @description Staff only: started or published, so only Extend moves the end
+             * @default null
+             */
+            times_locked: boolean | null;
+            /**
              * Timezone
              * @default UTC
              */
@@ -6511,6 +6687,12 @@ export interface components {
         /** StageResponse */
         "RevealResultsResponse.7ed3705.StageResponse": {
             /**
+             * Can Extend
+             * @description Staff only: the times are fixed and the end plus grace is still ahead
+             * @default null
+             */
+            can_extend: boolean | null;
+            /**
              * Challenge Id
              * Format: uuid
              */
@@ -6547,6 +6729,12 @@ export interface components {
              * @default null
              */
             start_time: string | null;
+            /**
+             * Times Locked
+             * @description Staff only: started or published, so only Extend moves the end
+             * @default null
+             */
+            times_locked: boolean | null;
             /** Title */
             title: string;
             /** @default null */
@@ -6617,11 +6805,8 @@ export interface components {
              * @default false
              */
             files_locked: boolean;
-            /**
-             * Folder Name
-             * @default null
-             */
-            folder_name: string | null;
+            /** Folder Name */
+            folder_name: string;
             /**
              * Hf Applies
              * @default true
@@ -6800,7 +6985,7 @@ export interface components {
             /** Auto Publish */
             auto_publish: boolean;
             /** Cpu Cores */
-            cpu_cores: number;
+            cpu_cores: number | null;
             /** Enabled */
             enabled: boolean;
             /**
@@ -6809,9 +6994,12 @@ export interface components {
              */
             gpu_type: string | null;
             /** Memory Gib */
-            memory_gib: number;
-            /** Profile Id */
-            profile_id: string;
+            memory_gib: number | null;
+            /**
+             * Profile Id
+             * @description Null until nanoColab has confirmed the machine
+             */
+            profile_id: string | null;
             /** Python Version */
             python_version: string;
             /** Requirements */
@@ -6911,7 +7099,7 @@ export interface components {
             execution_time_ms: number | null;
             /**
              * Failure Code
-             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, killed or platform; null otherwise or unknown
+             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, worker_capacity, killed or platform; null otherwise or unknown
              * @default null
              */
             failure_code: string | null;
@@ -7359,6 +7547,12 @@ export interface components {
         /** StageResponse */
         "StageResponse.7ed3705": {
             /**
+             * Can Extend
+             * @description Staff only: the times are fixed and the end plus grace is still ahead
+             * @default null
+             */
+            can_extend: boolean | null;
+            /**
              * Challenge Id
              * Format: uuid
              */
@@ -7395,6 +7589,12 @@ export interface components {
              * @default null
              */
             start_time: string | null;
+            /**
+             * Times Locked
+             * @description Staff only: started or published, so only Extend moves the end
+             * @default null
+             */
+            times_locked: boolean | null;
             /** Title */
             title: string;
             /** @default null */
@@ -7559,7 +7759,7 @@ export interface components {
             execution_time_ms: number | null;
             /**
              * Failure Code
-             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, killed or platform; null otherwise or unknown
+             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, worker_capacity, killed or platform; null otherwise or unknown
              * @default null
              */
             failure_code: string | null;
@@ -7885,7 +8085,7 @@ export interface components {
             execution_time_ms: number | null;
             /**
              * Failure Code
-             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, killed or platform; null otherwise or unknown
+             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, worker_capacity, killed or platform; null otherwise or unknown
              * @default null
              */
             failure_code: string | null;
@@ -8139,8 +8339,6 @@ export interface components {
             alerts: components["schemas"]["SystemStatusResponse.a74769c.StatusAlert"][];
             checks: components["schemas"]["SystemStatusResponse.a74769c.StatusChecks"];
             components: components["schemas"]["SystemStatusResponse.a74769c.StatusComponents"];
-            /** Gpu Worker Online */
-            gpu_worker_online: boolean;
             /** Queues */
             queues: components["schemas"]["SystemStatusResponse.a74769c.QueueStatus"][];
             /**
@@ -8197,6 +8395,19 @@ export interface components {
              * @description Messages pending on the broker queue; null when the broker is down
              */
             queued: number | null;
+        };
+        /** SandboxSize */
+        "SystemStatusResponse.a74769c.SandboxSize": {
+            /**
+             * Cpu Cores
+             * @description CPU cores one run gets on the worker
+             */
+            cpu_cores: number;
+            /**
+             * Memory Gib
+             * @description Memory one run gets on the worker
+             */
+            memory_gib: number;
         };
         /** StatusAlert */
         "SystemStatusResponse.a74769c.StatusAlert": {
@@ -8324,12 +8535,23 @@ export interface components {
              */
             cpu_cores: number | null;
             /**
+             * @description What one CPU run gets
+             * @default null
+             */
+            cpu_sandbox: components["schemas"]["SystemStatusResponse.a74769c.SandboxSize"] | null;
+            /**
              * Disk Free Bytes
              * @default null
              */
             disk_free_bytes: number | null;
             /**
+             * @description What one GPU run gets
+             * @default null
+             */
+            gpu_sandbox: components["schemas"]["SystemStatusResponse.a74769c.SandboxSize"] | null;
+            /**
              * Gpu Type
+             * @description WORKER_GPU_TYPE: the nanoColab GPU type this worker's runs get
              * @default null
              */
             gpu_type: string | null;
@@ -8392,7 +8614,7 @@ export interface components {
             at: string | null;
             /**
              * Code
-             * @description hf_cache, sync or platform
+             * @description hf_cache, environment_image, sync, sandbox, worker_capacity or platform
              */
             code: string;
         };
@@ -8493,11 +8715,8 @@ export interface components {
              * @default false
              */
             files_locked: boolean;
-            /**
-             * Folder Name
-             * @default null
-             */
-            folder_name: string | null;
+            /** Folder Name */
+            folder_name: string;
             /**
              * Hf Applies
              * @default true
@@ -8698,13 +8917,13 @@ export interface components {
         };
         /** TaskEnvironmentResponse */
         "TaskEnvironmentResponse.0a78ff8": {
-            /** Ends At */
-            closes_at: string;
             /**
-             * Folder Name
-             * @default null
+             * Closes At
+             * @description When the workspace closes: the end plus the grace
              */
-            folder_name: string | null;
+            closes_at: string;
+            /** Folder Name */
+            folder_name: string;
             /** Open Path */
             open_path: string;
             /**
@@ -8892,7 +9111,7 @@ export interface components {
             execution_time_ms: number | null;
             /**
              * Failure Code
-             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, killed or platform; null otherwise or unknown
+             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, worker_capacity, killed or platform; null otherwise or unknown
              * @default null
              */
             failure_code: string | null;
@@ -9212,9 +9431,9 @@ export interface components {
             gpu_type: string | null;
             /**
              * Profile Id
-             * @default
+             * @default null
              */
-            profile_id: string;
+            profile_id: string | null;
             /**
              * Python Version
              * @default
@@ -9268,9 +9487,9 @@ export interface components {
             gpu_type: string | null;
             /**
              * Profile Id
-             * @default
+             * @default null
              */
-            profile_id: string;
+            profile_id: string | null;
             /**
              * Python Version
              * @default
@@ -9596,18 +9815,12 @@ export interface components {
             available: boolean;
             /** Gpu Types */
             gpu_types: string[];
-            /**
-             * Limits
-             * @description nanoColab's GET /v1/limits as last cached, or its built-in defaults
-             */
-            limits: {
-                [key: string]: unknown;
-            };
             /** Profiles */
             profiles: components["schemas"]["WorkspaceImagesResponse.0a78ff8.WorkspaceProfileResponse"][];
             /** Python Versions */
             python_versions: components["schemas"]["WorkspaceImagesResponse.0a78ff8.PythonVersionResponse"][];
-            workspace_gib: components["schemas"]["WorkspaceImagesResponse.0a78ff8.WorkspaceSizeResponse"];
+            /** @description nanoColab's range; null when it is not set up */
+            workspace_gib: components["schemas"]["WorkspaceImagesResponse.0a78ff8.WorkspaceSizeResponse"] | null;
         };
         /** PythonVersionResponse */
         "WorkspaceImagesResponse.0a78ff8.PythonVersionResponse": {
@@ -9633,6 +9846,11 @@ export interface components {
         "WorkspaceImagesResponse.0a78ff8.WorkspaceProfileResponse": {
             /** Cpu Cores */
             cpu_cores: number;
+            /**
+             * Default
+             * @description The profile an empty choice gets
+             */
+            default: boolean;
             /** Id */
             id: string;
             /** Memory Gib */
@@ -11436,87 +11654,6 @@ export interface operations {
             };
         };
     };
-    "post__api_challenges_{challenge_id}_environments_{environment_id}_extension": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                challenge_id: string;
-                environment_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ExtendEnvironmentSchema.7706a86"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EnvironmentResponse.0a78ff8"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
-                };
-            };
-            /** @description Unprocessable Content */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
-                };
-            };
-            /** @description Bad Gateway */
-            502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
-                };
-            };
-        };
-    };
     "put__api_challenges_{challenge_id}_environments_{environment_id}_idle-shutdown": {
         parameters: {
             query?: never;
@@ -11562,6 +11699,15 @@ export interface operations {
             };
             /** @description Unprocessable Content */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12101,6 +12247,86 @@ export interface operations {
             };
         };
     };
+    "post__api_challenges_{challenge_id}_extension": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                challenge_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExtendEndSchema.8145bef"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChallengeResponse.7ed3705"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+        };
+    };
     "post__api_challenges_{challenge_id}_finalize": {
         parameters: {
             query?: never;
@@ -12613,6 +12839,87 @@ export interface operations {
             };
             /** @description Unprocessable Content */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+        };
+    };
+    "post__api_challenges_{challenge_id}_stages_{stage_id}_extension": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                challenge_id: string;
+                stage_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExtendEndSchema.8145bef"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StageResponse.7ed3705"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -20,10 +20,36 @@
       },
       "ArchiveResponse.7ed3705.ChallengeResponse": {
         "properties": {
+          "can_extend": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Staff only: the times are fixed and the end plus grace is still ahead",
+            "title": "Can Extend"
+          },
           "deadline_grace_period_seconds": {
             "default": 180,
             "title": "Deadline Grace Period Seconds",
             "type": "integer"
+          },
+          "default_public_eval_percentage": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Staff only: the public split a new task starts with",
+            "title": "Default Public Eval Percentage"
           },
           "description": {
             "anyOf": [
@@ -189,6 +215,19 @@
             "default": null,
             "title": "Time Limit Sec"
           },
+          "times_locked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Staff only: started or published, so only Extend moves the end",
+            "title": "Times Locked"
+          },
           "timezone": {
             "default": "UTC",
             "title": "Timezone",
@@ -219,11 +258,6 @@
               }
             ],
             "default": null
-          },
-          "workspaces_enabled": {
-            "default": false,
-            "title": "Workspaces Enabled",
-            "type": "boolean"
           }
         },
         "required": [
@@ -334,6 +368,19 @@
       },
       "ArchiveResponse.7ed3705.StageResponse": {
         "properties": {
+          "can_extend": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Staff only: the times are fixed and the end plus grace is still ahead",
+            "title": "Can Extend"
+          },
           "challenge_id": {
             "format": "uuid",
             "title": "Challenge Id",
@@ -407,6 +454,19 @@
             ],
             "default": null,
             "title": "Start Time"
+          },
+          "times_locked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Staff only: started or published, so only Extend moves the end",
+            "title": "Times Locked"
           },
           "title": {
             "title": "Title",
@@ -549,16 +609,8 @@
             "type": "boolean"
           },
           "folder_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Folder Name"
+            "title": "Folder Name",
+            "type": "string"
           },
           "hf_applies": {
             "default": true,
@@ -821,6 +873,7 @@
           "id",
           "challenge_id",
           "title",
+          "folder_name",
           "public_eval_percentage"
         ],
         "title": "TaskAdminResponse",
@@ -933,8 +986,15 @@
             "type": "boolean"
           },
           "cpu_cores": {
-            "title": "Cpu Cores",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Cores"
           },
           "enabled": {
             "title": "Enabled",
@@ -953,12 +1013,27 @@
             "title": "Gpu Type"
           },
           "memory_gib": {
-            "title": "Memory Gib",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Gib"
           },
           "profile_id": {
-            "title": "Profile Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null until nanoColab has confirmed the machine",
+            "title": "Profile Id"
           },
           "python_version": {
             "title": "Python Version",
@@ -1513,7 +1588,7 @@
               }
             ],
             "default": null,
-            "description": "Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, killed or platform; null otherwise or unknown",
+            "description": "Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, worker_capacity, killed or platform; null otherwise or unknown",
             "title": "Failure Code"
           },
           "final_weighted_score_private": {
@@ -2202,10 +2277,36 @@
       },
       "ChallengeResponse.7ed3705": {
         "properties": {
+          "can_extend": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Staff only: the times are fixed and the end plus grace is still ahead",
+            "title": "Can Extend"
+          },
           "deadline_grace_period_seconds": {
             "default": 180,
             "title": "Deadline Grace Period Seconds",
             "type": "integer"
+          },
+          "default_public_eval_percentage": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Staff only: the public split a new task starts with",
+            "title": "Default Public Eval Percentage"
           },
           "description": {
             "anyOf": [
@@ -2371,6 +2472,19 @@
             "default": null,
             "title": "Time Limit Sec"
           },
+          "times_locked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Staff only: started or published, so only Extend moves the end",
+            "title": "Times Locked"
+          },
           "timezone": {
             "default": "UTC",
             "title": "Timezone",
@@ -2401,11 +2515,6 @@
               }
             ],
             "default": null
-          },
-          "workspaces_enabled": {
-            "default": false,
-            "title": "Workspaces Enabled",
-            "type": "boolean"
           }
         },
         "required": [
@@ -2516,6 +2625,19 @@
       },
       "ChallengeResponse.7ed3705.StageResponse": {
         "properties": {
+          "can_extend": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Staff only: the times are fixed and the end plus grace is still ahead",
+            "title": "Can Extend"
+          },
           "challenge_id": {
             "format": "uuid",
             "title": "Challenge Id",
@@ -2589,6 +2711,19 @@
             ],
             "default": null,
             "title": "Start Time"
+          },
+          "times_locked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Staff only: started or published, so only Extend moves the end",
+            "title": "Times Locked"
           },
           "title": {
             "title": "Title",
@@ -2731,16 +2866,8 @@
             "type": "boolean"
           },
           "folder_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Folder Name"
+            "title": "Folder Name",
+            "type": "string"
           },
           "hf_applies": {
             "default": true,
@@ -3003,6 +3130,7 @@
           "id",
           "challenge_id",
           "title",
+          "folder_name",
           "public_eval_percentage"
         ],
         "title": "TaskAdminResponse",
@@ -3115,8 +3243,15 @@
             "type": "boolean"
           },
           "cpu_cores": {
-            "title": "Cpu Cores",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Cores"
           },
           "enabled": {
             "title": "Enabled",
@@ -3135,12 +3270,27 @@
             "title": "Gpu Type"
           },
           "memory_gib": {
-            "title": "Memory Gib",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Gib"
           },
           "profile_id": {
-            "title": "Profile Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null until nanoColab has confirmed the machine",
+            "title": "Profile Id"
           },
           "python_version": {
             "title": "Python Version",
@@ -3335,9 +3485,17 @@
             "title": "Gpu Type"
           },
           "profile_id": {
-            "default": "",
-            "title": "Profile Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile Id"
           },
           "python_version": {
             "default": "",
@@ -4239,13 +4397,25 @@
             "title": "Challenge Id",
             "type": "string"
           },
+          "closes_at": {
+            "description": "When the workspaces close: the end plus the grace",
+            "title": "Closes At",
+            "type": "string"
+          },
           "compute_kind": {
             "title": "Compute Kind",
             "type": "string"
           },
           "cpu_cores": {
-            "title": "Cpu Cores",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Cores"
           },
           "data_gib": {
             "title": "Data Gib",
@@ -4258,10 +4428,6 @@
           "enabled": {
             "title": "Enabled",
             "type": "boolean"
-          },
-          "ends_at": {
-            "title": "Ends At",
-            "type": "string"
           },
           "folders": {
             "items": {
@@ -4342,12 +4508,27 @@
             "type": "boolean"
           },
           "max_attendance": {
-            "title": "Max Attendance",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Unknown until nanoColab sends its limits",
+            "title": "Max Attendance"
           },
           "memory_gib": {
-            "title": "Memory Gib",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Gib"
           },
           "phase": {
             "enum": [
@@ -4362,8 +4543,16 @@
             "type": "string"
           },
           "profile_id": {
-            "title": "Profile Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null until nanoColab has confirmed the machine",
+            "title": "Profile Id"
           },
           "published_at": {
             "anyOf": [
@@ -4442,7 +4631,7 @@
           "archive_until",
           "max_attendance",
           "starts_at",
-          "ends_at",
+          "closes_at",
           "folders",
           "status",
           "phase"
@@ -4623,13 +4812,25 @@
             "title": "Challenge Id",
             "type": "string"
           },
+          "closes_at": {
+            "description": "When the workspaces close: the end plus the grace",
+            "title": "Closes At",
+            "type": "string"
+          },
           "compute_kind": {
             "title": "Compute Kind",
             "type": "string"
           },
           "cpu_cores": {
-            "title": "Cpu Cores",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Cores"
           },
           "data_gib": {
             "title": "Data Gib",
@@ -4642,10 +4843,6 @@
           "enabled": {
             "title": "Enabled",
             "type": "boolean"
-          },
-          "ends_at": {
-            "title": "Ends At",
-            "type": "string"
           },
           "folders": {
             "items": {
@@ -4726,12 +4923,27 @@
             "type": "boolean"
           },
           "max_attendance": {
-            "title": "Max Attendance",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Unknown until nanoColab sends its limits",
+            "title": "Max Attendance"
           },
           "memory_gib": {
-            "title": "Memory Gib",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Gib"
           },
           "phase": {
             "enum": [
@@ -4746,8 +4958,16 @@
             "type": "string"
           },
           "profile_id": {
-            "title": "Profile Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null until nanoColab has confirmed the machine",
+            "title": "Profile Id"
           },
           "published_at": {
             "anyOf": [
@@ -4826,7 +5046,7 @@
           "archive_until",
           "max_attendance",
           "starts_at",
-          "ends_at",
+          "closes_at",
           "folders",
           "status",
           "phase"
@@ -5058,8 +5278,9 @@
         "title": "ErrorResponse",
         "type": "object"
       },
-      "ExtendEnvironmentSchema.7706a86": {
+      "ExtendEndSchema.8145bef": {
         "additionalProperties": false,
+        "description": "A later end for a started or published stage or competition, with the reason.",
         "properties": {
           "end_time": {
             "format": "date-time",
@@ -5075,7 +5296,7 @@
         "required": [
           "end_time"
         ],
-        "title": "ExtendEnvironmentSchema",
+        "title": "ExtendEndSchema",
         "type": "object"
       },
       "FinalizeChallengeResponse.7ed3705": {
@@ -5097,10 +5318,36 @@
       },
       "FinalizeChallengeResponse.7ed3705.ChallengeResponse": {
         "properties": {
+          "can_extend": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Staff only: the times are fixed and the end plus grace is still ahead",
+            "title": "Can Extend"
+          },
           "deadline_grace_period_seconds": {
             "default": 180,
             "title": "Deadline Grace Period Seconds",
             "type": "integer"
+          },
+          "default_public_eval_percentage": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Staff only: the public split a new task starts with",
+            "title": "Default Public Eval Percentage"
           },
           "description": {
             "anyOf": [
@@ -5266,6 +5513,19 @@
             "default": null,
             "title": "Time Limit Sec"
           },
+          "times_locked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Staff only: started or published, so only Extend moves the end",
+            "title": "Times Locked"
+          },
           "timezone": {
             "default": "UTC",
             "title": "Timezone",
@@ -5296,11 +5556,6 @@
               }
             ],
             "default": null
-          },
-          "workspaces_enabled": {
-            "default": false,
-            "title": "Workspaces Enabled",
-            "type": "boolean"
           }
         },
         "required": [
@@ -5411,6 +5666,19 @@
       },
       "FinalizeChallengeResponse.7ed3705.StageResponse": {
         "properties": {
+          "can_extend": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Staff only: the times are fixed and the end plus grace is still ahead",
+            "title": "Can Extend"
+          },
           "challenge_id": {
             "format": "uuid",
             "title": "Challenge Id",
@@ -5484,6 +5752,19 @@
             ],
             "default": null,
             "title": "Start Time"
+          },
+          "times_locked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Staff only: started or published, so only Extend moves the end",
+            "title": "Times Locked"
           },
           "title": {
             "title": "Title",
@@ -5626,16 +5907,8 @@
             "type": "boolean"
           },
           "folder_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Folder Name"
+            "title": "Folder Name",
+            "type": "string"
           },
           "hf_applies": {
             "default": true,
@@ -5898,6 +6171,7 @@
           "id",
           "challenge_id",
           "title",
+          "folder_name",
           "public_eval_percentage"
         ],
         "title": "TaskAdminResponse",
@@ -6010,8 +6284,15 @@
             "type": "boolean"
           },
           "cpu_cores": {
-            "title": "Cpu Cores",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Cores"
           },
           "enabled": {
             "title": "Enabled",
@@ -6030,12 +6311,27 @@
             "title": "Gpu Type"
           },
           "memory_gib": {
-            "title": "Memory Gib",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Gib"
           },
           "profile_id": {
-            "title": "Profile Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null until nanoColab has confirmed the machine",
+            "title": "Profile Id"
           },
           "python_version": {
             "title": "Python Version",
@@ -6382,10 +6678,6 @@
           "components": {
             "$ref": "#/components/schemas/JurySystemStatusResponse.a74769c.StatusComponents"
           },
-          "gpu_worker_online": {
-            "title": "Gpu Worker Online",
-            "type": "boolean"
-          },
           "reasons": {
             "additionalProperties": {
               "items": {
@@ -6430,7 +6722,6 @@
           "alerts",
           "submissions",
           "workspaces",
-          "gpu_worker_online",
           "updated_at"
         ],
         "title": "JurySystemStatusResponse",
@@ -7694,16 +7985,8 @@
             "type": "boolean"
           },
           "folder_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Folder Name"
+            "title": "Folder Name",
+            "type": "string"
           },
           "hf_applies": {
             "default": true,
@@ -7893,6 +8176,7 @@
           "id",
           "challenge_id",
           "title",
+          "folder_name",
           "public_eval_percentage"
         ],
         "title": "TaskResponse",
@@ -8480,6 +8764,11 @@
             "default": null,
             "title": "Period Used"
           },
+          "ready": {
+            "description": "False while the task refuses submissions with ERR_TASK_NOT_READY",
+            "title": "Ready",
+            "type": "boolean"
+          },
           "resets_at": {
             "description": "Next local midnight in the competition's timezone",
             "title": "Resets At",
@@ -8522,7 +8811,8 @@
           "resets_at",
           "can_submit",
           "scored_runs",
-          "submit_paths"
+          "submit_paths",
+          "ready"
         ],
         "title": "MyTaskStatus",
         "type": "object"
@@ -8597,10 +8887,36 @@
       },
       "PaginatedResponse[ChallengeResponse].3f28e93.ChallengeResponse": {
         "properties": {
+          "can_extend": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Staff only: the times are fixed and the end plus grace is still ahead",
+            "title": "Can Extend"
+          },
           "deadline_grace_period_seconds": {
             "default": 180,
             "title": "Deadline Grace Period Seconds",
             "type": "integer"
+          },
+          "default_public_eval_percentage": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Staff only: the public split a new task starts with",
+            "title": "Default Public Eval Percentage"
           },
           "description": {
             "anyOf": [
@@ -8766,6 +9082,19 @@
             "default": null,
             "title": "Time Limit Sec"
           },
+          "times_locked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Staff only: started or published, so only Extend moves the end",
+            "title": "Times Locked"
+          },
           "timezone": {
             "default": "UTC",
             "title": "Timezone",
@@ -8796,11 +9125,6 @@
               }
             ],
             "default": null
-          },
-          "workspaces_enabled": {
-            "default": false,
-            "title": "Workspaces Enabled",
-            "type": "boolean"
           }
         },
         "required": [
@@ -8911,6 +9235,19 @@
       },
       "PaginatedResponse[ChallengeResponse].3f28e93.StageResponse": {
         "properties": {
+          "can_extend": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Staff only: the times are fixed and the end plus grace is still ahead",
+            "title": "Can Extend"
+          },
           "challenge_id": {
             "format": "uuid",
             "title": "Challenge Id",
@@ -8984,6 +9321,19 @@
             ],
             "default": null,
             "title": "Start Time"
+          },
+          "times_locked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Staff only: started or published, so only Extend moves the end",
+            "title": "Times Locked"
           },
           "title": {
             "title": "Title",
@@ -9126,16 +9476,8 @@
             "type": "boolean"
           },
           "folder_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Folder Name"
+            "title": "Folder Name",
+            "type": "string"
           },
           "hf_applies": {
             "default": true,
@@ -9398,6 +9740,7 @@
           "id",
           "challenge_id",
           "title",
+          "folder_name",
           "public_eval_percentage"
         ],
         "title": "TaskAdminResponse",
@@ -9510,8 +9853,15 @@
             "type": "boolean"
           },
           "cpu_cores": {
-            "title": "Cpu Cores",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Cores"
           },
           "enabled": {
             "title": "Enabled",
@@ -9530,12 +9880,27 @@
             "title": "Gpu Type"
           },
           "memory_gib": {
-            "title": "Memory Gib",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Gib"
           },
           "profile_id": {
-            "title": "Profile Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null until nanoColab has confirmed the machine",
+            "title": "Profile Id"
           },
           "python_version": {
             "title": "Python Version",
@@ -10452,10 +10817,36 @@
       },
       "RevealResultsResponse.7ed3705.ChallengeResponse": {
         "properties": {
+          "can_extend": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Staff only: the times are fixed and the end plus grace is still ahead",
+            "title": "Can Extend"
+          },
           "deadline_grace_period_seconds": {
             "default": 180,
             "title": "Deadline Grace Period Seconds",
             "type": "integer"
+          },
+          "default_public_eval_percentage": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Staff only: the public split a new task starts with",
+            "title": "Default Public Eval Percentage"
           },
           "description": {
             "anyOf": [
@@ -10621,6 +11012,19 @@
             "default": null,
             "title": "Time Limit Sec"
           },
+          "times_locked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Staff only: started or published, so only Extend moves the end",
+            "title": "Times Locked"
+          },
           "timezone": {
             "default": "UTC",
             "title": "Timezone",
@@ -10651,11 +11055,6 @@
               }
             ],
             "default": null
-          },
-          "workspaces_enabled": {
-            "default": false,
-            "title": "Workspaces Enabled",
-            "type": "boolean"
           }
         },
         "required": [
@@ -10766,6 +11165,19 @@
       },
       "RevealResultsResponse.7ed3705.StageResponse": {
         "properties": {
+          "can_extend": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Staff only: the times are fixed and the end plus grace is still ahead",
+            "title": "Can Extend"
+          },
           "challenge_id": {
             "format": "uuid",
             "title": "Challenge Id",
@@ -10839,6 +11251,19 @@
             ],
             "default": null,
             "title": "Start Time"
+          },
+          "times_locked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Staff only: started or published, so only Extend moves the end",
+            "title": "Times Locked"
           },
           "title": {
             "title": "Title",
@@ -10981,16 +11406,8 @@
             "type": "boolean"
           },
           "folder_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Folder Name"
+            "title": "Folder Name",
+            "type": "string"
           },
           "hf_applies": {
             "default": true,
@@ -11253,6 +11670,7 @@
           "id",
           "challenge_id",
           "title",
+          "folder_name",
           "public_eval_percentage"
         ],
         "title": "TaskAdminResponse",
@@ -11365,8 +11783,15 @@
             "type": "boolean"
           },
           "cpu_cores": {
-            "title": "Cpu Cores",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Cores"
           },
           "enabled": {
             "title": "Enabled",
@@ -11385,12 +11810,27 @@
             "title": "Gpu Type"
           },
           "memory_gib": {
-            "title": "Memory Gib",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Gib"
           },
           "profile_id": {
-            "title": "Profile Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null until nanoColab has confirmed the machine",
+            "title": "Profile Id"
           },
           "python_version": {
             "title": "Python Version",
@@ -11626,7 +12066,7 @@
               }
             ],
             "default": null,
-            "description": "Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, killed or platform; null otherwise or unknown",
+            "description": "Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, worker_capacity, killed or platform; null otherwise or unknown",
             "title": "Failure Code"
           },
           "final_weighted_score_private": {
@@ -12640,6 +13080,19 @@
       },
       "StageResponse.7ed3705": {
         "properties": {
+          "can_extend": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Staff only: the times are fixed and the end plus grace is still ahead",
+            "title": "Can Extend"
+          },
           "challenge_id": {
             "format": "uuid",
             "title": "Challenge Id",
@@ -12713,6 +13166,19 @@
             ],
             "default": null,
             "title": "Start Time"
+          },
+          "times_locked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Staff only: started or published, so only Extend moves the end",
+            "title": "Times Locked"
           },
           "title": {
             "title": "Title",
@@ -13094,7 +13560,7 @@
               }
             ],
             "default": null,
-            "description": "Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, killed or platform; null otherwise or unknown",
+            "description": "Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, worker_capacity, killed or platform; null otherwise or unknown",
             "title": "Failure Code"
           },
           "final_weighted_score_private": {
@@ -13835,7 +14301,7 @@
               }
             ],
             "default": null,
-            "description": "Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, killed or platform; null otherwise or unknown",
+            "description": "Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, worker_capacity, killed or platform; null otherwise or unknown",
             "title": "Failure Code"
           },
           "final_weighted_score_private": {
@@ -14401,10 +14867,6 @@
           "components": {
             "$ref": "#/components/schemas/SystemStatusResponse.a74769c.StatusComponents"
           },
-          "gpu_worker_online": {
-            "title": "Gpu Worker Online",
-            "type": "boolean"
-          },
           "queues": {
             "items": {
               "$ref": "#/components/schemas/SystemStatusResponse.a74769c.QueueStatus"
@@ -14470,7 +14932,6 @@
           "workers",
           "submissions",
           "workspaces",
-          "gpu_worker_online",
           "server_version",
           "updated_at"
         ],
@@ -14550,6 +15011,26 @@
           "queued"
         ],
         "title": "QueueStatus",
+        "type": "object"
+      },
+      "SystemStatusResponse.a74769c.SandboxSize": {
+        "properties": {
+          "cpu_cores": {
+            "description": "CPU cores one run gets on the worker",
+            "title": "Cpu Cores",
+            "type": "integer"
+          },
+          "memory_gib": {
+            "description": "Memory one run gets on the worker",
+            "title": "Memory Gib",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "memory_gib",
+          "cpu_cores"
+        ],
+        "title": "SandboxSize",
         "type": "object"
       },
       "SystemStatusResponse.a74769c.StatusAlert": {
@@ -14853,6 +15334,18 @@
             "default": null,
             "title": "Cpu Cores"
           },
+          "cpu_sandbox": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SystemStatusResponse.a74769c.SandboxSize"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "What one CPU run gets"
+          },
           "disk_free_bytes": {
             "anyOf": [
               {
@@ -14865,6 +15358,18 @@
             "default": null,
             "title": "Disk Free Bytes"
           },
+          "gpu_sandbox": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SystemStatusResponse.a74769c.SandboxSize"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "What one GPU run gets"
+          },
           "gpu_type": {
             "anyOf": [
               {
@@ -14875,6 +15380,7 @@
               }
             ],
             "default": null,
+            "description": "WORKER_GPU_TYPE: the nanoColab GPU type this worker's runs get",
             "title": "Gpu Type"
           },
           "last_problem": {
@@ -14996,7 +15502,7 @@
             "title": "At"
           },
           "code": {
-            "description": "hf_cache, sync or platform",
+            "description": "hf_cache, environment_image, sync, sandbox, worker_capacity or platform",
             "title": "Code",
             "type": "string"
           }
@@ -15197,16 +15703,8 @@
             "type": "boolean"
           },
           "folder_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Folder Name"
+            "title": "Folder Name",
+            "type": "string"
           },
           "hf_applies": {
             "default": true,
@@ -15469,6 +15967,7 @@
           "id",
           "challenge_id",
           "title",
+          "folder_name",
           "public_eval_percentage"
         ],
         "title": "TaskAdminResponse",
@@ -15637,21 +16136,14 @@
       },
       "TaskEnvironmentResponse.0a78ff8": {
         "properties": {
-          "ends_at": {
-            "title": "Ends At",
+          "closes_at": {
+            "description": "When the workspace closes: the end plus the grace",
+            "title": "Closes At",
             "type": "string"
           },
           "folder_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Folder Name"
+            "title": "Folder Name",
+            "type": "string"
           },
           "open_path": {
             "title": "Open Path",
@@ -15685,9 +16177,10 @@
         },
         "required": [
           "status",
+          "folder_name",
           "open_path",
           "starts_at",
-          "ends_at"
+          "closes_at"
         ],
         "title": "TaskEnvironmentResponse",
         "type": "object"
@@ -16071,7 +16564,7 @@
               }
             ],
             "default": null,
-            "description": "Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, killed or platform; null otherwise or unknown",
+            "description": "Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, worker_capacity, killed or platform; null otherwise or unknown",
             "title": "Failure Code"
           },
           "final_weighted_score_private": {
@@ -16797,9 +17290,17 @@
             "title": "Gpu Type"
           },
           "profile_id": {
-            "default": "",
-            "title": "Profile Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile Id"
           },
           "python_version": {
             "default": "",
@@ -16909,9 +17410,17 @@
             "title": "Gpu Type"
           },
           "profile_id": {
-            "default": "",
-            "title": "Profile Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile Id"
           },
           "python_version": {
             "default": "",
@@ -17686,12 +18195,6 @@
             "title": "Gpu Types",
             "type": "array"
           },
-          "limits": {
-            "additionalProperties": true,
-            "description": "nanoColab's GET /v1/limits as last cached, or its built-in defaults",
-            "title": "Limits",
-            "type": "object"
-          },
           "profiles": {
             "items": {
               "$ref": "#/components/schemas/WorkspaceImagesResponse.0a78ff8.WorkspaceProfileResponse"
@@ -17707,7 +18210,15 @@
             "type": "array"
           },
           "workspace_gib": {
-            "$ref": "#/components/schemas/WorkspaceImagesResponse.0a78ff8.WorkspaceSizeResponse"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceImagesResponse.0a78ff8.WorkspaceSizeResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "nanoColab's range; null when it is not set up"
           }
         },
         "required": [
@@ -17716,8 +18227,7 @@
           "profiles",
           "gpu_types",
           "workspace_gib",
-          "auto_publish_lead_hours",
-          "limits"
+          "auto_publish_lead_hours"
         ],
         "title": "WorkspaceImagesResponse",
         "type": "object"
@@ -17758,6 +18268,11 @@
             "title": "Cpu Cores",
             "type": "integer"
           },
+          "default": {
+            "description": "The profile an empty choice gets",
+            "title": "Default",
+            "type": "boolean"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -17775,7 +18290,8 @@
           "id",
           "name",
           "cpu_cores",
-          "memory_gib"
+          "memory_gib",
+          "default"
         ],
         "title": "WorkspaceProfileResponse",
         "type": "object"
@@ -20646,125 +21162,6 @@
         ]
       }
     },
-    "/api/challenges/{challenge_id}/environments/{environment_id}/extension": {
-      "post": {
-        "description": "",
-        "operationId": "post__api_challenges_{challenge_id}_environments_{environment_id}_extension",
-        "parameters": [
-          {
-            "description": "",
-            "in": "path",
-            "name": "challenge_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          },
-          {
-            "description": "",
-            "in": "path",
-            "name": "environment_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ExtendEnvironmentSchema.7706a86"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EnvironmentResponse.0a78ff8"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
-                }
-              }
-            },
-            "description": "Unprocessable Content"
-          },
-          "502": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
-                }
-              }
-            },
-            "description": "Bad Gateway"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
-                }
-              }
-            },
-            "description": "Service Unavailable"
-          }
-        },
-        "security": [
-          {
-            "cookieAuth": []
-          }
-        ],
-        "summary": "Move the end of the stage or competition later, with a reason.",
-        "tags": [
-          "Environment"
-        ]
-      }
-    },
     "/api/challenges/{challenge_id}/environments/{environment_id}/idle-shutdown": {
       "put": {
         "description": "",
@@ -20841,6 +21238,16 @@
               }
             },
             "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Service Unavailable"
           }
         },
         "security": [
@@ -21718,6 +22125,115 @@
         ]
       }
     },
+    "/api/challenges/{challenge_id}/extension": {
+      "post": {
+        "description": "",
+        "operationId": "post__api_challenges_{challenge_id}_extension",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "challenge_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExtendEndSchema.8145bef"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChallengeResponse.7ed3705"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Move the competition's end later, with a reason; its times are otherwise fixed.",
+        "tags": [
+          "Challenges"
+        ]
+      }
+    },
     "/api/challenges/{challenge_id}/finalize": {
       "post": {
         "description": "",
@@ -22486,6 +23002,125 @@
         ]
       }
     },
+    "/api/challenges/{challenge_id}/stages/{stage_id}/extension": {
+      "post": {
+        "description": "",
+        "operationId": "post__api_challenges_{challenge_id}_stages_{stage_id}_extension",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "challenge_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "stage_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExtendEndSchema.8145bef"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StageResponse.7ed3705"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Move the stage's end later, with a reason; its times are otherwise fixed.",
+        "tags": [
+          "Challenges"
+        ]
+      }
+    },
     "/api/challenges/{challenge_id}/stages/{stage_id}/finalize": {
       "post": {
         "description": "",
@@ -23107,7 +23742,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "List the Python versions nanoColab builds, its compute profiles and GPU types, its published limits, the work space range and the publish lead.",
+        "summary": "List the Python versions nanoColab builds, its compute profiles and GPU types, the work space range and the publish lead.",
         "tags": [
           "Environment"
         ]
