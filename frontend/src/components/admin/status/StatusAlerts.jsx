@@ -13,6 +13,7 @@ function alertKey(alert) {
   const { code, params } = alert;
   if (NEVER_KEYS.has(code) && params.minutes == null) return `${code}_never`;
   if (code === 'SCORING_DELAYED' && params.drain_minutes != null) return `${code}_drain`;
+  if (code === 'ENVIRONMENT_NO_WORKER' && params.gpu_type) return `${code}_gpu`;
   return code;
 }
 

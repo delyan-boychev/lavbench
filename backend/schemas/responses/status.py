@@ -96,8 +96,18 @@ class QueueStatus(BaseModel):
 
 
 class WorkerProblem(BaseModel):
-    code: str = Field(..., description="hf_cache, sync or platform")
+    code: str = Field(
+        ...,
+        description="hf_cache, environment_image, sync, sandbox, worker_capacity or platform",
+    )
     at: str | None
+
+    model_config = RESPONSE_CONFIG
+
+
+class SandboxSize(BaseModel):
+    memory_gib: int = Field(..., description="Memory one run gets on the worker")
+    cpu_cores: int = Field(..., description="CPU cores one run gets on the worker")
 
     model_config = RESPONSE_CONFIG
 
@@ -111,8 +121,12 @@ class WorkerHeartbeat(BaseModel):
     concurrency: int | None = None
     cpu_cores: int | None = None
     ram_gb: float | None = None
-    gpu_type: str | None = None
+    gpu_type: str | None = Field(
+        None, description="WORKER_GPU_TYPE: the nanoColab GPU type this worker's runs get"
+    )
     vram_gb: float | None = None
+    cpu_sandbox: SandboxSize | None = Field(None, description="What one CPU run gets")
+    gpu_sandbox: SandboxSize | None = Field(None, description="What one GPU run gets")
     priority_steps_match: bool = Field(
         True,
         description="False when the worker reports other queue priority steps than the server "

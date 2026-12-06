@@ -40,6 +40,34 @@ describe('StatusAlerts', () => {
     ).toBeInTheDocument();
   });
 
+  it('names the machine no live worker can serve, with its GPU when it has one', () => {
+    const alert = {
+      key: 'ENVIRONMENT_NO_WORKER:e1',
+      severity: 'error',
+      code: 'ENVIRONMENT_NO_WORKER',
+      params: {
+        challenge: 'Spring round',
+        stage: 'Round 1',
+        memory_gib: 16,
+        cpu_cores: 4,
+        gpu_type: null,
+      },
+      since: null,
+      link: { section: 'competition-mgmt', challenge_id: 'c1', task_id: null },
+    };
+    renderAlerts([
+      alert,
+      { ...alert, key: 'g', params: { ...alert.params, gpu_type: 'nvidia-l4' } },
+    ]);
+    const [cpu, gpu] = screen.getAllByRole('listitem').map((item) => item.textContent);
+    expect(cpu).toContain(
+      'No live evaluation worker can run the notebooks of Spring round / Round 1 with 16 GiB',
+    );
+    expect(cpu).toContain('CPU_RAM_PER_TASK_GB');
+    expect(gpu).toContain('on a nvidia-l4 GPU with 16 GiB of memory and 4 CPU cores');
+    expect(gpu).toContain('WORKER_GPU_TYPE=nvidia-l4');
+  });
+
   it('counts with plurals', () => {
     renderAlerts([
       {

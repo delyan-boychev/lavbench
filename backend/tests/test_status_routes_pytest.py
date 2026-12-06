@@ -10,7 +10,7 @@ from unittest.mock import patch
 import pytest
 
 from config import Config
-from models import Challenge, Submission, Task
+from models import Challenge, Environment, Submission, Task
 from services import status_service
 from services.status_service import STATUS_CACHE_KEY, STATUS_LAST_KEY
 from utils.auth_utils import generate_token
@@ -127,7 +127,7 @@ def _spec(queues: list[str], age_seconds: float = 0, kind: str = "CPU", **extra)
         "concurrency": 2,
         "cpu_cores": 8,
         "ram_gb": 16.0,
-        "gpu_type": "N/A",
+        "gpu_type": None,
         "vram_gb": "N/A",
         "version": BUILD_VERSION,
         "disk_free_bytes": 50 * 1024**3,
@@ -559,6 +559,44 @@ class TestSystemStatus:
         assert body["server_version"] == BUILD_VERSION
         assert body["updated_at"].endswith("Z")
 
+    def test_a_stage_no_live_worker_can_serve_is_flagged(
+        self, client, db_session, status_env, sample_challenge, sample_stage, tokens, auth_headers
+    ):
+        db_session.add_all(
+            [
+                Task(title="Notebook", challenge_id=sample_challenge.id, stage_id=sample_stage.id),
+                Environment(stage_id=sample_stage.id, cpu_cores=4, memory_gib=16),
+                # The competition's own environment runs no notebook: only a file task is stage-less
+                Task(title="File", challenge_id=sample_challenge.id, evaluation_mode="file"),
+                Environment(challenge_id=sample_challenge.id, cpu_cores=64, memory_gib=512),
+            ]
+        )
+        db_session.flush()
+        small = {"memory_gib": 8, "cpu_cores": 8}
+        status_env["broker"] = _healthy(**{"cpu@w1": _spec(["cpu_queue"], cpu_sandbox=small)})
+        body = client.get("/api/admin/system-status", headers=auth_headers(tokens.admin)).get_json()
+        flagged = [a for a in body["alerts"] if a["code"] == "ENVIRONMENT_NO_WORKER"]
+        assert [(a["severity"], a["params"]) for a in flagged] == [
+            (
+                "error",
+                {
+                    "challenge": sample_challenge.title,
+                    "stage": sample_stage.title,
+                    "memory_gib": 16,
+                    "cpu_cores": 4,
+                    "gpu_type": None,
+                },
+            )
+        ]
+        assert flagged[0]["link"]["challenge_id"] == str(sample_challenge.id)
+
+        _forget_local_snapshot()
+        delete_cached(STATUS_CACHE_KEY)
+        large = {"memory_gib": 16, "cpu_cores": 8}
+        status_env["broker"] = _healthy(**{"cpu@w1": _spec(["cpu_queue"], cpu_sandbox=large)})
+        body = client.get("/api/admin/system-status", headers=auth_headers(tokens.admin)).get_json()
+        assert "ENVIRONMENT_NO_WORKER" not in _codes(body)
+
     def test_broker_down_reports_queues_as_unknown(self, client, status_env, tokens, auth_headers):
         status_env["broker"] = FakeBroker({}, healthy=False)
         body = client.get("/api/admin/system-status", headers=auth_headers(tokens.admin)).get_json()
@@ -567,11 +605,24 @@ class TestSystemStatus:
         assert body["checks"]["scheduler"]["status"] == "unknown"
         assert body["checks"]["backups"]["status"] == "unknown"
 
-    def test_gpu_worker_online_follows_the_heartbeats(
+    def test_workers_report_their_gpu_type_and_run_size(
         self, client, status_env, tokens, auth_headers
     ):
-        status_env["broker"] = _healthy(**{"gpu@w1": _spec(["gpu_queue"], kind="GPU")})
+        size = {"memory_gib": 16, "cpu_cores": 4}
+        status_env["broker"] = _healthy(
+            **{
+                "gpu@w1": _spec(["gpu_queue"], kind="GPU", gpu_type="nvidia-l4", gpu_sandbox=size),
+                "gpu@w2": _spec(["gpu_queue"], age_seconds=600, kind="GPU", gpu_type="nvidia-h100"),
+                "gpu@w3": _spec(["cpu_queue"], kind="GPU", gpu_type="nvidia-t4"),
+            }
+        )
         body = client.get("/api/admin/system-status", headers=auth_headers(tokens.admin)).get_json()
+        worker = next(w for w in body["workers"] if w["name"] == "gpu@w1")
+        assert (worker["gpu_type"], worker["gpu_sandbox"], worker["cpu_sandbox"]) == (
+            "nvidia-l4",
+            size,
+            None,
+        )
         assert body["gpu_worker_online"] is True
 
     def test_slots_count_online_cpu_workers_and_scorers_once_each(self, status_env):
