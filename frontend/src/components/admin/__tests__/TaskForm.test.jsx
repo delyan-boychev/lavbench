@@ -312,9 +312,26 @@ describe('TaskForm', () => {
       expect(titleInput).toBeInTheDocument();
     });
 
-    it('renders stage dropdown selector', () => {
-      renderTaskForm();
-      expect(screen.getByText('Competition Stage (Optional)')).toBeInTheDocument();
+    it('has no stage field while the competition has no stages', () => {
+      renderTaskForm({ taskChallenge: { id: 1, stages: [] } });
+      expect(screen.queryByRole('combobox', { name: /Competition Stage/ })).toBeNull();
+    });
+
+    it('requires one of the stages once the competition has any, test stage included', () => {
+      const stages = [
+        { id: 7, stage_number: 0, title: 'Test Stage', is_test: true },
+        { id: 8, stage_number: 1, title: 'Round 1', is_test: false },
+      ];
+      renderTaskForm({ taskChallenge: { id: 1, timezone: 'UTC', stages } });
+      const select = screen.getByRole('combobox', { name: /Competition Stage/ });
+      expect(select).toHaveAttribute('aria-required', 'true');
+      fireEvent.click(select);
+      const options = screen.getAllByRole('option').map((option) => option.textContent);
+      expect(options).toEqual([
+        expect.stringContaining('Stage 0: Test Stage'),
+        expect.stringContaining('Stage 1: Round 1'),
+      ]);
+      expect(screen.queryByText(/Whole Competition/)).toBeNull();
     });
 
     it('renders description textarea', () => {

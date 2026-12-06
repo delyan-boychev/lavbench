@@ -191,6 +191,7 @@ export default function TaskForm({
   const scoringLocked = Boolean(editingTask?.scoring_locked);
   // The server decides per task whether its stage has workspaces
   const workspacesOn = (editingTask?.submit_paths ?? []).includes('workspace');
+  const stages = taskChallenge?.stages ?? [];
   const notebookModeAvailable = notebookModeOn(taskChallenge);
   const visibleTabs = MODE_TABS[fileMode ? 'file' : 'notebook'];
   // Without workers or nanoColab only file tasks run; a stored notebook task keeps its mode
@@ -935,17 +936,18 @@ export default function TaskForm({
               )}
             />
 
-            <SelectField
-              label={t('admin.tasks.stage_optional')}
-              value={taskForm.stage_id}
-              onChange={(val) => setTaskForm({ ...taskForm, stage_id: val })}
-              error={errors.stage_id}
-              // Moving a published task would change the files its workspaces were given
-              disabled={published}
-              hint={published ? t('admin.tasks.folder_name_locked') : ''}
-              options={[
-                { value: '', label: t('admin.tasks.stage_none') },
-                ...(taskChallenge?.stages || []).map((st) => ({
+            {/* Once a competition has stages, every task belongs to one */}
+            {stages.length > 0 && (
+              <SelectField
+                label={t('admin.tasks.stage')}
+                value={taskForm.stage_id}
+                onChange={(val) => setTaskForm({ ...taskForm, stage_id: val })}
+                error={errors.stage_id}
+                required
+                // Moving a published task would change the files its workspaces were given
+                disabled={published}
+                hint={published ? t('admin.tasks.folder_name_locked') : ''}
+                options={stages.map((st) => ({
                   value: st.id.toString(),
                   label: t('admin.tasks.stage_option_label', {
                     number: st.stage_number,
@@ -953,9 +955,9 @@ export default function TaskForm({
                     start: formatDateTime(st.start_time, taskChallenge.timezone),
                     end: formatDateTime(st.end_time, taskChallenge.timezone),
                   }),
-                })),
-              ]}
-            />
+                }))}
+              />
+            )}
 
             <InputField
               multiline

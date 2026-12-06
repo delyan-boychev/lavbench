@@ -352,6 +352,18 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
 
   const handleSaveCreateStage = async (e) => {
     e.preventDefault();
+    // The server moves a competition's tasks into its first stage
+    const moving = stageChallenge?.stages?.length ? 0 : (stageChallenge?.tasks?.length ?? 0);
+    if (
+      moving > 0 &&
+      !(await confirm({
+        title: t('admin.confirm.first_stage_title'),
+        message: t('admin.confirm.first_stage_message', { count: moving }),
+        confirmText: t('admin.confirm.first_stage_confirm'),
+      }))
+    ) {
+      return;
+    }
     const payload = {
       title: stageForm.title,
       stage_number: stageForm.stage_number ? parseInt(stageForm.stage_number) : null,

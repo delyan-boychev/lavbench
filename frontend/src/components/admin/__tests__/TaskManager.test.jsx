@@ -23,9 +23,26 @@ vi.mock('../../../hooks/useTaskMutations', () => ({
 
 vi.mock('../TaskForm', () => ({
   default: ({ taskForm }) => (
-    <span data-testid="public-eval-percentage">{taskForm.public_eval_percentage}</span>
+    <>
+      <span data-testid="public-eval-percentage">{taskForm.public_eval_percentage}</span>
+      <span data-testid="stage-id">{taskForm.stage_id}</span>
+    </>
   ),
 }));
+
+function renderNewTask(stages) {
+  const challenge = { id: 1, stages };
+  renderWithProviders(
+    <TaskManager
+      mode="create"
+      challenges={[challenge]}
+      selectedChallenge={challenge}
+      availableMetrics={{}}
+      onClose={vi.fn()}
+    />,
+  );
+  return screen.getByTestId('stage-id').textContent;
+}
 
 describe('TaskManager', () => {
   it('preserves a zero public evaluation percentage when editing', () => {
@@ -41,5 +58,22 @@ describe('TaskManager', () => {
     );
 
     expect(screen.getByTestId('public-eval-percentage')).toHaveTextContent('0');
+  });
+
+  it("starts a new task in the competition's only regular stage", () => {
+    const test = { id: 7, is_test: true };
+    expect(renderNewTask([test, { id: 8, is_test: false }])).toBe('8');
+  });
+
+  it('leaves the stage to the admin when there are several regular stages', () => {
+    const rounds = [
+      { id: 8, is_test: false },
+      { id: 9, is_test: false },
+    ];
+    expect(renderNewTask(rounds)).toBe('');
+  });
+
+  it('never starts a new task in the test stage', () => {
+    expect(renderNewTask([{ id: 7, is_test: true }])).toBe('');
   });
 });

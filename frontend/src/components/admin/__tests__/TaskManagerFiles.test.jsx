@@ -36,6 +36,7 @@ const task = {
   id: 7,
   title: 'Task',
   challenge_id: 1,
+  stage_id: 11,
   baseline_notebook_path: 'tasks/7/baseline.ipynb',
   files: [
     { filename: 'baseline.ipynb', type: 'baseline', size_bytes: 100 },
@@ -48,6 +49,7 @@ const fileTask = {
   id: 8,
   title: 'File task',
   challenge_id: 1,
+  stage_id: 11,
   evaluation_mode: 'notebook',
   emergency_upload_enabled: false,
   baseline_notebook_path: 'tasks/8/baseline.ipynb',

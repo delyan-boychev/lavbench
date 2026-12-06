@@ -58,6 +58,12 @@ function formOfTask(task) {
   };
 }
 
+/** A new task's stage: the only regular one, else none, so the admin picks one. */
+function defaultStageId(challenge) {
+  const regular = (challenge?.stages ?? []).filter((stage) => !stage.is_test);
+  return regular.length === 1 ? String(regular[0].id) : '';
+}
+
 /** The form fields of a new task. */
 function emptyForm(selectedChallenge) {
   return {
@@ -74,7 +80,7 @@ function emptyForm(selectedChallenge) {
     public_eval_percentage: 30,
     max_submissions_per_period: '',
     submission_period_hours: '',
-    stage_id: '',
+    stage_id: defaultStageId(selectedChallenge),
     problem_codes: [],
     problem_fields: {},
   };

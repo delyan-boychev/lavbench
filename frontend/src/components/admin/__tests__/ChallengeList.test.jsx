@@ -38,17 +38,29 @@ vi.mock('../../../hooks/useChallengeMutations', () => {
   };
 });
 
-const { mockUpdateStage, mockFinalizeStage } = vi.hoisted(() => ({
+const { mockCreateStage, mockUpdateStage, mockDeleteStage, mockFinalizeStage } = vi.hoisted(() => ({
+  mockCreateStage: vi.fn(),
   mockUpdateStage: vi.fn(),
+  mockDeleteStage: vi.fn(),
   mockFinalizeStage: vi.fn(),
 }));
+
+// Toasts are spied on, while confirm stays the provider's dialog
+const { mockShowToast } = vi.hoisted(() => ({ mockShowToast: vi.fn() }));
+vi.mock('../../../context/NotificationsContext', async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    useNotifications: () => ({ ...actual.useNotifications(), showToast: mockShowToast }),
+  };
+});
 
 vi.mock('../../../hooks/useStageMutations', () => {
   const mutation = () => ({ mutateAsync: vi.fn(), isPending: false });
   return {
-    useCreateStage: mutation,
+    useCreateStage: () => ({ mutateAsync: mockCreateStage, isPending: false }),
     useUpdateStage: () => ({ mutateAsync: mockUpdateStage, isPending: false }),
-    useDeleteStage: mutation,
+    useDeleteStage: () => ({ mutateAsync: mockDeleteStage, isPending: false }),
     useFinalizeStage: () => ({ mutateAsync: mockFinalizeStage, isPending: false }),
     useToggleRevealStage: mutation,
   };
@@ -707,6 +719,81 @@ describe('ChallengeList role-based actions', () => {
       await waitFor(() => expect(mockUpdateStage).toHaveBeenCalledTimes(1));
       expect(mockUpdateStage.mock.calls[0][0].end_time).toBe('2026-01-15T03:00');
       expect(mockUpdateStage.mock.calls[0][0]).not.toHaveProperty('start_time');
+    });
+  });
+
+  describe('stages own the tasks', () => {
+    function renderWith(item, confirmed) {
+      const confirm = vi.fn().mockResolvedValue(confirmed);
+      useApp.mockReturnValue({ showToast: vi.fn(), confirm, selectedChallenge: item });
+      useAdminChallengesQuery.mockReturnValue({ data: { items: [item], total: 1, pages: 1 } });
+      useAuth.mockReturnValue({ currentUser: { id: 1, role: 'admin' } });
+      renderWithProviders(<ChallengeList onAddTask={vi.fn()} onEditTask={vi.fn()} />);
+      return confirm;
+    }
+
+    function createStage() {
+      fireEvent.click(screen.getByRole('button', { name: 'Add Stage' }));
+      fireEvent.change(screen.getByLabelText(/Stage Title/i), { target: { value: 'Round 1' } });
+      fireEvent.change(screen.getByLabelText(/Start Time/i), {
+        target: { value: '2026-01-02T00:00' },
+      });
+      fireEvent.change(screen.getByLabelText(/End Time/i), {
+        target: { value: '2026-01-10T00:00' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Create Stage' }));
+    }
+
+    const stageless = {
+      ...challenge,
+      stages: [],
+      tasks: [
+        { id: 't1', title: 'Task 1' },
+        { id: 't2', title: 'Task 2' },
+      ],
+    };
+
+    it('says that the first stage takes the tasks before creating it', async () => {
+      mockCreateStage.mockResolvedValue({ ok: true });
+      const confirm = renderWith(stageless, true);
+      createStage();
+      await waitFor(() => expect(mockCreateStage).toHaveBeenCalledTimes(1));
+      expect(confirm).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: expect.stringContaining('its 2 tasks will move into this stage'),
+        }),
+      );
+    });
+
+    it('creates nothing when the admin keeps the tasks where they are', async () => {
+      const confirm = renderWith(stageless, false);
+      createStage();
+      await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+      expect(mockCreateStage).not.toHaveBeenCalled();
+    });
+
+    it('asks nothing when the competition already has stages', async () => {
+      mockCreateStage.mockResolvedValue({ ok: true });
+      const confirm = renderWith(challenge, true);
+      createStage();
+      await waitFor(() => expect(mockCreateStage).toHaveBeenCalledTimes(1));
+      expect(confirm).not.toHaveBeenCalled();
+    });
+
+    it('shows why a stage with tasks is not deleted', async () => {
+      mockDeleteStage.mockResolvedValue({
+        ok: false,
+        data: { code: 'ERR_STAGE_HAS_TASKS', error: 'This stage still has tasks.', count: 1 },
+      });
+      renderWith(challenge, true);
+      const stageRow = screen.getByText(/Stage 1/).closest('.rounded-xl');
+      fireEvent.click(within(stageRow).getByRole('button', { name: 'Delete' }));
+      await waitFor(() =>
+        expect(mockShowToast).toHaveBeenCalledWith(
+          expect.stringContaining('This stage still has tasks (1)'),
+          'rose',
+        ),
+      );
     });
   });
 });
