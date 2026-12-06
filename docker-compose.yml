@@ -150,7 +150,7 @@ x-internal-worker: &internal-worker
 services:
   # 1. PostgreSQL Database Container
   db:
-    image: postgres:15-alpine
+    image: postgres:19-alpine
     container_name: lavbench_db
     restart: always
     # compose-v2 resource caps (deploy.resources.limits is Swarm-only and ignored by `docker compose up`).
