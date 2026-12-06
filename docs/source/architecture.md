@@ -178,7 +178,7 @@ Competitor code runs inside a zero-trust Docker container with strict Linux kern
 | `--pids-limit 64` | Restricts total process count to mitigate fork bombs. |
 | `--ulimit nofile=256:256` | Caps open file descriptor counts. |
 | `--cpus` | Restricts CPU core allocation per container (`CPU_CORES_PER_TASK` / `GPU_CORES_PER_TASK`). |
-| `--gpus device=<id>` | GPU runs only: the one device of `WORKER_GPU_ID` the run locked in Redis (`gpu:lock:<host>:<id>`), the way a Kubernetes device plugin or Slurm GRES hands a job specific devices. Never `--gpus all`: a run that cannot lock a device ends as `failed_infra` with `gpu_unavailable` and uses no quota. |
+| `--gpus device=<id>` | GPU runs only: the one device of `WORKER_GPU_ID` the run locked in Redis (`gpu:lock:<host>:<id>`), the way a Kubernetes device plugin or Slurm GRES hands a job specific devices. The lock holds the run's submission id and expires 10 minutes (the sandbox orphan grace) after the run's Celery hard limit, so a worker killed mid-run frees the device once its sandbox has been reaped; a run deletes the lock only while it still holds its own id (the owner-checked release of the Redis `SET` lock pattern). Never `--gpus all`: a run that cannot lock a device ends as `failed_infra` with `gpu_unavailable` and uses no quota. |
 | `--storage-opt size` | Mandatory quota for the container root writable layer (`WORKER_SANDBOX_STORAGE_OPT`, default `8g`). Evaluation fails closed if the Docker storage driver cannot enforce it. |
 
 > **Known limitation:** `WORKER_SANDBOX_STORAGE_OPT` covers only the container root writable
