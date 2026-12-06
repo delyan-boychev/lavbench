@@ -351,6 +351,8 @@ class TestSubmissionRunnerDocker:
         mocker.patch.object(Config, "CPU_CORES_PER_TASK", 4)
         mocker.patch.object(Config, "GPU_RAM_PER_TASK_GB", 16)
         mocker.patch.object(Config, "GPU_CORES_PER_TASK", 4)
+        # A GPU run needs a device it can lock (#255)
+        mocker.patch.object(Config, "WORKER_GPU_ID", "2")
         report = mocker.patch(
             "tasks.task_modules.submission_runner.report_status_to_server", return_value=True
         )
