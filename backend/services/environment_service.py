@@ -47,6 +47,7 @@ from services.environment_package import (
     solution_path,
 )
 from services.environment_resolver import Pin, normalized_requirements, parse_requirements
+from services.execution import notebook_runs_available
 from services.nanocolab_client import (
     STAFF,
     SYSTEM,
@@ -62,6 +63,7 @@ from services.nanocolab_problems import (
     sync_failed,
 )
 from services.stage_service import stages_of
+from services.status_service import live_gpu_types
 from utils.cache_utils import cache_lock, get_cached, get_coordination_client, set_cached
 from utils.dates import parse_iso_utc, to_tz_iso, utcnow
 from utils.error_utils import err, with_retry_after
@@ -713,7 +715,22 @@ def workspace_catalog() -> dict[str, Any] | ErrorResult:
         {key: base[key] for key in ("version", "python", "name", "default")}
         for base in builds.python_bases(catalog["images"])
     ]
-    return {"python_versions": versions, "profiles": cpu_profiles(), "gpu_types": gpu_types()}
+    return {
+        "python_versions": versions,
+        "profiles": cpu_profiles(),
+        "gpu_types": worker_gpu_types(gpu_types()),
+    }
+
+
+def worker_gpu_types(offered: list[str]) -> list[str]:
+    """The offered GPU types a live worker has, so graded runs get the workspace's GPU.
+
+    Without evaluation workers (NOTEBOOK_RUNNER=none) a GPU only serves the workspaces.
+    """
+    if not offered or not notebook_runs_available():
+        return offered
+    live = live_gpu_types()
+    return [gpu for gpu in offered if gpu in live]
 
 
 def compute_choice(
@@ -740,6 +757,13 @@ def compute_choice(
             message=f"GPU must be one of: {allowed}." if offered else "nanoColab offers no GPU.",
             field=f"{field}gpu_type",
             allowed=allowed,
+        )
+    if gpu_type and not worker_gpu_types([gpu_type]):
+        return err(
+            "ERR_GPU_TYPE_NO_WORKER",
+            422,
+            message=f"No live evaluation worker has the {gpu_type} GPU, so runs could not use it.",
+            field=f"{field}gpu_type",
         )
     return {
         "profile_id": profile["id"],

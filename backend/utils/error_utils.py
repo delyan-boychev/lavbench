@@ -176,6 +176,7 @@ DEFAULT_ERROR_MESSAGES = {
     "ERR_ENVIRONMENT_PACKAGE_FAILED": "The task files could not be prepared for the workspaces.",
     "ERR_INVALID_WORKSPACE_PROFILE": "Choose a machine from the list.",
     "ERR_INVALID_GPU_TYPE": "Choose a GPU from the list.",
+    "ERR_GPU_TYPE_NO_WORKER": "No live evaluation worker has this GPU.",
     "ERR_INVALID_PYTHON_VERSION": "Choose one of the offered Python versions.",
     "ERR_ENVIRONMENT_REQUIREMENTS_INVALID": "The Python requirements cannot be installed.",
     "ERR_ENVIRONMENT_RESOLVE_UNAVAILABLE": "The package index could not be reached to check the requirements. Please try again shortly.",

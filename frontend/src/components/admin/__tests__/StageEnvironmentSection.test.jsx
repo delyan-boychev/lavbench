@@ -5,10 +5,6 @@ import { renderWithProviders } from '../../../test-utils';
 import StageEnvironmentSection from '../StageEnvironmentSection';
 import { stageEnvironmentDraft } from '../../../utils/workspaceSetting';
 
-vi.mock('../../../hooks/useSystemStatusQuery', () => ({
-  useSystemStatusQuery: () => ({ data: { gpu_worker_online: true } }),
-}));
-
 const CATALOG = {
   available: true,
   python_versions: [{ version: '3.12', python: '3.12.16', name: 'Python 3.12', default: true }],

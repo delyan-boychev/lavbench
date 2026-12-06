@@ -688,7 +688,6 @@ def compute_system_status() -> dict[str, Any]:
             }
             for env in environments
         ],
-        "gpu_worker_online": any(w["online"] and GPU_QUEUE in w["queues"] for w in workers),
         "server_version": BUILD_VERSION,
         "updated_at": iso(now),
     }
@@ -759,6 +758,15 @@ def _shared_status() -> dict[str, Any]:
         return snapshot
 
 
+def live_gpu_types() -> set[str]:
+    """The GPU types live workers on the GPU queue report, from the cached snapshot."""
+    return {
+        w["gpu_type"]
+        for w in system_status()["workers"]
+        if w["online"] and w["gpu_type"] and GPU_QUEUE in w["queues"]
+    }
+
+
 def server_time() -> str:
     """The server clock with milliseconds, read per request and never cached."""
     return utcnow().isoformat(timespec="milliseconds") + "Z"
@@ -793,6 +801,5 @@ def jury_status(snapshot: dict[str, Any], challenge_ids: set[str]) -> dict[str, 
         "alerts": alerts,
         "submissions": snapshot["submissions"],
         "workspaces": [w for w in snapshot["workspaces"] if w["challenge_id"] in challenge_ids],
-        "gpu_worker_online": snapshot["gpu_worker_online"],
         "updated_at": snapshot["updated_at"],
     }

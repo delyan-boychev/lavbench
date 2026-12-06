@@ -53,6 +53,14 @@ def queued(monkeypatch):
 
 
 @pytest.fixture
+def gpu_workers(monkeypatch):
+    """The GPU types live workers report; none until a test names them."""
+    live: set[str] = set()
+    monkeypatch.setattr(environment_service, "live_gpu_types", lambda: live)
+    return live
+
+
+@pytest.fixture
 def stage(db_session, sample_challenge):
     stage = Stage(
         title="Round 1",
@@ -380,8 +388,9 @@ def test_profiles_come_from_nanocolab_with_a_built_in_fallback(
 
 
 def test_image_list_offers_one_python_version_per_minor_and_the_gpus(
-    client, fake, sample_challenge, tokens, auth_headers
+    client, fake, gpu_workers, sample_challenge, tokens, auth_headers
 ):
+    gpu_workers.add("nvidia-l4")
     fake.images += [
         {**IMAGES[2], "image_id": "python-3.12-old", "python": "3.12.3"},
         {**IMAGES[2], "image_id": "env-custom", "kind": "custom", "build_state": "READY"},
@@ -399,8 +408,9 @@ def test_image_list_offers_one_python_version_per_minor_and_the_gpus(
 
 
 def test_a_gpu_stage_keeps_its_cpu_profile_and_names_the_gpu(
-    client, fake, queued, sample_challenge, stage, task, tokens, auth_headers
+    client, fake, queued, gpu_workers, sample_challenge, stage, task, tokens, auth_headers
 ):
+    gpu_workers.add("nvidia-l4")
     admin = auth_headers(tokens.admin)
     fake.limits["compute"]["gpu_types"] = ["nvidia-l4"]
     saved = _set_workspace(client, admin, sample_challenge, gpu_type="nvidia-l4")
@@ -409,6 +419,30 @@ def test_a_gpu_stage_keeps_its_cpu_profile_and_names_the_gpu(
     assert (env.profile_id, env.gpu_type, env.compute_kind) == ("cpu-compact", "nvidia-l4", "GPU")
     body = _get(client, admin, sample_challenge, stage).get_json()
     assert (body["gpu_type"], body["compute_kind"]) == ("nvidia-l4", "GPU")
+
+
+def test_only_gpus_a_live_worker_has_are_offered(
+    client, fake, queued, gpu_workers, sample_challenge, stage, tokens, auth_headers
+):
+    admin = auth_headers(tokens.admin)
+    fake.limits["compute"]["gpu_types"] = ["nvidia-l4", "nvidia-h100"]
+    gpu_workers.update({"nvidia-l4", "nvidia-t4"})
+    listing = client.get("/api/environment/images", headers=admin).get_json()
+    assert listing["gpu_types"] == ["nvidia-l4"]
+    refused = _set_workspace(client, admin, sample_challenge, gpu_type="nvidia-h100")
+    assert refused.status_code == 422
+    body = refused.get_json()
+    assert (body["code"], body["field"]) == ("ERR_GPU_TYPE_NO_WORKER", "workspace.gpu_type")
+    assert Environment.query.filter_by(stage_id=stage.id).one_or_none() is None
+
+
+def test_without_notebook_workers_every_offered_gpu_serves_the_workspaces(
+    client, fake, monkeypatch, gpu_workers, tokens, auth_headers
+):
+    monkeypatch.setattr(environment_service, "notebook_runs_available", lambda: False)
+    fake.limits["compute"]["gpu_types"] = ["nvidia-l4"]
+    listing = client.get("/api/environment/images", headers=auth_headers(tokens.admin))
+    assert listing.get_json()["gpu_types"] == ["nvidia-l4"]
 
 
 def test_created_competition_takes_the_setting(client, fake, queued, tokens, auth_headers):

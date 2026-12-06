@@ -696,7 +696,6 @@ def test_jury_projection_keeps_scoring_and_its_own_competitions():
         "alerts": alerts,
         "submissions": _submissions(),
         "workspaces": [{"challenge_id": "mine"}, {"challenge_id": "theirs"}],
-        "gpu_worker_online": False,
         "updated_at": "2026-12-03T12:00:00Z",
         "checks": {},
         "workers": [{"name": "cpu@w1"}],

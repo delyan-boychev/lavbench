@@ -181,7 +181,6 @@ class SystemStatusResponse(BaseModel):
     workers: list[WorkerHeartbeat]
     submissions: SubmissionCounts
     workspaces: list[WorkspaceStatusRow]
-    gpu_worker_online: bool
     server_version: str
     updated_at: str
 
@@ -199,7 +198,6 @@ class JurySystemStatusResponse(BaseModel):
     workspaces: list[WorkspaceStatusRow] = Field(
         ..., description="Workspaces of the jury's own competitions"
     )
-    gpu_worker_online: bool
     updated_at: str
 
     model_config = RESPONSE_CONFIG

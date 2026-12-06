@@ -555,7 +555,6 @@ class TestSystemStatus:
         lost = next(a for a in body["alerts"] if a["code"] == "WORKER_LOST")
         assert lost["params"] == {"worker": "cpu@w2"}
         assert lost["link"] == {"section": "system-status", "challenge_id": None, "task_id": None}
-        assert body["gpu_worker_online"] is False
         assert body["server_version"] == BUILD_VERSION
         assert body["updated_at"].endswith("Z")
 
@@ -623,7 +622,8 @@ class TestSystemStatus:
             size,
             None,
         )
-        assert body["gpu_worker_online"] is True
+        # Only a live worker on the GPU queue serves a GPU stage
+        assert status_service.live_gpu_types() == {"nvidia-l4"}
 
     def test_slots_count_online_cpu_workers_and_scorers_once_each(self, status_env):
         stale = Config.WORKER_HEARTBEAT_STALE_SECONDS + 30
@@ -765,7 +765,6 @@ class TestJuryProjection:
             "alerts",
             "submissions",
             "workspaces",
-            "gpu_worker_online",
             "updated_at",
         }
         alerts = {(a["code"], a["link"]["challenge_id"]) for a in body["alerts"]}

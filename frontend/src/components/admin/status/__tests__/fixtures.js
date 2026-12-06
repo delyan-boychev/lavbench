@@ -127,7 +127,6 @@ export const ADMIN_STATUS = {
   workers: WORKERS,
   submissions: SUBMISSIONS,
   workspaces: WORKSPACES,
-  gpu_worker_online: false,
   server_version: '1.5.0+abc123',
   updated_at: '2026-12-03T10:00:12Z',
 };
@@ -139,6 +138,5 @@ export const JURY_STATUS = {
   alerts: [ALERTS[0]],
   submissions: SUBMISSIONS,
   workspaces: WORKSPACES,
-  gpu_worker_online: false,
   updated_at: ADMIN_STATUS.updated_at,
 };

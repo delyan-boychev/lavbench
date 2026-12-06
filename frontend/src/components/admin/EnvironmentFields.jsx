@@ -2,22 +2,9 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import InputField from '../ui/InputField';
 import SelectField from '../ui/SelectField';
-import { useSystemStatusQuery } from '../../hooks/useSystemStatusQuery';
 import { catalogDefaults } from '../../utils/workspaceSetting';
 
 const REQUIREMENTS_PLACEHOLDER = 'pandas==2.3.3\npyarrow==21.0.0\nscikit-learn==1.7.2';
-
-/** GPU notebook runs wait in the queue while no GPU worker reports in. */
-function GpuWorkerHint() {
-  const { t } = useTranslation();
-  const { data } = useSystemStatusQuery({ role: 'admin' });
-  if (!data || data.gpu_worker_online) return null;
-  return (
-    <p className="text-[11px] text-amber-300" data-testid="gpu-worker-hint">
-      {t('admin.tasks.no_gpu_worker')}
-    </p>
-  );
-}
 
 /**
  * Catalog options plus a stored value it no longer lists, so the value never changes silently.
@@ -25,13 +12,11 @@ function GpuWorkerHint() {
  * @param {string} stored
  * @param {boolean} loaded
  * @param {(key: string, options?: any) => string} t
+ * @param {string} [missingKey] the label of a stored value the catalog does not list
  */
-function withStored(options, stored, loaded, t) {
+function withStored(options, stored, loaded, t, missingKey = 'environment.image_retired') {
   if (!stored || options.some((option) => option.value === stored)) return options;
-  return [
-    ...options,
-    { value: stored, label: loaded ? t('environment.image_retired', { id: stored }) : stored },
-  ];
+  return [...options, { value: stored, label: loaded ? t(missingKey, { id: stored }) : stored }];
 }
 
 /**
@@ -78,7 +63,9 @@ export default function EnvironmentFields({
     loaded,
     t,
   );
+  // The server lists only the GPU types a live evaluation worker has
   const gpuTypes = data?.gpu_types || [];
+  const gpuUnavailable = loaded && Boolean(value.gpu_type) && !gpuTypes.includes(value.gpu_type);
   const gpuOptions = withStored(
     [
       { value: '', label: t('environment.setting.no_gpu') },
@@ -87,6 +74,7 @@ export default function EnvironmentFields({
     value.gpu_type,
     loaded,
     t,
+    'environment.setting.gpu_unavailable',
   );
   const placeholder = loaded ? '' : t('common.loading');
 
@@ -127,7 +115,11 @@ export default function EnvironmentFields({
             error={errors.gpu_type || false}
             disabled={disabled || !loaded}
           />
-          {value.gpu_type && <GpuWorkerHint />}
+          {gpuUnavailable && (
+            <p className="text-[11px] text-amber-300" data-testid="gpu-unavailable-hint">
+              {t('environment.setting.gpu_no_worker')}
+            </p>
+          )}
         </div>
       )}
       <InputField

@@ -1,14 +1,9 @@
 import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { fireEvent, screen, within } from '@testing-library/react';
 import { renderWithProviders } from '../../../test-utils';
 import EnvironmentFields from '../EnvironmentFields';
 import { environmentChoice } from '../../../utils/workspaceSetting';
-
-const mockStatus = vi.fn();
-vi.mock('../../../hooks/useSystemStatusQuery', () => ({
-  useSystemStatusQuery: (options) => mockStatus(options),
-}));
 
 const CATALOG = {
   available: true,
@@ -38,11 +33,6 @@ function renderFields(props = {}) {
 }
 
 describe('EnvironmentFields', () => {
-  beforeEach(() => {
-    mockStatus.mockReset();
-    mockStatus.mockReturnValue({ data: { gpu_worker_online: true } });
-  });
-
   it('shows the catalog defaults for empty choices without changing the value', () => {
     const onChange = renderFields();
     expect(screen.getByRole('combobox', { name: /Python version/ })).toHaveTextContent(
@@ -93,8 +83,9 @@ describe('EnvironmentFields', () => {
     expect(screen.getByRole('combobox', { name: /Machine/ })).toHaveTextContent(
       'cpu-old (no longer offered)',
     );
+    // A GPU may also be missing because no live worker has it
     expect(screen.getByRole('combobox', { name: /GPU/ })).toHaveTextContent(
-      'nvidia-t4 (no longer offered)',
+      'nvidia-t4 (unavailable now)',
     );
   });
 
@@ -115,22 +106,29 @@ describe('EnvironmentFields', () => {
     expect(screen.getByRole('combobox', { name: /GPU/ })).toBeInTheDocument();
   });
 
-  it('warns about a GPU choice while no GPU worker is online', () => {
-    mockStatus.mockReturnValue({ data: { gpu_worker_online: false } });
+  it('marks a stored GPU that no live worker has and explains it', () => {
     const { unmount } = renderWithProviders(
-      <EnvironmentFields value={environmentChoice(null)} onChange={vi.fn()} catalog={loaded} />,
-    );
-    expect(screen.queryByTestId('gpu-worker-hint')).not.toBeInTheDocument();
-    unmount();
-    renderWithProviders(
       <EnvironmentFields
         value={{ ...environmentChoice(null), gpu_type: 'nvidia-l4' }}
         onChange={vi.fn()}
         catalog={loaded}
       />,
     );
-    expect(screen.getByTestId('gpu-worker-hint')).toHaveTextContent('No GPU worker online');
-    expect(mockStatus).toHaveBeenCalledWith({ role: 'admin' });
+    expect(screen.queryByTestId('gpu-unavailable-hint')).not.toBeInTheDocument();
+    unmount();
+    renderWithProviders(
+      <EnvironmentFields
+        value={{ ...environmentChoice(null), gpu_type: 'nvidia-h100' }}
+        onChange={vi.fn()}
+        catalog={loaded}
+      />,
+    );
+    expect(screen.getByRole('combobox', { name: /GPU/ })).toHaveTextContent(
+      'nvidia-h100 (unavailable now)',
+    );
+    expect(screen.getByTestId('gpu-unavailable-hint')).toHaveTextContent(
+      'No live evaluation worker has this GPU now',
+    );
   });
 
   it('shows the server errors under their fields and disables every field', () => {
