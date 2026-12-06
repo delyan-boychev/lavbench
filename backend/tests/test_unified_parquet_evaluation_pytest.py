@@ -18,7 +18,7 @@ from utils.dates import utcnow
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from models import Challenge, Submission, Task, User, db
+from models import Challenge, Environment, Submission, Task, User, db
 from services.evaluation import EvaluationError, evaluate_predictions, validate_parquet_schema
 from utils.auth_utils import generate_token
 
@@ -53,6 +53,9 @@ class TestUnifiedParquetEvaluation:
             is_frozen=False,
         )
         db.session.add(self.challenge)
+        db.session.commit()
+        # A run gets its environment's compute; a run without one fails as a platform error
+        db.session.add(Environment(challenge_id=self.challenge.id, cpu_cores=1, memory_gib=4))
         db.session.commit()
 
         self.competitor = User(

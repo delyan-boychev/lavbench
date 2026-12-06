@@ -30,6 +30,7 @@ from services.submission_status import (
     RUNNING,
     RUNNING_INFERENCE,
     TERMINAL_STATUSES,
+    WORKER_CAPACITY,
     predecessors,
     transition,
 )
@@ -62,6 +63,7 @@ from utils.worker_utils import (
     report_status_to_server,
     report_task_problem,
     run_sandbox,
+    sandbox_fits,
     sync_task_files_to_assets_cache,
     upload_submission_output,
     use_worker_server_url,
@@ -125,6 +127,35 @@ def local_execution(db_submission: Any) -> dict[str, Any]:
         "memory_gib": env.memory_gib if env else None,
         "gpu_type": env.gpu_type if env else None,
     }
+
+
+def sandbox_size(gpu: bool) -> dict[str, int]:
+    """The memory (GiB) and CPU cores one sandbox of this worker gets, for a GPU run or not."""
+    per_task = (
+        Config.GPU_CORES_PER_TASK
+        if gpu and Config.GPU_CORES_PER_TASK > 0
+        else Config.CPU_CORES_PER_TASK
+    )
+    return {
+        "memory_gib": Config.GPU_RAM_PER_TASK_GB if gpu else Config.CPU_RAM_PER_TASK_GB,
+        "cpu_cores": (
+            per_task if per_task > 0 else max(1, (os.cpu_count() or 1) - Config.RESERVED_CPU_CORES)
+        ),
+    }
+
+
+def _capacity_line(execution: dict[str, Any], size: dict[str, int]) -> str:
+    """The log line of a run refused for compute this worker cannot give."""
+    gpu = execution["gpu_type"]
+    needs = f"{execution['memory_gib']} GiB of memory, {execution['cpu_cores']} CPU cores"
+    gives = f"{size['memory_gib']} GiB, {size['cpu_cores']} CPU cores"
+    if gpu:
+        needs += f" and a {gpu} GPU"
+        gives += f" and GPU type {Config.WORKER_GPU_TYPE or 'none'}"
+    return (
+        f"Error: The stage's notebooks run with {needs}; the worker that took this run gives "
+        f"{gives}. This is a platform problem, so the run does not count."
+    )
 
 
 def _report_runtime_sync_failure(
@@ -302,7 +333,7 @@ def run_notebook_submission(
             return f"Failed to fetch submission run content: {e}"
         if metadata.get("user_code") is None:
             return "Submission has no user code to execute."
-        execution = {key: metadata.get(key) for key in EXECUTION_KEYS}
+        execution: dict[str, Any] = {key: metadata.get(key) for key in EXECUTION_KEYS}
         task = MockModel(
             id=metadata.get("task_id"),
             time_limit_sec=metadata.get("time_limit"),
@@ -580,6 +611,15 @@ def run_notebook_submission(
         logs.append(f"--- Starting execution sandbox at {utcnow()} ---")
         logs.append(f"Time limit: {time_limit} seconds.")
 
+        # The run gets its stage's compute exactly; a worker that cannot give it refuses
+        gpu_required = bool(execution["gpu_type"])
+        sandbox = sandbox_size(gpu_required)
+        if not sandbox_fits(execution, sandbox, Config.WORKER_GPU_TYPE or None):
+            _note_problem(WORKER_CAPACITY)
+            logs.append(_capacity_line(execution, sandbox))
+            update_status(FAILED, INFRA_FAILURE, logs_list=logs, failure=WORKER_CAPACITY)
+            return
+
         # Retrieve task files
         if metadata:
             sync_ok = sync_task_files_to_assets_cache(metadata, logs)
@@ -646,9 +686,6 @@ def run_notebook_submission(
         note_use(image_tag)
         logs.append(f"Environment image {image_tag} is ready.")
 
-        # The compute of the task's stage, as dispatched
-        gpu_required = bool(execution.get("gpu_type"))
-
         # Setup environment variables
         env = os.environ.copy()
         submission.gpu_node = env.get("HOSTNAME", "local-worker")
@@ -689,19 +726,6 @@ def run_notebook_submission(
         stdout, stderr = "", ""
         process_timeout = False
 
-        ram_limit = int(execution.get("memory_gib") or 8) * 1024
-
-        # The worker's per-sandbox budget caps the profile's memory
-        budget_gb = int(Config.GPU_RAM_PER_TASK_GB if gpu_required else Config.CPU_RAM_PER_TASK_GB)
-        budget_mb = budget_gb * 1024
-        if ram_limit > budget_mb:
-            logs.append(
-                f"Note: this worker gives the run {budget_mb} MB of memory, less than the "
-                f"{ram_limit} MB of the stage's compute."
-            )
-            logger.warning("Clamping ram_limit from %d MB to %d MB", ram_limit, budget_mb)
-        ram_limit = min(ram_limit, budget_mb)
-
         environment = {
             # Sandbox runs as nobody with a read-only rootfs — user-level pip
             # installs (pip --user) land here on the writable tmpfs
@@ -715,25 +739,11 @@ def run_notebook_submission(
             "RESULTS_KEY": results_key,
         }
 
-        total_cpus = os.cpu_count() or 1
-        worker_cpus = (
-            Config.GPU_CORES_PER_TASK
-            if gpu_required and Config.GPU_CORES_PER_TASK > 0
-            else Config.CPU_CORES_PER_TASK
-            if Config.CPU_CORES_PER_TASK > 0
-            else max(1, total_cpus - Config.RESERVED_CPU_CORES)
-        )
-        cpu_limit = min(int(execution.get("cpu_cores") or worker_cpus), worker_cpus)
-        if cpu_limit < int(execution.get("cpu_cores") or 0):
-            logs.append(
-                f"Note: this worker gives the run {cpu_limit} CPU cores, fewer than the "
-                f"{execution.get('cpu_cores')} of the stage's compute."
-            )
         docker_client = _get_client()
         logs.append(
             f"Executing sandbox: image={image_tag}, "
             f"command=python -u {exec_file}, "
-            f"ram={ram_limit}M, cpus={cpu_limit}"
+            f"memory={execution['memory_gib']} GiB, cpus={execution['cpu_cores']}"
         )
         sub_parquet_path = os.path.join(temp_dir, "submission.parquet")
         task_id = metadata.get("task_id") if metadata else None
@@ -767,8 +777,8 @@ def run_notebook_submission(
                 collect_files=[("/app/submission.parquet", sub_parquet_path)],
                 logs_list=logs,
                 time_limit=time_limit,
-                mem_limit=f"{ram_limit}m",
-                cpu_count=cpu_limit,
+                mem_limit=f"{int(execution['memory_gib']) * 1024}m",
+                cpu_count=int(execution["cpu_cores"]),
                 working_dir="/app",
                 environment=environment,
                 gpu_id=gpu_id,
@@ -877,8 +887,7 @@ def register_worker_specs(sender: Any, **kwargs: Any) -> None:
 
         gpu_id = Config.WORKER_GPU_ID or None
         has_gpu = gpu_id is not None or "gpu" in worker_name.lower()
-        gpu_type = "N/A"
-        vram_gb = "N/A"
+        vram_gb: float | str = "N/A"
 
         try:
             gpu_name_out = (
@@ -890,7 +899,6 @@ def register_worker_specs(sender: Any, **kwargs: Any) -> None:
             )
             if gpu_name_out:
                 has_gpu = True
-                gpu_type = gpu_name_out.split("\n")[0]
             vram_out = (
                 subprocess.check_output(
                     [  # noqa: S607
@@ -906,12 +914,7 @@ def register_worker_specs(sender: Any, **kwargs: Any) -> None:
                 vram_mb = int(vram_out.split("\n")[0])
                 vram_gb = round(vram_mb / 1024, 1)
         except Exception:
-            if not has_gpu:
-                gpu_type = "N/A"
-                vram_gb = "N/A"
-            else:
-                gpu_type = "NVIDIA GPU"
-                vram_gb = 8.0
+            vram_gb = 8.0 if has_gpu else "N/A"
 
         concurrency = 1
         try:
@@ -931,11 +934,13 @@ def register_worker_specs(sender: Any, **kwargs: Any) -> None:
             "type": "GPU" if has_gpu else "CPU",
             "concurrency": concurrency,
             "cpu_cores": cpu_cores,
-            "gpu_type": gpu_type,
+            # The server offers a GPU stage only the types its live workers name
+            "gpu_type": Config.WORKER_GPU_TYPE or None,
             "ram_gb": ram_gb,
             "vram_gb": vram_gb,
-            "gpu_ram_per_task_gb": Config.GPU_RAM_PER_TASK_GB,
-            "cpu_ram_per_task_gb": Config.CPU_RAM_PER_TASK_GB,
+            # What one run gets here; the server warns when no worker fits a stage
+            "cpu_sandbox": sandbox_size(gpu=False),
+            "gpu_sandbox": sandbox_size(gpu=True),
             "reserved_ram_gb": Config.RESERVED_RAM_GB,
             "reserved_cpu_cores": Config.RESERVED_CPU_CORES,
             "queues": _consumer_queue_names(sender),

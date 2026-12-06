@@ -20,6 +20,12 @@ describe('submissionStatus', () => {
     ).toBe('submissions.scoring_error_note');
   });
 
+  it('explains a worker too small for the stage with its own note', () => {
+    expect(
+      platformFailureNoteKey({ detailed_status: 'failed_infra', failure_code: 'worker_capacity' }),
+    ).toBe('submissions.worker_capacity_note');
+  });
+
   it('uses the general note for every other platform failure', () => {
     expect(
       platformFailureNoteKey({ detailed_status: 'failed_infra', failure_code: 'platform' }),

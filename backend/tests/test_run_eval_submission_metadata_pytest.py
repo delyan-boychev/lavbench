@@ -19,6 +19,7 @@ def _base_metadata(**overrides):
         "task_id": 456,
         "time_limit": 30,
         "memory_gib": 4,
+        "cpu_cores": 1,
         "gpu_type": None,
         "environment_image": TEST_ENVIRONMENT_IMAGE,
         "challenge_id": 789,

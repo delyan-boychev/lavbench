@@ -72,7 +72,7 @@ class SubmissionResponse(BaseModel):
         description=(
             "Why a failed run failed: timeout, memory, runtime_error, missing_output,"
             " invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable,"
-            " killed or platform; null otherwise or unknown"
+            " worker_capacity, killed or platform; null otherwise or unknown"
         ),
     )
     selectable: bool | None = Field(

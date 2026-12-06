@@ -433,6 +433,8 @@ class Config:
     RUNS_SCORING = WORKER_ROLE in ("server", "score")
     CELERY_WORKER_CONCURRENCY = int(os.environ.get("CELERY_WORKER_CONCURRENCY", 2))
     WORKER_GPU_ID = os.environ.get("WORKER_GPU_ID", "")
+    # The GPU type of this worker's devices, named as nanoColab's gpu_types name it
+    WORKER_GPU_TYPE = os.environ.get("WORKER_GPU_TYPE", "").strip()
     GPU_ACQUISITION_TIMEOUT = int(os.environ.get("GPU_ACQUISITION_TIMEOUT", 600))
     WORKER_PUBLIC_KEYS_JSON = os.environ.get("WORKER_PUBLIC_KEYS_JSON", "{}")
     WORKER_PRIVATE_KEY = os.environ.get("WORKER_PRIVATE_KEY", "")

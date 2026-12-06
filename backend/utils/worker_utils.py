@@ -689,6 +689,19 @@ def run_command_streaming(
     return exit_code, stdout_str, stderr_str, process_timeout
 
 
+def sandbox_fits(need: dict[str, Any], size: dict[str, int], gpu_type: str | None) -> bool:
+    """A sandbox of this size, on a worker with this GPU type, gives a run its whole compute.
+
+    The run gets exactly its stage's memory and CPUs, never less, so a smaller sandbox
+    refuses it instead of running it on a machine its workspace never had.
+    """
+    return (
+        int(need["memory_gib"]) <= size["memory_gib"]
+        and int(need["cpu_cores"]) <= size["cpu_cores"]
+        and (not need["gpu_type"] or need["gpu_type"] == gpu_type)
+    )
+
+
 def run_sandbox(
     docker_client: DockerClient,
     image_tag: str,

@@ -203,6 +203,9 @@ class TestWatchdogStuckSubmissions:
             ("failed_infra", "gpu_unavailable", "failed_infra", "gpu_unavailable"),
             # A platform code never ends a run that counts
             ("failed", "gpu_unavailable", "failed", None),
+            # A worker too small for the stage keeps its own platform verdict
+            ("failed_infra", "worker_capacity", "failed_infra", "worker_capacity"),
+            ("failed", "worker_capacity", "failed", None),
         ],
     )
     def test_fallback_keeps_only_a_worker_failure_code(

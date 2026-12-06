@@ -164,6 +164,7 @@ class TestSubmissionRunnerDocker:
             return_value=TEST_ENVIRONMENT_IMAGE,
         )
         mocker.patch("tasks.task_modules.submission_runner.note_use")
+        mocker.patch.object(Config, "WORKER_GPU_TYPE", "nvidia-l4")
         mocker.patch(
             "tasks.task_modules.submission_runner.report_status_to_server",
             return_value=True,
@@ -191,6 +192,7 @@ class TestSubmissionRunnerDocker:
             "task_id": 456,
             "time_limit": 30,
             "memory_gib": 4,
+            "cpu_cores": 1,
             "gpu_type": None,
             "environment_image": TEST_ENVIRONMENT_IMAGE,
             "challenge_id": 789,
@@ -245,6 +247,7 @@ class TestSubmissionRunnerDocker:
             "task_id": 456,
             "time_limit": 30,
             "memory_gib": 4,
+            "cpu_cores": 1,
             "gpu_type": None,
             "environment_image": TEST_ENVIRONMENT_IMAGE,
             "user_code": "print('user code')",
@@ -278,6 +281,7 @@ class TestSubmissionRunnerDocker:
             "task_id": 456,
             "time_limit": 30,
             "memory_gib": 4,
+            "cpu_cores": 1,
             "gpu_type": None,
             "environment_image": TEST_ENVIRONMENT_IMAGE,
             "challenge_id": 789,
@@ -319,6 +323,7 @@ class TestSubmissionRunnerDocker:
             "task_id": 456,
             "time_limit": 30,
             "memory_gib": 2,
+            "cpu_cores": 1,
             "gpu_type": None,
             "environment_image": TEST_ENVIRONMENT_IMAGE,
             "challenge_id": 789,
@@ -339,52 +344,77 @@ class TestSubmissionRunnerDocker:
 
         assert captured_run_kwargs.get("mem_limit") == "2048m"
 
-    @pytest.mark.parametrize(
-        ("compute", "expected", "note"),
-        [
-            ({"memory_gib": 8, "cpu_cores": 2}, ("8192m", 2), None),
-            ({"memory_gib": 64, "cpu_cores": 2}, ("16384m", 2), "16384 MB of memory"),
-            ({"memory_gib": 8, "cpu_cores": 16}, ("8192m", 4), "4 CPU cores"),
-        ],
-    )
-    def test_the_stage_compute_sizes_the_sandbox_within_the_worker_budget(
-        self, mocker, compute, expected, note
-    ):
+    def _run_with_compute(self, mocker, compute):
         from tasks.task_modules.submission_runner import run_notebook_submission
 
         mocker.patch.object(Config, "CPU_RAM_PER_TASK_GB", 16)
         mocker.patch.object(Config, "CPU_CORES_PER_TASK", 4)
-        logged = []
-
-        def sandbox(docker_client, image_tag, command, logs_list, **kwargs):
-            logged.extend(logs_list)
-            captured_run_kwargs.update(kwargs, image_tag=image_tag)
-            raise CommandInterruptedError("docker run")
-
-        mocker.patch("tasks.task_modules.submission_runner.run_sandbox", side_effect=sandbox)
+        mocker.patch.object(Config, "GPU_RAM_PER_TASK_GB", 16)
+        mocker.patch.object(Config, "GPU_CORES_PER_TASK", 4)
+        report = mocker.patch(
+            "tasks.task_modules.submission_runner.report_status_to_server", return_value=True
+        )
         metadata = {
             "task_id": 456,
             "time_limit": 30,
-            "gpu_type": None,
             "environment_image": TEST_ENVIRONMENT_IMAGE,
             "user_code": "print('user code')",
             "submission_id": "sub_compute",
             "main_server_url": "http://localhost:5000",
+            "memory_gib": 8,
+            "cpu_cores": 2,
+            "gpu_type": None,
             **compute,
         }
+        run_notebook_submission(
+            self_task=None,
+            submission_id="sub_compute",
+            metadata=metadata,
+            app=None,
+            db=None,
+            submission_cls=None,
+        )
+        return report
+
+    @pytest.mark.parametrize(
+        ("compute", "expected"),
+        [
+            ({"memory_gib": 8, "cpu_cores": 2}, ("8192m", 2)),
+            ({"memory_gib": 16, "cpu_cores": 4}, ("16384m", 4)),
+            ({"memory_gib": 16, "cpu_cores": 4, "gpu_type": "nvidia-l4"}, ("16384m", 4)),
+        ],
+    )
+    def test_the_sandbox_gets_the_stage_compute_exactly(self, mocker, compute, expected):
         with pytest.raises(CommandInterruptedError):
-            run_notebook_submission(
-                self_task=None,
-                submission_id="sub_compute",
-                metadata=metadata,
-                app=None,
-                db=None,
-                submission_cls=None,
-            )
+            self._run_with_compute(mocker, compute)
         assert (captured_run_kwargs["mem_limit"], captured_run_kwargs["cpu_count"]) == expected
         assert captured_run_kwargs["image_tag"] == TEST_ENVIRONMENT_IMAGE
-        notes = [line for line in logged if line.startswith("Note: this worker")]
-        assert [note in line for line in notes] == ([True] if note else [])
+
+    @pytest.mark.parametrize(
+        ("compute", "worker_gpu", "line"),
+        [
+            ({"memory_gib": 64}, "", "64 GiB of memory, 2 CPU cores; the worker"),
+            ({"cpu_cores": 16}, "", "8 GiB of memory, 16 CPU cores; the worker"),
+            ({"gpu_type": "nvidia-l4"}, "nvidia-t4", "and GPU type nvidia-t4"),
+            ({"gpu_type": "nvidia-l4"}, "", "and GPU type none"),
+        ],
+    )
+    def test_a_worker_short_of_the_stage_compute_refuses_the_run(
+        self, mocker, compute, worker_gpu, line
+    ):
+        mocker.patch.object(Config, "WORKER_GPU_TYPE", worker_gpu)
+        pull = mocker.patch("tasks.task_modules.submission_runner.ensure_environment_image")
+        report = self._run_with_compute(mocker, compute)
+        final = report.call_args_list[-1].kwargs
+        assert (final["status"], final["detailed_status"], final["failure_code"]) == (
+            "failed",
+            "failed_infra",
+            "worker_capacity",
+        )
+        assert line in final["logs"]
+        # Refused before the image pull and the sandbox, never run on less
+        pull.assert_not_called()
+        assert captured_run_kwargs == {}
 
     @pytest.mark.parametrize(
         ("devices", "client"),
@@ -415,6 +445,7 @@ class TestSubmissionRunnerDocker:
             "task_id": 456,
             "time_limit": 30,
             "memory_gib": 4,
+            "cpu_cores": 1,
             "gpu_type": "nvidia-l4",
             "environment_image": TEST_ENVIRONMENT_IMAGE,
             "challenge_id": 789,
@@ -450,6 +481,7 @@ class TestSubmissionRunnerDocker:
             "task_id": 456,
             "time_limit": 30,
             "memory_gib": 4,
+            "cpu_cores": 1,
             "gpu_type": "nvidia-l4",
             "environment_image": TEST_ENVIRONMENT_IMAGE,
             "challenge_id": 789,
@@ -478,6 +510,7 @@ class TestSubmissionRunnerDocker:
             "task_id": 456,
             "time_limit": 30,
             "memory_gib": 4,
+            "cpu_cores": 1,
             "gpu_type": None,
             "environment_image": TEST_ENVIRONMENT_IMAGE,
             "challenge_id": 789,
@@ -606,6 +639,7 @@ class TestDockerNotAvailable:
             "task_id": 1,
             "time_limit": 30,
             "memory_gib": 4,
+            "cpu_cores": 1,
             "gpu_type": None,
             "environment_image": TEST_ENVIRONMENT_IMAGE,
             "challenge_id": 1,
@@ -738,6 +772,7 @@ class TestCodeCellsParseError:
             "task_id": 1,
             "time_limit": 30,
             "memory_gib": 4,
+            "cpu_cores": 1,
             "gpu_type": None,
             "environment_image": TEST_ENVIRONMENT_IMAGE,
             "challenge_id": 1,
@@ -824,6 +859,7 @@ class TestReportRuntimeSyncFailure:
             "task_id": 1,
             "time_limit": 30,
             "memory_gib": 4,
+            "cpu_cores": 1,
             "gpu_type": None,
             "environment_image": TEST_ENVIRONMENT_IMAGE,
             "challenge_id": 1,

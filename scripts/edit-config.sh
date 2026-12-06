@@ -222,7 +222,7 @@ edit_worker() {
     echo ""
     echo "  ── Edit Worker Config (worker.env) ──"
     echo "    1) Run mode              [${mode:-local}]"
-    echo "    2) GPU IDs               [${gpu:-none}]"
+    echo "    2) GPU IDs and type      [${gpu:-none}${WORKER_GPU_TYPE:+ (${WORKER_GPU_TYPE})}]"
     echo "    3) CPU cores per GPU task [${gpu_cores:-not set}]"
     echo "    4) CPU cores per CPU task [${cpu_cores:-not set}]"
     echo "    5) Worker concurrency    [${conc:-auto}]"
@@ -251,8 +251,10 @@ edit_worker() {
         read -p "  GPU IDs (comma-separated, empty for none): " NEW_GPU
         if [ -n "$NEW_GPU" ]; then
           set_val "$WORKER_FILE" "WORKER_GPU_ID" "$NEW_GPU"
+          read -p "  GPU type as nanoColab names it [${WORKER_GPU_TYPE:-nvidia-l4}]: " NEW_GPU_TYPE
+          set_val "$WORKER_FILE" "WORKER_GPU_TYPE" "${NEW_GPU_TYPE:-${WORKER_GPU_TYPE:-nvidia-l4}}"
         else
-          sed -i.bak "/^WORKER_GPU_ID=/d" "$WORKER_FILE" && rm -f "$WORKER_FILE.bak"
+          sed -i.bak "/^WORKER_GPU_ID=/d; /^WORKER_GPU_TYPE=/d" "$WORKER_FILE" && rm -f "$WORKER_FILE.bak"
         fi
         echo "  ✔ GPU IDs updated"
         ;;
