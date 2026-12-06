@@ -12,9 +12,9 @@ UNCHECKED_SETTING: dict[str, Any] = {
     "python_version": "",
     "requirements": "",
     "lock": None,
-    "profile_id": "",
-    "cpu_cores": 2,
-    "memory_gib": 8,
+    "profile_id": None,
+    "cpu_cores": None,
+    "memory_gib": None,
     "gpu_type": None,
     "workspace_gib": 10,
     "archive_until": None,
@@ -38,10 +38,11 @@ class WorkspaceSetting(db.Model):  # type: ignore[misc, name-defined]
     # nanoColab has checked the choice, so its environments are not ready before that
     lock = db.Column(db.Text, nullable=True)
     # The default compute: nanoColab's CPU profile, plus a GPU type for GPU stages
-    profile_id = db.Column(db.String(32), nullable=False, default="")
-    # The profile's resources when it was chosen, so stages are derived without asking nanoColab
-    cpu_cores = db.Column(db.Integer, nullable=False, default=2)
-    memory_gib = db.Column(db.Integer, nullable=False, default=8)
+    profile_id = db.Column(db.String(32), nullable=True)
+    # The profile's resources when it was chosen, so stages are derived without asking
+    # nanoColab; None until nanoColab has confirmed the profile
+    cpu_cores = db.Column(db.Integer, nullable=True)
+    memory_gib = db.Column(db.Integer, nullable=True)
     gpu_type = db.Column(db.String(100), nullable=True)
     workspace_gib = db.Column(db.Integer, nullable=False, default=10)
     archive_until = db.Column(db.DateTime, nullable=True)
@@ -78,11 +79,12 @@ class Environment(db.Model):  # type: ignore[misc, name-defined]
     auto_publish = db.Column(db.Boolean, nullable=False, default=False)
     published_at = db.Column(db.DateTime, nullable=True)
 
-    # Workspaces and every notebook run of the owner use this compute
+    # Workspaces and every notebook run of the owner use this compute; the machine is None
+    # until nanoColab has confirmed the profile
     compute_kind = db.Column(db.String(8), nullable=False, default="CPU")
-    profile_id = db.Column(db.String(32), nullable=False, default="")
-    cpu_cores = db.Column(db.Integer, nullable=False, default=2)
-    memory_gib = db.Column(db.Integer, nullable=False, default=8)
+    profile_id = db.Column(db.String(32), nullable=True)
+    cpu_cores = db.Column(db.Integer, nullable=True)
+    memory_gib = db.Column(db.Integer, nullable=True)
     workspace_gib = db.Column(db.Integer, nullable=False, default=10)
     gpu_type = db.Column(db.String(100), nullable=True)
     # nanoColab's id of the built environment, and its image pinned by digest once READY

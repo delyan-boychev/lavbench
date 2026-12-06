@@ -1372,6 +1372,7 @@
     "summary": {
       "python": "Python {{version}}",
       "machine": "{{cpu}} vCPU, {{memory}} GiB памет",
+      "machine_unchecked": "Машината още не е проверена",
       "gpu": "GPU {{gpu}}"
     },
     "build": {

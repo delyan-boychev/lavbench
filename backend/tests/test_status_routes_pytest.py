@@ -596,6 +596,22 @@ class TestSystemStatus:
         body = client.get("/api/admin/system-status", headers=auth_headers(tokens.admin)).get_json()
         assert "ENVIRONMENT_NO_WORKER" not in _codes(body)
 
+    def test_a_machine_nanocolab_has_not_confirmed_is_not_checked(
+        self, client, db_session, status_env, sample_challenge, sample_stage, tokens, auth_headers
+    ):
+        db_session.add_all(
+            [
+                Task(title="Notebook", challenge_id=sample_challenge.id, stage_id=sample_stage.id),
+                Environment(stage_id=sample_stage.id),
+            ]
+        )
+        db_session.flush()
+        small = {"memory_gib": 8, "cpu_cores": 8}
+        status_env["broker"] = _healthy(**{"cpu@w1": _spec(["cpu_queue"], cpu_sandbox=small)})
+        response = client.get("/api/admin/system-status", headers=auth_headers(tokens.admin))
+        assert response.status_code == 200
+        assert "ENVIRONMENT_NO_WORKER" not in _codes(response.get_json())
+
     def test_broker_down_reports_queues_as_unknown(self, client, status_env, tokens, auth_headers):
         status_env["broker"] = FakeBroker({}, healthy=False)
         body = client.get("/api/admin/system-status", headers=auth_headers(tokens.admin)).get_json()

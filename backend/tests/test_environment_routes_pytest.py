@@ -203,13 +203,14 @@ def test_enabling_workspaces_without_nanocolab_is_a_field_error(
 # ── Competition setting ──
 
 
-def test_list_shows_defaults_and_never_calls_nanocolab(
+def test_list_shows_an_unchecked_machine_as_unknown_and_never_calls_nanocolab(
     client, fake, sample_challenge, stage, tokens, auth_headers
 ):
     body = _get(client, auth_headers(tokens.admin), sample_challenge, stage).get_json()
     assert body["id"] is None
     assert body["stage_title"] == "Round 1"
-    assert (body["cpu_cores"], body["memory_gib"], body["workspace_gib"]) == (2, 8, 10)
+    machine = (body["profile_id"], body["cpu_cores"], body["memory_gib"], body["workspace_gib"])
+    assert machine == (None, None, None, 10)
     assert body["status"]["state"] == "off"
     assert fake.calls == []
 
@@ -3219,6 +3220,7 @@ def test_a_competition_keeps_an_unchecked_environment_until_nanocolab_checks_it(
         ("READY", None, True),
         ("READY", "built", True),
         ("READY", "registry.test/nanocolab/environments@sha256:" + "f" * 64, False),
+        ("READY", "unchecked machine", False),
     ],
 )
 def test_a_notebook_task_is_ready_only_with_a_built_environment(
@@ -3247,6 +3249,11 @@ def test_a_notebook_task_is_ready_only_with_a_built_environment(
         env.build_state, env.image_id = state, "env-1"
         env.image_digest = "registry.test/nanocolab/environments@sha256:" + "e" * 64
         env.event_digest = env.image_digest if event_digest == "built" else event_digest
+        # A run never gets a machine nanoColab has not confirmed
+        if event_digest == "unchecked machine":
+            env.event_digest = None
+        else:
+            env.cpu_cores, env.memory_gib = 2, 8
     db_session.commit()
     codes = [] if ready else ["ERR_ENVIRONMENT_NOT_READY"]
     assert readiness_problems(task) == codes

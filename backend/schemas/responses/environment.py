@@ -35,9 +35,9 @@ class WorkspaceSettingResponse(BaseModel):
     auto_publish: bool
     python_version: str
     requirements: str
-    profile_id: str
-    cpu_cores: int
-    memory_gib: int
+    profile_id: str | None = Field(description="Null until nanoColab has confirmed the machine")
+    cpu_cores: int | None
+    memory_gib: int | None
     gpu_type: str | None = None
     workspace_gib: int
     archive_until: str | None = None
@@ -70,10 +70,10 @@ class EnvironmentResponse(BaseModel):
     )
     python_version: str
     requirements: str
-    profile_id: str
+    profile_id: str | None = Field(description="Null until nanoColab has confirmed the machine")
     compute_kind: str
-    cpu_cores: int
-    memory_gib: int
+    cpu_cores: int | None
+    memory_gib: int | None
     workspace_gib: int
     data_gib: int
     disk_gib: int

@@ -130,6 +130,19 @@ describe('workspace setting drafts', () => {
     );
   });
 
+  it('says the machine is not checked yet until nanoColab confirms it, never a default', () => {
+    const unchecked = {
+      python_version: '',
+      profile_id: null,
+      cpu_cores: null,
+      memory_gib: null,
+      gpu_type: null,
+    };
+    expect(environmentSummary(unchecked, CATALOG.profiles, t)).toBe(
+      'environment.summary.machine_unchecked()',
+    );
+  });
+
   it('sums the disk of the stages that follow the setting, and none once all are published', () => {
     const open = { stage_id: 's1', data_gib: 2, published_at: null };
     const other = { stage_id: 's2', data_gib: 5, published_at: null };

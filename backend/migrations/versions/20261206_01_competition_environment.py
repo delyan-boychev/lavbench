@@ -8,6 +8,7 @@ Create Date: 2026-12-06 00:00:00
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import Any
 
 import sqlalchemy as sa
 from alembic import op
@@ -19,10 +20,16 @@ down_revision: str | Sequence[str] | None = "20261205_01"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
+MACHINE: dict[str, sa.types.TypeEngine[Any]] = {
+    "profile_id": sa.String(32),
+    "cpu_cores": sa.Integer(),
+    "memory_gib": sa.Integer(),
+}
+
 
 def upgrade() -> None:
     """Add the Python version, requirements, lock, compute, build and event digest; drop task
-    images; every task has a folder."""
+    images; every task has a folder; the machine is unknown until nanoColab confirms it."""
     with op.batch_alter_table("workspace_settings") as batch_op:
         batch_op.add_column(
             sa.Column("python_version", sa.String(16), nullable=False, server_default="")
@@ -31,10 +38,13 @@ def upgrade() -> None:
         batch_op.add_column(sa.Column("lock", sa.Text(), nullable=True))
         batch_op.add_column(sa.Column("gpu_type", sa.String(100), nullable=True))
         batch_op.drop_column("image_id")
+        # Unknown until nanoColab confirms the profile
+        for column in MACHINE:
+            batch_op.alter_column(column, existing_type=MACHINE[column], nullable=True)
     with op.batch_alter_table("environments") as batch_op:
-        batch_op.add_column(
-            sa.Column("profile_id", sa.String(32), nullable=False, server_default="")
-        )
+        batch_op.add_column(sa.Column("profile_id", sa.String(32), nullable=True))
+        for column in ("cpu_cores", "memory_gib"):
+            batch_op.alter_column(column, existing_type=MACHINE[column], nullable=True)
         batch_op.add_column(
             sa.Column("python_version", sa.String(16), nullable=False, server_default="")
         )
@@ -98,7 +108,11 @@ def downgrade() -> None:
         batch_op.drop_column("requirements")
         batch_op.drop_column("python_version")
         batch_op.drop_column("profile_id")
+        for column in ("cpu_cores", "memory_gib"):
+            batch_op.alter_column(column, existing_type=MACHINE[column], nullable=False)
     with op.batch_alter_table("workspace_settings") as batch_op:
+        for column in MACHINE:
+            batch_op.alter_column(column, existing_type=MACHINE[column], nullable=False)
         batch_op.add_column(sa.Column("image_id", sa.String(63), nullable=False, server_default=""))
         batch_op.drop_column("gpu_type")
         batch_op.drop_column("lock")

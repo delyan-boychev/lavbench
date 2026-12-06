@@ -122,19 +122,32 @@ export function withCatalogDefaults(draft, catalog) {
 }
 
 /**
+ * The machine of an environment row; unknown (null) until nanoColab has confirmed it.
+ * @param {any} env
+ * @param {{ id: string, name: string }[] | undefined} profiles
+ * @param {(key: string, options?: any) => string} t
+ */
+function machineSummary(env, profiles, t) {
+  if (env.cpu_cores == null || env.memory_gib == null) {
+    return t('environment.summary.machine_unchecked');
+  }
+  const profile = (profiles || []).find((item) => item.id === env.profile_id);
+  const size = { cpu: env.cpu_cores, memory: env.memory_gib };
+  return profile
+    ? t('environment.setting.profile_option', { name: profile.name, ...size })
+    : t('environment.summary.machine', size);
+}
+
+/**
  * What an environment row runs; without the catalog's profiles the machine has no name.
  * @param {any} env
  * @param {{ id: string, name: string }[] | undefined} profiles
  * @param {(key: string, options?: any) => string} t
  */
 export function environmentSummary(env, profiles, t) {
-  const profile = (profiles || []).find((item) => item.id === env.profile_id);
-  const size = { cpu: env.cpu_cores, memory: env.memory_gib };
   const parts = [
     env.python_version ? t('environment.summary.python', { version: env.python_version }) : '',
-    profile
-      ? t('environment.setting.profile_option', { name: profile.name, ...size })
-      : t('environment.summary.machine', size),
+    machineSummary(env, profiles, t),
     env.gpu_type ? t('environment.summary.gpu', { gpu: env.gpu_type }) : '',
   ];
   return parts.filter(Boolean).join(' · ');

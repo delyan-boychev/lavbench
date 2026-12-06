@@ -471,7 +471,10 @@ def _machines(now: datetime) -> list[MachineReading]:
         .join(
             Challenge, Challenge.id == func.coalesce(Stage.challenge_id, Environment.challenge_id)
         )
-        .filter(~Challenge.is_archived, end > now, notebook_tasks)
+        # A machine nanoColab has not confirmed yet runs nothing
+        .filter(
+            ~Challenge.is_archived, end > now, notebook_tasks, Environment.cpu_cores.isnot(None)
+        )
         .all()
     )
     return [

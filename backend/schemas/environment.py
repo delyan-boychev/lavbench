@@ -33,8 +33,8 @@ class EnvironmentChoiceSchema(BaseModel):
 
     python_version: str = ""
     requirements: str = ""
-    # Checked against nanoColab's profiles when the choice is checked
-    profile_id: str = Field(default="", max_length=32)
+    # Checked against nanoColab's profiles when the choice is checked; empty takes its default
+    profile_id: str | None = Field(default=None, max_length=32)
     gpu_type: str | None = Field(default=None, max_length=100)
 
     @field_validator("python_version", mode="after")

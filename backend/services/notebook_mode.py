@@ -61,8 +61,14 @@ class ExecutionEnvironment:
 
 def environment_ready(env: Environment | None) -> bool:
     """The single rule for readiness, baselines and dispatch: the image is built and pinned,
-    and the workspaces run the same digest."""
-    return env is not None and image_ready(env) and not digest_mismatch(env)
+    the workspaces run the same digest and nanoColab has confirmed the machine."""
+    return (
+        env is not None
+        and image_ready(env)
+        and not digest_mismatch(env)
+        and env.cpu_cores is not None
+        and env.memory_gib is not None
+    )
 
 
 def execution_environment(task: Task) -> ExecutionEnvironment | ErrorResult:

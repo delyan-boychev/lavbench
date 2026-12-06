@@ -56,6 +56,20 @@ describe('EnvironmentBuild', () => {
     expect(screen.queryByRole('button', { name: 'Build again' })).not.toBeInTheDocument();
   });
 
+  it('shows a machine nanoColab has not confirmed as not checked yet', () => {
+    const unchecked = {
+      ...ENV,
+      python_version: '',
+      profile_id: null,
+      cpu_cores: null,
+      memory_gib: null,
+      build: { state: 'NONE', error_code: null, error: null, digest: null },
+    };
+    renderWithProviders(<EnvironmentBuild env={unchecked} profiles={PROFILES} />);
+    expect(screen.getByText('Machine not checked yet')).toBeInTheDocument();
+    expect(screen.queryByText(/vCPU/)).not.toBeInTheDocument();
+  });
+
   it('says a stage has its own setup, and nothing for the competition itself', () => {
     const { unmount } = renderWithProviders(
       <EnvironmentBuild env={{ ...ENV, follows_default: false, gpu_type: 'nvidia-l4' }} />,

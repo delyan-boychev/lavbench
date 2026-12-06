@@ -1372,6 +1372,7 @@
     "summary": {
       "python": "Python {{version}}",
       "machine": "{{cpu}} vCPU, {{memory}} GiB memory",
+      "machine_unchecked": "Machine not checked yet",
       "gpu": "GPU {{gpu}}"
     },
     "build": {
