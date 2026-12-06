@@ -44,6 +44,24 @@ export function useDeleteStage() {
   });
 }
 
+/** Moves a stage's end later, or the competition's when there is no stageId, with a reason. */
+export function useExtendEnd() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (/** @type {any} */ variables) => {
+      const { challengeId, stageId, ...body } = variables;
+      const owner = stageId
+        ? `/challenges/${challengeId}/stages/${stageId}`
+        : `/challenges/${challengeId}`;
+      return api.post(`${owner}/extension`, body).then(requireOk);
+    },
+    onSuccess: (_result, variables) => {
+      invalidateChallenges(qc);
+      qc.invalidateQueries({ queryKey: environmentKeys.challenge(variables.challengeId) });
+    },
+  });
+}
+
 export function useFinalizeStage() {
   const qc = useQueryClient();
   return useMutation({

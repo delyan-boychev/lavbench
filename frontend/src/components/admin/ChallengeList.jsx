@@ -36,6 +36,7 @@ import CompetitionFields from './CompetitionFields';
 import FinalizeDialog from './FinalizeDialog';
 import { useFinalizeStatusQuery } from '../../hooks/useFinalizeStatusQuery';
 import StageEnvironmentSection from './StageEnvironmentSection';
+import TimesLockedNotice from './TimesLockedNotice';
 import WorkspaceSettingsSection from './WorkspaceSettingsSection';
 import WorkspacesPanel from './WorkspacesPanel';
 import {
@@ -133,6 +134,18 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
   const editedStage =
     editingStage &&
     (stageChallenge?.stages?.find((st) => st.id === editingStage.id) || editingStage);
+  // Fixed times show the server's latest values, which Extend may have moved, and are never sent
+  const stageTimesLocked = Boolean(editedStage?.times_locked);
+  const challengeEditValue =
+    editingChallenge && editedChallenge?.times_locked
+      ? {
+          ...editingChallenge,
+          start_time: editedChallenge.start_time,
+          end_time: editedChallenge.end_time,
+          times_locked: true,
+          can_extend: editedChallenge.can_extend,
+        }
+      : editingChallenge;
 
   const workspaceCatalog = useWorkspaceCatalogQuery(
     isAdmin && Boolean(editingChallenge || editingStage),
@@ -391,8 +404,8 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
       title: stageForm.title,
       stage_number: stageForm.stage_number ? parseInt(stageForm.stage_number) : null,
     };
-    // Unchanged times stay out: the form drops their seconds, which would move a locked window
-    for (const key of ['start_time', 'end_time']) {
+    // Unchanged times stay out: the form drops their seconds, which would move the window
+    for (const key of stageTimesLocked ? [] : ['start_time', 'end_time']) {
       if (stageForm[key] !== toDateTimeLocal(editedStage[key])) payload[key] = stageForm[key];
     }
     // Only an admin's change is sent: the jury may not set it, and a published stage refuses it
@@ -578,9 +591,12 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
     if (isUpdatingChallenge) return;
     const body = { ...editingChallenge };
     delete body.workspace;
-    // As for stages, unchanged times stay out of the update
+    // As for stages, unchanged or fixed times stay out of the update
     for (const key of ['start_time', 'end_time']) {
-      if (toDateTimeLocal(body[key]) === toDateTimeLocal(editedChallenge[key])) {
+      if (
+        editedChallenge.times_locked ||
+        toDateTimeLocal(body[key]) === toDateTimeLocal(editedChallenge[key])
+      ) {
         delete body[key];
       }
     }
@@ -624,10 +640,10 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
           autoFocus={!revealWorkspace}
         >
           <CompetitionFields
-            value={editingChallenge}
+            value={challengeEditValue}
             onChange={(patch) => setEditingChallenge({ ...editingChallenge, ...patch })}
             idPrefix="edit"
-            testStage={editingChallenge.stages?.find((s) => s.is_test)}
+            testStage={editedChallenge?.stages?.find((s) => s.is_test)}
             errors={fieldErrors.errors}
             onFieldEdit={fieldErrors.clear}
           />
@@ -684,18 +700,30 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
             <InputField
               label={t('admin.stages.start_time_label')}
               type="datetime-local"
-              value={stageForm.start_time}
+              value={
+                stageTimesLocked ? toDateTimeLocal(editedStage.start_time) : stageForm.start_time
+              }
               onChange={(e) => setStageForm({ ...stageForm, start_time: e.target.value })}
+              disabled={stageTimesLocked}
               required
             />
             <InputField
               label={t('admin.stages.end_time_label')}
               type="datetime-local"
-              value={stageForm.end_time}
+              value={stageTimesLocked ? toDateTimeLocal(editedStage.end_time) : stageForm.end_time}
               onChange={(e) => setStageForm({ ...stageForm, end_time: e.target.value })}
+              disabled={stageTimesLocked}
               required
             />
           </div>
+          {stageTimesLocked && (
+            <TimesLockedNotice
+              owner={editedStage}
+              challengeId={stageChallengeId}
+              stageId={editedStage.id}
+              timezone={stageChallenge?.timezone || 'UTC'}
+            />
+          )}
           {stageChallenge?.workspace?.enabled && (
             <Notice>
               {t('admin.stages.workspace_hint')}{' '}
@@ -1057,7 +1085,8 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
                               variant="danger"
                               className="py-1 px-2.5"
                               onClick={() => handleDeleteStage(c.id, st.id, st.title)}
-                              disabled={isDeletingStage}
+                              disabled={isDeletingStage || Boolean(st.times_locked)}
+                              title={st.times_locked ? t('admin.stages.delete_locked') : undefined}
                               isLoading={isDeletingStage}
                             >
                               {t('admin.stages.delete')}

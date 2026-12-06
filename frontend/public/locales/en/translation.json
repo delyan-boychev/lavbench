@@ -871,7 +871,10 @@
         "hint": "A stage starts with the competition's. Give it its own until the stage starts or its workspaces are published.",
         "use_default": "Use the competition's environment and compute",
         "locked": "This stage has started or its workspaces are published, so its environment and compute are locked."
-      }
+      },
+      "times_locked": "The start and end are fixed once it starts or its workspaces are published. Use Extend to move the end later.",
+      "times_locked_closed": "The start and end are fixed, and the end and its grace period have passed.",
+      "delete_locked": "A stage cannot be deleted once it starts or its workspaces are published."
     },
     "competitor_reg": {
       "edit_competitor_details": "Edit Competitor Details",
@@ -1242,7 +1245,8 @@
       "bulk_reset_competition": "Competition"
     },
     "system_status": "System status",
-    "audit_pagination_item_name": "entries"
+    "audit_pagination_item_name": "entries",
+    "test_stage_locked": "The test stage has started or its workspaces are published, so its times are fixed."
   },
   "environment": {
     "catalog_failed": "Could not load the environment choices from nanoColab, so they cannot be changed now. Saving keeps the current environment; a new competition gets the default one once nanoColab can check it, and its notebook tasks are not ready until then.",
@@ -1303,13 +1307,14 @@
       "launch_failed": "The workspace could not be opened.",
       "hint_not_open": "Opens {{start}}",
       "hint_preparing": "Starting your workspace",
-      "hint_ready": "Closes {{end}}",
+      "hint_ready": "Workspace closes at {{end}}",
       "hint_unknown": "Status unavailable. You can still try to open it.",
-      "hint_closed": "Closed {{end}}",
+      "hint_closed": "Workspace closed at {{end}}",
       "folder": "Files in",
       "retry_wait": "Try again in a few seconds.",
       "popup_blocked": "Your browser blocked the new tab. Allow pop-ups for this site, then click Open workspace again.",
-      "open_new_tab": "Open workspace (opens in a new tab)"
+      "open_new_tab": "Open workspace (opens in a new tab)",
+      "submissions_paused": "Submissions paused"
     },
     "setting": {
       "title": "Student workspaces",

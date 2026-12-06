@@ -5,6 +5,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { createTestQueryClient } from '../../../test-utils';
 import WorkspacesPanel from '../WorkspacesPanel';
 import EnvironmentService from '../../../services/EnvironmentService';
+import api from '../../../services/ApiService';
 import useSSEInvalidation from '../../../hooks/useSSEInvalidation';
 import { EnvironmentLiveProvider } from '../../../context/EnvironmentLiveContext';
 
@@ -14,11 +15,12 @@ vi.mock('../../../services/EnvironmentService', () => ({
     getCatalog: vi.fn(),
     publish: vi.fn(),
     retryBuild: vi.fn(),
-    extend: vi.fn(),
     getWorkspaces: vi.fn(),
     liveUrl: (id) => `/api/challenges/${id}/environment/live`,
   },
 }));
+
+vi.mock('../../../services/ApiService', () => ({ default: { post: vi.fn() } }));
 
 vi.mock('../../../hooks/useSSEInvalidation', async (importOriginal) => ({
   ...(await importOriginal()),
@@ -41,8 +43,8 @@ const CHALLENGE = {
   timezone: 'Europe/Sofia',
   end_time: '2099-05-02T17:00:00+03:00',
   stages: [
-    { id: 's1', title: 'Round 1', end_time: '2099-05-01T17:00:00+03:00' },
-    { id: 's2', title: 'Round 2', end_time: '2099-05-02T17:00:00+03:00' },
+    { id: 's1', title: 'Round 1', end_time: '2099-05-01T17:00:00+03:00', can_extend: false },
+    { id: 's2', title: 'Round 2', end_time: '2099-05-02T17:00:00+03:00', can_extend: true },
   ],
 };
 const STATUS = {
@@ -81,7 +83,7 @@ const READY = {
   archive_until: '2099-05-31T17:03:00+03:00',
   max_attendance: 12,
   starts_at: '2099-05-01T09:00:00+03:00',
-  ends_at: '2099-05-01T17:03:00+03:00',
+  closes_at: '2099-05-01T17:03:00+03:00',
   asset_version: null,
   folders: ['image-classification'],
   status: STATUS,
@@ -166,7 +168,7 @@ describe('WorkspacesPanel', () => {
   it('publishes a ready stage after a specific confirmation and extends a published one', async () => {
     mockConfirm.mockResolvedValue(true);
     EnvironmentService.publish.mockReturnValue(ok({ ...READY, published_at: 'now' }));
-    EnvironmentService.extend.mockReturnValue(ok(PUBLISHED));
+    api.post.mockReturnValue(ok({ id: 's2' }));
     renderPanel([READY, { ...PUBLISHED, phase: 'open' }]);
     const first = await card('Round 1');
     expect(within(first).queryByRole('button', { name: 'Extend' })).not.toBeInTheDocument();
@@ -189,7 +191,35 @@ describe('WorkspacesPanel', () => {
     });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Extend' }));
     await waitFor(() =>
-      expect(EnvironmentService.extend).toHaveBeenCalledWith('c1', 'e2', {
+      expect(api.post).toHaveBeenCalledWith('/challenges/c1/stages/s2/extension', {
+        end_time: '2099-05-02T17:00',
+        reason: 'power cut in room 2',
+      }),
+    );
+  });
+
+  it("offers Extend only while the server's can_extend says so, never from this clock", async () => {
+    // Published and its close is far ahead on this computer, but the server says no
+    renderPanel([{ ...PUBLISHED, stage_id: 's1', stage_title: 'Round 1', phase: 'open' }]);
+    const first = await card('Round 1');
+    expect(within(first).queryByRole('button', { name: 'Extend' })).not.toBeInTheDocument();
+  });
+
+  it('extends a competition without stages through its own route', async () => {
+    api.post.mockReturnValue(ok({ id: 'c1' }));
+    const challenge = { ...CHALLENGE, stages: [], can_extend: true };
+    renderPanel([{ ...PUBLISHED, stage_id: null, stage_title: null, phase: 'open' }], {
+      challenge,
+    });
+    const only = await card('Whole competition');
+    fireEvent.click(within(only).getByRole('button', { name: 'Extend' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText(/Reason/), {
+      target: { value: 'power cut in room 2' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Extend' }));
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/challenges/c1/extension', {
         end_time: '2099-05-02T17:00',
         reason: 'power cut in room 2',
       }),
@@ -197,7 +227,7 @@ describe('WorkspacesPanel', () => {
   });
 
   it('shows a refused extension reason under its field', async () => {
-    EnvironmentService.extend.mockReturnValue(
+    api.post.mockReturnValue(
       Promise.resolve({
         ok: false,
         status: 422,

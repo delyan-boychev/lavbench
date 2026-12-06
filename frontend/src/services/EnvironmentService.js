@@ -11,8 +11,6 @@ const EnvironmentService = {
     api.post(`${environmentPath(challengeId, environmentId)}/publish`),
   retryBuild: (challengeId, environmentId) =>
     api.post(`${environmentPath(challengeId, environmentId)}/build`),
-  extend: (challengeId, environmentId, body) =>
-    api.post(`${environmentPath(challengeId, environmentId)}/extension`, body),
   getWorkspaces: (challengeId, environmentId) =>
     api.get(`${environmentPath(challengeId, environmentId)}/workspaces`),
   liveUrl: (challengeId) => `/api/challenges/${challengeId}/environment/live`,

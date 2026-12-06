@@ -120,4 +120,17 @@ describe('CompetitionFields', () => {
     fireEvent.click(screen.getByRole('option', { name: 'Asia/Tokyo' }));
     expect(onChange).toHaveBeenLastCalledWith({ timezone: 'Asia/Tokyo' });
   });
+
+  it('greys out the times the API fixed, the competition and the test stage alike', () => {
+    renderFields({
+      value: { ...value, times_locked: true, can_extend: false },
+      testStage: { ...testStage, times_locked: true },
+    });
+    expect(screen.getByLabelText(/^Start Time/)).toBeDisabled();
+    expect(screen.getByLabelText(/^End Time/)).toBeDisabled();
+    expect(screen.getByLabelText(/^Test Stage Start/)).toBeDisabled();
+    expect(screen.getByLabelText(/^Test Stage End/)).toBeDisabled();
+    expect(screen.getByText(/grace period have passed/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Extend' })).not.toBeInTheDocument();
+  });
 });

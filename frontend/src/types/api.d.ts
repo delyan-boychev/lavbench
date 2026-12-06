@@ -3570,7 +3570,7 @@ export interface components {
             /** Enabled */
             enabled: boolean;
             /** Ends At */
-            ends_at: string;
+            closes_at: string;
             /** Folders */
             folders: (string | null)[];
             /**
@@ -3732,7 +3732,7 @@ export interface components {
             /** Enabled */
             enabled: boolean;
             /** Ends At */
-            ends_at: string;
+            closes_at: string;
             /** Folders */
             folders: (string | null)[];
             /**
@@ -8699,7 +8699,7 @@ export interface components {
         /** TaskEnvironmentResponse */
         "TaskEnvironmentResponse.0a78ff8": {
             /** Ends At */
-            ends_at: string;
+            closes_at: string;
             /**
              * Folder Name
              * @default null

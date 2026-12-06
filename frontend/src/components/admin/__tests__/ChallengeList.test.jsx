@@ -38,12 +38,14 @@ vi.mock('../../../hooks/useChallengeMutations', () => {
   };
 });
 
-const { mockCreateStage, mockUpdateStage, mockDeleteStage, mockFinalizeStage } = vi.hoisted(() => ({
-  mockCreateStage: vi.fn(),
-  mockUpdateStage: vi.fn(),
-  mockDeleteStage: vi.fn(),
-  mockFinalizeStage: vi.fn(),
-}));
+const { mockCreateStage, mockUpdateStage, mockDeleteStage, mockFinalizeStage, mockExtendEnd } =
+  vi.hoisted(() => ({
+    mockCreateStage: vi.fn(),
+    mockUpdateStage: vi.fn(),
+    mockDeleteStage: vi.fn(),
+    mockFinalizeStage: vi.fn(),
+    mockExtendEnd: vi.fn(),
+  }));
 
 // Toasts are spied on, while confirm stays the provider's dialog
 const { mockShowToast } = vi.hoisted(() => ({ mockShowToast: vi.fn() }));
@@ -63,6 +65,7 @@ vi.mock('../../../hooks/useStageMutations', () => {
     useDeleteStage: () => ({ mutateAsync: mockDeleteStage, isPending: false }),
     useFinalizeStage: () => ({ mutateAsync: mockFinalizeStage, isPending: false }),
     useToggleRevealStage: mutation,
+    useExtendEnd: () => ({ mutateAsync: mockExtendEnd, isPending: false }),
   };
 });
 
@@ -327,6 +330,8 @@ describe('ChallengeList role-based actions', () => {
         reveal_results: false,
       });
       await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      // Extending inside the stage form never saves the form
+      expect(mockUpdateStage).not.toHaveBeenCalled();
     });
 
     it('closes the competition finalize dialog on Cancel', async () => {
@@ -759,6 +764,79 @@ describe('ChallengeList role-based actions', () => {
       await waitFor(() => expect(mockUpdateStage).toHaveBeenCalledTimes(1));
       expect(mockUpdateStage.mock.calls[0][0].end_time).toBe('2026-01-15T03:00');
       expect(mockUpdateStage.mock.calls[0][0]).not.toHaveProperty('start_time');
+    });
+  });
+
+  describe('fixed times after the start or publish', () => {
+    const started = {
+      ...challenge,
+      times_locked: true,
+      can_extend: true,
+      stages: [
+        { ...challenge.stages[0], times_locked: true, can_extend: true },
+        {
+          ...challenge.stages[0],
+          id: 's2',
+          title: 'Stage 2',
+          stage_number: 2,
+          start_time: '2026-01-16T00:00:00Z',
+          end_time: '2026-01-20T00:00:00Z',
+          times_locked: false,
+          can_extend: false,
+        },
+      ],
+    };
+
+    function renderStarted() {
+      useApp.mockReturnValue({ showToast: vi.fn(), confirm: vi.fn(), selectedChallenge: started });
+      useAdminChallengesQuery.mockReturnValue({ data: { items: [started], total: 1, pages: 1 } });
+      return renderAs('admin');
+    }
+
+    it("greys out a started stage's times and Delete, and extends it with a reason", async () => {
+      mockExtendEnd.mockResolvedValue({ ok: true });
+      mockUpdateStage.mockResolvedValue({ ok: true });
+      const { stageRow } = renderStarted();
+      expect(within(stageRow).getByRole('button', { name: 'Delete' })).toBeDisabled();
+      const later = screen.getByText(/Stage 2/).closest('.rounded-xl');
+      expect(within(later).getByRole('button', { name: 'Delete' })).toBeEnabled();
+      fireEvent.click(within(stageRow).getByRole('button', { name: 'Edit' }));
+      expect(await screen.findByLabelText(/End Time/i)).toBeDisabled();
+      expect(screen.getByLabelText(/Start Time/i)).toBeDisabled();
+      const notice = screen.getByText(/Use Extend to move the end later/).parentElement;
+      fireEvent.click(within(notice).getByRole('button', { name: 'Extend' }));
+      const dialog = await screen.findByRole('dialog');
+      fireEvent.change(within(dialog).getByLabelText(/Reason/), {
+        target: { value: 'power cut in room 2' },
+      });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Extend' }));
+      await waitFor(() =>
+        expect(mockExtendEnd).toHaveBeenCalledWith(
+          expect.objectContaining({
+            challengeId: 'c1',
+            stageId: 's1',
+            reason: 'power cut in room 2',
+          }),
+        ),
+      );
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+      await waitFor(() => expect(mockUpdateStage).toHaveBeenCalledTimes(1));
+      expect(mockUpdateStage.mock.calls[0][0]).not.toHaveProperty('end_time');
+    });
+
+    it("greys out a started competition's times and keeps them out of the save", async () => {
+      mockUpdateChallenge.mockResolvedValue({ ok: true });
+      const { header } = renderStarted();
+      fireEvent.click(within(header).getByRole('button', { name: 'Edit' }));
+      expect(screen.getByLabelText(/End Time/i)).toBeDisabled();
+      const notice = screen.getByText(/Use Extend to move the end later/).parentElement;
+      expect(within(notice).getByRole('button', { name: 'Extend' })).toBeInTheDocument();
+      fireEvent.submit(screen.getByRole('button', { name: 'Save Changes' }).closest('form'));
+      await waitFor(() => expect(mockUpdateChallenge).toHaveBeenCalledTimes(1));
+      const body = mockUpdateChallenge.mock.calls[0][0];
+      expect(body).not.toHaveProperty('start_time');
+      expect(body).not.toHaveProperty('end_time');
     });
   });
 

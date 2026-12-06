@@ -3,7 +3,7 @@ import EnvironmentService from '../services/EnvironmentService';
 import { dataOf, environmentKeys } from './useEnvironmentQuery';
 
 // Every admin action answers with the fresh environment, so the list updates without a refetch
-function useEnvironmentAction(challengeId, action, { touchesChallenge = false } = {}) {
+function useEnvironmentAction(challengeId, action) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (/** @type {any} */ variables) =>
@@ -19,10 +19,6 @@ function useEnvironmentAction(challengeId, action, { touchesChallenge = false } 
             }
           : list,
       );
-      if (touchesChallenge) {
-        qc.invalidateQueries({ queryKey: ['admin-challenges'] });
-        qc.invalidateQueries({ queryKey: ['challenges'] });
-      }
     },
   });
 }
@@ -36,14 +32,6 @@ export function usePublishEnvironment(challengeId) {
 export function useRetryEnvironmentBuild(challengeId) {
   return useEnvironmentAction(challengeId, (environmentId) =>
     EnvironmentService.retryBuild(challengeId, environmentId),
-  );
-}
-
-export function useExtendEnvironment(challengeId) {
-  return useEnvironmentAction(
-    challengeId,
-    ({ environmentId, ...body }) => EnvironmentService.extend(challengeId, environmentId, body),
-    { touchesChallenge: true },
   );
 }
 

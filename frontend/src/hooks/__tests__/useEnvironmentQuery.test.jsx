@@ -10,10 +10,10 @@ import {
   useEnvironmentsQuery,
   useWorkspaceCatalogQuery,
 } from '../useEnvironmentQuery';
-import { useExtendEnvironment, usePublishEnvironment } from '../useEnvironmentMutations';
+import { usePublishEnvironment } from '../useEnvironmentMutations';
 
 vi.mock('../../services/EnvironmentService', () => ({
-  default: { list: vi.fn(), getCatalog: vi.fn(), publish: vi.fn(), extend: vi.fn() },
+  default: { list: vi.fn(), getCatalog: vi.fn(), publish: vi.fn() },
 }));
 
 function setup(retry = false) {
@@ -95,20 +95,5 @@ describe('environment queries', () => {
       setting_locked: false,
     });
     expect(EnvironmentService.list).not.toHaveBeenCalled();
-  });
-
-  it('refreshes the competitions after an extension moves the end', async () => {
-    EnvironmentService.extend.mockResolvedValue({ ok: true, status: 200, data: { id: 'e1' } });
-    const { client, wrapper } = setup();
-    const invalidate = vi.spyOn(client, 'invalidateQueries');
-    const { result } = renderHook(() => useExtendEnvironment('c1'), { wrapper });
-    await act(() =>
-      result.current.mutateAsync({ environmentId: 'e1', end_time: 'x', reason: 'because' }),
-    );
-    expect(EnvironmentService.extend).toHaveBeenCalledWith('c1', 'e1', {
-      end_time: 'x',
-      reason: 'because',
-    });
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['admin-challenges'] });
   });
 });
