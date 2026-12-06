@@ -412,7 +412,7 @@ Some tasks come with Hugging Face models or datasets. The task page then shows *
 
 - In the workspace, these folders sit at the root next to the task folders: `models/<org>/<name>/` and `datasets/<org>/<name>/`.
 - Open them by the path shown, relative to your task folder, for example `AutoModel.from_pretrained("../models/demo-org/tiny-model")` or `load_dataset("../datasets/demo-org/tiny-data")`. The same relative path works when your notebook runs for scoring, so do not use absolute paths.
-- The folders are read-only: save anything you produce in your task folder instead.
+- Do not change the files in these folders: they are read-only when your notebook runs for scoring. Save anything you produce in your task folder; caches that `datasets` writes for itself, for example after `map`, are fine.
 - Everything works offline: there is no internet, so nothing can be downloaded from the Hugging Face Hub. Load only the folders listed for the task.
 
 How you submit depends on the task:

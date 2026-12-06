@@ -25,7 +25,7 @@ def _layout(tmp_path, cells, files=None):
     for name, text in (files or {}).items():
         with open(os.path.join(layout.public_dir, name), "w") as handle:
             handle.write(text)
-    layout.stage(cells, with_hf=False)
+    layout.stage(cells, None)
     return layout
 
 

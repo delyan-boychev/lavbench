@@ -229,7 +229,8 @@ All Cells* in JupyterLab works in the run:
 | `/workspace/<folder>/` (rw, the working directory) | `solution.ipynb` with the cells to run, and copies of the task's public files |
 | `/workspace/.tmp/` (rw) | `TMPDIR` and `JOBLIB_TEMP_FOLDER`, since `/tmp` is a small `noexec` tmpfs |
 | `/competition/<folder>/` (ro) | The task's public files, as in the workspace's read-only competition folder |
-| `/competition/models`, `/competition/datasets`, `/workspace/models`, `/workspace/datasets` (ro) | The task's Hugging Face data, when it has any |
+| `/competition/models`, `/competition/datasets`, `/workspace/models` (ro) | The task's Hugging Face data, when it has any |
+| `/workspace/datasets/` (rw) | A skeleton of the task's HF datasets: real folders, and one symlink per file into `/competition/datasets` |
 | `/opt/lavbench/notebook_driver.py` (ro) | The driver, mounted from the worker |
 
 `<folder>` is the task's folder name (`Task.folder_name`), the one the workspace uses. There is no
@@ -240,7 +241,8 @@ runner to: `HOME` is `/workspace`; `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `M
 `BLIS_NUM_THREADS`, `NUMEXPR_NUM_THREADS` and `PYTHON_CPU_COUNT` are the run's CPU limit, so
 thread pools match the CPU quota instead of the host's cores (`PYTHON_CPU_COUNT` takes effect from
 Python 3.13); `PYTHONNOUSERSITE` and `PIP_NO_INDEX` keep the environment's lock the only package
-set; and `HF_DATASETS_CACHE` is a writable folder under `/workspace/.cache`.
+set; and `HF_DATASETS_CACHE` is `/workspace/datasets`, the prepared Arrow cache that
+`load_dataset("<org>/<name>")` reads offline.
 
 ### Notebook run (`utils/notebook_driver.py`)
 
@@ -364,11 +366,17 @@ logs), and the task is not blocked.
 Every run touches `<sha256>/.last-used`; the sweep at worker start and the daily sweep remove
 caches unused for `HF_CACHE_UNUSED_DAYS` (14) and partial folders older than a day.
 
-The sandbox mounts that hash's `models/` and `datasets/` read-only at `/competition/models`,
-`/competition/datasets`, `/workspace/models` and `/workspace/datasets`, so from the working
-directory `/workspace/<folder>` the paths `../models/<org>/<name>` and `../datasets/<org>/<name>`
-resolve as they do in a workspace, and `HF_HUB_CACHE` points at `/competition/models`. No other
-hash is visible. A worker that runs in a container (the usual case: it starts sibling containers
+The sandbox mounts that hash's `models/` read-only at `/competition/models` and
+`/workspace/models`, and its `datasets/` read-only at `/competition/datasets`. `/workspace/datasets`
+is built in the run's seed before the sandbox starts (`link_tree` in
+`tasks/task_modules/submission_runner.py`): real, writable folders, and one symlink per file to the
+same path under `/competition/datasets`. `datasets` needs that folder writable, because every load
+takes a lock file in `HF_DATASETS_CACHE` and `map` and `filter` write their caches beside the data,
+while the data itself stays read-only; the skeleton costs about 27 ms for 2,000 files, whatever the
+data size. The seed reaches the sandbox as a tar stream, which stores the symlinks as links. From
+the working directory `/workspace/<folder>` the paths `../models/<org>/<name>` and
+`../datasets/<org>/<name>` resolve as they do in a workspace, `HF_HUB_CACHE` points at
+`/competition/models` and `HF_DATASETS_CACHE` at `/workspace/datasets`. No other hash is visible. A worker that runs in a container (the usual case: it starts sibling containers
 through the Docker socket) reads its container id from the source of its `/etc/hostname` mount,
 finds the volume behind `HF_CACHE_DIR` by inspecting its own container and mounts it with a
 volume subpath (Docker API 1.45, Docker 26 and later); a bind-mounted cache maps to its host path,

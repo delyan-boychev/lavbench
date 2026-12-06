@@ -1738,6 +1738,17 @@ def main() -> int:
                     "ok = ok and os.environ.get('HF_HUB_OFFLINE') == '1'\n"
                     "ok = ok and os.environ.get('TRANSFORMERS_OFFLINE') == '1'\n"
                     "ok = ok and not os.path.exists('../models/acme/tiny/.gitattributes')\n"
+                    # The datasets skeleton: Docker kept its symlinks, its folders are writable
+                    # and the data behind them stays read-only
+                    "ok = ok and os.environ.get('HF_DATASETS_CACHE') == '/workspace/datasets'\n"
+                    "ok = ok and os.readlink('../datasets/acme/reviews/train.txt')"
+                    " == '/competition/datasets/acme/reviews/train.txt'\n"
+                    "open('../datasets/acme/reviews/cache.lock', 'w').close()\n"
+                    "try:\n"
+                    "    open('../datasets/acme/reviews/train.txt', 'a')\n"
+                    "    ok = False\n"
+                    "except OSError:\n"
+                    "    pass\n"
                     "try:\n"
                     "    open('../models/acme/tiny/new.txt', 'w')\n"
                     "    ok = False\n"
@@ -1750,8 +1761,8 @@ def main() -> int:
                 reached, sub = submit_and_poll(pipe, api, pipe_cid, zip_tid, hf_code,
                                                poll_timeout=900.0)
                 score = sub.get("public_score") if isinstance(sub, dict) else None
-                check("15b-hf: notebook reads ../models and ../datasets read-only, offline "
-                      "(score 1.0)",
+                check("15b-hf: notebook reads ../models and ../datasets read-only, offline, "
+                      "through a writable datasets skeleton of symlinks (score 1.0)",
                       reached and sub.get("status") == "completed"
                       and isinstance(score, (int, float)) and abs(float(score) - 1.0) < 1e-6,
                       f"status={sub.get('status')} score={score} "

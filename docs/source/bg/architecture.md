@@ -228,7 +228,8 @@ Browser (React SPA) ──> Nginx (Port 80 / 443, HTTP(S) / SSE Reverse Proxy)
 | `/workspace/<folder>/` (rw, работната директория) | `solution.ipynb` с клетките за изпълнение и копия на публичните файлове на задачата |
 | `/workspace/.tmp/` (rw) | `TMPDIR` и `JOBLIB_TEMP_FOLDER`, тъй като `/tmp` е малка `noexec` файлова система tmpfs |
 | `/competition/<folder>/` (ro) | Публичните файлове на задачата, както в папката на състезанието само за четене в работното пространство |
-| `/competition/models`, `/competition/datasets`, `/workspace/models`, `/workspace/datasets` (ro) | Данните от Hugging Face за задачата, когато има такива |
+| `/competition/models`, `/competition/datasets`, `/workspace/models` (ro) | Данните от Hugging Face за задачата, когато има такива |
+| `/workspace/datasets/` (rw) | Скелет на наборите от данни на задачата от Hugging Face: реални папки и по една символна връзка на файл към `/competition/datasets` |
 | `/opt/lavbench/notebook_driver.py` (ro) | Драйверът, монтиран от работния възел |
 
 `<folder>` е името на папката на задачата (`Task.folder_name`), което се използва и в работното пространство. Няма
@@ -237,7 +238,7 @@ Browser (React SPA) ──> Nginx (Port 80 / 443, HTTP(S) / SSE Reverse Proxy)
 `docs/source/ops/nanocolab-integration.md`, която се спазва и от пода на работното пространство, а тест гарантира, че изпълнителят се придържа към нея: `HOME` е `/workspace`; `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS`,
 `BLIS_NUM_THREADS`, `NUMEXPR_NUM_THREADS` и `PYTHON_CPU_COUNT` са зададени спрямо лимита за CPU на изпълнението, така че
 пуловете от нишки съответстват на квотата за CPU вместо на ядрата на хоста (`PYTHON_CPU_COUNT` действа от
-Python 3.13 нататък); `PYTHONNOUSERSITE` и `PIP_NO_INDEX` гарантират, че заключените пакети в средата остават единственият наличен набор от пакети; а `HF_DATASETS_CACHE` сочи към папка с права за запис в `/workspace/.cache`.
+Python 3.13 нататък); `PYTHONNOUSERSITE` и `PIP_NO_INDEX` гарантират, че заключените пакети в средата остават единственият наличен набор от пакети; а `HF_DATASETS_CACHE` е `/workspace/datasets` – подготвеният кеш на Arrow, който `load_dataset("<org>/<name>")` чете офлайн.
 
 ### Изпълнение на бележник (`utils/notebook_driver.py`)
 
@@ -361,11 +362,17 @@ ZIP архивът се съхранява по веднъж за всеки х�
 Всяко изпълнение обновява времевия отпечатък на `<sha256>/.last-used`; почистването при стартиране на работен възел и ежедневното почистване премахват
 кешове, които не са използвани в продължение на `HF_CACHE_UNUSED_DAYS` (14) дни, както и недовършени папки на повече от един ден.
 
-В изолираната среда папките `models/` и `datasets/` за този хеш се монтират само за четене в `/competition/models`,
-`/competition/datasets`, `/workspace/models` и `/workspace/datasets`, така че от работната
-директория `/workspace/<folder>` пътищата `../models/<org>/<name>` и `../datasets/<org>/<name>`
-сочат на същото място, както в работното пространство, а `HF_HUB_CACHE` сочи към `/competition/models`. Никой друг
-хеш не е видим. Работен възел, който се изпълнява в контейнер (обичайният случай, при който той стартира съседни контейнери
+В изолираната среда папката `models/` за този хеш се монтира само за четене в `/competition/models` и
+`/workspace/models`, а `datasets/` – само за четене в `/competition/datasets`. `/workspace/datasets`
+се изгражда в началните данни на изпълнението преди стартирането на изолираната среда (`link_tree` в
+`tasks/task_modules/submission_runner.py`): реални папки с права за запис и по една символна връзка на файл към
+същия път в `/competition/datasets`. Библиотеката `datasets` изисква тази папка да позволява запис, тъй като всяко зареждане
+създава файл за заключване в `HF_DATASETS_CACHE`, а `map` и `filter` записват своите кешове до данните,
+докато самите данни остават само за четене; скелетът отнема около 27 ms за 2,000 файла, независимо от
+размера на данните. Началните данни достигат до изолираната среда като tar поток, който съхранява символните връзки като връзки. От
+работната директория `/workspace/<folder>` пътищата `../models/<org>/<name>` и
+`../datasets/<org>/<name>` сочат на същото място, както в работното пространство, `HF_HUB_CACHE` сочи към
+`/competition/models`, а `HF_DATASETS_CACHE` – към `/workspace/datasets`. Никой друг хеш не е видим. Работен възел, който се изпълнява в контейнер (обичайният случай, при който той стартира съседни контейнери
 през сокета на Docker), прочита идентификатора на контейнера си от източника на монтирания `/etc/hostname`,
 намира тома зад `HF_CACHE_DIR`, като инспектира собствения си контейнер, и го монтира чрез
 подпът на тома (Docker API 1.45, Docker 26 и по-нови); при директно монтиран кеш се използва съответният път от хоста,

@@ -191,6 +191,16 @@ def _write_worker_spec(r: Any, worker_name: str, spec: dict[str, Any]) -> dict[s
     return stamped
 
 
+def link_tree(source: str, target: str, link_root: str) -> None:
+    """Mirror *source* in *target*: real folders, and each file a symlink to *link_root*/<path>."""
+    for folder, _dirs, files in os.walk(source):
+        relative = os.path.relpath(folder, source)
+        os.makedirs(os.path.join(target, relative), exist_ok=True)
+        for name in files:
+            path = os.path.normpath(os.path.join(relative, name))
+            os.symlink(f"{link_root}/{path}", os.path.join(target, path))
+
+
 class RunLayout:
     """A run's directory on the worker, laid out as the student's workspace.
 
@@ -214,8 +224,8 @@ class RunLayout:
         for name in (".tmp", ".lavbench"):
             os.makedirs(os.path.join(self.seed_dir, name), exist_ok=True)
 
-    def stage(self, cells: list[str], *, with_hf: bool) -> None:
-        """Place the public files, the notebook and the driver once the files are synced."""
+    def stage(self, cells: list[str], hf_dir: str | None) -> None:
+        """Place the public files, the notebook, the HF datasets skeleton and the driver."""
         for name in sorted(os.listdir(self.public_dir)):
             source = os.path.join(self.public_dir, name)
             os.chmod(source, 0o644)
@@ -227,10 +237,18 @@ class RunLayout:
                 shutil.copy2(source, os.path.join(self.task_dir, name))
         with open(os.path.join(self.task_dir, SOLUTION_NOTEBOOK), "w", encoding="utf-8") as nb:
             nb.write(notebook_json(cells))
-        if with_hf:
+        if hf_dir:
             # Mount points for the read-only HF folders inside the read-only /competition
             for name in hf_zip.HF_ROOTS:
                 os.makedirs(os.path.join(self.competition_dir, name), exist_ok=True)
+            datasets = os.path.join(hf_dir, hf_zip.HF_DATASETS)
+            if os.path.isdir(datasets):
+                # A writable skeleton over the read-only data, for the lock and map/filter caches
+                link_tree(
+                    datasets,
+                    os.path.join(self.seed_dir, hf_zip.HF_DATASETS),
+                    f"{COMPETITION_DIR}/{hf_zip.HF_DATASETS}",
+                )
         shutil.copy(DRIVER_SOURCE, os.path.join(self.driver_dir, DRIVER_FILE))
         # The sandbox user reads the mounted folders; the run directory stays private
         for path in (self.competition_dir, self.public_dir, self.driver_dir):
@@ -288,8 +306,8 @@ def sandbox_environment(cpus: int) -> dict[str, str]:
         # Images set JUPYTER_PLATFORM_DIRS, which would put the kernel's sockets in /run/user
         "JUPYTER_RUNTIME_DIR": "/tmp/jupyter-runtime",  # noqa: S108
         "HF_HUB_CACHE": f"{COMPETITION_DIR}/models",
-        # The Arrow files datasets writes need a writable folder; the packaged one is read-only
-        "HF_DATASETS_CACHE": f"{WORKSPACE_DIR}/.cache/huggingface/datasets",
+        # The prepared Arrow cache that load_dataset("<org>/<name>") reads offline
+        "HF_DATASETS_CACHE": f"{WORKSPACE_DIR}/{hf_zip.HF_DATASETS}",
         "HF_HUB_OFFLINE": "1",
         "HF_DATASETS_OFFLINE": "1",
         "TRANSFORMERS_OFFLINE": "1",
@@ -610,7 +628,7 @@ def run_notebook_submission(
             except OSError:
                 logger.warning("Could not snapshot asset cache dir %s", assets_dir)
 
-        layout.stage(submission.cells, with_hf=bool(hf_dir))
+        layout.stage(submission.cells, hf_dir)
         try:
             hf_mounts = hf_sandbox_mounts(docker_client, hf_dir) if hf_dir else []
         except HfCacheError as exc:

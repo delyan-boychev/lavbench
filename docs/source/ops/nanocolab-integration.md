@@ -108,7 +108,7 @@ A notebook behaves the same in the workspace and in the graded run only if both 
 | `PYTHONNOUSERSITE` | `1` | no `~/.local` packages: the environment's lock is the only package set |
 | `PIP_NO_INDEX` | `1` | `pip install` cannot reach an index, so a notebook cannot depend on a package outside the lock |
 | `HF_HUB_CACHE` | `/competition/models` | the read-only models of the package |
-| `HF_DATASETS_CACHE` | `/workspace/.cache/huggingface/datasets` | the Arrow files `datasets` writes must go to a writable folder, not into the packaged `datasets/` |
+| `HF_DATASETS_CACHE` | `/workspace/datasets` | the prepared Arrow cache in the package's `datasets/`, the only way `load_dataset("<org>/<name>")` works offline; it must be writable, because every load takes a lock file there and `map`/`filter` write their caches beside the data. The workspace has a writable copy on its disk; a graded run gets a writable skeleton of real folders with one symlink per file into the read-only `/competition/datasets` |
 
 The graded run also sets these, which the workspace does not need:
 
@@ -121,6 +121,20 @@ The graded run also sets these, which the workspace does not need:
 | `PYTHONUNBUFFERED` | `1` | the driver streams the run's log line by line |
 
 The kernel itself comes from the image: `nbclient`, `jupyter_client` and `ipykernel` must be installed in every environment image whatever the student's lock says, because the graded run drives the `python3` kernel through them. nanoColab lists them in its `REQUIRED_PACKAGES` and runs one cell through `nbclient` in its image build before it marks the image ready (request 29); LavBench's resolver adds every required package to each lock at the version nanoColab names, and a requirement that pins another version is refused, so no lock can drop or change them.
+
+## Hugging Face data: the next step (HF-b)
+
+Today a graded run mounts only its task's HF ZIP: `models/` read-only at `/competition/models` and `/workspace/models`, `datasets/` read-only at `/competition/datasets`, and a writable skeleton at `/workspace/datasets`. The owner's requirements for the next step:
+
+- Students load models and datasets only by name in their notebooks (`from_pretrained("<org>/<name>")`, `load_dataset("<org>/<name>")`), with no mount paths in their code: no `../models`, no `/competition/...`.
+- Private repos arrive as validated ZIP uploads, for models and datasets alike.
+- HF data is merged per stage: every task of a stage sees the stage's merged models and datasets, the same in the workspace and when graded.
+
+What the graded run then needs, since Docker cannot bind two sources to one target:
+
+- one hidden read-only mount per source (each HF ZIP of the stage), for example under `/opt/lavbench/hf/<n>`;
+- `/competition/models` and `/competition/datasets` built as link trees over those mounts, inside the run's read-only `/competition`, and `/workspace/datasets` as today's skeleton with one `link_tree` call per source;
+- the stage's merged set passed to the runner instead of the task's single hash.
 
 ## Submissions from the workspace
 

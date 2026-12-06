@@ -1296,15 +1296,16 @@ def worker_path_mounts(docker_client: DockerClient, paths: list[tuple[str, str]]
 
 def hf_sandbox_mounts(docker_client: DockerClient, cache_dir: str) -> list[Mount]:
     """One hash's ``models/`` and ``datasets/``, read-only at ``/competition/<name>`` as in a
-    workspace and at ``/workspace/<name>``, so ``../models/...`` resolves from the task folder.
+    workspace, and ``models/`` also at ``/workspace/models`` so ``../models/...`` resolves from
+    the task folder. ``/workspace/datasets`` is the run's writable skeleton (``link_tree``).
     """
     paths = []
     for name in hf_zip.HF_ROOTS:
         folder = os.path.join(cache_dir, name)
         if os.path.isdir(folder):
-            paths.extend(
-                [(folder, f"{COMPETITION_DIR}/{name}"), (folder, f"{WORKSPACE_DIR}/{name}")]
-            )
+            paths.append((folder, f"{COMPETITION_DIR}/{name}"))
+            if name != hf_zip.HF_DATASETS:
+                paths.append((folder, f"{WORKSPACE_DIR}/{name}"))
     try:
         return worker_path_mounts(docker_client, paths)
     except SandboxStartError as exc:

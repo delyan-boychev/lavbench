@@ -10,6 +10,7 @@ import zipfile
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pandas as pd
 import pytest
 
 import utils.worker_utils as wu
@@ -17,7 +18,7 @@ from config import Config
 from models import Task
 from services import environment_package, hf_zip
 from services.environment_package import PackageError
-from tasks.task_modules.submission_runner import RunLayout
+from tasks.task_modules.submission_runner import RunLayout, link_tree
 from tests.helpers.hf import CONFIG, hf_zip_bytes, serve_zip
 
 
@@ -335,11 +336,11 @@ def test_a_worker_in_a_container_mounts_only_its_hash_from_the_volume(cache, mon
     monkeypatch.setattr(wu, "_own_container_mounts", lambda client: [backing])
     directory = _cache_dir(cache, "models", "datasets")
     mounts = wu.hf_sandbox_mounts(MagicMock(), directory)
+    # The run's /workspace/datasets is its writable skeleton, not a mount
     assert [mount["Target"] for mount in mounts] == [
         "/competition/models",
         "/workspace/models",
         "/competition/datasets",
-        "/workspace/datasets",
     ]
     for mount in mounts:
         root = mount["Target"].rsplit("/", 1)[-1]
@@ -409,7 +410,6 @@ def test_one_notebook_runs_unchanged_in_the_sandbox_and_the_workspace(
     # Sandbox: the run's /workspace seed holds the task folder; HF data is mounted beside it
     layout = RunLayout(str(tmp_path / "run"), "sentiment")
     _write(os.path.join(layout.public_dir, "train.csv"), b"a\nb\n")
-    layout.stage(["print(1)"], with_hf=True)
     hf_dir = wu.ensure_hf_cache(
         sha256,
         len(data),
@@ -417,6 +417,7 @@ def test_one_notebook_runs_unchanged_in_the_sandbox_and_the_workspace(
         [],
         metadata=serve_zip(monkeypatch, hf_zip.hf_zip_path(sha256)),
     )
+    layout.stage(["print(1)"], hf_dir)
     monkeypatch.setattr(wu, "_own_container_mounts", lambda client: None)
     for mount in wu.hf_sandbox_mounts(MagicMock(), hf_dir):
         if mount["Target"].startswith("/workspace/"):
@@ -431,7 +432,7 @@ def test_the_run_layout_mirrors_the_workspace(tmp_path):
     layout = RunLayout(str(tmp_path / "run"), "my-task")
     _write(os.path.join(layout.public_dir, "train.csv"), b"x")
     _write(os.path.join(layout.public_dir, "submission.parquet"), b"stale")
-    layout.stage(["a = 1", "print(a)"], with_hf=False)
+    layout.stage(["a = 1", "print(a)"], None)
     task_dir = tmp_path / "run" / "workspace" / "my-task"
     # The task files sit beside the notebook, as hard links of the read-only snapshot
     assert (task_dir / "train.csv").read_bytes() == b"x"
@@ -452,3 +453,88 @@ def test_the_run_layout_mirrors_the_workspace(tmp_path):
     ]
     assert layout.working_dir == "/workspace/my-task"
     assert not (tmp_path / "run" / "workspace" / "data").exists()
+
+
+# ── The writable datasets skeleton ──
+COMMIT = "datasets/acme___reviews/default/0.0.0/abc123"
+
+
+def test_the_run_gets_a_writable_datasets_skeleton_over_the_read_only_data(tmp_path):
+    hf_dir = tmp_path / "hf"
+    (hf_dir / COMMIT).mkdir(parents=True)
+    (hf_dir / "models/acme/tiny").mkdir(parents=True)
+    _write(hf_dir / COMMIT / "dataset_info.json", b"{}")
+    _write(hf_dir / COMMIT / "reviews-train.arrow", b"x")
+    layout = RunLayout(str(tmp_path / "run"), "my-task")
+    layout.stage(["print(1)"], str(hf_dir))
+    seed = tmp_path / "run" / "workspace"
+    entries = sorted((seed / "datasets").rglob("*"))
+    links = [entry for entry in entries if entry.is_symlink()]
+    # Real, writable folders, and one symlink per file into the read-only mount
+    assert all(
+        entry.is_dir() and os.access(entry, os.W_OK) for entry in entries if entry not in links
+    )
+    assert [os.readlink(link) for link in links] == [
+        f"/competition/{COMMIT}/dataset_info.json",
+        f"/competition/{COMMIT}/reviews-train.arrow",
+    ]
+    # Models stay a read-only mount, and /competition only gets the mount points
+    assert not (seed / "models").exists()
+    assert os.listdir(tmp_path / "run" / "competition" / "datasets") == []
+
+
+LOAD_BY_NAME = """
+from datasets import load_dataset
+train = load_dataset("acme/reviews", split="train").map(lambda row: {"n": len(row["text"])})
+print(train["n"])
+"""
+
+
+def _prepared_cache(tmp_path, root):
+    """A prepared Arrow cache of acme/reviews in *root*, as an HF ZIP import would ship it."""
+    build = tmp_path / "build"
+    pd.DataFrame({"text": ["a", "bb", "ccc"]}).to_parquet(tmp_path / "train.parquet")
+    code = (
+        "from datasets import load_dataset\n"
+        f"load_dataset('parquet', data_files={{'train': {str(tmp_path / 'train.parquet')!r}}},"
+        f" cache_dir={str(build)!r})"
+    )
+    subprocess.run([sys.executable, "-I", "-c", code], check=True, capture_output=True)  # noqa: S603
+    (built,) = build.glob("parquet/*/*/*/dataset_info.json")
+    commit = root / COMMIT.split("/", 1)[1]
+    commit.mkdir(parents=True)
+    info = json.loads(built.read_text())
+    info.update(config_name="default", dataset_name="reviews")
+    (commit / "dataset_info.json").write_text(json.dumps(info))
+    (commit / "reviews-train.arrow").write_bytes(
+        (built.parent / "parquet-train.arrow").read_bytes()
+    )
+
+
+def _load_by_name(tmp_path, cache):
+    environment = {**os.environ, "HF_HUB_OFFLINE": "1", "HF_HOME": str(tmp_path / "home")}
+    environment["HF_DATASETS_CACHE"] = str(cache)
+    return subprocess.run(  # noqa: S603
+        [sys.executable, "-I", "-c", LOAD_BY_NAME], env=environment, capture_output=True, text=True
+    )
+
+
+def test_a_dataset_loads_by_name_through_the_skeleton(tmp_path):
+    pytest.importorskip("datasets")
+    if os.geteuid() == 0:
+        pytest.skip("root writes through read-only folder modes")
+    mounted = tmp_path / "mounted"
+    _prepared_cache(tmp_path, mounted)
+    folders = [str(mounted)] + [str(path) for path in mounted.rglob("*") if path.is_dir()]
+    for folder in folders:
+        os.chmod(folder, 0o555)  # noqa: S103
+    try:
+        # Read-only, the load fails on its lock file; through the skeleton map writes too
+        assert "Permission denied" in _load_by_name(tmp_path, mounted).stderr
+        link_tree(str(mounted), str(tmp_path / "skeleton"), str(mounted))
+        loaded = _load_by_name(tmp_path, tmp_path / "skeleton")
+        assert loaded.returncode == 0, loaded.stderr
+        assert loaded.stdout.strip() == "Column([1, 2, 3])"
+    finally:
+        for folder in folders:
+            os.chmod(folder, 0o755)  # noqa: S103
