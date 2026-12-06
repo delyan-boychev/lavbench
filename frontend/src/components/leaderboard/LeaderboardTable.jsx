@@ -403,7 +403,7 @@ export default function LeaderboardTable({
             icon={<BarChart3 size={32} className="text-slate-500" />}
           />
         ) : (
-          <div className="overflow-x-auto">
+          <div className="@container overflow-x-auto">
             <table className="data-table w-full border-collapse">
               <thead>
                 <tr className="border-b border-slate-800 text-xs font-semibold text-slate-400 uppercase tracking-wider">

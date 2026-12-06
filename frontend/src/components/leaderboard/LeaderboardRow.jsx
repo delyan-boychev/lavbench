@@ -327,9 +327,10 @@ export default function Row({
 
       {isExpanded && (
         <tr className="bg-slate-900/40 border-b border-slate-800/60">
-          <td colSpan={colSpanCount} className="px-6 py-4">
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6 text-xs animate-fadein">
-              <div className="flex flex-col gap-2 border-r border-slate-800/40 pr-6 last:border-r-0">
+          <td colSpan={colSpanCount}>
+            {/* Fit the panel to the visible width of the scrolling table; 2rem is the td padding */}
+            <div className="sticky left-4 max-w-[calc(100cqw-2rem)] grid grid-cols-1 md:grid-cols-3 gap-6 text-xs animate-fadein">
+              <div className="flex flex-col gap-2 border-slate-800/40 md:border-r md:pr-6">
                 <h4 className="font-extrabold text-indigo-400 uppercase tracking-wider text-[9px] mb-1">
                   {t('leaderboard.competitor_demographics')}
                 </h4>
@@ -380,7 +381,7 @@ export default function Row({
               </div>
 
               {activeTab === 'general' || isStageTab ? (
-                <div className="flex flex-col gap-2 border-r border-slate-800/40 pr-6 last:border-r-0 col-span-2">
+                <div className="flex flex-col gap-2 md:pr-6 md:col-span-2">
                   <h4 className="font-extrabold text-indigo-400 uppercase tracking-wider text-[9px] mb-1">
                     {t('leaderboard.detailed_breakdown')}
                   </h4>
@@ -444,7 +445,7 @@ export default function Row({
                   </div>
                 </div>
               ) : (
-                <div className="flex flex-col gap-2 border-r border-slate-800/40 pr-6 last:border-r-0 col-span-2">
+                <div className="flex flex-col gap-2 md:pr-6 md:col-span-2">
                   {isJuryOrAdmin && scoreObj.submission_id != null && (
                     <>
                       <h4 className="font-extrabold text-indigo-400 uppercase tracking-wider text-[9px] mb-1">

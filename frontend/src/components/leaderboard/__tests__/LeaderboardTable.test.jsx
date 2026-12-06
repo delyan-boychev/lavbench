@@ -762,6 +762,26 @@ describe('LeaderboardTable Component', () => {
       expect(ChallengeService.saveManualPoints).not.toHaveBeenCalled();
     });
 
+    it('keeps the expanded breakdown and its edit button within the visible width', () => {
+      useAuth.mockReturnValue({ currentUser: { id: 1, role: 'jury' } });
+      renderWithProviders(
+        <Board
+          data={data}
+          tasks={tasks}
+          challenge={{ id: 12, scores_finalized: false, double_blind: false }}
+          loading={false}
+        />,
+      );
+      fireEvent.click(screen.getByTitle('Toggle details'));
+      // jsdom has no layout: pin what holds the panel to the scroll container's width on phones
+      const panel = screen.getByRole('button', { name: /0 pts/i }).closest('.sticky');
+      expect(panel).toHaveClass('left-4', 'max-w-[calc(100cqw-2rem)]');
+      expect(panel.closest('.overflow-x-auto')).toHaveClass('@container');
+      const breakdown = screen.getByText('Detailed breakdown per task').parentElement;
+      expect(breakdown).toHaveClass('md:col-span-2');
+      expect(breakdown).not.toHaveClass('col-span-2');
+    });
+
     it('offers no edit for a task whose points the board says are final', () => {
       useAuth.mockReturnValue({ currentUser: { id: 1, role: 'jury' } });
       renderWithProviders(
