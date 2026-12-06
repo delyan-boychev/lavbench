@@ -520,7 +520,6 @@ def _load_by_name(tmp_path, cache):
 
 
 def test_a_dataset_loads_by_name_through_the_skeleton(tmp_path):
-    pytest.importorskip("datasets")
     if os.geteuid() == 0:
         pytest.skip("root writes through read-only folder modes")
     mounted = tmp_path / "mounted"
