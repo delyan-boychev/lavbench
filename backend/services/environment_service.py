@@ -378,10 +378,11 @@ def windows_overlap(windows: list[tuple[str, datetime, datetime]]) -> ErrorResul
 def window_change_blocked(
     env: Environment | None, owner: Owner, new_start: datetime, new_end: datetime
 ) -> ErrorResult | None:
+    """Times move freely until the start or publish; after that only Extend moves the end."""
+    if (new_start, new_end) != (owner.start, owner.end) and started_or_published(env, owner):
+        return err("ERR_TIMES_LOCKED", 409)
     if env is None or not env.enabled:
         return None
-    if env.is_published and (new_start != owner.start or new_end != owner.end):
-        return err("ERR_ENVIRONMENT_LOCKED", 409)
     other = find_overlap(owner.challenge.id, new_start, new_end + grace_period(), exclude_id=env.id)
     if other is not None:
         return _overlap_with(owner.title, other)
@@ -391,6 +392,13 @@ def window_change_blocked(
 def delete_blocked(envs: list[Environment | None]) -> ErrorResult | None:
     if any(env is not None and env.is_published for env in envs):
         return err("ERR_ENVIRONMENT_LOCKED", 409)
+    return None
+
+
+def stage_delete_blocked(owner: Owner) -> ErrorResult | None:
+    """A stage stays once it has started or its workspaces are published."""
+    if started_or_published(owner.environment(), owner):
+        return err("ERR_STAGE_LOCKED", 409)
     return None
 
 
@@ -637,6 +645,33 @@ def setting_locked(envs: list[Environment | None]) -> bool:
 def started_or_published(env: Environment | None, owner: Owner) -> bool:
     """True once the owner's start has passed or its workspaces are published."""
     return (env is not None and env.is_published) or utcnow() >= owner.start
+
+
+def attach_time_locks(payload: dict[str, Any], challenge: Challenge) -> dict[str, Any]:
+    """Set times_locked and can_extend on a staff payload of the competition and its stages."""
+    listed: list[Stage] = list(challenge.stages)
+    stages = {str(stage.id): stage for stage in listed}
+    rows = Environment.query.filter(
+        db.or_(
+            Environment.challenge_id == challenge.id,
+            Environment.stage_id.in_([stage.id for stage in stages.values()])
+            if stages
+            else db.false(),
+        )
+    ).all()
+    by_owner = {str(env.stage_id) if env.stage_id else None: env for env in rows}
+    now = utcnow()
+
+    def flags(stage: Stage | None) -> dict[str, bool]:
+        owner = Owner(challenge=challenge, stage=stage)
+        env = by_owner.get(str(stage.id) if stage else None)
+        locked = started_or_published(env, owner)
+        return {"times_locked": locked, "can_extend": locked and now < closes_at(env, owner)}
+
+    payload.update(flags(None))
+    for row in payload.get("stages") or []:
+        row.update(flags(stages[str(row["id"])]))
+    return payload
 
 
 def environment_frozen(env: Environment | None, owner: Owner) -> bool:
@@ -1579,60 +1614,65 @@ def publish_environment(env: Environment, actor_id: Any) -> ErrorResult | None:
     return None
 
 
-def extend_environment(
-    env: Environment, new_end: datetime, reason: str, actor_id: Any
-) -> ErrorResult | None:
-    """Move the owner's end later, before the current end plus grace has passed."""
-    owner = owner_of(env)
-    if utcnow() >= closes_at(env, owner):
+def extend_end(owner: Owner, new_end: datetime, reason: str, actor_id: Any) -> ErrorResult | None:
+    """Move the stage's or competition's end later, before it closes, with a reason."""
+    env = owner.environment()
+    old_close = closes_at(env, owner)
+    if utcnow() >= old_close:
         return err("ERR_EXTENSION_TOO_LATE", 409)
     if new_end <= owner.end:
-        return err("ERR_INVALID_DATE_RANGE", 400)
+        return err("ERR_INVALID_DATE_RANGE", 400, field="end_time")
     if owner.stage is not None and new_end > owner.challenge.end_time:
-        return err("ERR_STAGE_OUT_OF_COMPETITION_BOUNDS", 400)
+        return err("ERR_STAGE_OUT_OF_COMPETITION_BOUNDS", 400, field="end_time")
     old_end = owner.end
-    new_close = closes_at(env, owner) + (new_end - old_end)
-    other = (
-        find_overlap(owner.challenge.id, owner.start, new_close, exclude_id=env.id)
-        if env.enabled
-        else None
-    )
-    if other is not None:
-        return _overlap_with(owner.title, other)
-    target = owner.stage or owner.challenge
-    target.end_time = new_end
-    if env.closes_at is not None:
-        env.closes_at = new_close
-    if env.archive_until is not None:
-        env.archive_until += new_end - old_end
-    if env.is_published:
-        client = NanoColabClient.from_config()
-        if client is None:
-            db.session.rollback()
-            return err("ERR_NANOCOLAB_UNAVAILABLE", 503)
-        with cache_lock(f"nanocolab_sync:{env.id}", ttl=SYNC_LOCK_TTL) as got:
-            if not got:
-                db.session.rollback()
-                return _preparing()
-            try:
-                _put_event(env, owner, client, user_actor(actor_id), True, reason, actor_id)
-            except NanoColabError as exc:
-                db.session.rollback()
-                return nanocolab_error(exc, fallback=sync_failed)
-            db.session.commit()
-    db.session.commit()
+    new_close = old_close + (new_end - old_end)
+    if env is not None and env.enabled:
+        other = find_overlap(owner.challenge.id, owner.start, new_close, exclude_id=env.id)
+        if other is not None:
+            return _overlap_with(owner.title, other)
+    (owner.stage or owner.challenge).end_time = new_end
+    if env is not None:
+        if env.closes_at is not None:
+            env.closes_at = new_close
+        if env.archive_until is not None:
+            env.archive_until += new_end - old_end
+    if env is not None and env.is_published:
+        error = _put_extension(env, owner, reason, actor_id)
+        if error:
+            return error
     log_action(
         admin_id=actor_id,
         action_type="extend",
-        target_type="environment",
-        target_id=env.id,
+        target_type="stage" if owner.stage else "challenge",
+        target_id=(owner.stage or owner.challenge).id,
         details={"old_end": _utc_iso(old_end), "new_end": _utc_iso(new_end)},
         reason=reason,
     )
     db.session.commit()
-    if env.enabled and not env.is_published:
+    if env is not None and env.enabled and not env.is_published:
         enqueue_sync(env.id)
     publish_environment_update(owner.challenge.id)
+    return None
+
+
+def _put_extension(
+    env: Environment, owner: Owner, reason: str, actor_id: Any
+) -> ErrorResult | None:
+    """Send the published event its later end; nothing is saved when nanoColab refuses."""
+    client = NanoColabClient.from_config()
+    if client is None:
+        db.session.rollback()
+        return err("ERR_NANOCOLAB_UNAVAILABLE", 503)
+    with cache_lock(f"nanocolab_sync:{env.id}", ttl=SYNC_LOCK_TTL) as got:
+        if not got:
+            db.session.rollback()
+            return _preparing()
+        try:
+            _put_event(env, owner, client, user_actor(actor_id), True, reason, actor_id)
+        except NanoColabError as exc:
+            db.session.rollback()
+            return nanocolab_error(exc, fallback=sync_failed)
+        db.session.commit()
     return None
 
 

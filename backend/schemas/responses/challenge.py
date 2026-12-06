@@ -26,6 +26,12 @@ class StageResponse(BaseModel):
     reveal_results: bool | None = None
     is_test: bool | None = None
     window: WindowState | None = None
+    times_locked: bool | None = Field(
+        None, description="Staff only: started or published, so only Extend moves the end"
+    )
+    can_extend: bool | None = Field(
+        None, description="Staff only: the times are fixed and the end plus grace is still ahead"
+    )
 
     model_config = RESPONSE_CONFIG
 
@@ -60,6 +66,12 @@ class ChallengeResponse(BaseModel):
         description="Notebook tasks can run; without evaluation workers or nanoColab, file only",
     )
     window: WindowState | None = None
+    times_locked: bool | None = Field(
+        None, description="Staff only: started or published, so only Extend moves the end"
+    )
+    can_extend: bool | None = Field(
+        None, description="Staff only: the times are fixed and the end plus grace is still ahead"
+    )
 
     model_config = RESPONSE_CONFIG
 

@@ -241,19 +241,29 @@ class TestUpdateStage:
         tokens,
         csrf_headers,
     ):
-        new_start = _iso(utcnow() - timedelta(days=2))
+        sample_stage.start_time = utcnow() + timedelta(hours=1)
+        db_session.commit()
+        new_start = _iso(utcnow() + timedelta(days=1))
         new_end = _iso(utcnow() + timedelta(days=2))
         payload = {"start_time": new_start, "end_time": new_end}
-        res = client.put(
-            f"/api/challenges/{sample_challenge.id}/stages/{sample_stage.id}",
-            data=json.dumps(payload),
-            content_type="application/json",
-            headers=csrf_headers(tokens.admin),
-        )
+        url = f"/api/challenges/{sample_challenge.id}/stages/{sample_stage.id}"
+        headers = csrf_headers(tokens.admin)
+        res = client.put(url, json=payload, headers=headers)
         assert res.status_code == 200
         data = res.get_json()
         assert data["start_time"] == new_start + "+00:00"
         assert data["end_time"] == new_end + "+00:00"
+
+    @pytest.mark.parametrize("field", ["start_time", "end_time"])
+    def test_a_started_stage_keeps_its_times(
+        self, field, client, db_session, sample_challenge, sample_stage, tokens, csrf_headers
+    ):
+        url = f"/api/challenges/{sample_challenge.id}/stages/{sample_stage.id}"
+        moved = getattr(sample_stage, field) + timedelta(hours=1)
+        res = client.put(url, json={field: _iso(moved)}, headers=csrf_headers(tokens.admin))
+        assert (res.status_code, res.get_json()["code"]) == (409, "ERR_TIMES_LOCKED")
+        renamed = client.put(url, json={"title": "Renamed"}, headers=csrf_headers(tokens.admin))
+        assert renamed.status_code == 200, renamed.get_json()
 
     def test_update_stage_stage_number(
         self,

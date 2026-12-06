@@ -668,7 +668,7 @@ def test_jury_reads_but_cannot_write(
     env_id = _ready_environment(client, auth_headers(tokens.admin), sample_challenge, stage)
     assert _publish(client, jury, sample_challenge, env_id).status_code == 403
     extension = client.post(
-        f"/api/challenges/{sample_challenge.id}/environments/{env_id}/extension",
+        f"/api/challenges/{sample_challenge.id}/extension",
         json={"end_time": "2099-01-01T00:00:00", "reason": "network outage at venue"},
         headers=jury,
     )
@@ -1307,7 +1307,7 @@ def test_published_environment_locks_settings_stage_times_and_files(
         headers=admin,
     )
     assert moved.status_code == 409
-    assert moved.get_json()["code"] == "ERR_ENVIRONMENT_LOCKED"
+    assert moved.get_json()["code"] == "ERR_TIMES_LOCKED"
     # A form that rounds the stored times to minutes would move the window
     rounded = client.put(
         f"/api/challenges/{sample_challenge.id}/stages/{stage.id}",
@@ -1315,7 +1315,7 @@ def test_published_environment_locks_settings_stage_times_and_files(
         headers=admin,
     )
     assert stage.end_time.second or stage.end_time.microsecond
-    assert rounded.get_json()["code"] == "ERR_ENVIRONMENT_LOCKED"
+    assert rounded.get_json()["code"] == "ERR_TIMES_LOCKED"
     retitled = client.put(
         f"/api/challenges/{sample_challenge.id}/stages/{stage.id}",
         json={"title": "Round 1 (final)"},
@@ -1333,7 +1333,7 @@ def test_published_environment_locks_settings_stage_times_and_files(
     deleted = client.delete(
         f"/api/challenges/{sample_challenge.id}/stages/{stage.id}", headers=admin
     )
-    assert deleted.get_json()["code"] == "ERR_ENVIRONMENT_LOCKED"
+    assert deleted.get_json()["code"] == "ERR_STAGE_LOCKED"
     upload = client.put(f"/api/tasks/{task.id}/files/extra.csv", data=b"x", headers=raw)
     assert upload.status_code == 409
     assert upload.get_json()["code"] == "ERR_TASK_FILES_LOCKED"
@@ -1369,7 +1369,7 @@ def test_extension_needs_a_reason_and_sends_it(
     admin = auth_headers(tokens.admin)
     env_id = _ready_environment(client, admin, sample_challenge, stage)
     _publish(client, admin, sample_challenge, env_id)
-    url = f"/api/challenges/{sample_challenge.id}/environments/{env_id}/extension"
+    url = f"/api/challenges/{sample_challenge.id}/stages/{stage.id}/extension"
     new_end = (stage.end_time + timedelta(minutes=15)).isoformat()
     short = client.post(url, json={"end_time": new_end, "reason": "x"}, headers=admin)
     assert short.status_code == 422
@@ -1392,11 +1392,11 @@ def test_extension_after_the_end_is_too_late(
     client, fake, queued, db_session, sample_challenge, stage, task, tokens, auth_headers
 ):
     admin = auth_headers(tokens.admin)
-    env_id = _ready_environment(client, admin, sample_challenge, stage)
+    _ready_environment(client, admin, sample_challenge, stage)
     stage.end_time = utcnow() - timedelta(hours=1)
     db_session.commit()
     response = client.post(
-        f"/api/challenges/{sample_challenge.id}/environments/{env_id}/extension",
+        f"/api/challenges/{sample_challenge.id}/stages/{stage.id}/extension",
         json={"end_time": utcnow().isoformat(), "reason": "too late anyway"},
         headers=admin,
     )
@@ -1418,7 +1418,7 @@ def test_a_published_event_keeps_its_close_when_the_grace_setting_changes(
     assert environment_service.sync_environment(env_id) == "ok"
     assert fake.events[f"stage-{stage.id}"]["ends_at"] == sent
     extended = client.post(
-        f"/api/challenges/{sample_challenge.id}/environments/{env_id}/extension",
+        f"/api/challenges/{sample_challenge.id}/stages/{stage.id}/extension",
         json={
             "end_time": (stage.end_time + timedelta(minutes=30)).isoformat(),
             "reason": "power cut",
@@ -1459,7 +1459,7 @@ def test_extension_moves_the_archive_date_and_saving_still_works(
     assert environment_service.sync_environment(env_id) == "ok"
     assert _publish(client, admin, sample_challenge, env_id).status_code == 200
     extended = client.post(
-        f"/api/challenges/{sample_challenge.id}/environments/{env_id}/extension",
+        f"/api/challenges/{sample_challenge.id}/stages/{stage.id}/extension",
         json={
             "end_time": (stage.end_time + timedelta(minutes=30)).isoformat(),
             "reason": "power cut in room 2",
@@ -1908,7 +1908,7 @@ def test_first_stage_takes_the_tasks_and_replaces_the_competition_environment(
         f"/api/challenges/{sample_challenge.id}/stages",
         json={
             "title": "Round 1",
-            "start_time": sample_challenge.start_time.isoformat(),
+            "start_time": (utcnow() + timedelta(minutes=30)).isoformat(),
             "end_time": sample_challenge.end_time.isoformat(),
         },
         headers=admin,
@@ -1982,11 +1982,11 @@ def test_a_competition_that_gains_stages_keeps_one_way_to_submit_each_task(
     student = client.get(url, headers=auth_headers(tokens.competitor)).get_json()
     row = next(each for each in student["tasks"] if each["id"] == str(task.id))
     assert row["submit_paths"] == ["workspace"]
-    # Removing the test stage would leave its warm-up task without a stage
+    # A test stage that has started stays
     removed = client.put(
         url, json={"test_stage_start_time": None, "test_stage_end_time": None}, headers=admin
     )
-    assert (removed.status_code, removed.get_json()["code"]) == (409, "ERR_STAGE_HAS_TASKS")
+    assert (removed.status_code, removed.get_json()["code"]) == (409, "ERR_STAGE_LOCKED")
 
 
 def _edit_task(client, admin, task, **fields):
@@ -2138,9 +2138,10 @@ def test_reconciliation_cancels_only_events_lavbench_no_longer_has(
 
 
 def test_deleting_a_stage_cancels_its_event(
-    client, fake, queued, sample_challenge, stage, task, tokens, auth_headers
+    client, fake, queued, db_session, sample_challenge, stage, task, tokens, auth_headers
 ):
     admin = auth_headers(tokens.admin)
+    _not_started(db_session, stage)
     _ready_environment(client, admin, sample_challenge, stage)
     external_id = f"stage-{stage.id}"
     url = f"/api/challenges/{sample_challenge.id}/stages/{stage.id}"

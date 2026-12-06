@@ -64,27 +64,6 @@ class StageEnvironmentSchema(EnvironmentChoiceSchema):
     use_default: bool = True
 
 
-class ExtendEnvironmentSchema(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    end_time: datetime
-    reason: str = ""
-
-    @field_validator("end_time", mode="before")
-    @classmethod
-    def _parse_end(cls, v: Any) -> datetime | None:
-        return _parse_datetime_strict(v)
-
-    @field_validator("reason", mode="after")
-    @classmethod
-    def _check_reason(cls, v: str) -> str:
-        v = v.strip()
-        # The reason goes to nanoColab, which needs 8 to 2000 characters
-        if not 8 <= len(v) <= 2000:
-            raise SchemaError("ERR_REASON_REQUIRED")
-        return v
-
-
 class IdleShutdownSchema(BaseModel):
     """A test stage's idle shutdown; null never stops idle servers."""
 

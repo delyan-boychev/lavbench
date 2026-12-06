@@ -14,7 +14,6 @@ from routes.tasks import check_task_started
 from schemas.environment import (
     BulkWorkspaceSchema,
     EndStaffAccessSchema,
-    ExtendEnvironmentSchema,
     IdleShutdownSchema,
     StaffAccessSchema,
     StopWorkspaceSchema,
@@ -40,7 +39,7 @@ from services.nanocolab_client import STAFF, STUDENT
 from utils.access import ensure_registered
 from utils.auth_utils import jury_access_required, login_required, rate_limit, role_required
 from utils.cache import invalidate_entity_cache
-from utils.dates import to_tz_iso, to_utc
+from utils.dates import to_tz_iso
 from utils.error_utils import err
 from utils.request_helpers import end_db_transaction
 from utils.spec import api
@@ -158,38 +157,6 @@ def retry_environment_build(challenge_id: Any, environment_id: Any) -> dict[str,
     """Ask nanoColab again to build an environment image whose build failed."""
     env, owner = _environment(challenge_id, environment_id)
     envs.retry_build(env, request.user["user_id"])
-    return envs.environment_dict(env, owner)
-
-
-@environment_bp.route(
-    "/challenges/<uuid:challenge_id>/environments/<uuid:environment_id>/extension",
-    methods=["POST"],
-)
-@role_required(["admin"])
-@api.validate(
-    json=ExtendEnvironmentSchema,
-    resp=Response(
-        HTTP_200=EnvironmentResponse,
-        HTTP_400=ErrorResponse,
-        HTTP_404=ErrorResponse,
-        HTTP_409=ErrorResponse,
-        HTTP_422=ErrorResponse,
-        HTTP_502=ErrorResponse,
-        HTTP_503=ErrorResponse,
-    ),
-    tags=["Environment"],
-    security=[{"cookieAuth": []}],
-)
-def extend_environment(
-    challenge_id: Any, environment_id: Any, json: ExtendEnvironmentSchema
-) -> dict[str, Any] | ErrorResult:
-    """Move the end of the stage or competition later, with a reason."""
-    env, owner = _environment(challenge_id, environment_id)
-    new_end = to_utc(json.end_time, owner.challenge.timezone or "UTC")
-    error = envs.extend_environment(env, new_end, json.reason, request.user["user_id"])
-    if error:
-        return error
-    invalidate_entity_cache(owner.challenge.id)
     return envs.environment_dict(env, owner)
 
 

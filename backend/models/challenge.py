@@ -109,7 +109,12 @@ class Challenge(db.Model):  # type: ignore[misc, name-defined]
             # False without evaluation workers or nanoColab: notebook tasks cannot run
             "notebook_runs_available": notebook_mode_available(),
         }
-        return attach_windows(payload, self, view_role)
+        attach_windows(payload, self, view_role)
+        if view_role in ("admin", "jury"):
+            from services.environment_service import attach_time_locks
+
+            attach_time_locks(payload, self)
+        return payload
 
     def workspace_dict(self) -> dict[str, Any]:
         """The competition's environment, compute and workspaces."""

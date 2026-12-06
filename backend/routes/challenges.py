@@ -24,7 +24,7 @@ from werkzeug.utils import secure_filename
 from config import Config
 from models import AuditLog, Challenge, ResultSnapshot, Stage, Submission, Task, User, db
 from models.submission import remove_submission_files
-from schemas.challenge import CreateChallengeSchema, UpdateChallengeSchema
+from schemas.challenge import CreateChallengeSchema, ExtendEndSchema, UpdateChallengeSchema
 from schemas.environment import WorkspaceSettingSchema
 from schemas.exceptions import SchemaError
 from schemas.responses import (
@@ -302,10 +302,10 @@ def get_challenge(challenge_id: Any) -> dict[str, Any] | tuple[FlaskResponse, in
             lambda: db.get_or_404(Challenge, challenge_id).to_dict(view_role=user_role),
             timeout=600,
         )
-        # Windows follow the clock, so a cached copy gets fresh ones
-        contest_rules.attach_windows(
-            challenge_dict, db.get_or_404(Challenge, challenge_id), user_role
-        )
+        # Windows and time locks follow the clock, so a cached copy gets fresh ones
+        challenge = db.get_or_404(Challenge, challenge_id)
+        contest_rules.attach_windows(challenge_dict, challenge, user_role)
+        environment_service.attach_time_locks(challenge_dict, challenge)
 
     return challenge_dict
 
@@ -620,23 +620,60 @@ def update_challenge(
     return challenge.to_dict(view_role="admin")
 
 
+_EXTEND_ERRORS = {
+    "HTTP_400": ErrorResponse,
+    "HTTP_404": ErrorResponse,
+    "HTTP_409": ErrorResponse,
+    "HTTP_422": ErrorResponse,
+    "HTTP_502": ErrorResponse,
+    "HTTP_503": ErrorResponse,
+}
+
+
+@challenges_bp.route("/<uuid:challenge_id>/extension", methods=["POST"])
+@role_required(["admin"])
+@api.validate(
+    json=ExtendEndSchema,
+    resp=Response(HTTP_200=ChallengeResponse, **_EXTEND_ERRORS),
+    tags=["Challenges"],
+    security=[{"cookieAuth": []}],
+)
+def extend_challenge(
+    challenge_id: Any, json: ExtendEndSchema
+) -> dict[str, Any] | tuple[FlaskResponse, int]:
+    """Move the competition's end later, with a reason; its times are otherwise fixed."""
+    challenge = db.get_or_404(Challenge, challenge_id)
+    owner = environment_service.Owner(challenge=challenge, stage=None)
+    new_end = _to_utc(json.end_time, challenge.timezone or "UTC")
+    error = environment_service.extend_end(owner, new_end, json.reason, request.user["user_id"])
+    if error:
+        return error
+    invalidate_entity_cache(challenge_id)
+    return challenge.to_dict(view_role="admin")
+
+
 def _test_stage_change_refusal(
     challenge: Challenge, json: UpdateChallengeSchema, timezone: str
 ) -> tuple[FlaskResponse, int] | None:
     """Adding the test stage as the first stage, or removing it, follows the stage rules."""
     existing = Stage.query.filter_by(challenge_id=challenge.id, is_test=True).first()
     if json.test_stage_start_time and json.test_stage_end_time:
-        if existing is not None:
-            return None
         start = _to_utc(json.test_stage_start_time, timezone)
         end = _to_utc(json.test_stage_end_time, timezone)
+        if existing is not None:
+            return environment_service.window_change_blocked(
+                existing.environment,
+                environment_service.Owner(challenge=challenge, stage=existing),
+                start,
+                end,
+            )
         return stage_service.test_stage_refusal(
             challenge.id
         ) or environment_service.stage_create_blocked(challenge, "Test Stage", start, end)
     if existing is None:
         return None
-    return environment_service.delete_blocked(
-        [existing.environment]
+    return environment_service.stage_delete_blocked(
+        environment_service.Owner(challenge=challenge, stage=existing)
     ) or stage_service.delete_refusal(existing)
 
 
@@ -1156,6 +1193,30 @@ def update_stage(
     return stage.to_dict(challenge.timezone or "UTC")
 
 
+@challenges_bp.route("/<uuid:challenge_id>/stages/<uuid:stage_id>/extension", methods=["POST"])
+@role_required(["admin", "jury"])
+@jury_access_required
+@api.validate(
+    json=ExtendEndSchema,
+    resp=Response(HTTP_200=StageResponse, **_EXTEND_ERRORS),
+    tags=["Challenges"],
+    security=[{"cookieAuth": []}],
+)
+def extend_stage(
+    challenge_id: Any, stage_id: Any, json: ExtendEndSchema
+) -> dict[str, Any] | tuple[FlaskResponse, int]:
+    """Move the stage's end later, with a reason; its times are otherwise fixed."""
+    challenge = db.get_or_404(Challenge, challenge_id)
+    stage = Stage.query.filter_by(id=stage_id, challenge_id=challenge_id).first_or_404()
+    owner = environment_service.Owner(challenge=challenge, stage=stage)
+    new_end = _to_utc(json.end_time, challenge.timezone or "UTC")
+    error = environment_service.extend_end(owner, new_end, json.reason, request.user["user_id"])
+    if error:
+        return error
+    invalidate_entity_cache(challenge_id)
+    return stage.to_dict(challenge.timezone or "UTC")
+
+
 @challenges_bp.route("/<uuid:challenge_id>/stages/<uuid:stage_id>/reveal-results", methods=["PUT"])
 @login_required
 @role_required(["admin", "jury"])
@@ -1197,8 +1258,8 @@ def delete_stage(challenge_id: Any, stage_id: Any) -> MessageResponse | tuple[Fl
     challenge = db.get_or_404(Challenge, challenge_id)
 
     stage = Stage.query.filter_by(id=stage_id, challenge_id=challenge_id).first_or_404()
-    blocked = environment_service.delete_blocked(
-        [stage.environment]
+    blocked = environment_service.stage_delete_blocked(
+        environment_service.Owner(challenge=challenge, stage=stage)
     ) or stage_service.delete_refusal(stage)
     if blocked:
         return blocked

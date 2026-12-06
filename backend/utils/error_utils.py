@@ -203,7 +203,12 @@ DEFAULT_ERROR_MESSAGES = {
     "ERR_BASELINE_SUBMISSION_MISMATCH": "The stored baseline_submission.parquet does not match the new labels.parquet: {detail} Upload a matching baseline.",
     "ERR_TASK_FOLDER_TAKEN": "Another task of this stage or competition already uses this folder name.",
     "ERR_TASK_FOLDER_INVALID": "Use lowercase letters, digits and hyphens, at most 40 characters, and not models or datasets.",
-    "ERR_EXTENSION_TOO_LATE": "The workspaces have already closed, so they can no longer be extended.",
+    "ERR_EXTENSION_TOO_LATE": "The end and its grace period have passed, so it can no longer be extended.",
+    "ERR_TIMES_LOCKED": (
+        "The start and end are fixed once it starts or its workspaces are published; "
+        "use Extend to move the end later."
+    ),
+    "ERR_STAGE_LOCKED": "A stage cannot be deleted once it starts or its workspaces are published.",
     "ERR_INVALID_IDLE_SHUTDOWN": "Idle shutdown must be between {min} and {max} minutes, or off.",
     "ERR_IDLE_SHUTDOWN_TEST_STAGE_ONLY": "Only the test stage stops idle workspaces; contest workspaces stay open until the contest ends.",
     # Task evaluation modes and workspace submissions

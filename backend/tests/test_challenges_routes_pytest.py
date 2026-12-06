@@ -13,7 +13,8 @@ os.environ["DATABASE_URL"] = "sqlite:///:memory:"
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from models import Challenge, Stage, User
+from config import Config
+from models import AuditLog, Challenge, Stage, User
 from utils.auth_utils import generate_token
 
 
@@ -985,3 +986,137 @@ class TestTaskOrder:
         assert res.status_code == 200
         titles = [t["title"] for t in res.get_json()["tasks"]]
         assert titles == ["Created first", "Created second"]
+
+
+# ── Times after the start ──
+
+
+@pytest.fixture
+def started_stage(db_session, sample_challenge):
+    stage = Stage(
+        title="Round 1",
+        challenge_id=sample_challenge.id,
+        stage_number=1,
+        start_time=utcnow() - timedelta(minutes=30),
+        end_time=utcnow() + timedelta(minutes=60),
+    )
+    db_session.add(stage)
+    db_session.commit()
+    return stage
+
+
+def _extend(client, headers, url, end, reason="power cut in room 2"):
+    body = {"end_time": end.isoformat(), "reason": reason}
+    return client.post(f"{url}/extension", json=body, headers=headers)
+
+
+def test_a_started_competition_keeps_its_times_and_extends_without_workspaces(
+    client, db_session, sample_challenge, tokens, auth_headers
+):
+    admin = auth_headers(tokens.admin)
+    url = f"/api/challenges/{sample_challenge.id}"
+    end = sample_challenge.end_time
+    moved = client.put(
+        url, json={"end_time": (end + timedelta(hours=1)).isoformat()}, headers=admin
+    )
+    assert (moved.status_code, moved.get_json()["code"]) == (409, "ERR_TIMES_LOCKED")
+    earlier = _extend(client, admin, url, end - timedelta(minutes=5)).get_json()
+    assert (earlier["code"], earlier["field"]) == ("ERR_INVALID_DATE_RANGE", "end_time")
+    extended = _extend(client, admin, url, end + timedelta(hours=1))
+    assert extended.status_code == 200, extended.get_json()
+    assert db_session.get(Challenge, sample_challenge.id).end_time == end + timedelta(hours=1)
+    entry = AuditLog.query.filter_by(action_type="extend").one()
+    assert (entry.target_type, entry.reason) == ("challenge", "power cut in room 2")
+
+
+def test_a_stage_extends_within_the_competition_and_the_competition_end_first(
+    client, db_session, sample_challenge, started_stage, tokens, auth_headers
+):
+    admin = auth_headers(tokens.admin)
+    competition = f"/api/challenges/{sample_challenge.id}"
+    url = f"{competition}/stages/{started_stage.id}"
+    beyond = sample_challenge.end_time + timedelta(minutes=30)
+    refused = _extend(client, admin, url, beyond).get_json()
+    assert (refused["code"], refused["field"]) == (
+        "ERR_STAGE_OUT_OF_COMPETITION_BOUNDS",
+        "end_time",
+    )
+    assert _extend(client, admin, competition, beyond).status_code == 200
+    extended = _extend(client, admin, url, beyond)
+    assert extended.status_code == 200, extended.get_json()
+    assert db_session.get(Stage, started_stage.id).end_time == beyond
+    entry = AuditLog.query.filter_by(action_type="extend", target_type="stage").one()
+    assert str(entry.target_id) == str(started_stage.id)
+
+
+def test_an_extension_after_the_end_and_grace_is_too_late(
+    client, db_session, sample_challenge, started_stage, tokens, auth_headers
+):
+    grace = timedelta(seconds=Config.DEADLINE_GRACE_PERIOD_SECONDS)
+    started_stage.end_time = utcnow() - grace - timedelta(minutes=1)
+    db_session.commit()
+    url = f"/api/challenges/{sample_challenge.id}/stages/{started_stage.id}"
+    late = _extend(client, auth_headers(tokens.admin), url, utcnow() + timedelta(minutes=10))
+    assert (late.status_code, late.get_json()["code"]) == (409, "ERR_EXTENSION_TOO_LATE")
+
+
+def test_a_stage_moves_and_goes_freely_until_its_start(
+    client, db_session, sample_challenge, started_stage, tokens, auth_headers
+):
+    admin = auth_headers(tokens.admin)
+    url = f"/api/challenges/{sample_challenge.id}/stages/{started_stage.id}"
+    refused = client.delete(url, headers=admin)
+    assert (refused.status_code, refused.get_json()["code"]) == (409, "ERR_STAGE_LOCKED")
+    started_stage.start_time = utcnow() + timedelta(minutes=10)
+    db_session.commit()
+    later = {"start_time": (utcnow() + timedelta(minutes=20)).isoformat()}
+    assert client.put(url, json=later, headers=admin).status_code == 200
+    assert client.delete(url, headers=admin).status_code == 200
+
+
+def test_a_started_test_stage_keeps_its_times(
+    client, db_session, sample_challenge, tokens, auth_headers
+):
+    start = sample_challenge.start_time
+    db_session.add(
+        Stage(
+            title="Test Stage",
+            challenge_id=sample_challenge.id,
+            stage_number=0,
+            start_time=start - timedelta(hours=3),
+            end_time=start - timedelta(hours=1),
+            is_test=True,
+        )
+    )
+    db_session.commit()
+    moved = client.put(
+        f"/api/challenges/{sample_challenge.id}",
+        json={
+            "test_stage_start_time": (start - timedelta(hours=3)).isoformat(),
+            "test_stage_end_time": (start - timedelta(minutes=30)).isoformat(),
+        },
+        headers=auth_headers(tokens.admin),
+    )
+    assert (moved.status_code, moved.get_json()["code"]) == (409, "ERR_TIMES_LOCKED")
+
+
+def test_staff_see_which_times_are_fixed_and_competitors_do_not(
+    client, db_session, sample_challenge, started_stage, tokens, auth_headers
+):
+    upcoming = Stage(
+        title="Round 2",
+        challenge_id=sample_challenge.id,
+        stage_number=2,
+        start_time=utcnow() + timedelta(minutes=70),
+        end_time=utcnow() + timedelta(minutes=90),
+    )
+    db_session.add(upcoming)
+    db_session.commit()
+    url = f"/api/challenges/{sample_challenge.id}"
+    body = client.get(url, headers=auth_headers(tokens.admin)).get_json()
+    assert (body["times_locked"], body["can_extend"]) == (True, True)
+    flags = {row["id"]: (row["times_locked"], row["can_extend"]) for row in body["stages"]}
+    assert flags == {str(started_stage.id): (True, True), str(upcoming.id): (False, False)}
+    student = client.get(url, headers=auth_headers(tokens.competitor)).get_json()
+    assert student["times_locked"] is None
+    assert {row["times_locked"] for row in student["stages"]} == {None}
