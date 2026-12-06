@@ -58,10 +58,10 @@ function formOfTask(task) {
   };
 }
 
-/** A new task's stage: the only regular one, else none, so the admin picks one. */
+/** A new task's stage: the only one, else none, so the admin picks one. */
 function defaultStageId(challenge) {
-  const regular = (challenge?.stages ?? []).filter((stage) => !stage.is_test);
-  return regular.length === 1 ? String(regular[0].id) : '';
+  const stages = challenge?.stages ?? [];
+  return stages.length === 1 ? String(stages[0].id) : '';
 }
 
 /** The form fields of a new task; the public split starts at the server's default. */

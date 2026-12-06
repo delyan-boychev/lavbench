@@ -286,7 +286,7 @@ describe('AdminPanel - Stages and Finalization Actions', () => {
   it('offers the competition Finalize once the server closes it, whatever its stages', async () => {
     await renderWith(mockStagesChallenge);
 
-    // The server skips test stages and needs no stage finalised; the dialog shows its reason
+    // The server needs no stage finalised; the dialog shows its reason
     const finalizeChallengeBtn = screen.getAllByRole('button', { name: /Finalize/i })[0];
     expect(finalizeChallengeBtn).not.toBeDisabled();
   });

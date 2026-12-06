@@ -25,7 +25,6 @@ class Stage(db.Model):  # type: ignore[misc, name-defined]
 
     is_finalized = db.Column(db.Boolean, default=False, nullable=False)
     reveal_results = db.Column(db.Boolean, default=False, nullable=False)
-    is_test = db.Column(db.Boolean, default=False, nullable=False)
 
     tasks = db.relationship("Task", backref="stage", lazy=True)
 
@@ -39,5 +38,4 @@ class Stage(db.Model):  # type: ignore[misc, name-defined]
             "end_time": to_tz_iso(self.end_time, timezone) if self.end_time else None,
             "is_finalized": self.is_finalized,
             "reveal_results": self.reveal_results,
-            "is_test": self.is_test,
         }

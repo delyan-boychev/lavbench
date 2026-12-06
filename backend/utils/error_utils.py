@@ -71,7 +71,6 @@ DEFAULT_ERROR_MESSAGES = {
     "ERR_INVALID_DATE_RANGE": "End time must be after start time.",
     "ERR_INVALID_TIMEZONE": "Timezone must be a valid IANA timezone name.",
     "ERR_STAGE_OUT_OF_COMPETITION_BOUNDS": "Stage time must be within the competition timeframe.",
-    "ERR_TEST_STAGE_AFTER_START": "The test stage must end before the competition starts.",
     # challenges.py — import/upload
     "ERR_INVALID_UPLOAD_FORMAT": "Only ZIP files uploaded as multipart/form-data are supported.",
     "ERR_NO_DATA_PROVIDED": "No data provided.",
@@ -121,10 +120,6 @@ DEFAULT_ERROR_MESSAGES = {
     "ERR_STAGE_HAS_TASKS": (
         "This stage still has tasks. Move them to another stage or delete them, then delete "
         "the stage."
-    ),
-    "ERR_TASKS_NEED_STAGE": (
-        "The competition has tasks without a stage. Create a stage for them first: a test "
-        "stage cannot hold them."
     ),
     "ERR_FIRST_STAGE_AFTER_START": (
         "The competition has started, so it cannot get its first stage: its tasks would move "
@@ -213,8 +208,6 @@ DEFAULT_ERROR_MESSAGES = {
         "use Extend to move the end later."
     ),
     "ERR_STAGE_LOCKED": "A stage cannot be deleted once it starts or its workspaces are published.",
-    "ERR_INVALID_IDLE_SHUTDOWN": "Idle shutdown must be between {min} and {max} minutes, or off.",
-    "ERR_IDLE_SHUTDOWN_TEST_STAGE_ONLY": "Only the test stage stops idle workspaces; contest workspaces stay open until the contest ends.",
     # Task evaluation modes and workspace submissions
     "ERR_TASK_MODE_LOCKED": "The evaluation mode cannot change once a competitor has submitted.",
     "ERR_NOTEBOOK_RUNS_UNAVAILABLE": "This platform has no evaluation workers, so notebook tasks cannot run; only file tasks are available.",

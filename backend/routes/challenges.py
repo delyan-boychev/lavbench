@@ -61,7 +61,6 @@ from utils.cache_utils import invalidate_challenge_cache, invalidate_leaderboard
 from utils.dates import iso_z
 from utils.dates import to_utc as _to_utc
 from utils.error_utils import err, format_size
-from utils.files import copy_with_digest
 from utils.json_utils import safe_json_loads
 from utils.pagination import extract_pagination, paginated_response
 from utils.request_helpers import release_db_before_body
@@ -349,9 +348,6 @@ def create_challenge(json: CreateChallengeSchema) -> dict[str, Any] | tuple[Flas
 
     if not start_time or not end_time:
         return err("ERR_DATETIME_REQUIRED", 400)
-    refused = _test_stage_refusal(_requested_test_end(json, json.timezone), start_time)
-    if refused:
-        return refused
 
     challenge = Challenge(
         title=title,
@@ -374,10 +370,6 @@ def create_challenge(json: CreateChallengeSchema) -> dict[str, Any] | tuple[Flas
     db.session.add(challenge)
     db.session.commit()
 
-    test_stage_start = json.test_stage_start_time
-    test_stage_end = json.test_stage_end_time
-    if test_stage_start and test_stage_end:
-        _create_test_stage_for_challenge(challenge, test_stage_start, test_stage_end)
     workspace_audit = _save_workspace(challenge, workspace)
 
     details: dict[str, Any] = {"title": challenge.title}
@@ -391,120 +383,6 @@ def create_challenge(json: CreateChallengeSchema) -> dict[str, Any] | tuple[Flas
     invalidate_challenge_cache()
 
     return challenge.to_dict(view_role="admin"), 201
-
-
-def _requested_test_end(
-    json: CreateChallengeSchema | UpdateChallengeSchema, timezone: str
-) -> datetime | None:
-    """The end of the test stage a request sets, in UTC, or None when it sets none."""
-    if json.test_stage_start_time and json.test_stage_end_time:
-        return _to_utc(json.test_stage_end_time, timezone)
-    return None
-
-
-def _test_stage_refusal(
-    test_end: datetime | None, start: datetime
-) -> tuple[FlaskResponse, int] | None:
-    """Refuse a test stage that ends after the competition starts, before anything is saved."""
-    if test_end is not None and test_end > start:
-        return err("ERR_TEST_STAGE_AFTER_START", 422, field="test_stage_end_time")
-    return None
-
-
-def _create_test_stage_for_challenge(challenge: Any, start_time: Any, end_time: Any) -> Any:
-    """Create a test stage with warm-up task for the given challenge."""
-    tz = challenge.timezone or "UTC"
-    start_time = _to_utc(start_time, tz)
-    end_time = _to_utc(end_time, tz)
-
-    existing = Stage.query.filter_by(challenge_id=challenge.id, is_test=True).first()
-    if existing:
-        existing.start_time = start_time
-        existing.end_time = end_time
-        db.session.commit()
-        return existing
-
-    stage = Stage(
-        challenge_id=challenge.id,
-        stage_number=0,
-        title="Test Stage",
-        start_time=start_time,
-        end_time=end_time,
-        is_test=True,
-    )
-    db.session.add(stage)
-    db.session.commit()
-
-    routes_dir = os.path.dirname(os.path.abspath(__file__))
-    backend_dir = os.path.dirname(routes_dir)
-    templates_dir = os.path.join(backend_dir, "test_stage_templates")
-    config_path = os.path.join(templates_dir, "task_config.json")
-
-    with open(config_path, encoding="utf-8") as f:
-        task_config = json.load(f)
-
-    test_task = Task(
-        challenge_id=challenge.id,
-        stage_id=stage.id,
-        title=task_config.get("title", "Warm-up Test Task"),
-        description=task_config.get("description"),
-        custom_eval_code=None,
-        time_limit_sec=task_config.get("time_limit_sec"),
-        public_eval_percentage=task_config["public_eval_percentage"],
-        ban_magic_commands=task_config.get("ban_magic_commands", True),
-        whitelisted_imports=task_config.get("whitelisted_imports"),
-        metrics_config=task_config.get("metrics_config"),
-        files="[]",
-    )
-    db.session.add(test_task)
-    db.session.commit()
-
-    upload_folder = current_app.config.get("UPLOAD_FOLDER")
-    if upload_folder:
-        task_upload_dir = os.path.join(upload_folder, f"task_{test_task.id}")
-        os.makedirs(task_upload_dir, exist_ok=True)
-
-        # Copy baseline notebook
-        baseline_filename = "baseline_warmup.ipynb"
-        src_baseline = os.path.join(templates_dir, baseline_filename)
-        dest_baseline = os.path.join(task_upload_dir, baseline_filename)
-        shutil.copy(src_baseline, dest_baseline)
-        test_task.baseline_notebook_path = dest_baseline
-        test_task.baseline_notebook_size = os.path.getsize(dest_baseline)
-
-        # Copy labels.parquet
-        labels_filename = "labels.parquet"
-        src_labels = os.path.join(templates_dir, labels_filename)
-        dest_labels = os.path.join(task_upload_dir, labels_filename)
-        with open(src_labels, "rb") as source, open(dest_labels, "wb") as target:
-            labels_size, labels_sha256 = copy_with_digest(source, target)
-
-        files_meta = [
-            {
-                "filename": labels_filename,
-                "saved_name": labels_filename,
-                "size_bytes": labels_size,
-                "sha256": labels_sha256,
-            }
-        ]
-        test_task.files = json.dumps(files_meta)
-        db.session.commit()
-
-        # Queue baseline submission
-        from services.baseline_service import requeue_baseline
-
-        requeue_baseline(test_task, challenge, request.user["user_id"])
-
-    log_audit(
-        request.user["user_id"],
-        "create",
-        "stage",
-        target_id=stage.id,
-        details={"title": stage.title, "challenge_id": challenge.id, "type": "test"},
-    )
-    db.session.commit()
-
-    return stage
 
 
 @challenges_bp.route("/<uuid:challenge_id>", methods=["PUT"])
@@ -542,18 +420,6 @@ def update_challenge(
         return err("ERR_DATETIME_REQUIRED", 400)
     if effective_end <= effective_start:
         return err("ERR_INVALID_DATE_RANGE", 400)
-    if "test_stage_start_time" in fields or "test_stage_end_time" in fields:
-        test_end = _requested_test_end(json, timezone)
-    elif "start_time" in fields:
-        test_stage = Stage.query.filter_by(challenge_id=challenge.id, is_test=True).first()
-        test_end = test_stage.end_time if test_stage else None
-    else:
-        test_end = None
-    refused = _test_stage_refusal(test_end, effective_start)
-    if "test_stage_start_time" in fields or "test_stage_end_time" in fields:
-        refused = refused or _test_stage_change_refusal(challenge, json, timezone)
-    if refused:
-        return refused
 
     owner = environment_service.Owner(challenge=challenge, stage=None)
     blocked = environment_service.window_change_blocked(
@@ -569,7 +435,7 @@ def update_challenge(
             return checked
         workspace = checked
         if workspace.get("enabled"):
-            overlap = environment_service.windows_overlap(_stage_windows(challenge, json, timezone))
+            overlap = environment_service.stages_overlap(challenge)
             if overlap:
                 return overlap
 
@@ -593,16 +459,6 @@ def update_challenge(
         challenge.double_blind = json.double_blind
     if "timezone" in fields:
         challenge.timezone = json.timezone
-
-    if "test_stage_start_time" in fields or "test_stage_end_time" in fields:
-        test_stage_start = json.test_stage_start_time
-        test_stage_end = json.test_stage_end_time
-        if test_stage_start and test_stage_end:
-            _create_test_stage_for_challenge(challenge, test_stage_start, test_stage_end)
-        else:
-            existing = Stage.query.filter_by(challenge_id=challenge.id, is_test=True).first()
-            if existing:
-                _remove_stage(existing)
 
     db.session.commit()
     workspace_audit = _save_workspace(challenge, workspace)
@@ -652,31 +508,6 @@ def extend_challenge(
     return challenge.to_dict(view_role="admin")
 
 
-def _test_stage_change_refusal(
-    challenge: Challenge, json: UpdateChallengeSchema, timezone: str
-) -> tuple[FlaskResponse, int] | None:
-    """Adding the test stage as the first stage, or removing it, follows the stage rules."""
-    existing = Stage.query.filter_by(challenge_id=challenge.id, is_test=True).first()
-    if json.test_stage_start_time and json.test_stage_end_time:
-        start = _to_utc(json.test_stage_start_time, timezone)
-        end = _to_utc(json.test_stage_end_time, timezone)
-        if existing is not None:
-            return environment_service.window_change_blocked(
-                existing.environment,
-                environment_service.Owner(challenge=challenge, stage=existing),
-                start,
-                end,
-            )
-        return stage_service.test_stage_refusal(
-            challenge.id
-        ) or environment_service.stage_create_blocked(challenge, "Test Stage", start, end)
-    if existing is None:
-        return None
-    return environment_service.stage_delete_blocked(
-        environment_service.Owner(challenge=challenge, stage=existing)
-    ) or stage_service.delete_refusal(existing)
-
-
 def _remove_stage(stage: Stage) -> None:
     """Delete a stage the stage rules allow, with its snapshots, and cancel its event."""
     event_ids = environment_service.synced_external_ids([stage.environment])
@@ -684,25 +515,6 @@ def _remove_stage(stage: Stage) -> None:
     db.session.delete(stage)
     db.session.commit()
     environment_service.cancel_events(event_ids, "The stage was deleted")
-
-
-def _stage_windows(
-    challenge: Challenge, json: UpdateChallengeSchema, timezone: str
-) -> list[tuple[str, datetime, datetime]]:
-    """Each stage's workspace window once this update's test stage change is applied."""
-    grace = timedelta(seconds=Config.DEADLINE_GRACE_PERIOD_SECONDS)
-    fields = json.model_fields_set
-    test_changed = "test_stage_start_time" in fields or "test_stage_end_time" in fields
-    windows = [
-        (stage.title, stage.start_time, stage.end_time + grace)
-        for stage in challenge.stages
-        if not (stage.is_test and test_changed)
-    ]
-    if test_changed and json.test_stage_start_time and json.test_stage_end_time:
-        start = _to_utc(json.test_stage_start_time, timezone)
-        end = _to_utc(json.test_stage_end_time, timezone)
-        windows.append(("Test Stage", start, end + grace))
-    return windows
 
 
 @challenges_bp.route("/<uuid:challenge_id>", methods=["DELETE"])

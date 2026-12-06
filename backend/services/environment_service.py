@@ -19,7 +19,6 @@ from typing import Any
 
 from flask import Response, current_app
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import defer
 
 from config import Config
 from models import (
@@ -47,7 +46,7 @@ from services.environment_package import (
     package_plan,
     solution_path,
 )
-from services.environment_resolver import Pin, normalized_requirements, parse_requirements
+from services.environment_resolver import normalized_requirements
 from services.execution import notebook_runs_available
 from services.nanocolab_client import (
     STAFF,
@@ -96,8 +95,6 @@ ROSTER_KEEP_SECONDS = 7 * 86400
 DEFAULT_RETENTION_DAYS = 30
 WORKSPACE_DEFAULT_GIB = 10
 MIN_ATTENDANCE_HEADROOM = 2
-# Owner decision: test stages stop servers idle for an hour unless the admin changes it
-TEST_STAGE_IDLE_SHUTDOWN_SECONDS = 3600
 SYNC_LOCK_TTL = 3600
 READINESS_TTL = 86400
 RECONCILE_LOCK = "nanocolab_reconcile"
@@ -272,15 +269,6 @@ def retention_days(env: Environment, owner: Owner) -> int:
     return max(1, min(days, int(current_limits()["events"]["retention_days_max"])))
 
 
-def idle_shutdown_seconds(env: Environment, owner: Owner) -> int | None:
-    """When nanoColab stops an idle server: test stages only, never during a contest."""
-    if owner.stage is None or not owner.stage.is_test:
-        return None
-    if env.idle_shutdown_seconds is None:
-        return TEST_STAGE_IDLE_SHUTDOWN_SECONDS
-    return env.idle_shutdown_seconds or None
-
-
 def event_payload(
     env: Environment,
     owner: Owner,
@@ -310,7 +298,8 @@ def event_payload(
         "retention_days": max(env.retention_days or 0, retention_days(env, owner))
         if frozen
         else retention_days(env, owner),
-        "idle_shutdown_seconds": idle_shutdown_seconds(env, owner),
+        # Workspaces stay open until the window closes; nanoColab never stops idle servers
+        "idle_shutdown_seconds": None,
         "published": published,
         "export_paths": export_paths(owner.tasks()),
         "actor": actor,
@@ -363,8 +352,10 @@ def _overlap_with(owner_title: str, other: Environment) -> ErrorResult:
     return overlap_error(owner_title, owner_of(other).title)
 
 
-def windows_overlap(windows: list[tuple[str, datetime, datetime]]) -> ErrorResult | None:
-    """The first two of these ``(title, start, ends_at)`` windows that overlap, as an error."""
+def stages_overlap(challenge: Challenge) -> ErrorResult | None:
+    """The first two of the competition's stage workspace windows that overlap, as an error."""
+    stage_list: list[Stage] = list(challenge.stages)
+    windows = [(s.title, s.start_time, s.end_time + grace_period()) for s in stage_list]
     for index, (title, start, ends_at) in enumerate(windows):
         for other_title, other_start, other_ends_at in windows[index + 1 :]:
             if start < other_ends_at and other_start < ends_at:
@@ -754,7 +745,6 @@ def environment_dict(
         "workspace_gib": workspace_gib,
         "data_gib": data,
         "disk_gib": workspace_gib + data,
-        "idle_shutdown_seconds": idle_shutdown_seconds(env, owner) if env else None,
         "image_id": env.image_id if env else "",
         "image_digest": env.image_digest if env else None,
         "build": build_dict(env, show_message),
@@ -1134,53 +1124,6 @@ def retry_build(env: Environment, actor_id: Any) -> None:
     return None
 
 
-COMPUTE_KEYS = ("profile_id", "cpu_cores", "memory_gib", "gpu_type")
-
-
-def _pins(env: Environment) -> set[Pin]:
-    return set(parse_requirements(env.requirements or ""))
-
-
-def differences_from_test_stage(challenge: Challenge) -> list[dict[str, Any]]:
-    """Each contest stage whose Python, listed packages or compute differ from the test stage's.
-
-    Packages compare the listed pins, not the lock, since another Python resolves another
-    lock from the same pins.
-    """
-    stages = list(challenge.stages)
-    test_stage = next((stage for stage in stages if stage.is_test), None)
-    if test_stage is None:
-        return []
-    # One query for every stage, without the locks, since admin lists build this per competition
-    envs = {
-        env.stage_id: env
-        for env in Environment.query.filter(Environment.stage_id.in_([s.id for s in stages]))
-        .options(defer(Environment.lock))
-        .all()
-    }
-    test_env = envs.get(test_stage.id)
-    if test_env is None:
-        return []
-    test_pins = _pins(test_env)
-    differences = []
-    for stage in stages:
-        env = envs.get(stage.id)
-        if env is None or stage.is_test:
-            continue
-        differs = [
-            name
-            for name, differ in (
-                ("python_version", env.python_version != test_env.python_version),
-                ("packages", _pins(env) != test_pins),
-                ("compute", any(getattr(env, k) != getattr(test_env, k) for k in COMPUTE_KEYS)),
-            )
-            if differ
-        ]
-        if differs:
-            differences.append({"stage_title": stage.title, "differs": differs})
-    return differences
-
-
 def enqueue_sync(environment_id: Any) -> None:
     from tasks import sync_environment as sync_task
 
@@ -1367,9 +1310,9 @@ def _audit_publish(env: Environment, actor_id: Any) -> None:
 
 
 def roster_due(env: Environment, owner: Owner, now: datetime) -> bool:
-    """A published contest stage within the roster lead time before its start."""
+    """A published stage or competition within the roster lead time before its start."""
     lead = Config.NANOCOLAB_ROSTER_LEAD_HOURS
-    if lead <= 0 or not env.is_published or (owner.stage is not None and owner.stage.is_test):
+    if lead <= 0 or not env.is_published:
         return False
     return owner.start - timedelta(hours=lead) <= now < owner.start
 
@@ -1697,49 +1640,6 @@ def _put_extension(
             return nanocolab_error(exc, fallback=sync_failed)
         db.session.commit()
     return None
-
-
-def set_idle_shutdown(env: Environment, seconds: int | None, actor_id: Any) -> ErrorResult | None:
-    """Store a test stage's idle shutdown; the next sync sends it, published or not."""
-    owner = owner_of(env)
-    if owner.stage is None or not owner.stage.is_test:
-        return err("ERR_IDLE_SHUTDOWN_TEST_STAGE_ONLY", 409)
-    if seconds is not None:
-        end_db_transaction()
-        refresh_limits()
-        try:
-            events = current_limits()["events"]
-        except LimitsUnavailableError as exc:
-            return nanocolab_error(exc)
-        low, high = events["idle_shutdown_seconds_min"], events["idle_shutdown_seconds_max"]
-        if not low <= seconds <= high:
-            return err(
-                "ERR_INVALID_IDLE_SHUTDOWN",
-                422,
-                message=(
-                    f"Idle shutdown must be between {low // 60} and {high // 60} minutes, or off."
-                ),
-                field="idle_shutdown_seconds",
-                min=low // 60,
-                max=high // 60,
-            )
-    old = idle_shutdown_seconds(env, owner)
-    env.idle_shutdown_seconds = seconds or 0
-    log_action(
-        admin_id=actor_id,
-        action_type="update",
-        target_type="environment",
-        target_id=env.id,
-        details={"idle_shutdown_seconds": {"old": old, "new": seconds}},
-    )
-    db.session.commit()
-    if env.enabled:
-        enqueue_sync(env.id)
-    publish_environment_update(owner.challenge.id)
-    return None
-
-
-# ── Students ──
 
 
 def _workspace_row(env_id: Any, user_id: Any, workspace_id: str) -> Workspace:

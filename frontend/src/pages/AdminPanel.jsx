@@ -47,8 +47,6 @@ function newChallengeForm() {
     is_frozen: false,
     double_blind: true,
     timezone: browserTimeZone(),
-    test_stage_start_time: '',
-    test_stage_end_time: '',
   };
 }
 

@@ -317,10 +317,10 @@ describe('TaskForm', () => {
       expect(screen.queryByRole('combobox', { name: /Competition Stage/ })).toBeNull();
     });
 
-    it('requires one of the stages once the competition has any, test stage included', () => {
+    it('requires one of the stages once the competition has any', () => {
       const stages = [
-        { id: 7, stage_number: 0, title: 'Test Stage', is_test: true },
-        { id: 8, stage_number: 1, title: 'Round 1', is_test: false },
+        { id: 7, stage_number: 1, title: 'Round 1' },
+        { id: 8, stage_number: 2, title: 'Round 2' },
       ];
       renderTaskForm({ taskChallenge: { id: 1, timezone: 'UTC', stages } });
       const select = screen.getByRole('combobox', { name: /Competition Stage/ });
@@ -328,8 +328,8 @@ describe('TaskForm', () => {
       fireEvent.click(select);
       const options = screen.getAllByRole('option').map((option) => option.textContent);
       expect(options).toEqual([
-        expect.stringContaining('Stage 0: Test Stage'),
         expect.stringContaining('Stage 1: Round 1'),
+        expect.stringContaining('Stage 2: Round 2'),
       ]);
       expect(screen.queryByText(/Whole Competition/)).toBeNull();
     });

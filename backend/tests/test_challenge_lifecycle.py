@@ -342,256 +342,13 @@ class TestArchiveChallengePytest:
         assert sample_challenge.is_archived is False
 
 
-# ── Test-Stage creation via competition create/update ──
+# ── Stage scoring ──
 
 
-class TestTestStageViaCompetitionCreate:
-    """Test stage created via POST /challenges with test_stage_* fields."""
+class TestStageScoring:
+    """A stage's submissions count on the leaderboard."""
 
-    def test_create_challenge_with_test_stage(self, client, db_session, tokens):
-        from datetime import timedelta
-
-        now = utcnow()
-        start = now + timedelta(days=1)
-        test_start = now + timedelta(hours=1)
-        test_end = now + timedelta(hours=2)
-        payload = {
-            "title": "Comp With Test Stage",
-            "start_time": start.isoformat() + "Z",
-            "end_time": (start + timedelta(days=7)).isoformat() + "Z",
-            "test_stage_start_time": test_start.isoformat() + "Z",
-            "test_stage_end_time": test_end.isoformat() + "Z",
-            "timezone": "UTC",
-        }
-        headers = {"Authorization": f"Bearer {tokens.admin}"}
-        res = client.post(
-            "/api/challenges",
-            data=json.dumps(payload),
-            content_type="application/json",
-            headers=headers,
-        )
-        assert res.status_code == 201
-        data = res.get_json()
-        assert data["title"] == "Comp With Test Stage"
-
-        from models import Stage, Task
-
-        stages = Stage.query.filter_by(challenge_id=data["id"]).all()
-        test_stages = [s for s in stages if s.is_test]
-        assert len(test_stages) == 1
-        assert test_stages[0].stage_number == 0
-
-        tasks = Task.query.filter_by(stage_id=test_stages[0].id).all()
-        assert len(tasks) == 1
-        assert tasks[0].title == "Warm-up Test Task"
-
-        import hashlib
-        import os
-
-        template = os.path.join(
-            os.path.dirname(os.path.dirname(__file__)), "test_stage_templates", "labels.parquet"
-        )
-        with open(template, "rb") as fh:
-            labels = fh.read()
-        (entry,) = json.loads(tasks[0].files)
-        assert entry["size_bytes"] == len(labels)
-        assert entry["sha256"] == hashlib.sha256(labels).hexdigest()
-
-    def test_update_challenge_adds_test_stage(
-        self, client, db_session, sample_future_challenge, tokens
-    ):
-        from datetime import timedelta
-
-        test_start = sample_future_challenge.start_time - timedelta(hours=4)
-        test_end = sample_future_challenge.start_time - timedelta(hours=2)
-        payload = {
-            "test_stage_start_time": test_start.isoformat() + "Z",
-            "test_stage_end_time": test_end.isoformat() + "Z",
-        }
-        headers = {"Authorization": f"Bearer {tokens.admin}"}
-        res = client.put(
-            f"/api/challenges/{sample_future_challenge.id}",
-            data=json.dumps(payload),
-            content_type="application/json",
-            headers=headers,
-        )
-        assert res.status_code == 200
-
-        from models import Stage
-
-        stages = Stage.query.filter_by(challenge_id=sample_future_challenge.id, is_test=True).all()
-        assert len(stages) == 1
-
-    def test_update_challenge_removes_test_stage(
-        self, client, db_session, sample_future_challenge, tokens
-    ):
-        from datetime import timedelta
-
-        from models import Stage
-
-        test_stage = Stage(
-            challenge_id=sample_future_challenge.id,
-            stage_number=0,
-            title="Test Stage",
-            start_time=sample_future_challenge.start_time - timedelta(hours=4),
-            end_time=sample_future_challenge.start_time - timedelta(hours=2),
-            is_test=True,
-        )
-        db_session.add(test_stage)
-        db_session.commit()
-
-        payload = {"test_stage_start_time": "", "test_stage_end_time": ""}
-        headers = {"Authorization": f"Bearer {tokens.admin}"}
-        res = client.put(
-            f"/api/challenges/{sample_future_challenge.id}",
-            data=json.dumps(payload),
-            content_type="application/json",
-            headers=headers,
-        )
-        assert res.status_code == 200
-
-        remaining = Stage.query.filter_by(
-            challenge_id=sample_future_challenge.id, is_test=True
-        ).all()
-        assert len(remaining) == 0
-
-
-class TestTestStageMustEndBeforeTheStart:
-    """A test stage ending after the competition start is refused before anything is saved."""
-
-    def _send(self, client, tokens, method, url, payload):
-        return getattr(client, method)(
-            url,
-            data=json.dumps(payload),
-            content_type="application/json",
-            headers={"Authorization": f"Bearer {tokens.admin}"},
-        )
-
-    def test_create_is_refused_and_saves_nothing(self, client, db_session, tokens):
-        from datetime import timedelta
-
-        from models import Challenge, Stage
-
-        start = utcnow() + timedelta(days=1)
-        payload = {
-            "title": "Late Test Stage",
-            "start_time": start.isoformat() + "Z",
-            "end_time": (start + timedelta(days=7)).isoformat() + "Z",
-            "test_stage_start_time": (start - timedelta(hours=1)).isoformat() + "Z",
-            "test_stage_end_time": (start + timedelta(hours=1)).isoformat() + "Z",
-            "timezone": "UTC",
-        }
-        res = self._send(client, tokens, "post", "/api/challenges", payload)
-        assert res.status_code == 422
-        assert res.get_json()["code"] == "ERR_TEST_STAGE_AFTER_START"
-        assert res.get_json()["field"] == "test_stage_end_time"
-        assert Challenge.query.filter_by(title="Late Test Stage").count() == 0
-        assert Stage.query.count() == 0
-
-    def test_update_is_refused_and_changes_nothing(
-        self, client, db_session, sample_future_challenge, tokens
-    ):
-        from datetime import timedelta
-
-        from models import Stage
-
-        start = sample_future_challenge.start_time
-        payload = {
-            "title": "Renamed",
-            "test_stage_start_time": (start - timedelta(hours=1)).isoformat() + "Z",
-            "test_stage_end_time": (start + timedelta(minutes=1)).isoformat() + "Z",
-        }
-        url = f"/api/challenges/{sample_future_challenge.id}"
-        res = self._send(client, tokens, "put", url, payload)
-        assert res.status_code == 422
-        assert res.get_json()["code"] == "ERR_TEST_STAGE_AFTER_START"
-        db_session.expire_all()
-        assert sample_future_challenge.title != "Renamed"
-        assert Stage.query.filter_by(challenge_id=sample_future_challenge.id).count() == 0
-
-    def test_moving_the_start_before_the_test_stage_end_is_refused(
-        self, client, db_session, sample_future_challenge, tokens
-    ):
-        from datetime import timedelta
-
-        from models import Stage
-
-        start = sample_future_challenge.start_time
-        db_session.add(
-            Stage(
-                challenge_id=sample_future_challenge.id,
-                stage_number=0,
-                title="Test Stage",
-                start_time=start - timedelta(hours=4),
-                end_time=start - timedelta(hours=2),
-                is_test=True,
-            )
-        )
-        db_session.commit()
-        new_start = start - timedelta(hours=3)
-        url = f"/api/challenges/{sample_future_challenge.id}"
-        res = self._send(client, tokens, "put", url, {"start_time": new_start.isoformat() + "Z"})
-        assert res.status_code == 422
-        assert res.get_json()["code"] == "ERR_TEST_STAGE_AFTER_START"
-        db_session.expire_all()
-        assert sample_future_challenge.start_time == start
-
-
-# ── Test-Stage scoring exclusion: test stage subs excluded from leaderboard ──
-
-
-class TestTestStageScoring:
-    """Test stage submissions are excluded from leaderboard."""
-
-    def test_test_stage_submission_excluded_from_leaderboard(
-        self, client, db_session, sample_future_challenge, sample_competitor, tokens
-    ):
-        from datetime import timedelta
-
-        from models import Stage, Submission, Task
-
-        now = utcnow()
-        comp_start = sample_future_challenge.start_time
-
-        test_stage = Stage(
-            challenge_id=sample_future_challenge.id,
-            stage_number=0,
-            title="Test Stage",
-            start_time=now,
-            end_time=comp_start - timedelta(hours=1),
-            is_test=True,
-        )
-        db_session.add(test_stage)
-        db_session.commit()
-
-        test_task = Task(
-            challenge_id=sample_future_challenge.id,
-            stage_id=test_stage.id,
-            title="Warm-up Test Task",
-            files="[]",
-        )
-        db_session.add(test_task)
-        db_session.commit()
-
-        sub = Submission(
-            user_id=sample_competitor.id,
-            challenge_id=sample_future_challenge.id,
-            task_id=test_task.id,
-            status="completed",
-            public_score=0.95,
-            private_score=0.95,
-        )
-        db_session.add(sub)
-        db_session.commit()
-
-        from services.leaderboard_service import build_and_cache_leaderboard
-
-        lb = build_and_cache_leaderboard(sample_future_challenge.id)
-        if lb:
-            found = any(str(entry["user"]["id"]) == str(sample_competitor.id) for entry in lb)
-            assert not found, "Test stage submission should not appear in leaderboard"
-
-    def test_regular_stage_submission_still_counts(
+    def test_a_stage_submission_counts(
         self,
         client,
         db_session,
@@ -608,7 +365,6 @@ class TestTestStageScoring:
             title="Regular Stage",
             start_time=sample_challenge.start_time,
             end_time=sample_challenge.end_time,
-            is_test=False,
         )
         db_session.add(regular_stage)
         db_session.commit()
@@ -632,7 +388,7 @@ class TestTestStageScoring:
         lb = build_and_cache_leaderboard(sample_challenge.id)
         assert lb is not None
         found = any(str(entry["user"]["id"]) == str(sample_competitor.id) for entry in lb)
-        assert found, "Regular stage submission should appear in leaderboard"
+        assert found, "A stage submission should appear in the leaderboard"
 
 
 # ── Task stage assignment validation ──
@@ -652,7 +408,6 @@ class TestTaskStageAssignment:
             title="Regular Stage",
             start_time=sample_challenge.start_time,
             end_time=sample_challenge.end_time,
-            is_test=False,
         )
         db_session.add(stage)
         db_session.commit()
@@ -716,55 +471,6 @@ class TestTaskStageAssignment:
         if res.status_code == 400:
             err = res.get_json()["error"].lower()
             assert "must be assigned to a stage" not in err
-
-    def test_task_without_stage_id_refused_when_only_test_stage(
-        self, client, db_session, sample_future_challenge, tokens
-    ):
-        from datetime import timedelta
-
-        from models import Stage
-
-        now = utcnow()
-        test_stage = Stage(
-            challenge_id=sample_future_challenge.id,
-            stage_number=0,
-            title="Test Stage",
-            start_time=now,
-            end_time=sample_future_challenge.start_time - timedelta(hours=1),
-            is_test=True,
-        )
-        db_session.add(test_stage)
-        db_session.commit()
-
-        headers = {
-            "Authorization": f"Bearer {tokens.admin}",
-            "Content-Type": "multipart/form-data",
-        }
-        import io
-        import json as json_mod
-
-        data = {
-            "title": "Stage-less Task",
-            "stage_id": "",
-        }
-        data["baseline_notebook"] = (
-            io.BytesIO(
-                json_mod.dumps(
-                    {"cells": [], "metadata": {}, "nbformat": 4, "nbformat_minor": 2}
-                ).encode()
-            ),
-            "baseline.ipynb",
-        )
-        res = client.post(
-            f"/api/challenges/{sample_future_challenge.id}/tasks",
-            headers=headers,
-            data=data,
-        )
-        assert res.status_code == 400
-        assert (res.get_json()["code"], res.get_json()["field"]) == (
-            "ERR_STAGE_REQUIRED",
-            "stage_id",
-        )
 
 
 class TestResultSnapshots:

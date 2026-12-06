@@ -59,20 +59,22 @@ Competitions on LavBench are structured around **Stages** (e.g., *Qualification 
 
 ### Stages and Tasks
 
-A competition without stages holds its tasks itself. Once it has a stage, the test stage included, every task belongs to one stage:
+A competition without stages holds its tasks itself. Once it has a stage, every task belongs to one stage:
 
-- The task editor shows **Competition Stage** only then, and it is required. With exactly one stage that is not the test stage, that stage is chosen for you.
+- The task editor shows **Competition Stage** only then, and it is required. With exactly one stage, that stage is chosen for you.
 - When the competition already has tasks, **Add Stage** for its first stage asks "Move the tasks into this stage?": **Create and move** creates the stage and moves every task of the competition into it.
 - Add the first stage before the competition starts. Once it has started, a competition without stages cannot get one: "The competition has started, so it cannot get its first stage: its tasks would move into a new window." (`ERR_FIRST_STAGE_AFTER_START`). A competition that already has a stage can get more stages after its start.
-- A test stage cannot be the first stage while the competition has tasks: "The competition has tasks without a stage (N). Create a stage for them first: a test stage cannot hold them." (`ERR_TASKS_NEED_STAGE`). Add a regular stage first, then the test stage.
-- A stage that still has tasks cannot be deleted: "This stage still has tasks (N). Move them to another stage or delete them, then delete the stage." (`ERR_STAGE_HAS_TASKS`). To move a task, choose another **Competition Stage** in its editor. The same applies when you clear **Test Stage Start (optional)** and **Test Stage End (optional)** in the competition form: delete the test stage's warm-up task first.
+- A stage that still has tasks cannot be deleted: "This stage still has tasks (N). Move them to another stage or delete them, then delete the stage." (`ERR_STAGE_HAS_TASKS`). To move a task, choose another **Competition Stage** in its editor.
+
+### Practice Rounds
+
+For a practice round, create a separate competition with its own tasks and times. It runs on the same paths as a real one (registration, runs, scoring, leaderboard and workspaces), so give it the environment and compute the contest will use.
 
 ### Fixed Times and Extend
 
 Before a stage or the competition starts, you can change its start and end freely. Once it has started, or its workspaces are published, its times are fixed:
 
 - In the stage or competition form, **Start Time** and **End Time** are greyed out with "The start and end are fixed once it starts or its workspaces are published. Use Extend to move the end later." and an **Extend** button. This holds with or without workspaces. A save that changes them anyway is refused with the same message (`ERR_TIMES_LOCKED`).
-- The test stage's times in the competition form are fixed the same way once the test stage starts: "The test stage has started or its workspaces are published, so its times are fixed."
 - **Delete** on a stage that has started or is published is disabled: "A stage cannot be deleted once it starts or its workspaces are published." (`ERR_STAGE_LOCKED`).
 - After the end and its grace period, the form says "The start and end are fixed, and the end and its grace period have passed." and has no **Extend**.
 
@@ -161,8 +163,6 @@ A removal row has no size or progress bar. It shows **Waiting** (with **Cancel**
 
 A new competition starts in your browser's time zone; change it in the form before you save.
 
-The optional test stage must end before the competition starts. A test stage that ends later is refused before anything is saved, with the message under **Test Stage End (optional)**.
-
 The forms that are always open (the **Create Competition** tab, **Manual Competitor Registration**, **Import Competitors CSV** and **Register User Account**) use the same layout without **Back** or **Cancel**, and also show their errors under the fields.
 
 ---
@@ -194,7 +194,7 @@ A new competition starts with nanoColab's default Python version and machine, no
 
 If the choices cannot load from nanoColab, the section says "Could not load the environment choices from nanoColab, so they cannot be changed now. Saving keeps the current environment; a new competition gets the default one once nanoColab can check it, and its notebook tasks are not ready until then." and **Retry** asks again. Other fields of the form still save. If the list of the competition's environments cannot load, the section says "The environments could not be loaded, so the environment and workspace settings cannot be changed now." with **Retry**.
 
-Every stage starts with this environment and compute, the test stage included. A stage that keeps it follows your later changes until it starts or its workspaces are published.
+Every stage starts with this environment and compute. A stage that keeps it follows your later changes until it starts or its workspaces are published.
 
 ### Requirements
 
@@ -273,12 +273,6 @@ A stage can have its own Python version, requirements, machine and GPU, for exam
 - A stage's environment, image and compute freeze when the stage starts or its workspaces are published, whichever comes first, so every run of the stage uses the same environment. The section then says "This stage has started or its workspaces are published, so its environment and compute are locked.", and a change is refused on the field you changed with "The environment and compute are frozen: the stage has started or its workspaces are published." (`ERR_ENVIRONMENT_FROZEN`).
 - A change to the competition's **Python environment and compute** no longer reaches a stage that has started. Once every stage has started or is published, those fields are locked with "Every stage has started or is published, so the environment and compute are locked." The workspace settings below them stay editable until the workspaces are published.
 - In the **Workspaces** view, each stage says "Uses the competition's environment and compute" or "Has its own environment and compute".
-
-### Test Stage and Contest Stages
-
-Students should practise on what the contest uses. While the test stage's environment or compute differs from a contest stage's, **Python environment and compute** shows "The test stage's environment or compute differs from these contest stages, so students would practise on something else:" with a line per contest stage and what differs, for example "Round 1: Python version, packages, compute". To clear it, give the test stage the same environment and compute, or let both use the competition's.
-
-The warm-up task that comes with a new test stage reads its data with pandas and writes `submission.parquet`, so the test stage's environment needs `pandas` and `pyarrow`.
 
 ### Limits of a Run
 
@@ -583,13 +577,13 @@ If the test fails, nothing is saved and the **Evaluation** tab shows the reason 
 2. **Let no other exception escape for a bad submission.** Any other exception, a timeout, an invalid result or a missing metric is treated as a fault of the evaluator (see below): the run does not count, and the student learns nothing about what was wrong with the file.
 3. **Reject invalid numbers:** check for `NaN` and infinite values explicitly instead of turning malformed predictions into a favourable score.
 4. **Return plain floats:** cast every score with `float(score)`, since `numpy.float64` values can break JSON serialization.
-5. **Test with the baseline** before the contest opens (see [Baseline Solution Testing](#baseline-solution-testing-is_baseline) below), and in a test stage.
+5. **Test with the baseline** before the contest opens (see [Baseline Solution Testing](#baseline-solution-testing-is_baseline) below), and in a practice competition ([Practice Rounds](#practice-rounds)).
 
 #### When the Evaluator Fails on a Submission:
 If the evaluator crashes, runs out of time, returns an invalid result or misses a configured metric while scoring a student's submission, the run ends as failed with the verdict `evaluator_error` and the **Platform error** badge. The student sees "The task's scoring script failed on this submission. This is not a problem with your submission, and it does not count toward your submission limits." The student's log names only the error code; the evaluator's output goes to the server log, because it could quote the labels. **System status** names the task in the error alert "The evaluator of task ... in ... failed on ... runs in the last 15 min.", which the jury of that competition sees too. A crash includes an evaluator process ended by a signal, for example by a fault in native code or by running out of memory; the score worker's log then names the signal (`Custom evaluator process crashed`).
 
 1. Read the cause in the score worker's log: `docker compose logs celery_score | grep "Custom evaluator"`.
-2. Fix the evaluator and upload it again. This works until the first competitor has submitted to the task; after that the scoring is locked ([Scoring Lock](#scoring-lock)), so test every evaluator in a test stage before the contest.
+2. Fix the evaluator and upload it again. This works until the first competitor has submitted to the task; after that the scoring is locked ([Scoring Lock](#scoring-lock)), so test every evaluator in a practice competition before the contest.
 3. A baseline that fails this way is not retried automatically, because every run would fail the same way: the task gets `ERR_BASELINE_FAILED` until a fixed evaluator is saved, which queues a new baseline.
 
 #### Templates:
@@ -893,7 +887,7 @@ Administrators can inspect these audit trails at any time via **Admin Panel** â†
 
 When the platform is connected to nanoColab (`NANOCOLAB_API_URL` is set), students can work in a JupyterLab workspace that already holds their task files. Without that connection, no workspace setting or card appears anywhere.
 
-You choose the workspace setting once per competition. Every stage, the test stage included, gets its own workspaces from that setting; a competition without stages uses it directly. The workspaces run in the stage's Python environment and on its machine, the same as its notebook runs ([section 2](#2-python-environment-compute-and-the-sandbox)). Each task gets a folder in the workspace root, named by the task's folder name (from its title, for example `image-classification/`), holding the task's public files and its baseline notebook as `solution.ipynb`. Hidden files such as `labels.parquet` never reach the workspaces.
+You choose the workspace setting once per competition. Every stage gets its own workspaces from that setting; a competition without stages uses it directly. The workspaces run in the stage's Python environment and on its machine, the same as its notebook runs ([section 2](#2-python-environment-compute-and-the-sandbox)). Each task gets a folder in the workspace root, named by the task's folder name (from its title, for example `image-classification/`), holding the task's public files and its baseline notebook as `solution.ipynb`. Hidden files such as `labels.parquet` never reach the workspaces.
 
 ### Choosing the Setting
 
@@ -906,7 +900,7 @@ You choose the workspace setting once per competition. Every stage, the test sta
 
 The setting applies to every stage; the line under the section title says "Applies to every stage. Published stages keep their settings.", or "Applies to the whole competition." when the competition has no stages. Stages that are not published yet follow later changes; published stages keep the setting they were published with, and the form names them under the storage field, for example "Round 1 is published and keeps 13 GiB". When every stage is published, the section shows "All stages are published, so these settings are locked." (without stages: "The workspaces are published, so these settings are locked.") and its fields are disabled (`ERR_ENVIRONMENT_LOCKED`). While the form is still checking this, the fields stay disabled for a moment. Stages have no workspace setting of their own (only their own environment and compute, [Stage Environment and Compute](#stage-environment-and-compute)): the stage form says "Workspaces use the competition's settings." with an **Edit workspace settings** button that opens the competition's form at its **Student workspaces** section.
 
-Adding the first stage to a competition moves its tasks and its workspaces to the stage ([Stages and Tasks](#stages-and-tasks)). The competition's own workspaces, not published yet, are turned off and kept, so deleting the last stage later turns them on again. Once a competition without stages has published its workspaces, it can no longer get stages, the test stage included (`ERR_ENVIRONMENT_LOCKED`), and once it has started it cannot get its first stage (`ERR_FIRST_STAGE_AFTER_START`).
+Adding the first stage to a competition moves its tasks and its workspaces to the stage ([Stages and Tasks](#stages-and-tasks)). The competition's own workspaces, not published yet, are turned off and kept, so deleting the last stage later turns them on again. Once a competition without stages has published its workspaces, it can no longer get stages (`ERR_ENVIRONMENT_LOCKED`), and once it has started it cannot get its first stage (`ERR_FIRST_STAGE_AFTER_START`).
 
 Turning **Give students a workspace** off before publishing keeps the stage's draft at nanoColab, so you can turn the workspaces on again. When a stage (or a competition without stages) ends without being published, LavBench cancels its draft at nanoColab automatically.
 
@@ -988,7 +982,7 @@ Once any competitor has submitted to a task, how its runs are scored is fixed, s
 - the public split percentage;
 - the hidden scoring file `labels.parquet` (a new upload or its removal).
 
-The task editor disables these fields and says why. The time limit and the import rules stay editable, because they change which later runs succeed, not how a run is scored. Rescoring existing runs comes in a later release, so check the metrics, the evaluator and the labels with the baseline and in the test stage, before the first competitor submits.
+The task editor disables these fields and says why. The time limit and the import rules stay editable, because they change which later runs succeed, not how a run is scored. Rescoring existing runs comes in a later release, so check the metrics, the evaluator and the labels with the baseline and in a practice competition, before the first competitor submits.
 
 ### Creating a Notebook Task
 

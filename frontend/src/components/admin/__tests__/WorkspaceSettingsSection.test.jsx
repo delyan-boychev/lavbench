@@ -99,24 +99,6 @@ describe('WorkspaceSettingsSection', () => {
     );
   });
 
-  it('warns about each contest stage the test stage does not match', () => {
-    renderWithProviders(
-      <Harness
-        initial={workspaceDraft(null)}
-        hasStages
-        differences={[
-          { stage_title: 'Round 1', differs: ['python_version', 'packages'] },
-          { stage_title: 'Final', differs: ['compute'] },
-        ]}
-      />,
-    );
-    const items = within(screen.getByTestId('test-stage-differences')).getAllByRole('listitem');
-    expect(items.map((item) => item.textContent)).toEqual([
-      'Round 1: Python version, packages',
-      'Final: compute',
-    ]);
-  });
-
   it('lists the build of every environment, named by its stage', () => {
     const build = (state) => ({ state, error_code: null, error: null, digest: null });
     renderWithProviders(

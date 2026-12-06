@@ -146,18 +146,6 @@ def build_states(body: dict, show_message: bool = True) -> None:
             }
 
 
-def test_stage_differs(body: object) -> None:
-    for challenge in challenge_dicts(body):
-        if challenge.get("workspace"):
-            contest = [stage for stage in challenge.get("stages", []) if not stage.get("is_test")]
-            challenge["workspace"]["test_stage_differences"] = [
-                {"stage_title": stage["title"], "differs": differs}
-                for stage, differs in zip(
-                    contest, (["python_version", "packages", "compute"], ["compute"]), strict=False
-                )
-            ]
-
-
 def notebook_runs_off(body: object) -> None:
     for challenge in challenge_dicts(body):
         challenge["notebook_runs_available"] = False
@@ -248,7 +236,6 @@ EDITS = {
     "active_blocked": lambda body: _block_every_task(body, "ERR_TOO_MANY_ACTIVE_RUNS", 2),
     "session_ends_in": session_ends_in,
     "build_states": build_states,
-    "test_stage_differs": test_stage_differs,
     "notebook_runs_off": notebook_runs_off,
 }
 MY_STATUS = r"/api/challenges/[^/]+/my-status"
@@ -450,6 +437,8 @@ def workspace_scenarios() -> list[tuple]:
     trial = view(w["challenge_title"])
     stage_titles = w["stages"]
     out = [
+        # The whole edit form of a competition with stages: its fields above the environment
+        ("admin", "competition-form-edit", "/admin", [edit(w["challenge_title"])], {}),
         (
             "admin",
             "competition-form-workspaces",
@@ -498,7 +487,6 @@ def workspace_scenarios() -> list[tuple]:
             "/admin",
             [
                 ("api_edit", ENVIRONMENTS_API, "build_states"),
-                ("api_edit", CHALLENGES_API, "test_stage_differs"),
                 edit(w["challenge_title"]),
             ],
             WORKSPACE_SETTINGS,
@@ -1432,22 +1420,6 @@ def scenarios(phase: str) -> list[tuple]:
         ),
         ("multi_jury", "competitor-list-selected", C, [admin_tab, REG], {}),
         ("multi_jury", "competitor-list-selected-other", E, [admin_tab, REG], {}),
-        # Refused before anything is saved, with the message under the test stage end
-        (
-            "admin",
-            "challenge-test-stage-late",
-            "/admin",
-            [
-                ("button", "admin.create_competition"),
-                ("fill_label", "admin.competition_title", "Late test stage"),
-                ("fill_label", "admin.stages.start_time_label", "2030-03-01T09:00"),
-                ("fill_label", "admin.stages.end_time_label", "2030-03-05T18:00"),
-                ("fill_label", "admin.test_stage_start", "2030-02-28T09:00"),
-                ("fill_label", "admin.test_stage_end", "2030-03-01T12:00"),
-                ("button_last", "admin.create_competition_btn"),
-            ],
-            {},
-        ),
     ]
     for tab, key in ADMIN_TABS:
         out.append(("admin", f"panel-{tab}", "/admin", [("button", key)], {}))

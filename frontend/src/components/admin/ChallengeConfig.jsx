@@ -17,14 +17,12 @@ export default function ChallengeConfig({
   const catalog = useWorkspaceCatalogQuery(true);
   const [workspace, setWorkspace] = useState(() => workspaceDraft(null));
   const workspaceErrors = useFieldErrors('workspace.');
-  const fieldErrors = useFieldErrors();
 
   const submit = async (e) => {
     workspaceErrors.reset();
-    fieldErrors.reset();
     const payload = workspacesOffered(catalog) ? workspacePayload(workspace) : undefined;
     const error = await handleCreateChallenge(e, payload);
-    if (error && !workspaceErrors.capture(error)) fieldErrors.capture(error);
+    if (error) workspaceErrors.capture(error);
   };
 
   return (
@@ -32,7 +30,7 @@ export default function ChallengeConfig({
       title={t('admin.create_new_challenge')}
       onSubmit={submit}
       showBack={false}
-      errors={{ ...fieldErrors.errors, ...workspaceErrors.errors }}
+      errors={workspaceErrors.errors}
       submitLabel={t('admin.create_competition_btn')}
       submitting={isCreatingChallenge}
     >
@@ -41,8 +39,6 @@ export default function ChallengeConfig({
         onChange={(patch) => setNewChallenge({ ...newChallenge, ...patch })}
         idPrefix="create"
         limitsPlaceholder={t('admin.server_default')}
-        errors={fieldErrors.errors}
-        onFieldEdit={fieldErrors.clear}
       />
       <WorkspaceSettingsSection
         draft={workspace}

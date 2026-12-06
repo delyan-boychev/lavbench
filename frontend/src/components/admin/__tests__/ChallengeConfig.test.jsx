@@ -209,8 +209,6 @@ describe('ChallengeConfig', () => {
       is_frozen: false,
       double_blind: true,
       timezone: 'Europe/Sofia',
-      test_stage_start_time: '',
-      test_stage_end_time: '',
     };
     render(
       <ChallengeConfig {...defaultProps} newChallenge={filled} setNewChallenge={setNewChallenge} />,
@@ -347,23 +345,6 @@ describe('ChallengeConfig', () => {
           }),
         ),
       );
-    });
-
-    it('shows a late test stage end under its field', async () => {
-      const handleCreateChallenge = vi.fn(async (e) => {
-        e.preventDefault();
-        return {
-          code: 'ERR_TEST_STAGE_AFTER_START',
-          error: 'The test stage must end before the competition starts.',
-          field: 'test_stage_end_time',
-        };
-      });
-      render(<ChallengeConfig {...defaultProps} handleCreateChallenge={handleCreateChallenge} />);
-      fireEvent.submit(screen.getByRole('button', { name: /create/i }));
-      expect(
-        await screen.findByText('The test stage must end before the competition starts.'),
-      ).toBeInTheDocument();
-      expect(screen.getByTestId('workspace-settings')).toHaveAttribute('data-errors', '{}');
     });
   });
 });
