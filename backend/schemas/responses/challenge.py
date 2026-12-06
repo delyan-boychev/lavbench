@@ -26,6 +26,12 @@ class StageResponse(BaseModel):
     reveal_results: bool | None = None
     is_test: bool | None = None
     window: WindowState | None = None
+    times_locked: bool | None = Field(
+        None, description="Staff only: started or published, so only Extend moves the end"
+    )
+    can_extend: bool | None = Field(
+        None, description="Staff only: the times are fixed and the end plus grace is still ahead"
+    )
 
     model_config = RESPONSE_CONFIG
 
@@ -38,9 +44,7 @@ class ChallengeResponse(BaseModel):
     title: str
     description: str | None = None
     max_eval_requests: int | None = None
-    ram_limit_mb: int | None = None
     time_limit_sec: int | None = None
-    gpu_required: bool | None = None
     is_active: bool | None = None
     is_archived: bool | None = None
     scores_finalized: bool | None = None
@@ -57,9 +61,20 @@ class ChallengeResponse(BaseModel):
     num_tasks: int = 0
     deadline_grace_period_seconds: int = 180
     workspace: WorkspaceSettingResponse | None = None
-    workspaces_enabled: bool = False
-    notebook_runs_available: bool = True
+    default_public_eval_percentage: int | None = Field(
+        None, description="Staff only: the public split a new task starts with"
+    )
+    notebook_runs_available: bool = Field(
+        default=True,
+        description="Notebook tasks can run; without evaluation workers or nanoColab, file only",
+    )
     window: WindowState | None = None
+    times_locked: bool | None = Field(
+        None, description="Staff only: started or published, so only Extend moves the end"
+    )
+    can_extend: bool | None = Field(
+        None, description="Staff only: the times are fixed and the end plus grace is still ahead"
+    )
 
     model_config = RESPONSE_CONFIG
 
@@ -167,6 +182,9 @@ class MyTaskStatus(BaseModel):
     blocked: SubmitBlock | None = None
     scored_runs: int
     submit_paths: list[Literal["workspace", "upload"]]
+    ready: bool = Field(
+        ..., description="False while the task refuses submissions with ERR_TASK_NOT_READY"
+    )
 
     model_config = RESPONSE_CONFIG
 

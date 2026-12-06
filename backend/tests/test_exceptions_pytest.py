@@ -310,12 +310,14 @@ class TestBackendExceptionAndErrorCases:
     @patch("tasks.task_modules.submission_runner.run_sandbox")
     @patch("tasks.task_modules.submission_runner._get_client")
     @patch("tasks.task_modules.submission_runner.check_docker_available")
-    @patch("tasks.task_modules.image_builder.ensure_task_image")
+    @patch("tasks.task_modules.submission_runner.note_use")
+    @patch("tasks.task_modules.submission_runner.ensure_environment_image")
     @patch("utils.cache_utils.get_redis_client")
     def test_execute_submission_callback_failure_raises_runtime_error(
         self,
         mock_get_redis,
-        mock_img_exists,
+        mock_image,
+        mock_note_use,
         mock_post,
         mock_dl,
         mock_stream,
@@ -324,7 +326,7 @@ class TestBackendExceptionAndErrorCases:
         mock_fetch,
     ):
         mock_docker_check.return_value = True
-        mock_img_exists.return_value = True
+        mock_image.return_value = "registry.test/nanocolab/environments@sha256:" + "0" * 64
         mock_get_redis.return_value = None
         mock_post.return_value = MagicMock(status_code=500)
         mock_stream.return_value = (0, "", "", False)
@@ -338,6 +340,11 @@ class TestBackendExceptionAndErrorCases:
             "attempt_id": "attempt-callback-failure",
             "task_id": 2,
             "user_code": "def predict(x): return 1",
+            # Dispatch always sends the environment and compute of a notebook run
+            "environment_image": mock_image.return_value,
+            "memory_gib": 4,
+            "cpu_cores": 1,
+            "gpu_type": None,
         }
 
         with patch(

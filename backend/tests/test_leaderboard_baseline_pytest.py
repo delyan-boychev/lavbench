@@ -76,7 +76,6 @@ class TestLeaderboardBaselineAndPrivacy:
             stage_id=self.stage.id,
             title="Baseline Task",
             description="Task with a baseline",
-            ram_limit_mb=1024,
             time_limit_sec=60,
             files="[]",
         )
@@ -331,7 +330,6 @@ class TestLeaderboardBaselineAndPrivacy:
             stage_id=self.stage.id,
             title="Second Task",
             description="Its scores add to the stage total",
-            ram_limit_mb=1024,
             time_limit_sec=60,
             files="[]",
         )
@@ -456,7 +454,6 @@ class TestLeaderboardBaselineAndPrivacy:
             stage_id=self.stage.id,
             title="Task Without A Baseline",
             description="No baseline run",
-            ram_limit_mb=1024,
             time_limit_sec=60,
             files="[]",
         )

@@ -15,6 +15,7 @@ from services.status_checks import (
     BackupReading,
     EnvironmentReading,
     EvaluatorFailureReading,
+    MachineReading,
     NanoColabReading,
     Readings,
     RedisReading,
@@ -536,6 +537,80 @@ class TestApi:
         assert _codes(full) == {"SERVER_DISK_LOW": "error"}
 
 
+def _machine(**extra: Any) -> MachineReading:
+    values: dict[str, Any] = {
+        "environment_id": "env-1",
+        "challenge_id": "c-1",
+        "challenge_title": "Spring round",
+        "stage_title": "Round 1",
+        "cpu_cores": 2,
+        "memory_gib": 8,
+        "gpu_type": None,
+        "in_window": True,
+        **extra,
+    }
+    return MachineReading(**values)
+
+
+def _size(memory_gib: int, cpu_cores: int) -> dict[str, int]:
+    return {"memory_gib": memory_gib, "cpu_cores": cpu_cores}
+
+
+class TestMachines:
+    @pytest.mark.parametrize(
+        ("worker", "served"),
+        [
+            (_worker("cpu@w1", ["cpu_queue"], cpu_sandbox=_size(8, 2)), True),
+            (_worker("cpu@w1", ["cpu_queue"], cpu_sandbox=_size(4, 2)), False),
+            (_worker("cpu@w1", ["cpu_queue"], cpu_sandbox=_size(8, 1)), False),
+            (_worker("cpu@w1", ["cpu_queue"], cpu_sandbox=_size(8, 2), online=False), False),
+            (_worker("gpu@w1", ["gpu_queue"], gpu_sandbox=_size(8, 2)), False),
+            # A worker too old to report its run size serves nothing
+            (_worker("cpu@w1", ["cpu_queue"]), False),
+        ],
+    )
+    def test_a_cpu_stage_needs_a_live_worker_with_its_memory_and_cpus(self, worker, served):
+        ev = evaluate(_readings(workers=[worker, _scorer()], machines=[_machine()]))
+        alerts = [a for a in ev.alerts if a["code"] == "ENVIRONMENT_NO_WORKER"]
+        assert bool(alerts) is not served
+        if alerts:
+            assert alerts[0]["severity"] == "error"
+            assert alerts[0]["params"] == {
+                "challenge": "Spring round",
+                "stage": "Round 1",
+                "memory_gib": 8,
+                "cpu_cores": 2,
+                "gpu_type": None,
+            }
+            assert alerts[0]["link"]["challenge_id"] == "c-1"
+
+    @pytest.mark.parametrize(
+        ("worker", "served"),
+        [
+            (_worker("g", ["gpu_queue"], gpu_type="nvidia-l4", gpu_sandbox=_size(8, 2)), True),
+            (_worker("g", ["gpu_queue"], gpu_type="nvidia-t4", gpu_sandbox=_size(8, 2)), False),
+            (_worker("g", ["gpu_queue"], gpu_type=None, gpu_sandbox=_size(8, 2)), False),
+            (_worker("g", ["cpu_queue"], gpu_type="nvidia-l4", cpu_sandbox=_size(8, 2)), False),
+        ],
+    )
+    def test_a_gpu_stage_needs_a_live_worker_of_its_gpu_type(self, worker, served):
+        machine = _machine(gpu_type="nvidia-l4")
+        ev = evaluate(_readings(workers=[worker, _scorer()], machines=[machine]))
+        assert ("ENVIRONMENT_NO_WORKER" in _codes(ev)) is not served
+
+    def test_a_stage_before_its_start_is_a_warning(self):
+        ev = evaluate(_readings(machines=[_machine(in_window=False)]))
+        assert _codes(ev)["ENVIRONMENT_NO_WORKER"] == "warning"
+
+    def test_no_warning_without_workers_or_without_heartbeats(self):
+        assert "ENVIRONMENT_NO_WORKER" not in _codes(
+            evaluate(_readings(machines=[_machine()], uses_workers=False))
+        )
+        assert "ENVIRONMENT_NO_WORKER" not in _codes(
+            evaluate(_readings(machines=[_machine()], broker=None))
+        )
+
+
 def test_task_problem_is_an_error_only_in_an_active_round():
     problem = TaskProblemReading("t-1", "Task", "c-1", "Round", ["ERR_X"], active_round=False)
     ev = evaluate(_readings(task_problems=[problem]))
@@ -621,7 +696,6 @@ def test_jury_projection_keeps_scoring_and_its_own_competitions():
         "alerts": alerts,
         "submissions": _submissions(),
         "workspaces": [{"challenge_id": "mine"}, {"challenge_id": "theirs"}],
-        "gpu_worker_online": False,
         "updated_at": "2026-12-03T12:00:00Z",
         "checks": {},
         "workers": [{"name": "cpu@w1"}],

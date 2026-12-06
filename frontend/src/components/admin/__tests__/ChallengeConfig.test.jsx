@@ -65,8 +65,9 @@ vi.mock('../../ui/ToggleField', () => ({
   ),
 }));
 
-const catalogState = { isError: false, error: null, data: {} };
-const resetCatalog = () => Object.assign(catalogState, { isError: false, error: null, data: {} });
+const catalogState = { isError: false, error: null, data: { available: true } };
+const resetCatalog = () =>
+  Object.assign(catalogState, { isError: false, error: null, data: { available: true } });
 vi.mock('../../../hooks/useEnvironmentQuery', async (importOriginal) => ({
   ...(await importOriginal()),
   useWorkspaceCatalogQuery: () => catalogState,
@@ -89,10 +90,6 @@ const defaultProps = {
   newChallenge: {
     title: '',
     description: '',
-    max_eval_requests: 10,
-    ram_limit_mb: 8192,
-    time_limit_sec: 300,
-    gpu_required: true,
     start_time: '',
     end_time: '',
     is_frozen: false,
@@ -112,9 +109,9 @@ describe('ChallengeConfig', () => {
     expect(screen.getByText('Create New Competition Challenge')).toBeInTheDocument();
   });
 
-  it('renders three toggle labels', () => {
+  it('renders the toggle labels, with no GPU switch', () => {
     render(<ChallengeConfig {...defaultProps} />);
-    expect(screen.getByText('Requires GPU Workers')).toBeInTheDocument();
+    expect(screen.queryByText('Requires GPU Workers')).not.toBeInTheDocument();
     expect(screen.getByText('Double-Blind Evaluation')).toBeInTheDocument();
     expect(screen.getByText('Freeze Leaderboard & Submissions')).toBeInTheDocument();
   });
@@ -129,23 +126,6 @@ describe('ChallengeConfig', () => {
     render(<ChallengeConfig {...defaultProps} handleCreateChallenge={handleCreateChallenge} />);
     fireEvent.submit(screen.getByRole('button', { name: /create/i }));
     expect(handleCreateChallenge).toHaveBeenCalled();
-  });
-
-  it('gpu toggle is checked when gpu_required is true', () => {
-    render(<ChallengeConfig {...defaultProps} />);
-    const gpuCheckbox = screen.getByLabelText('Requires GPU Workers');
-    expect(gpuCheckbox.checked).toBe(true);
-  });
-
-  it('gpu toggle is unchecked when gpu_required is false', () => {
-    render(
-      <ChallengeConfig
-        {...defaultProps}
-        newChallenge={{ ...defaultProps.newChallenge, gpu_required: false }}
-      />,
-    );
-    const gpuCheckbox = screen.getByLabelText('Requires GPU Workers');
-    expect(gpuCheckbox.checked).toBe(false);
   });
 
   it('double blind toggle reflects double_blind prop', () => {
@@ -187,7 +167,6 @@ describe('ChallengeConfig', () => {
       title: 'Test Competition',
       description: 'Test Description',
       max_eval_requests: 10,
-      ram_limit_mb: 8192,
       time_limit_sec: 300,
       start_time: '2026-06-14T12:00',
       end_time: '2026-06-15T12:00',
@@ -195,7 +174,6 @@ describe('ChallengeConfig', () => {
     render(<ChallengeConfig {...defaultProps} newChallenge={filledChallenge} />);
     expect(screen.getByDisplayValue('Test Competition')).toBeInTheDocument();
     expect(screen.getByDisplayValue('10')).toBeInTheDocument();
-    expect(screen.getByDisplayValue('8192')).toBeInTheDocument();
     expect(screen.getByDisplayValue('300')).toBeInTheDocument();
     expect(screen.getByDisplayValue('2026-06-14T12:00')).toBeInTheDocument();
     expect(screen.getByDisplayValue('2026-06-15T12:00')).toBeInTheDocument();
@@ -225,11 +203,9 @@ describe('ChallengeConfig', () => {
       title: 'Comp',
       description: 'Desc',
       max_eval_requests: 5,
-      ram_limit_mb: 4096,
       time_limit_sec: 600,
       start_time: '2026-07-01T08:00',
       end_time: '2026-07-02T18:00',
-      gpu_required: true,
       is_frozen: false,
       double_blind: true,
       timezone: 'Europe/Sofia',
@@ -249,9 +225,6 @@ describe('ChallengeConfig', () => {
     expect(setNewChallenge).toHaveBeenCalledWith(
       expect.objectContaining({ max_eval_requests: 10 }),
     );
-
-    fireEvent.change(screen.getByDisplayValue('4096'), { target: { value: '8192' } });
-    expect(setNewChallenge).toHaveBeenCalledWith(expect.objectContaining({ ram_limit_mb: 8192 }));
 
     fireEvent.change(screen.getByDisplayValue('600'), { target: { value: '300' } });
     expect(setNewChallenge).toHaveBeenCalledWith(expect.objectContaining({ time_limit_sec: 300 }));
@@ -282,9 +255,6 @@ describe('ChallengeConfig', () => {
     const setNewChallenge = vi.fn();
     render(<ChallengeConfig {...defaultProps} setNewChallenge={setNewChallenge} />);
 
-    fireEvent.click(screen.getByLabelText('Requires GPU Workers'));
-    expect(setNewChallenge).toHaveBeenCalledWith(expect.objectContaining({ gpu_required: false }));
-
     fireEvent.click(screen.getByLabelText('Double-Blind Evaluation'));
     expect(setNewChallenge).toHaveBeenCalledWith(expect.objectContaining({ double_blind: false }));
 
@@ -304,8 +274,10 @@ describe('ChallengeConfig', () => {
       await waitFor(() => expect(handleCreateChallenge).toHaveBeenCalled());
       expect(handleCreateChallenge.mock.calls[0][1]).toEqual({
         enabled: true,
-        image_id: '',
+        python_version: '',
+        requirements: '',
         profile_id: '',
+        gpu_type: null,
         workspace_gib: 5,
         auto_publish: false,
         archive_until: null,
@@ -313,7 +285,16 @@ describe('ChallengeConfig', () => {
     });
 
     it('leaves the section out when the platform has no workspaces', async () => {
-      catalogState.data = { available: false, images: [], profiles: [] };
+      catalogState.data = { available: false, python_versions: [], profiles: [], gpu_types: [] };
+      const handleCreateChallenge = vi.fn(async (e) => e.preventDefault());
+      render(<ChallengeConfig {...defaultProps} handleCreateChallenge={handleCreateChallenge} />);
+      fireEvent.submit(screen.getByRole('button', { name: /create/i }));
+      await waitFor(() => expect(handleCreateChallenge).toHaveBeenCalled());
+      expect(handleCreateChallenge.mock.calls[0][1]).toBeUndefined();
+    });
+
+    it('creates the competition without the section while the catalog fails', async () => {
+      Object.assign(catalogState, { isError: true, error: { status: 503 }, data: undefined });
       const handleCreateChallenge = vi.fn(async (e) => e.preventDefault());
       render(<ChallengeConfig {...defaultProps} handleCreateChallenge={handleCreateChallenge} />);
       fireEvent.submit(screen.getByRole('button', { name: /create/i }));
@@ -338,6 +319,32 @@ describe('ChallengeConfig', () => {
         expect(screen.getByTestId('workspace-settings')).toHaveAttribute(
           'data-errors',
           JSON.stringify({ workspace_gib: 'Storage per student must be between 10 and 98 GiB.' }),
+        ),
+      );
+    });
+
+    it('shows refused requirements under their field, naming the line', async () => {
+      const handleCreateChallenge = vi.fn(async (e) => {
+        e.preventDefault();
+        return {
+          code: 'ERR_ENVIRONMENT_REQUIREMENTS_INVALID',
+          error: 'The Python requirements cannot be installed.',
+          field: 'workspace.requirements',
+          reason: 'not_pinned',
+          detail: "'pandas>=2' is not pinned as name==version.",
+          line: 2,
+          package: 'pandas',
+        };
+      });
+      render(<ChallengeConfig {...defaultProps} handleCreateChallenge={handleCreateChallenge} />);
+      fireEvent.submit(screen.getByRole('button', { name: /create/i }));
+      await waitFor(() =>
+        expect(screen.getByTestId('workspace-settings')).toHaveAttribute(
+          'data-errors',
+          JSON.stringify({
+            requirements:
+              'The Python requirements cannot be installed: Line 2 is not an exact pin such as pandas==2.3.3.',
+          }),
         ),
       );
     });

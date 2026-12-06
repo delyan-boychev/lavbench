@@ -16,6 +16,7 @@ import { useReveal } from '../hooks/useReveal';
 import { useMyStatusQuery, taskStatus } from '../hooks/useMyStatusQuery';
 import { useGuide } from '../context/GuideContext';
 import HowThisRoundWorks, { howtoKey } from '../components/challenge/HowThisRoundWorks';
+import { submitPaths } from '../utils/submitPaths';
 
 export default function Home() {
   const { challengeId } = useParams();
@@ -94,7 +95,7 @@ export default function Home() {
                   {isCompetitor && (
                     <WorkspaceCard
                       task={selectedTask}
-                      enabled={Boolean(selectedChallenge.workspaces_enabled)}
+                      enabled={submitPaths(selectedTask).includes('workspace')}
                       timezone={selectedChallenge.timezone || 'UTC'}
                     />
                   )}

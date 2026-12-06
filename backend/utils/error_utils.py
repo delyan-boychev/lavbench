@@ -113,14 +113,23 @@ DEFAULT_ERROR_MESSAGES = {
     "ERR_BASELINE_REQUIRED": "Baseline notebook is required.",
     "ERR_INVALID_METRIC_NAME": "Invalid metric name.",
     "ERR_INVALID_METRIC_CONFIG": "Invalid metrics configuration.",
-    "ERR_INVALID_DOCKER_IMAGE": "Invalid Docker image format.",
-    "ERR_INVALID_APT_PACKAGE": "Invalid APT package name.",
-    "ERR_INVALID_PIP_REQUIREMENT": "Invalid pip requirement.",
     "ERR_INVALID_SELECTED_CELLS": "Each selected cell must be an object with id, type, and source.",
     "ERR_POINTS_INVALID": "Points must be a number with at most 2 decimal places.",
     "ERR_POINTS_OUT_OF_BOUNDS": "Points must be between 0 and 100.",
     "ERR_INVALID_STAGE_ID": "Invalid stage_id for this challenge.",
     "ERR_STAGE_REQUIRED": "Task must be assigned to a stage when the competition has stages.",
+    "ERR_STAGE_HAS_TASKS": (
+        "This stage still has tasks. Move them to another stage or delete them, then delete "
+        "the stage."
+    ),
+    "ERR_TASKS_NEED_STAGE": (
+        "The competition has tasks without a stage. Create a stage for them first: a test "
+        "stage cannot hold them."
+    ),
+    "ERR_FIRST_STAGE_AFTER_START": (
+        "The competition has started, so it cannot get its first stage: its tasks would move "
+        "into a new window."
+    ),
     "ERR_TOO_MANY_FILES": "You can upload a maximum of 5 files per task.",
     "ERR_INVALID_LABELS_SCHEMA": "Invalid labels.parquet schema.",
     "ERR_LABELS_PARSE_FAILED": "Failed to parse labels.parquet.",
@@ -151,7 +160,6 @@ DEFAULT_ERROR_MESSAGES = {
     "ERR_TASK_NOT_FOUND": "Task not found.",
     # tasks.py — problem registry (strict evaluation-readiness blocking)
     "ERR_TASK_FILE_SYNC_FAILED": "Task resource files could not be synchronized to the evaluation worker.",
-    "ERR_TASK_BUILD_FAILED": "The task execution environment could not be built.",
     "ERR_BASELINE_FAILED": "The baseline evaluation failed. The task is not ready.",
     "ERR_TASK_NOT_READY": "This task is not ready for submissions yet.",
     "ERR_TASK_LIMIT_REACHED": "Task limit reached.",
@@ -161,6 +169,7 @@ DEFAULT_ERROR_MESSAGES = {
     "ERR_ENVIRONMENT_NOT_ENABLED": "This task has no workspace.",
     "ERR_ENVIRONMENT_SYNC_FAILED": "The workspaces could not be synchronised with nanoColab.",
     "ERR_ENVIRONMENT_LOCKED": "The workspaces are published, so this can no longer change.",
+    "ERR_ENVIRONMENT_FROZEN": "The environment and compute are frozen: the stage has started or its workspaces are published.",
     "ERR_ENVIRONMENT_NOT_OPEN": "The workspace is not open right now.",
     "ERR_ENVIRONMENT_PREPARING": "The workspace is being prepared. Please try again shortly.",
     "ERR_ENVIRONMENT_FULL": "The workspaces have no free places left.",
@@ -169,8 +178,16 @@ DEFAULT_ERROR_MESSAGES = {
     "ERR_ENVIRONMENT_PACKAGE_EMPTY": "There are no task files to package for the workspaces.",
     "ERR_ENVIRONMENT_PACKAGE_TOO_LARGE": "The workspace package would be {detail}, over the {limit} limit.",
     "ERR_ENVIRONMENT_PACKAGE_FAILED": "The task files could not be prepared for the workspaces.",
-    "ERR_INVALID_WORKSPACE_IMAGE": "Choose an image from the list.",
     "ERR_INVALID_WORKSPACE_PROFILE": "Choose a machine from the list.",
+    "ERR_INVALID_GPU_TYPE": "Choose a GPU from the list.",
+    "ERR_GPU_TYPE_NO_WORKER": "No live evaluation worker has this GPU.",
+    "ERR_INVALID_PYTHON_VERSION": "Choose one of the offered Python versions.",
+    "ERR_ENVIRONMENT_REQUIREMENTS_INVALID": "The Python requirements cannot be installed.",
+    "ERR_ENVIRONMENT_RESOLVE_UNAVAILABLE": "The package index could not be reached to check the requirements. Please try again shortly.",
+    "ERR_ENVIRONMENT_NOT_READY": "The Python environment for this task is not built yet. Please try again once it is ready.",
+    "ERR_ENVIRONMENT_BUILD_FAILED": "The Python environment could not be built. Change the requirements or build it again.",
+    "ERR_ENVIRONMENT_DIGEST_MISMATCH": "nanoColab runs a different image in these workspaces than notebook runs use, so runs wait until both match again.",
+    "ERR_NOTEBOOK_MODE_UNAVAILABLE": "Notebook tasks need nanoColab, which this platform does not use. Use file tasks.",
     "ERR_INVALID_WORKSPACE_SIZE": "The storage per student is outside the allowed range.",
     "ERR_INVALID_ARCHIVE_DATE": "Keep archives until a date after the competition ends, at most 365 days later.",
     "ERR_TASK_FILES_LOCKED": "The workspaces are published, so the task's public files are locked.",
@@ -190,7 +207,12 @@ DEFAULT_ERROR_MESSAGES = {
     "ERR_BASELINE_SUBMISSION_MISMATCH": "The stored baseline_submission.parquet does not match the new labels.parquet: {detail} Upload a matching baseline.",
     "ERR_TASK_FOLDER_TAKEN": "Another task of this stage or competition already uses this folder name.",
     "ERR_TASK_FOLDER_INVALID": "Use lowercase letters, digits and hyphens, at most 40 characters, and not models or datasets.",
-    "ERR_EXTENSION_TOO_LATE": "The workspaces have already closed, so they can no longer be extended.",
+    "ERR_EXTENSION_TOO_LATE": "The end and its grace period have passed, so it can no longer be extended.",
+    "ERR_TIMES_LOCKED": (
+        "The start and end are fixed once it starts or its workspaces are published; "
+        "use Extend to move the end later."
+    ),
+    "ERR_STAGE_LOCKED": "A stage cannot be deleted once it starts or its workspaces are published.",
     "ERR_INVALID_IDLE_SHUTDOWN": "Idle shutdown must be between {min} and {max} minutes, or off.",
     "ERR_IDLE_SHUTDOWN_TEST_STAGE_ONLY": "Only the test stage stops idle workspaces; contest workspaces stay open until the contest ends.",
     # Task evaluation modes and workspace submissions

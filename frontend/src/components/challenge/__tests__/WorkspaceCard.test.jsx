@@ -18,6 +18,12 @@ vi.mock('../../../services/EnvironmentService', () => ({
   },
 }));
 
+// The server clock, here a fixed offset ahead of this computer's
+let mockOffsetMs = 0;
+vi.mock('../../../hooks/useServerClock', () => ({
+  useServerClock: () => ({ serverNow: () => Date.now() + mockOffsetMs }),
+}));
+
 vi.mock('../../../utils/workspaceLaunch', () => ({
   openWorkspaceWindow: vi.fn(),
   postLaunchForm: vi.fn(),
@@ -47,14 +53,14 @@ const environment = (status, overrides = {}) => ({
   folder_name: 'image-classification',
   open_path: 'image-classification/solution.ipynb',
   starts_at: '2027-05-01T09:00:00+03:00',
-  ends_at: '2099-05-01T17:03:00+03:00',
+  closes_at: '2099-05-01T17:03:00+03:00',
   ...overrides,
 });
 
-function renderCard({ enabled = true } = {}) {
+function renderCard({ enabled = true, task = TASK } = {}) {
   return render(
     <QueryClientProvider client={createTestQueryClient()}>
-      <WorkspaceCard task={TASK} enabled={enabled} timezone="Europe/Sofia" />
+      <WorkspaceCard task={task} enabled={enabled} timezone="Europe/Sofia" />
     </QueryClientProvider>,
   );
 }
@@ -101,7 +107,7 @@ describe('WorkspaceCard', () => {
     expect(screen.getByText('Ready')).toBeInTheDocument();
     expect(screen.getByText('image-classification/')).toBeInTheDocument();
     expect(screen.getByTestId('workspace-card')).toHaveTextContent(
-      'Files in image-classification/ · Closes May 1, 2099, 17:03 (Europe/Sofia)',
+      'Files in image-classification/ · Workspace closes at May 1, 2099, 17:03 (Europe/Sofia)',
     );
   });
 
@@ -141,11 +147,44 @@ describe('WorkspaceCard', () => {
     expect(screen.getByText('Unknown')).toBeInTheDocument();
   });
 
+  it('stays open during a freeze and says submissions are paused', async () => {
+    EnvironmentService.getForTask.mockResolvedValue({ ok: true, data: environment('ready') });
+    renderCard({ task: { ...TASK, window: { state: 'frozen' } } });
+    expect(
+      await screen.findByRole('button', { name: 'Open workspace (opens in a new tab)' }),
+    ).toBeEnabled();
+    expect(screen.getByTestId('workspace-submissions-paused')).toHaveTextContent(
+      'Submissions paused',
+    );
+  });
+
+  it('re-checks at the close by the server clock, not this computer', async () => {
+    vi.useFakeTimers();
+    mockOffsetMs = 60 * 60_000;
+    try {
+      const closes = new Date(Date.now() + 30 * 60_000).toISOString();
+      EnvironmentService.getForTask.mockResolvedValue({
+        ok: true,
+        data: environment('ready', { closes_at: closes }),
+      });
+      renderCard();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(EnvironmentService.getForTask).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(EnvironmentService.getForTask).toHaveBeenCalledTimes(2);
+    } finally {
+      mockOffsetMs = 0;
+      vi.useRealTimers();
+    }
+  });
+
   it('drops the button once closed', async () => {
     EnvironmentService.getForTask.mockResolvedValue({ ok: true, data: environment('closed') });
     renderCard();
     expect(await screen.findByText('Closed')).toBeInTheDocument();
-    expect(screen.getByText('Closed May 1, 2099, 17:03 (Europe/Sofia)')).toBeInTheDocument();
+    expect(
+      screen.getByText('Workspace closed at May 1, 2099, 17:03 (Europe/Sofia)'),
+    ).toBeInTheDocument();
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
@@ -244,7 +283,7 @@ describe('WorkspaceCard', () => {
       const past = new Date(Date.now() - 1000).toISOString();
       EnvironmentService.getForTask.mockResolvedValue({
         ok: true,
-        data: environment('ready', { ends_at: past }),
+        data: environment('ready', { closes_at: past }),
       });
       renderCard();
       await vi.advanceTimersByTimeAsync(0);
@@ -256,7 +295,7 @@ describe('WorkspaceCard', () => {
 
       EnvironmentService.getForTask.mockResolvedValue({
         ok: true,
-        data: environment('closed', { ends_at: past }),
+        data: environment('closed', { closes_at: past }),
       });
       await vi.advanceTimersByTimeAsync(5000);
       await vi.advanceTimersByTimeAsync(100);
@@ -274,7 +313,7 @@ describe('WorkspaceCard', () => {
     try {
       EnvironmentService.getForTask.mockResolvedValue({
         ok: true,
-        data: environment('ready', { ends_at: new Date(Date.now() - 1000).toISOString() }),
+        data: environment('ready', { closes_at: new Date(Date.now() - 1000).toISOString() }),
       });
       renderCard();
       await vi.advanceTimersByTimeAsync(5 * 60_000);

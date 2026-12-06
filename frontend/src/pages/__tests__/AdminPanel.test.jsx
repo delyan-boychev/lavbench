@@ -69,10 +69,6 @@ describe('ChallengeConfig — test stage fields', () => {
   const baseChallenge = {
     title: '',
     description: '',
-    max_eval_requests: 10,
-    ram_limit_mb: 8192,
-    time_limit_sec: 300,
-    gpu_required: true,
     start_time: '',
     end_time: '',
     is_frozen: false,

@@ -38,19 +38,34 @@ vi.mock('../../../hooks/useChallengeMutations', () => {
   };
 });
 
-const { mockUpdateStage, mockFinalizeStage } = vi.hoisted(() => ({
-  mockUpdateStage: vi.fn(),
-  mockFinalizeStage: vi.fn(),
-}));
+const { mockCreateStage, mockUpdateStage, mockDeleteStage, mockFinalizeStage, mockExtendEnd } =
+  vi.hoisted(() => ({
+    mockCreateStage: vi.fn(),
+    mockUpdateStage: vi.fn(),
+    mockDeleteStage: vi.fn(),
+    mockFinalizeStage: vi.fn(),
+    mockExtendEnd: vi.fn(),
+  }));
+
+// Toasts are spied on, while confirm stays the provider's dialog
+const { mockShowToast } = vi.hoisted(() => ({ mockShowToast: vi.fn() }));
+vi.mock('../../../context/NotificationsContext', async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    useNotifications: () => ({ ...actual.useNotifications(), showToast: mockShowToast }),
+  };
+});
 
 vi.mock('../../../hooks/useStageMutations', () => {
   const mutation = () => ({ mutateAsync: vi.fn(), isPending: false });
   return {
-    useCreateStage: mutation,
+    useCreateStage: () => ({ mutateAsync: mockCreateStage, isPending: false }),
     useUpdateStage: () => ({ mutateAsync: mockUpdateStage, isPending: false }),
-    useDeleteStage: mutation,
+    useDeleteStage: () => ({ mutateAsync: mockDeleteStage, isPending: false }),
     useFinalizeStage: () => ({ mutateAsync: mockFinalizeStage, isPending: false }),
     useToggleRevealStage: mutation,
+    useExtendEnd: () => ({ mutateAsync: mockExtendEnd, isPending: false }),
   };
 });
 
@@ -62,23 +77,49 @@ vi.mock('../../../services/ApiService', () => ({
   default: { fetch: vi.fn(), get: vi.fn() },
 }));
 
-const catalogState = vi.hoisted(() => ({ isError: false, error: null, data: {} }));
-const resetCatalog = () => Object.assign(catalogState, { isError: false, error: null, data: {} });
+const catalogState = vi.hoisted(() => ({ isError: false, error: null, data: { available: true } }));
+const listState = vi.hoisted(() => ({
+  environments: [],
+  setting_locked: false,
+  environment_locked: false,
+}));
+const listQuery = vi.hoisted(() => ({ failed: false, refetch: () => {} }));
+const resetCatalog = () => {
+  Object.assign(catalogState, { isError: false, error: null, data: { available: true } });
+  Object.assign(listState, { environments: [], setting_locked: false, environment_locked: false });
+  listQuery.failed = false;
+};
 vi.mock('../../../hooks/useEnvironmentQuery', async (importOriginal) => ({
   ...(await importOriginal()),
   useWorkspaceCatalogQuery: () => catalogState,
-  useEnvironmentListQuery: () => ({ data: { environments: [], setting_locked: false } }),
+  useEnvironmentListQuery: () =>
+    listQuery.failed
+      ? { data: undefined, isError: true, refetch: listQuery.refetch }
+      : { data: listState, isError: false },
 }));
 
 vi.mock('../WorkspaceSettingsSection', () => ({
-  default: ({ draft, onChange, errors, reveal, hasStages, settingLocked }) => (
+  default: ({
+    draft,
+    onChange,
+    errors,
+    reveal,
+    hasStages,
+    settingLocked,
+    environmentLocked,
+    listFailed,
+    differences,
+  }) => (
     <div
       data-testid="workspace-settings"
       data-draft={JSON.stringify(draft)}
       data-errors={JSON.stringify(errors)}
+      data-differences={JSON.stringify(differences)}
       data-reveal={String(reveal)}
       data-has-stages={String(hasStages)}
       data-locked={String(settingLocked)}
+      data-environment-locked={String(environmentLocked)}
+      data-list-failed={String(listFailed)}
     >
       <button type="button" onClick={() => onChange({ ...draft, workspace_gib: 30 })}>
         resize work space
@@ -289,6 +330,8 @@ describe('ChallengeList role-based actions', () => {
         reveal_results: false,
       });
       await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      // Extending inside the stage form never saves the form
+      expect(mockUpdateStage).not.toHaveBeenCalled();
     });
 
     it('closes the competition finalize dialog on Cancel', async () => {
@@ -310,12 +353,15 @@ describe('ChallengeList role-based actions', () => {
     const setting = {
       enabled: true,
       auto_publish: false,
-      image_id: 'python-ml',
+      python_version: '3.12',
+      requirements: 'pandas==2.3.3',
       profile_id: 'cpu-compact',
       cpu_cores: 2,
       memory_gib: 8,
+      gpu_type: null,
       workspace_gib: 10,
       archive_until: null,
+      test_stage_differences: [{ stage_title: 'Stage 1', differs: ['packages'] }],
     };
     const withWorkspaces = { ...challenge, workspace: setting };
 
@@ -355,6 +401,25 @@ describe('ChallengeList role-based actions', () => {
       expect(screen.getByRole('textbox', { name: /Title/i })).not.toHaveFocus();
     });
 
+    it('locks the environment fields when every environment is frozen', () => {
+      listState.environment_locked = true;
+      const { header } = renderWith('admin');
+      fireEvent.click(within(header).getByRole('button', { name: 'Edit' }));
+      const section = screen.getByTestId('workspace-settings');
+      expect(section).toHaveAttribute('data-environment-locked', 'true');
+      expect(section).toHaveAttribute('data-locked', 'false');
+    });
+
+    it('keeps the setting locked and says so when the environment list fails', () => {
+      listQuery.failed = true;
+      const { header } = renderWith('admin');
+      fireEvent.click(within(header).getByRole('button', { name: 'Edit' }));
+      const section = screen.getByTestId('workspace-settings');
+      expect(section).toHaveAttribute('data-locked', 'null');
+      expect(section).toHaveAttribute('data-environment-locked', 'null');
+      expect(section).toHaveAttribute('data-list-failed', 'true');
+    });
+
     it('opens the plain Edit form at its first field', () => {
       const { header } = renderWith('admin');
       fireEvent.click(within(header).getByRole('button', { name: 'Edit' }));
@@ -374,21 +439,32 @@ describe('ChallengeList role-based actions', () => {
       const section = screen.getByTestId('workspace-settings');
       expect(JSON.parse(section.getAttribute('data-draft'))).toMatchObject({
         enabled: true,
-        image_id: 'python-ml',
+        python_version: '3.12',
+        requirements: 'pandas==2.3.3',
         profile_id: 'cpu-compact',
+        gpu_type: '',
         workspace_gib: 10,
       });
+      // The section warns about the test stage with what the API computed
+      expect(JSON.parse(section.getAttribute('data-differences'))).toEqual([
+        { stage_title: 'Stage 1', differs: ['packages'] },
+      ]);
       fireEvent.click(screen.getByRole('button', { name: 'resize work space' }));
       saveCompetition();
       await waitFor(() => expect(mockUpdateChallenge).toHaveBeenCalledTimes(1));
-      expect(mockUpdateChallenge.mock.calls[0][0].workspace).toEqual({
+      const body = mockUpdateChallenge.mock.calls[0][0];
+      expect(body.workspace).toEqual({
         enabled: true,
-        image_id: 'python-ml',
+        python_version: '3.12',
+        requirements: 'pandas==2.3.3',
         profile_id: 'cpu-compact',
+        gpu_type: null,
         workspace_gib: 30,
         auto_publish: false,
         archive_until: null,
       });
+      expect(body).not.toHaveProperty('ram_limit_mb');
+      expect(body).not.toHaveProperty('gpu_required');
     });
 
     it('shows a refused value under its field and keeps the form open', async () => {
@@ -410,7 +486,7 @@ describe('ChallengeList role-based actions', () => {
     });
 
     it('sends no workspace section when the platform has no workspaces', async () => {
-      catalogState.data = { available: false, images: [], profiles: [] };
+      catalogState.data = { available: false, python_versions: [], profiles: [], gpu_types: [] };
       mockUpdateChallenge.mockResolvedValue({ ok: true });
       const { header } = renderWith('admin');
       fireEvent.click(within(header).getByRole('button', { name: 'Edit' }));
@@ -490,6 +566,145 @@ describe('ChallengeList role-based actions', () => {
     });
   });
 
+  describe('stage environment and compute', () => {
+    const withSetting = {
+      ...challenge,
+      workspace: { enabled: false, python_version: '3.12', profile_id: 'cpu-compact' },
+    };
+    const row = {
+      id: 'e1',
+      challenge_id: 'c1',
+      stage_id: 's1',
+      stage_title: 'Stage 1',
+      follows_default: true,
+      published_at: null,
+      python_version: '3.12',
+      requirements: 'pandas==2.3.3',
+      profile_id: 'cpu-compact',
+      compute_kind: 'CPU',
+      cpu_cores: 2,
+      memory_gib: 8,
+      gpu_type: null,
+      build: { state: 'READY', error_code: null, error: null, digest: 'sha256:abc' },
+    };
+
+    async function openStage(role = 'admin', environments = [row]) {
+      catalogState.data = {
+        available: true,
+        python_versions: [{ version: '3.12', python: '3.12.16', name: 'Python', default: true }],
+        profiles: [{ id: 'cpu-compact', name: 'CPU Compact', cpu_cores: 2, memory_gib: 8 }],
+        gpu_types: [],
+      };
+      listState.environments = environments;
+      useApp.mockReturnValue({
+        showToast: vi.fn(),
+        confirm: vi.fn(),
+        selectedChallenge: withSetting,
+      });
+      useAdminChallengesQuery.mockReturnValue({
+        data: { items: [withSetting], total: 1, pages: 1 },
+      });
+      const { stageRow } = renderAs(role);
+      fireEvent.click(within(stageRow).getByRole('button', { name: 'Edit' }));
+      await screen.findByTestId('stage-form');
+    }
+
+    it('starts from the stage row and sends nothing while it is unchanged', async () => {
+      mockUpdateStage.mockResolvedValue({ ok: true });
+      await openStage();
+      const section = screen.getByTestId('stage-environment');
+      const toggle = within(section).getByLabelText(
+        "Use the competition's environment and compute",
+      );
+      expect(toggle).toBeChecked();
+      expect(within(section).queryByLabelText(/Requirements/)).not.toBeInTheDocument();
+      expect(within(section).getByText('Built')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+      await waitFor(() => expect(mockUpdateStage).toHaveBeenCalledTimes(1));
+      expect(mockUpdateStage.mock.calls[0][0]).not.toHaveProperty('environment');
+    });
+
+    it("gives the stage its own environment, prefilled from the competition's", async () => {
+      mockUpdateStage.mockResolvedValue({ ok: true });
+      await openStage();
+      const section = screen.getByTestId('stage-environment');
+      fireEvent.click(
+        within(section).getByLabelText("Use the competition's environment and compute"),
+      );
+      const requirements = within(section).getByLabelText(/Requirements/);
+      expect(requirements).toHaveValue('pandas==2.3.3');
+      fireEvent.change(requirements, { target: { value: 'pandas==2.3.3\npyarrow==21.0.0' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+      await waitFor(() => expect(mockUpdateStage).toHaveBeenCalledTimes(1));
+      expect(mockUpdateStage.mock.calls[0][0].environment).toEqual({
+        use_default: false,
+        python_version: '3.12',
+        requirements: 'pandas==2.3.3\npyarrow==21.0.0',
+        profile_id: 'cpu-compact',
+        gpu_type: null,
+      });
+    });
+
+    it('asks before discarding a changed environment', async () => {
+      await openStage();
+      fireEvent.click(screen.getByLabelText("Use the competition's environment and compute"));
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      expect(await screen.findByText('Discard unsaved changes?')).toBeInTheDocument();
+    });
+
+    it('shows refused requirements under their field', async () => {
+      mockUpdateStage.mockRejectedValue({
+        code: 'ERR_ENVIRONMENT_REQUIREMENTS_INVALID',
+        error: 'The Python requirements cannot be installed.',
+        field: 'environment.requirements',
+        reason: 'not_found',
+        detail: 'Because pandaz was not found in the package registry ...',
+        package: 'pandaz',
+      });
+      await openStage();
+      const section = screen.getByTestId('stage-environment');
+      fireEvent.click(
+        within(section).getByLabelText("Use the competition's environment and compute"),
+      );
+      fireEvent.change(within(section).getByLabelText(/Requirements/), {
+        target: { value: 'pandaz==1.0' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+      expect(
+        await within(section).findByText(
+          'The Python requirements cannot be installed: pandaz is not on PyPI.',
+        ),
+      ).toBeInTheDocument();
+      expect(within(section).getByLabelText(/Requirements/)).toHaveAttribute(
+        'aria-invalid',
+        'true',
+      );
+      expect(screen.getByTestId('stage-form')).toBeInTheDocument();
+    });
+
+    it('locks the section when the API marks the stage locked', async () => {
+      await openStage('admin', [{ ...row, locked: true }]);
+      const section = screen.getByTestId('stage-environment');
+      expect(
+        within(section).getByText(
+          'This stage has started or its workspaces are published, so its environment and compute are locked.',
+        ),
+      ).toBeInTheDocument();
+      expect(
+        within(section).getByLabelText("Use the competition's environment and compute"),
+      ).toBeDisabled();
+    });
+
+    it('is hidden from the jury, who may not change it', async () => {
+      mockUpdateStage.mockResolvedValue({ ok: true });
+      await openStage('jury');
+      expect(screen.queryByTestId('stage-environment')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+      await waitFor(() => expect(mockUpdateStage).toHaveBeenCalledTimes(1));
+      expect(mockUpdateStage.mock.calls[0][0]).not.toHaveProperty('environment');
+    });
+  });
+
   describe('stage and competition times', () => {
     // Stored times carry seconds that the minute-precision inputs drop
     const withSeconds = {
@@ -549,6 +764,154 @@ describe('ChallengeList role-based actions', () => {
       await waitFor(() => expect(mockUpdateStage).toHaveBeenCalledTimes(1));
       expect(mockUpdateStage.mock.calls[0][0].end_time).toBe('2026-01-15T03:00');
       expect(mockUpdateStage.mock.calls[0][0]).not.toHaveProperty('start_time');
+    });
+  });
+
+  describe('fixed times after the start or publish', () => {
+    const started = {
+      ...challenge,
+      times_locked: true,
+      can_extend: true,
+      stages: [
+        { ...challenge.stages[0], times_locked: true, can_extend: true },
+        {
+          ...challenge.stages[0],
+          id: 's2',
+          title: 'Stage 2',
+          stage_number: 2,
+          start_time: '2026-01-16T00:00:00Z',
+          end_time: '2026-01-20T00:00:00Z',
+          times_locked: false,
+          can_extend: false,
+        },
+      ],
+    };
+
+    function renderStarted() {
+      useApp.mockReturnValue({ showToast: vi.fn(), confirm: vi.fn(), selectedChallenge: started });
+      useAdminChallengesQuery.mockReturnValue({ data: { items: [started], total: 1, pages: 1 } });
+      return renderAs('admin');
+    }
+
+    it("greys out a started stage's times and Delete, and extends it with a reason", async () => {
+      mockExtendEnd.mockResolvedValue({ ok: true });
+      mockUpdateStage.mockResolvedValue({ ok: true });
+      const { stageRow } = renderStarted();
+      expect(within(stageRow).getByRole('button', { name: 'Delete' })).toBeDisabled();
+      const later = screen.getByText(/Stage 2/).closest('.rounded-xl');
+      expect(within(later).getByRole('button', { name: 'Delete' })).toBeEnabled();
+      fireEvent.click(within(stageRow).getByRole('button', { name: 'Edit' }));
+      expect(await screen.findByLabelText(/End Time/i)).toBeDisabled();
+      expect(screen.getByLabelText(/Start Time/i)).toBeDisabled();
+      const notice = screen.getByText(/Use Extend to move the end later/).parentElement;
+      fireEvent.click(within(notice).getByRole('button', { name: 'Extend' }));
+      const dialog = await screen.findByRole('dialog');
+      fireEvent.change(within(dialog).getByLabelText(/Reason/), {
+        target: { value: 'power cut in room 2' },
+      });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Extend' }));
+      await waitFor(() =>
+        expect(mockExtendEnd).toHaveBeenCalledWith(
+          expect.objectContaining({
+            challengeId: 'c1',
+            stageId: 's1',
+            reason: 'power cut in room 2',
+          }),
+        ),
+      );
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+      await waitFor(() => expect(mockUpdateStage).toHaveBeenCalledTimes(1));
+      expect(mockUpdateStage.mock.calls[0][0]).not.toHaveProperty('end_time');
+    });
+
+    it("greys out a started competition's times and keeps them out of the save", async () => {
+      mockUpdateChallenge.mockResolvedValue({ ok: true });
+      const { header } = renderStarted();
+      fireEvent.click(within(header).getByRole('button', { name: 'Edit' }));
+      expect(screen.getByLabelText(/End Time/i)).toBeDisabled();
+      const notice = screen.getByText(/Use Extend to move the end later/).parentElement;
+      expect(within(notice).getByRole('button', { name: 'Extend' })).toBeInTheDocument();
+      fireEvent.submit(screen.getByRole('button', { name: 'Save Changes' }).closest('form'));
+      await waitFor(() => expect(mockUpdateChallenge).toHaveBeenCalledTimes(1));
+      const body = mockUpdateChallenge.mock.calls[0][0];
+      expect(body).not.toHaveProperty('start_time');
+      expect(body).not.toHaveProperty('end_time');
+    });
+  });
+
+  describe('stages own the tasks', () => {
+    function renderWith(item, confirmed) {
+      const confirm = vi.fn().mockResolvedValue(confirmed);
+      useApp.mockReturnValue({ showToast: vi.fn(), confirm, selectedChallenge: item });
+      useAdminChallengesQuery.mockReturnValue({ data: { items: [item], total: 1, pages: 1 } });
+      useAuth.mockReturnValue({ currentUser: { id: 1, role: 'admin' } });
+      renderWithProviders(<ChallengeList onAddTask={vi.fn()} onEditTask={vi.fn()} />);
+      return confirm;
+    }
+
+    function createStage() {
+      fireEvent.click(screen.getByRole('button', { name: 'Add Stage' }));
+      fireEvent.change(screen.getByLabelText(/Stage Title/i), { target: { value: 'Round 1' } });
+      fireEvent.change(screen.getByLabelText(/Start Time/i), {
+        target: { value: '2026-01-02T00:00' },
+      });
+      fireEvent.change(screen.getByLabelText(/End Time/i), {
+        target: { value: '2026-01-10T00:00' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Create Stage' }));
+    }
+
+    const stageless = {
+      ...challenge,
+      stages: [],
+      tasks: [
+        { id: 't1', title: 'Task 1' },
+        { id: 't2', title: 'Task 2' },
+      ],
+    };
+
+    it('says that the first stage takes the tasks before creating it', async () => {
+      mockCreateStage.mockResolvedValue({ ok: true });
+      const confirm = renderWith(stageless, true);
+      createStage();
+      await waitFor(() => expect(mockCreateStage).toHaveBeenCalledTimes(1));
+      expect(confirm).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: expect.stringContaining('its 2 tasks will move into this stage'),
+        }),
+      );
+    });
+
+    it('creates nothing when the admin keeps the tasks where they are', async () => {
+      const confirm = renderWith(stageless, false);
+      createStage();
+      await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+      expect(mockCreateStage).not.toHaveBeenCalled();
+    });
+
+    it('asks nothing when the competition already has stages', async () => {
+      mockCreateStage.mockResolvedValue({ ok: true });
+      const confirm = renderWith(challenge, true);
+      createStage();
+      await waitFor(() => expect(mockCreateStage).toHaveBeenCalledTimes(1));
+      expect(confirm).not.toHaveBeenCalled();
+    });
+
+    it('shows why a stage with tasks is not deleted', async () => {
+      mockDeleteStage.mockResolvedValue({
+        ok: false,
+        data: { code: 'ERR_STAGE_HAS_TASKS', error: 'This stage still has tasks.', count: 1 },
+      });
+      renderWith(challenge, true);
+      const stageRow = screen.getByText(/Stage 1/).closest('.rounded-xl');
+      fireEvent.click(within(stageRow).getByRole('button', { name: 'Delete' }));
+      await waitFor(() =>
+        expect(mockShowToast).toHaveBeenCalledWith(
+          expect.stringContaining('This stage still has tasks (1)'),
+          'rose',
+        ),
+      );
     });
   });
 });

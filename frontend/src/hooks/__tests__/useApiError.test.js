@@ -85,6 +85,28 @@ describe('useApiError', () => {
     ).toBe('The workspace package is too large: it would hold 2001 files, more than 2000.');
   });
 
+  it('names the requirement line and package a refusal is about', () => {
+    const { result } = renderHook(() => useApiErrorText());
+    expect(
+      result.current({
+        code: 'ERR_ENVIRONMENT_REQUIREMENTS_INVALID',
+        error: 'x',
+        reason: 'not_pinned',
+        line: 3,
+      }),
+    ).toBe(
+      'The Python requirements cannot be installed: Line 3 is not an exact pin such as pandas==2.3.3.',
+    );
+    expect(
+      result.current({
+        code: 'ERR_ENVIRONMENT_REQUIREMENTS_INVALID',
+        error: 'x',
+        reason: 'not_found',
+        package: 'pandaz',
+      }),
+    ).toBe('The Python requirements cannot be installed: pandaz is not on PyPI.');
+  });
+
   it('fills a task problem with the fields stored for its code', () => {
     const { result } = renderHook(() => useTaskProblemText());
     const fields = {

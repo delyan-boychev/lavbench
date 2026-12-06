@@ -1,13 +1,13 @@
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
-import ExtendEnvironmentModal from '../ExtendEnvironmentModal';
+import ExtendEndModal from '../ExtendEndModal';
 
 function renderModal(props = {}) {
   const onSubmit = vi.fn();
   const onClose = vi.fn();
   render(
-    <ExtendEnvironmentModal
+    <ExtendEndModal
       currentEnd="2027-05-01T17:00:00+03:00"
       timezone="Europe/Sofia"
       isPending={false}
@@ -19,7 +19,7 @@ function renderModal(props = {}) {
   return { onSubmit, onClose };
 }
 
-describe('ExtendEnvironmentModal', () => {
+describe('ExtendEndModal', () => {
   it('starts from the current end in the competition time zone', () => {
     renderModal();
     expect(screen.getByRole('dialog')).toHaveTextContent('Move the end later');

@@ -189,6 +189,59 @@ describe('AdminPanel – challenge selection states', () => {
   });
 });
 
+describe('AdminPanel – create competition', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useAuth.mockReturnValue({ currentUser: { id: 1, username: 'admin', role: 'admin' } });
+    useApp.mockReturnValue({ ...baseAppContext });
+    global.EventSource = makeEventSource({});
+  });
+
+  const open = async () => {
+    renderWithProviders(<AdminPanel />);
+    await act(async () =>
+      fireEvent.click(screen.getByRole('button', { name: 'Create Competition' })),
+    );
+  };
+
+  const submit = async (limits = []) => {
+    fireEvent.change(screen.getByLabelText(/^Competition Title/), { target: { value: 'Cup' } });
+    fireEvent.change(screen.getByLabelText(/^Start Time/), {
+      target: { value: '2027-05-01T09:00' },
+    });
+    fireEvent.change(screen.getByLabelText(/^End Time/), {
+      target: { value: '2027-05-02T09:00' },
+    });
+    for (const [label, value] of limits) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    }
+    await act(async () => fireEvent.submit(screen.getByLabelText(/^Competition Title/).form));
+    return api.post.mock.calls.find(([url]) => url === '/challenges')[1];
+  };
+
+  it('starts the run limits empty and leaves them to the server', async () => {
+    await open();
+    for (const label of [/^Daily Limits/, /^Time limit override/]) {
+      expect(screen.getByLabelText(label)).toHaveValue(null);
+      expect(screen.getByLabelText(label)).toHaveAttribute('placeholder', 'Server default');
+    }
+    const body = await submit();
+    expect(body).not.toHaveProperty('max_eval_requests');
+    expect(body).not.toHaveProperty('time_limit_sec');
+    // The switches keep their visible starting state
+    expect(body).toMatchObject({ title: 'Cup', double_blind: true, is_frozen: false });
+  });
+
+  it('sends the run limits the admin fills in', async () => {
+    await open();
+    const body = await submit([
+      [/^Daily Limits/, '4'],
+      [/^Time limit override/, '90'],
+    ]);
+    expect(body).toMatchObject({ max_eval_requests: 4, time_limit_sec: 90 });
+  });
+});
+
 describe('AdminPanel – system status tab', () => {
   beforeEach(() => {
     vi.clearAllMocks();

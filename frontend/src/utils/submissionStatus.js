@@ -9,11 +9,12 @@ export function isPlatformFailure(submission) {
 }
 
 // Platform failures whose verdict has its own note
-const NOTED_PLATFORM_VERDICTS = new Set(['evaluator_error', 'scoring_error']);
+const NOTED_PLATFORM_VERDICTS = new Set(['evaluator_error', 'scoring_error', 'worker_capacity']);
 
 /**
- * The translation key explaining a platform failure: a failing evaluator and an unexpected
- * scoring error have their own notes, every other cause the general one.
+ * The translation key explaining a platform failure: a failing evaluator, an unexpected
+ * scoring error and a worker too small for the stage have their own notes, every other
+ * cause the general one.
  * @param {{ failure_code?: string | null } | null | undefined} submission
  */
 export function platformFailureNoteKey(submission) {

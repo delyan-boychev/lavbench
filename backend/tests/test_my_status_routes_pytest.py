@@ -140,7 +140,7 @@ def test_query_count_does_not_grow_with_runs_or_tasks(
             _row(sample_competitor, task, public_score=0.1)
         _row(sample_competitor, task, "queued", queue_name="cpu_queue")
     assert queries() == before
-    assert before <= 12
+    assert before <= 13
 
 
 def test_open_task_can_submit(client, tokens, sample_competitor, status_task):

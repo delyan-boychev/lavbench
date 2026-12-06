@@ -9,8 +9,8 @@ const EnvironmentService = {
   getCatalog: () => api.get('/environment/images'),
   publish: (challengeId, environmentId) =>
     api.post(`${environmentPath(challengeId, environmentId)}/publish`),
-  extend: (challengeId, environmentId, body) =>
-    api.post(`${environmentPath(challengeId, environmentId)}/extension`, body),
+  retryBuild: (challengeId, environmentId) =>
+    api.post(`${environmentPath(challengeId, environmentId)}/build`),
   getWorkspaces: (challengeId, environmentId) =>
     api.get(`${environmentPath(challengeId, environmentId)}/workspaces`),
   liveUrl: (challengeId) => `/api/challenges/${challengeId}/environment/live`,

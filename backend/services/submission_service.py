@@ -16,11 +16,17 @@ from flask import Response
 from sqlalchemy import and_, func, or_
 
 from config import Config
-from models import Challenge, Stage, Submission, Task, db
-from models.base import uuid7
+from models import Challenge, Environment, Stage, Submission, Task, db
+from models.base import new_id
 from models.submission import ORIGINS
 from services.contest_rules import CLOSED, FROZEN, NOT_STARTED, is_selectable, window_state
-from services.execution import notebook_runner, notebook_runs_available
+from services.execution import notebook_runner
+from services.notebook_mode import (
+    ExecutionEnvironment,
+    execution_environment,
+    notebook_mode_available,
+    notebook_mode_unavailable,
+)
 from services.scoring import new_attempt_id, send_score_job
 from services.submission_status import (
     ACTIVE_STATUSES,
@@ -30,7 +36,7 @@ from services.submission_status import (
     QUEUED,
     transition,
 )
-from services.task_data import problem_fields, readiness_problems
+from services.task_data import problem_fields, readiness_by_task, readiness_problems
 from utils.access import ensure_registered
 from utils.cache_utils import SCORE_QUEUE
 from utils.dates import iso_z, local_day_start_utc, next_local_midnight_utc, utcnow
@@ -91,8 +97,8 @@ def validate_submission_allowed(
             if window.state == CLOSED:
                 return err("ERR_COMPETITION_ENDED", 400)
 
-    if task and not task.is_file_mode and not notebook_runs_available():
-        return err("ERR_NOTEBOOK_RUNS_UNAVAILABLE", 409)
+    if task and not task.is_file_mode and not notebook_mode_available():
+        return notebook_mode_unavailable()
 
     codes = readiness_problems(task) if task else []
     if codes:
@@ -137,16 +143,6 @@ def file_precheck(
     if is_duplicate(user_id, task, sha256):
         return err("ERR_SUBMISSION_DUPLICATE", 409)
     return _check_quotas(user_id, user_role, task, challenge)
-
-
-def resolve_gpu_required(task: Task, challenge: Challenge) -> bool:
-    """The task's GPU flag wins; the challenge's applies only when the task sets none."""
-    # File tasks run no student code, so they never need a GPU
-    if task.is_file_mode:
-        return False
-    if task.gpu_required is not None:
-        return bool(task.gpu_required)
-    return bool(challenge.gpu_required)
 
 
 def quota_counted(query: Any) -> Any:
@@ -359,7 +355,7 @@ def _add_queued_submission(
     origin: str,
 ) -> Submission:
     submission = Submission(
-        id=uuid7(),
+        id=new_id(),
         origin=origin,
         user_id=user_id,
         challenge_id=challenge.id,
@@ -460,10 +456,16 @@ def create_submission(
 
     runner = None if task.is_file_mode else notebook_runner()
     if not task.is_file_mode and runner is None:
-        return err("ERR_NOTEBOOK_RUNS_UNAVAILABLE", 409)
-    gpu_required = resolve_gpu_required(task, challenge)
+        return notebook_mode_unavailable()
+    execution: ExecutionEnvironment | None = None
     # A file goes straight to the score service; a notebook first to its runner
-    queue_name = SCORE_QUEUE if runner is None else runner.queue_for(gpu_required)
+    queue_name = SCORE_QUEUE
+    if runner is not None:
+        resolved = execution_environment(task)
+        if isinstance(resolved, tuple):
+            return resolved
+        execution = resolved
+        queue_name = runner.queue_for(execution.gpu_type is not None)
     priority = STAFF_PRIORITY
     if is_baseline:
         submission = _add_queued_submission(
@@ -524,7 +526,7 @@ def create_submission(
                 challenge,
                 submission,
                 task_files_list=safe_json_loads(task.files, []),
-                gpu_required=gpu_required,
+                execution=execution,
             )
             # The dispatch-time limit and HF ZIP are read back by the watchdog and the routes
             db.session.commit()
@@ -554,15 +556,16 @@ WORKSPACE_PATH = "workspace"
 UPLOAD_PATH = "upload"
 
 
-def submit_paths(task: Task, challenge: Challenge, role: str) -> list[str]:
-    """How the viewer may submit to the task: from the workspace, by upload, or both.
+def submit_paths(task: Task, env: Environment | None, role: str) -> list[str]:
+    """How the viewer may submit to the task, whose owner's environment is ``env``: from the
+    workspace, by upload, or both.
 
     In a workspace round a competitor submits from the workspace, and uploads only while
     the organisers allow emergency uploads; file tasks always need one of the two.
     """
     from services.environment_service import workspaces_on
 
-    in_workspace = workspaces_on(challenge)
+    in_workspace = workspaces_on(env)
     if role in ("admin", "jury"):
         return [WORKSPACE_PATH, UPLOAD_PATH] if in_workspace else [UPLOAD_PATH]
     if not (in_workspace or task.is_file_mode):
@@ -616,6 +619,7 @@ def own_run_fields(
 def my_status(user_id: Any, challenge: Challenge, now: datetime | None = None) -> dict[str, Any]:
     """A competitor's runs left, active runs and queue places, from the same rules as the gate."""
     from services.contest_rules import FINAL_SELECTION_WINDOW, grace_period, scored_runs
+    from services.environment_service import task_environments
     from utils.task_visibility import competitor_visible_tasks
 
     now = now or utcnow()
@@ -626,6 +630,8 @@ def my_status(user_id: Any, challenge: Challenge, now: datetime | None = None) -
     scored = scored_runs(user_id, tasks, challenge)
     resets_at = iso_z(next_local_midnight_utc(challenge.timezone, now))
     limit = challenge.max_eval_requests
+    environments = task_environments(tasks)
+    readiness = readiness_by_task(tasks, environments)
     rows = []
     for task in tasks:
         period = periods.get(str(task.id))
@@ -644,7 +650,9 @@ def my_status(user_id: Any, challenge: Challenge, now: datetime | None = None) -
                 "can_submit": block is None,
                 "blocked": block.to_dict() if block else None,
                 "scored_runs": scored[str(task.id)],
-                "submit_paths": submit_paths(task, challenge, "competitor"),
+                "submit_paths": submit_paths(task, environments[str(task.id)], "competitor"),
+                # The readiness gate refuses every submission, so the card says so first
+                "ready": not readiness[str(task.id)],
             }
         )
     queued = (

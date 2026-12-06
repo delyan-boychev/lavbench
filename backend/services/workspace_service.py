@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import json
 import logging
 import time
 import uuid
@@ -18,7 +19,7 @@ from config import Config
 from models import Environment, Submission, User, Workspace, db
 from models.base import decrypt_field
 from services.audit_service import log_action
-from services.environment_service import Owner, user_actor
+from services.environment_service import Owner, closes_at, student_window, user_actor
 from services.nanocolab_client import (
     STAFF,
     STUDENT,
@@ -27,7 +28,7 @@ from services.nanocolab_client import (
     NanoColabError,
 )
 from services.nanocolab_problems import nanocolab_error
-from utils.cache_utils import cache_lock, get_cached, set_cached
+from utils.cache_utils import cache_lock, get_redis_client
 from utils.dates import iso_z, parse_iso_utc, to_tz_iso, utcnow
 from utils.error_utils import err, with_retry_after
 from utils.identity import jury_sees_alias, shows_alias
@@ -87,72 +88,132 @@ class LiveList:
 
 
 def _list_key(external_id: str) -> str:
-    return f"nanocolab:workspaces:{external_id}:list"
+    """A hash: ``head`` holds when and how the list was read, ``u:<external user id>`` a row."""
+    return f"nanocolab:workspaces:{external_id}:rows"
 
 
-def _cached_list(external_id: str) -> dict[str, Any] | None:
-    cached = get_cached(_list_key(external_id))
-    return cached if isinstance(cached, dict) and "fetched_at" in cached else None
+def _field(external_user_id: str) -> str:
+    return f"u:{external_user_id}"
 
 
-def _live(entry: dict[str, Any] | None) -> LiveList:
-    body = (entry or {}).get("body")
-    if not isinstance(body, dict):
-        return LiveList(stale=entry is not None)
-    rows = {
-        str(row["external_user_id"]): row
-        for row in body.get("workspaces") or []
-        if isinstance(row, dict) and isinstance(row.get("external_user_id"), str)
-    }
-    observed = parse_iso_utc((body.get("sources") or {}).get("status_observed_at"))
+def _read(
+    external_id: str, subjects: list[str] | None
+) -> tuple[dict[str, Any] | None, dict[str, dict[str, Any]]]:
+    """The stored head and rows: every row with no ``subjects``, else only theirs."""
+    r = get_redis_client()
+    if r is None:
+        return None, {}
+    key = _list_key(external_id)
+    try:
+        if subjects is None:
+            stored = {k.decode(): v for k, v in r.hgetall(key).items()}
+        else:
+            names = ["head", *map(_field, subjects)]
+            stored = dict(zip(names, r.hmget(key, names), strict=True))
+    except Exception:
+        logger.exception("Cache get error for %s", key)
+        return None, {}
+    raw = stored.pop("head", None)
+    head = json.loads(raw) if raw else None
+    if not isinstance(head, dict) or "fetched_at" not in head:
+        return None, {}
+    rows = {name[2:]: json.loads(value) for name, value in stored.items() if value is not None}
+    return head, rows
+
+
+def _write(external_id: str, head: dict[str, Any], rows: dict[str, dict[str, Any]] | None) -> None:
+    """Store the head and rows in one transaction; ``None`` rows replace only the head."""
+    r = get_redis_client()
+    if r is None:
+        return
+    key = _list_key(external_id)
+    mapping = {"head": json.dumps(head)}
+    for name, row in (rows or {}).items():
+        mapping[_field(name)] = json.dumps(row)
+    try:
+        with r.pipeline(transaction=True) as pipe:
+            if rows is not None:
+                # The old fields of students no longer listed go, freed off the main thread
+                pipe.unlink(key)
+            pipe.hset(key, mapping=mapping)  # type: ignore[arg-type]
+            pipe.expire(key, LIST_KEEP_SECONDS)
+            pipe.execute()
+    except Exception:
+        logger.exception("Cache set error for %s", key)
+
+
+def _live(head: dict[str, Any] | None, rows: dict[str, dict[str, Any]]) -> LiveList:
+    if head is None:
+        return LiveList()
+    observed = parse_iso_utc((head.get("sources") or {}).get("status_observed_at"))
     fresh = observed is not None and (utcnow() - observed).total_seconds() < STATUS_STALE_SECONDS
-    generated = body.get("generated_at")
+    generated = head.get("generated_at")
     return LiveList(
         rows=rows,
         updated_at=generated if isinstance(generated, str) else None,
-        stale=not (entry or {}).get("ok"),
+        stale=not head.get("ok"),
         fresh_status=fresh,
     )
 
 
-def live_workspaces(external_id: str) -> LiveList:
-    """The event's workspace list; call it with no transaction open, since it may ask nanoColab."""
-    cached = _cached_list(external_id)
-    if cached and 0 <= time.time() - float(cached["fetched_at"]) < LIST_FRESH_SECONDS:
-        return _live(cached)
+def live_workspaces(external_id: str, subjects: list[str] | None = None) -> LiveList:
+    """The event's workspace list, or only the rows of ``subjects``; call it with no
+    transaction open, since it may ask nanoColab."""
+    head, rows = _read(external_id, subjects)
+    if head and 0 <= time.time() - float(head["fetched_at"]) < LIST_FRESH_SECONDS:
+        return _live(head, rows)
     client = NanoColabClient.from_config()
     if client is None:
-        return _live(cached)
+        return _live(head, rows)
     # Each page is a call with its own deadline, so the lock covers as many pages as last time
-    known = len(((cached or {}).get("body") or {}).get("workspaces") or [])
+    known = int((head or {}).get("count") or 0)
     lock_ttl = int(Config.NANOCOLAB_TIMEOUT_SECONDS) * (1 + known // WORKSPACE_PAGE) + 5
     with cache_lock(f"nanocolab:workspaces:{external_id}", ttl=lock_ttl) as got:
         if not got:
             # Another request is fetching; until it lands the last copy is the best there is
-            return _live(cached)
+            return _live(head, rows)
         try:
-            entry: dict[str, Any] = {"body": client.list_workspaces(external_id), "ok": True}
+            body = client.list_workspaces(external_id)
         except NanoColabError as exc:
             logger.warning("nanoColab workspace list failed: %s %s", exc.status, exc.code)
-            entry = {"body": (cached or {}).get("body"), "ok": False}
-        entry["fetched_at"] = time.time()
-        set_cached(_list_key(external_id), entry, timeout=LIST_KEEP_SECONDS)
-    return _live(entry)
+            # The rows stay as they were, marked stale
+            failed = {**(head or {"count": 0}), "ok": False, "fetched_at": time.time()}
+            _write(external_id, failed, None)
+            return _live(failed, rows)
+        listed = {
+            str(row["external_user_id"]): row
+            for row in body.get("workspaces") or []
+            if isinstance(row, dict) and isinstance(row.get("external_user_id"), str)
+        }
+        fetched = {
+            "fetched_at": time.time(),
+            "ok": True,
+            "generated_at": body.get("generated_at"),
+            "sources": body.get("sources") or {},
+            "count": len(listed),
+        }
+        _write(external_id, fetched, listed)
+    if subjects is not None:
+        listed = {name: listed[name] for name in subjects if name in listed}
+    return _live(fetched, listed)
 
 
 def _remember(external_id: str, rows: dict[str, dict[str, Any]]) -> None:
     """Put the rows an action changed into the shared copy, so every page sees them at once."""
-    cached = _cached_list(external_id)
-    body = (cached or {}).get("body")
-    if not cached or not isinstance(body, dict):
+    r = get_redis_client()
+    if r is None or not rows:
         return
-    kept = [
-        row
-        for row in body.get("workspaces") or []
-        if isinstance(row, dict) and row.get("external_user_id") not in rows
-    ]
-    body["workspaces"] = kept + list(rows.values())
-    set_cached(_list_key(external_id), cached, timeout=LIST_KEEP_SECONDS)
+    key = _list_key(external_id)
+    try:
+        if not r.hexists(key, "head"):
+            return
+        with r.pipeline(transaction=True) as pipe:
+            changed = {_field(name): json.dumps(row) for name, row in rows.items()}
+            pipe.hset(key, mapping=changed)  # type: ignore[arg-type]
+            pipe.expire(key, LIST_KEEP_SECONDS)
+            pipe.execute()
+    except Exception:
+        logger.exception("Cache set error for %s", key)
 
 
 # ── State and actions ──
@@ -387,7 +448,7 @@ def workspace_list(env: Environment, owner: Owner, viewer_role: str) -> dict[str
             }
         )
     viewer = Viewer(role=viewer_role, staff_names=staff_names() if admin else {})
-    ended = utcnow() >= owner.ends_at
+    ended = utcnow() >= closes_at(env, owner)
     # Before publish nanoColab has no workspaces, and after the end every row is closed
     due = bool(env.is_published) and not ended
     external_id = owner.external_id
@@ -447,7 +508,7 @@ def targets(
             Workspace.user_id.in_([student.id for student in students]),
         )
     }
-    ended = utcnow() >= owner.ends_at
+    ended = utcnow() >= closes_at(env, owner)
     found = {
         str(student.id): Target(
             env_id=env.id,
@@ -467,8 +528,9 @@ def targets(
     if any(not item.workspace_id for item in found.values()):
         # A contest's roster creates workspaces before anyone opens them
         external_id = owner.external_id
+        unopened = [item.subject for item in found.values() if not item.workspace_id]
         end_db_transaction()
-        live = live_workspaces(external_id)
+        live = live_workspaces(external_id, unopened)
     answer: dict[str, Target | ErrorResult] = {}
     for user_id in map(str, user_ids):
         item = found.get(user_id)
@@ -574,8 +636,8 @@ def _restart(
     )
 
 
-def _live_row(item: Target, live: LiveList | None = None) -> dict[str, Any]:
-    row = (live if live is not None else live_workspaces(item.external_id)).rows.get(item.subject)
+def _live_row(item: Target, live: LiveList) -> dict[str, Any]:
+    row = live.rows.get(item.subject)
     if row:
         return copy.deepcopy(row)
     return {"workspace_id": item.workspace_id, "external_user_id": item.subject}
@@ -590,7 +652,7 @@ def _act(
     by_student: bool = False,
 ) -> Acted | ErrorResult:
     """Call nanoColab with no transaction open, then audit the action, share the changed row
-    with every page and return it as this viewer sees it."""
+    with the student's and the staff's pages and return it as this viewer sees it."""
     if by_student:
         viewer = Viewer(role="competitor")
     else:
@@ -603,7 +665,9 @@ def _act(
         done = work(client)
     except NanoColabError as exc:
         return nanocolab_error(exc)
-    row = _live_row(item)
+    # Only this student's row and the list's head, not the whole event
+    live = live_workspaces(item.external_id, [item.subject])
+    row = _live_row(item, live)
     done.patch(row)
     _remember(item.external_id, {item.subject: row})
     log_action(
@@ -616,8 +680,8 @@ def _act(
         reason=reason or None,
     )
     db.session.commit()
-    publish_environment_update(item.challenge_id)
-    live = live_workspaces(item.external_id)
+    # The student's own pages and the staff's, not every page of the competition
+    publish_environment_update(item.challenge_id, user_id=item.user_id)
     view = live_view(
         row,
         opened=item.opened,
@@ -781,7 +845,7 @@ def bulk(
     with ThreadPoolExecutor(max_workers=bulk_concurrency()) as pool:
         outcomes = dict(zip([i.subject for i in ready], pool.map(call, ready), strict=True))
     # One read of the shared list for every row, not one per student
-    live = live_workspaces(external_id)
+    live = live_workspaces(external_id, [item.subject for item in ready])
     results = []
     changed: dict[str, dict[str, Any]] = {}
     for user_id, item in items.items():
@@ -819,13 +883,13 @@ def bulk(
 
 def student_workspace(env: Environment, owner: Owner, user_id: Any) -> dict[str, Any] | None:
     """The student's own live state and actions inside the window, and any open staff access."""
-    if not env.is_published or not owner.start <= utcnow() < owner.ends_at:
+    if student_window(env, owner) != "open":
         return None
     opened = Workspace.query.filter_by(environment_id=env.id, user_id=user_id).first() is not None
     external_id = owner.external_id
     timezone = owner.challenge.timezone or "UTC"
     end_db_transaction()
-    live = live_workspaces(external_id)
+    live = live_workspaces(external_id, [subject(user_id)])
     view = live_view(
         live.rows.get(subject(user_id)),
         opened=opened,

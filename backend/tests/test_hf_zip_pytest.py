@@ -22,7 +22,7 @@ from tests.helpers.hf import CONFIG, hf_zip_bytes
 
 
 @pytest.fixture
-def store(app, tmp_path, monkeypatch):
+def store(app, tmp_path, monkeypatch, nanocolab_limits):
     uploads = tmp_path / "uploads"
     uploads.mkdir()
     monkeypatch.setitem(app.config, "UPLOAD_FOLDER", str(uploads))
@@ -219,7 +219,7 @@ def test_a_shared_folder_with_other_bytes_fails_the_build_by_sha256(
     assert not os.listdir(store / "packages")
 
 
-def test_large_entries_are_written_as_zip64(tmp_path, monkeypatch):
+def test_large_entries_are_written_as_zip64(tmp_path, monkeypatch, nanocolab_limits):
     monkeypatch.setattr(zipfile, "ZIP64_LIMIT", 100)
     source = _write(tmp_path / "big.bin", b"x" * 500)
     entries = [environment_package.file_entry("one/big.bin", source)]

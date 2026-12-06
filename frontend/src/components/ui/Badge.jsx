@@ -55,6 +55,14 @@ const ICON = {
   env_unknown: CircleHelp,
   env_not_open: CalendarClock,
   env_closed: Lock,
+  build_none: Clock,
+  build_waiting: Hourglass,
+  build_queued: Clock,
+  build_building: Loader2,
+  build_testing: Loader2,
+  build_ready: CircleCheck,
+  build_failed: CircleX,
+  build_unknown: CircleHelp,
   origin_cells: Code,
   origin_workspace: Laptop,
   origin_emergency_upload: Upload,
@@ -79,6 +87,15 @@ const ICON = {
   killed: CircleX,
   final_selection: Star,
 };
+
+const SPINNING = new Set([
+  'running',
+  'running_inference',
+  'upload_checking',
+  'upload_removing',
+  'build_building',
+  'build_testing',
+]);
 
 const CONFIG = {
   completed: {
@@ -163,6 +180,40 @@ const CONFIG = {
   env_closed: {
     style: 'border-slate-500/40 bg-slate-800/60 text-slate-400',
     key: 'badge.env_closed',
+  },
+  // The build of an environment image, from LavBench's request to nanoColab's result
+  build_none: {
+    style: 'border-slate-500/40 bg-slate-800/60 text-slate-400',
+    key: 'badge.build_none',
+  },
+  build_waiting: {
+    style: 'border-slate-500/40 bg-slate-800/60 text-slate-400',
+    key: 'badge.build_waiting',
+  },
+  build_queued: {
+    style: 'border-amber-500/30 bg-amber-500/10 text-amber-400',
+    key: 'badge.build_queued',
+  },
+  build_building: {
+    style: 'border-indigo-500/30 bg-indigo-500/10 text-indigo-400',
+    key: 'badge.build_building',
+  },
+  build_testing: {
+    style: 'border-cyan-500/30 bg-cyan-500/10 text-cyan-400',
+    key: 'badge.build_testing',
+  },
+  build_ready: {
+    style: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400',
+    key: 'badge.build_ready',
+  },
+  build_failed: {
+    style: 'border-rose-500/30 bg-rose-500/10 text-rose-400',
+    key: 'badge.build_failed',
+  },
+  // A state this version does not know, never shown as "not built"
+  build_unknown: {
+    style: 'border-amber-500/30 bg-amber-500/10 text-amber-400',
+    key: 'badge.build_unknown',
   },
   // How a submission arrived; the emergency path stands out for the jury
   origin_cells: {
@@ -289,6 +340,16 @@ const CONFIG = {
 };
 
 /**
+ * How a submission arrived, for staff; a baseline has its own badge and a row without an
+ * origin none.
+ * @param {{ origin?: string | null }} props
+ */
+export function OriginBadge({ origin }) {
+  const status = `origin_${origin}`;
+  return CONFIG[status] ? <Badge status={status} /> : null;
+}
+
+/**
  * @param {{ status: string, label?: string, title?: string }} props `label` replaces the default text, e.g. with a percentage
  */
 export default function Badge({ status, label = '', title }) {
@@ -304,9 +365,7 @@ export default function Badge({ status, label = '', title }) {
       className={`text-[10px] font-bold px-2 py-0.5 rounded-full border inline-flex items-center gap-1 leading-none whitespace-nowrap ${cfg.style}`}
     >
       {StatusIcon && (
-        <StatusIcon
-          className={`w-3 h-3 ${['running', 'running_inference', 'upload_checking', 'upload_removing'].includes(status) ? 'animate-spin' : ''}`}
-        />
+        <StatusIcon className={`w-3 h-3 ${SPINNING.has(status) ? 'animate-spin' : ''}`} />
       )}
       {label || (cfg.key ? t(cfg.key) : status?.toUpperCase())}
     </span>

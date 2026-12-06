@@ -1,6 +1,6 @@
 # Administrator Portal Complete Guide
 
-Welcome to the LavBench Platform Administrator Portal. This guide details every aspect of configuring, managing, and maintaining the platform, executing worker nodes, configuring security rules, building task Docker images, and implementing custom evaluator scripts.
+Welcome to the LavBench Platform Administrator Portal. This guide details every aspect of configuring, managing, and maintaining the platform, executing worker nodes, configuring security rules, setting up the Python environment that notebooks run in, and implementing custom evaluator scripts.
 
 ## Initial Setup
 
@@ -33,7 +33,7 @@ It prints the credentials and writes them to `admin_credentials.txt` in the root
 ## Table of Contents
 
 1. [Challenge and Stage Lifecycle Management](#1-challenge-and-stage-lifecycle-management)
-2. [Sandbox Customization and Image Build Error Remediation](#2-sandbox-customization-and-image-build-error-remediation)
+2. [Python Environment, Compute and the Sandbox](#2-python-environment-compute-and-the-sandbox)
 3. [Hugging Face Data: One ZIP per Task](#3-hugging-face-data-one-zip-per-task)
 4. [AST Code Security and Dynamic Metrics Engine](#4-ast-code-security-and-dynamic-metrics-engine)
 5. [Custom Evaluator Scripts Logic and Baseline Verification](#5-custom-evaluator-scripts-logic-and-baseline-verification)
@@ -56,6 +56,27 @@ Competitions on LavBench are structured around **Stages** (e.g., *Qualification 
 - **Timeframes**: Dedicated `start_time` and `end_time` deadlines per stage.
 - **Task Allocations**: Specific machine learning tasks assigned to the stage.
 - **Stage Navigation**: Competitors switch between active stages using the stage selector tab bar.
+
+### Stages and Tasks
+
+A competition without stages holds its tasks itself. Once it has a stage, the test stage included, every task belongs to one stage:
+
+- The task editor shows **Competition Stage** only then, and it is required. With exactly one stage that is not the test stage, that stage is chosen for you.
+- When the competition already has tasks, **Add Stage** for its first stage asks "Move the tasks into this stage?": **Create and move** creates the stage and moves every task of the competition into it.
+- Add the first stage before the competition starts. Once it has started, a competition without stages cannot get one: "The competition has started, so it cannot get its first stage: its tasks would move into a new window." (`ERR_FIRST_STAGE_AFTER_START`). A competition that already has a stage can get more stages after its start.
+- A test stage cannot be the first stage while the competition has tasks: "The competition has tasks without a stage (N). Create a stage for them first: a test stage cannot hold them." (`ERR_TASKS_NEED_STAGE`). Add a regular stage first, then the test stage.
+- A stage that still has tasks cannot be deleted: "This stage still has tasks (N). Move them to another stage or delete them, then delete the stage." (`ERR_STAGE_HAS_TASKS`). To move a task, choose another **Competition Stage** in its editor. The same applies when you clear **Test Stage Start (optional)** and **Test Stage End (optional)** in the competition form: delete the test stage's warm-up task first.
+
+### Fixed Times and Extend
+
+Before a stage or the competition starts, you can change its start and end freely. Once it has started, or its workspaces are published, its times are fixed:
+
+- In the stage or competition form, **Start Time** and **End Time** are greyed out with "The start and end are fixed once it starts or its workspaces are published. Use Extend to move the end later." and an **Extend** button. This holds with or without workspaces. A save that changes them anyway is refused with the same message (`ERR_TIMES_LOCKED`).
+- The test stage's times in the competition form are fixed the same way once the test stage starts: "The test stage has started or its workspaces are published, so its times are fixed."
+- **Delete** on a stage that has started or is published is disabled: "A stage cannot be deleted once it starts or its workspaces are published." (`ERR_STAGE_LOCKED`).
+- After the end and its grace period, the form says "The start and end are fixed, and the end and its grace period have passed." and has no **Extend**.
+
+To give more time, click **Extend** in the form (or, with workspaces, on the stage in **Workspaces**, [section 10](#10-student-workspaces-nanocolab)). The dialog **Move the end later** asks for the **New end**, in the competition's time zone, and a **Reason** of 8 to 2000 characters, which the audit log keeps. Extend works until the end plus the grace period; after that it is refused with "The end and its grace period have passed, so it can no longer be extended." (`ERR_EXTENSION_TOO_LATE`). A stage cannot end after the competition: extend the competition first ("Stage timeline must be within competition bounds."). The jury can extend a stage too, but not the competition.
 
 ### Lifecycle States
 
@@ -88,6 +109,11 @@ Challenge export creates a portable ZIP containing `challenge.json` and task fil
 Imports are rejected when any limit is exceeded. Validation also rejects duplicate member names
 or normalized targets, encrypted or special-file entries, absolute/traversal/backslash paths,
 unexpected archive layouts, a missing `challenge.json`, and unsafe task-file extensions.
+Without evaluation workers or nanoColab, an archive with notebook tasks is refused
+(`ERR_NOTEBOOK_RUNS_UNAVAILABLE` or `ERR_NOTEBOOK_MODE_UNAVAILABLE`), as creating a notebook task is. The import
+takes the Python version, the requirements, the machine and the GPU from the archive, and nanoColab checks
+them as on a save; student workspaces start off. An archive without them, or with a task without a valid
+folder name, is refused. In an archive with stages, every task needs one of its stages.
 
 The export leaves each task's Hugging Face ZIP out; `challenge.json` records its SHA-256, size and
 folders. An imported task shows "The Hugging Face data was not included in the import. Upload the
@@ -102,7 +128,7 @@ Every form with several fields opens as an editor in place of the list: **Edit**
 - Saving, **Cancel** or **Back** returns to the list at the button that opened the editor.
 - With unsaved changes, **Back**, **Cancel** or another tab of the admin sidebar asks "Discard unsaved changes?": **Discard changes** leaves the form, **Keep editing** stays. The browser also warns before you leave the page.
 - When a save fails, the form jumps to the first field with a problem and shows the message under it: a missing required field, an invalid email or a check made by the server.
-- The task editor starts with **Evaluation mode** (see [section 11](#11-task-evaluation-modes-and-workspace-submissions)). A notebook task has five tabs: **General**, **Evaluation**, **Sandbox**, **Environment** and **Files**; a file task runs no code and has no **Sandbox** tab, and its **Environment** tab holds only the Hugging Face data. A failed save first opens the tab that holds the field, for example **Environment** for an invalid Docker image, or **Files** for a missing baseline notebook, shown under its drop zone. A missing `labels.parquet` or `baseline_submission.parquet` does not block the save: it shows under **Task Problems** until the file is uploaded. Until `labels.parquet` is uploaded (and, for a file task, `baseline_submission.parquet`), the task refuses every submission, staff test runs included ("This task is not ready for submissions yet."); nothing is recorded and no quota is used. Only the baseline still runs.
+- The task editor starts with **Evaluation mode** (see [section 11](#11-task-evaluation-modes-and-workspace-submissions)). A notebook task has five tabs: **General**, **Evaluation**, **Sandbox**, **Environment** and **Files**; a file task runs no code and has no **Sandbox** tab, and its **Environment** tab holds only the Hugging Face data. A failed save first opens the tab that holds the field, for example **Sandbox** for an invalid time limit, or **Files** for a missing baseline notebook, shown under its drop zone. A missing `labels.parquet` or `baseline_submission.parquet` does not block the save: it shows under **Task Problems** until the file is uploaded. Until `labels.parquet` is uploaded (and, for a file task, `baseline_submission.parquet`), the task refuses every submission, staff test runs included ("This task is not ready for submissions yet."); nothing is recorded and no quota is used. Only the baseline still runs.
 
 ### The Upload List
 
@@ -133,7 +159,7 @@ A removal row has no size or progress bar. It shows **Waiting** (with **Cancel**
 - While files upload, **Back**, **Cancel** or closing the browser tab asks first ("Stop the uploads?"). **Close and cancel** stops the files not yet finished; the files already uploaded stay with the task. **Keep uploading** stays in the editor.
 - A data file may be up to `TASK_FILE_MAX_BYTES` (10 GiB by default); a larger one fails with the limit in its message.
 
-A new competition starts in your browser's time zone and with **GPU** off; change either in the form before you save.
+A new competition starts in your browser's time zone; change it in the form before you save.
 
 The optional test stage must end before the competition starts. A test stage that ends later is refused before anything is saved, with the message under **Test Stage End (optional)**.
 
@@ -141,16 +167,125 @@ The forms that are always open (the **Create Competition** tab, **Manual Competi
 
 ---
 
-## 2. Sandbox Customization and Image Build Error Remediation
+## 2. Python Environment, Compute and the Sandbox
 
-To safeguard worker nodes and guarantee fair hardware access, every machine learning task specifies resource limits, system packages, and container isolation settings.
+Every notebook run, the baselines included, runs in a Python environment that nanoColab builds, on the compute of the task's stage. The student workspaces of that stage use the same environment and compute, so a notebook behaves the same in both. There is one environment and one compute setting per stage, or per competition when it has no stages. A task keeps only its time limit.
 
-### Hardware Allocations
+### Notebook Tasks Need nanoColab
 
-- **RAM Limit (MB)**: Defines the Docker container memory limit (`--memory`). If competitor code exceeds this footprint, the process is instantly terminated by the kernel Out-Of-Memory (OOM) killer.
-- **Time Limit (Seconds)**: Wall-clock runtime cap for execution inside the container. Exceeding this triggers a `TIMEOUT EXPIRED` failure.
-- **GPU Required**: Boolean flag routing execution tasks to dedicated hardware acceleration GPU worker queues.
-- **CPU Cores (`--cpus`)**: Number of CPU cores allocated per container (configured via `CPU_CORES_PER_TASK` / `GPU_CORES_PER_TASK` in `worker.env`).
+nanoColab builds every notebook environment, and evaluation workers run the notebooks ([section 8](#scoring-and-evaluation-workers)). A platform without nanoColab (`NANOCOLAB_API_URL` is empty) therefore offers file tasks only, as one without evaluation workers does:
+
+- The competition and stage forms show no environment fields.
+- **Evaluation mode** in the task editor offers only **File**, with "Notebook tasks need evaluation workers and nanoColab, and this platform lacks one of them, so tasks are file tasks: students submit the Parquet their notebook writes."
+- An existing notebook task shows the problem under **Task Problems** and takes no submissions.
+- A notebook submission, also to a notebook task created earlier, is refused with "Notebook tasks need nanoColab, which this platform does not use. Use file tasks." (`ERR_NOTEBOOK_MODE_UNAVAILABLE`).
+- There are no workspaces either, so students upload a file task's `submission.parquet` and `solution.ipynb` only while the task's **Allow the emergency upload (nanoColab outage)** is on ([section 11](#emergency-uploads-during-a-nanocolab-outage)).
+
+### Setting Up the Competition's Environment and Compute
+
+1. Open **Admin Panel** → **Create Competition**, or **Manage Competitions & Tasks** → **Edit** on the competition. The section **Python environment and compute** is part of the form, above **Student workspaces**.
+2. Choose the **Python version**. nanoColab offers one Python base per minor version, for example Python 3.12 (the default) and Python 3.13.
+3. Choose the **Machine**, one of nanoColab's CPU profiles with its vCPUs and memory, for example "CPU Compact (2 vCPU, 8 GiB memory)". The machine nanoColab marks as its default is chosen for you. A model must fit in the machine's memory, so pick a larger machine for bigger models. Every graded run gets exactly this machine's memory and CPU cores, so an evaluation worker must have room for it (see [Limits of a Run](#limits-of-a-run)).
+4. Choose a **GPU** only when the models need one. **No GPU** is the default. The list offers only the GPU types nanoColab offers and a live evaluation worker has (`WORKER_GPU_TYPE`, [section 8](#scoring-and-evaluation-workers)); the field is hidden when there is none. A GPU no live worker has is refused with "No live evaluation worker has this GPU, so graded runs could not use it. Start a worker with this GPU (WORKER_GPU_TYPE), or choose another." When a saved GPU is no longer available, the list shows it as "(unavailable now)" with "No live evaluation worker has this GPU now, or nanoColab no longer offers it. Graded runs end as platform errors until a worker with it connects."
+5. Fill in **Requirements**, one exact pin per line (see [Requirements](#requirements) below). Notebooks write `submission.parquet`, so include `pandas` and `pyarrow` (or another Parquet writer).
+6. Click **Create Competition** or **Save Changes**.
+
+A new competition starts with nanoColab's default Python version and machine, no requirements and student workspaces off. Until nanoColab has checked them, for example while it cannot be reached when you create the competition, the badge says "Machine not checked yet" and its notebook tasks are not ready; saving the competition again once nanoColab answers checks them.
+
+If the choices cannot load from nanoColab, the section says "Could not load the environment choices from nanoColab, so they cannot be changed now. Saving keeps the current environment; a new competition gets the default one once nanoColab can check it, and its notebook tasks are not ready until then." and **Retry** asks again. Other fields of the form still save. If the list of the competition's environments cannot load, the section says "The environments could not be loaded, so the environment and workspace settings cannot be changed now." with **Retry**.
+
+Every stage starts with this environment and compute, the test stage included. A stage that keeps it follows your later changes until it starts or its workspaces are published.
+
+### Requirements
+
+- One exact pin per line: `name==version`, for example `pandas==2.3.3`. Extras are allowed (`pandas[parquet]==2.3.3`), and so are blank lines and `#` comments.
+- Not allowed: version ranges such as `pandas>=2`, options such as `-r` or `--index-url`, URLs or paths, and environment markers such as `; python_version < "3.13"`.
+- At most 200 packages.
+- PyTorch CPU builds are pinned with `+cpu`, for example `torch==2.9.0+cpu`. `torch`, `torchvision` and `torchaudio` pinned this way come from the PyTorch CPU index; every other package comes from PyPI.
+- Every package needs a wheel for Linux x86_64 and the chosen Python version. Nothing is built from source.
+- nanoColab installs `ipykernel`, `jupyterhub` and `jupyterlab` in every environment, at fixed versions. Leave them out; a pin on another version of one of them is a conflict.
+
+### What Happens When You Save
+
+1. LavBench checks each line.
+2. It resolves the pins, together with nanoColab's own packages, into a lock: every package at one version with its hashes, wheels only, for Linux x86_64 and the chosen Python. This takes at most `ENVIRONMENT_RESOLVE_TIMEOUT_SECONDS` (120 s).
+3. It sends the lock to nanoColab, which checks it again and queues the build.
+4. The form saves. The build runs in the background, and its badge shows how far it is (see [Build States](#build-states)).
+
+A changed Python version or changed requirements need nanoColab and `https://pypi.org` to be reachable. Other edits of the form save while they are down. The same Python version and lock always give the same image, so stages with the same choice share one build.
+
+### Environment Errors
+
+A refused value is shown under its field:
+
+| Message | Cause |
+| :--- | :--- |
+| "The Python requirements cannot be installed: ..." | A line breaks a rule or the pins do not resolve (`ERR_ENVIRONMENT_REQUIREMENTS_INVALID`). The message names the line or the package: not an exact pin, a pip option, a URL or a path, an environment marker, a package listed twice, too many packages, a package or version that is not on PyPI, no wheel for Linux x86_64 and this Python version, pins that conflict with each other or with nanoColab's packages, a lock larger than nanoColab can build, or a lock nanoColab refused. |
+| "The requirements could not be checked: ... Please try again shortly." | The package index did not answer, or checking took too long (`ERR_ENVIRONMENT_RESOLVE_UNAVAILABLE`). Nothing is saved; try again. |
+| "Choose one of the offered Python versions." | nanoColab does not offer that Python version (`ERR_INVALID_PYTHON_VERSION`). |
+| "Machine must be one of: ..." | The machine is not one nanoColab offers (`ERR_INVALID_WORKSPACE_PROFILE`). |
+| "Choose a GPU from the list." | The GPU is not one nanoColab offers (`ERR_INVALID_GPU_TYPE`). |
+| "The workspace service is unavailable. Please try again shortly." | nanoColab did not answer while you changed the Python version or the requirements (`ERR_NANOCOLAB_UNAVAILABLE`). |
+
+### Build States
+
+The build is shown as a badge next to the environment, with the Python version, the machine and the GPU, for example "Python 3.12 · CPU Compact (2 vCPU, 8 GiB memory)", or "Machine not checked yet" until nanoColab has confirmed the machine. You see it in three places: under the fields of **Python environment and compute** (one line per stage, or one for the whole competition), in a stage's **Environment and compute** section, and on each stage in the **Workspaces** view.
+
+| Badge | Meaning |
+| :--- | :--- |
+| **Not built yet** | No environment is saved yet. |
+| **Waiting to build** | LavBench asks nanoColab again at its next sync, within a minute (`NANOCOLAB_SYNC_INTERVAL_SECONDS`), for example while nanoColab's builders are busy. |
+| **Build queued** | nanoColab accepted the build and waits for a free builder. |
+| **Building** | nanoColab installs the packages. |
+| **Testing the build** | nanoColab checks the built image. |
+| **Built** | The image is ready for notebook runs and workspaces. |
+| **Build failed** | The build failed; nanoColab's message is shown under it. |
+| **Unknown build state** | The page received a build state it does not know, for example right after an update of LavBench. Reload the page; if it stays, tell the operator. |
+
+When an image becomes **Built**, LavBench runs the baselines of the stage's notebook tasks again, and their results settle whether each task is ready ([section 5](#5-custom-evaluator-scripts-logic-and-baseline-verification)). A notebook task is ready only once its environment is built and nanoColab has confirmed its machine. Until then:
+
+- the task shows "The Python environment for this task is not built yet. Please try again once it is ready." under **Task Problems** (`ERR_ENVIRONMENT_NOT_READY`), and every notebook submission to it is refused, staff test runs included; students see "This task is not ready for submissions yet.";
+- the baseline waits and runs once the image is built;
+- the stage's workspaces cannot be published: the status chip stays **Preparing** ([section 10](#10-student-workspaces-nanocolab)).
+
+### When a Build Fails
+
+1. Read the message under the badge: "The Python environment could not be built. Change the requirements or build it again.", followed by nanoColab's details.
+2. If the requirements caused it, change them and save, before the stage starts. The changed requirements get a new build.
+3. Otherwise, for example after a temporary fault at nanoColab, click **Build again**. Only administrators see it. It also works once the stage has started, since the requirements stay the same.
+
+A failed build stays failed until you do one of the two. While it does, a stage with workspaces shows the status chip **Problem** with the same message, and **Publish** is refused (`ERR_ENVIRONMENT_BUILD_FAILED`).
+
+After a nanoColab upgrade that changes its own packages, you do not need to save again: LavBench resolves the same requirements once more against nanoColab's new packages and builds them. If they no longer resolve, the build fails with a code such as `REQUIREMENTS_CONFLICT` and the resolver's reason; change the requirements, or click **Build again** once the cause is fixed.
+
+If nanoColab loses the image of a stage whose workspaces are not published yet, LavBench builds it again by itself: the badge goes back to **Waiting to build**.
+
+### Stage Environment and Compute
+
+A stage can have its own Python version, requirements, machine and GPU, for example a final round on a larger machine. Only administrators can change it.
+
+1. Create the stage first: the section appears when you edit a saved stage.
+2. In **Manage Competitions & Tasks**, click **Edit** on the stage. The section **Environment and compute** says "A stage starts with the competition's. Give it its own until the stage starts or its workspaces are published."
+3. Turn off **Use the competition's environment and compute**. **Python version**, **Machine**, **GPU** and **Requirements** appear, filled in with the competition's.
+4. Change what the stage needs and click **Save Changes**. The stage's environment is checked and built as above; its badge shows the build.
+5. To go back, turn **Use the competition's environment and compute** on again and save.
+
+- A stage's environment, image and compute freeze when the stage starts or its workspaces are published, whichever comes first, so every run of the stage uses the same environment. The section then says "This stage has started or its workspaces are published, so its environment and compute are locked.", and a change is refused on the field you changed with "The environment and compute are frozen: the stage has started or its workspaces are published." (`ERR_ENVIRONMENT_FROZEN`).
+- A change to the competition's **Python environment and compute** no longer reaches a stage that has started. Once every stage has started or is published, those fields are locked with "Every stage has started or is published, so the environment and compute are locked." The workspace settings below them stay editable until the workspaces are published.
+- In the **Workspaces** view, each stage says "Uses the competition's environment and compute" or "Has its own environment and compute".
+
+### Test Stage and Contest Stages
+
+Students should practise on what the contest uses. While the test stage's environment or compute differs from a contest stage's, **Python environment and compute** shows "The test stage's environment or compute differs from these contest stages, so students would practise on something else:" with a line per contest stage and what differs, for example "Round 1: Python version, packages, compute". To clear it, give the test stage the same environment and compute, or let both use the competition's.
+
+The warm-up task that comes with a new test stage reads its data with pandas and writes `submission.parquet`, so the test stage's environment needs `pandas` and `pyarrow`.
+
+### Limits of a Run
+
+- **Time:** the task's own limit, **Override Timeout Limit (sec)** in the task editor's **Sandbox** tab, whose hint says "Memory, CPU and GPU come from the stage's environment and compute". A run that exceeds it ends with `TIMEOUT EXPIRED`.
+- **Memory and CPU cores** come from the stage's machine, exactly, so a notebook behaves as in the workspace. A worker whose sandbox is smaller (`CPU_RAM_PER_TASK_GB` / `GPU_RAM_PER_TASK_GB` and `CPU_CORES_PER_TASK` / `GPU_CORES_PER_TASK` in `worker.env`) refuses the run: its log says "Error: The stage's notebooks run with ... ; the worker that took this run gives ... This is a platform problem, so the run does not count.", it ends as **Platform error** and does not count against the student. Raise the worker's limits or choose a smaller machine; **System status** warns about a stage no worker can run (`ENVIRONMENT_NO_WORKER`, see the alerts under [System Status](#system-status)). Code that uses more memory than the machine has is ended by the kernel's out-of-memory killer.
+- **GPU:** a run whose stage has a GPU goes to `gpu_queue` and gets one GPU; only a worker whose `WORKER_GPU_TYPE` is the stage's GPU type runs it, any other refuses it as above. Every other notebook run goes to `cpu_queue`. File tasks run no code, use no image and always go to `cpu_queue`.
+- **Image:** the run takes its stage's image and compute when it is sent to the queue, and the submission records the image's digest (`environment_digest` in the submission's API details, for administrators and the jury). The worker pulls the image by that digest (see [section 8](#8-worker-authentication-cli-setup-and-sse-telemetry)); a failed pull is a platform failure (**Platform error**) and does not count against the student.
 
 ### Sandbox Isolation Security
 
@@ -158,33 +293,21 @@ Competitor code runs within a hardened, zero-trust Docker container enforcing th
 
 | Parameter | Purpose |
 | :--- | :--- |
+| `--user 65534` | The code runs as the unprivileged user `nobody`, never as root. |
 | `--network none` | Completely disables container networking — prevents data exfiltration and external downloads. |
 | `--cap-drop ALL` | Drops all Linux kernel capabilities — blocks raw sockets, `mount()`, `ptrace()`, and privilege escalation. |
 | `--read-only` | Mounts the root filesystem as read-only — competitor code cannot alter system libraries or binaries. |
 | `--no-new-privileges` | Prevents process privilege escalation via SUID binaries. |
 | `--tmpfs /tmp:noexec,nosuid,size=128m` | Provides a memory-backed, size-capped temporary directory that cannot execute binaries or fill host storage. |
-| `--memory-swap` = RAM Limit | Disables disk swap — prevents memory footprint evasion. |
+| `--memory-swap` = memory limit | Disables disk swap — prevents memory footprint evasion. |
 | `--pids-limit 64` | Restricts total process count to mitigate fork bombs. |
 | `--ulimit nofile=256:256` | Caps open file descriptor counts. |
-| `--storage-opt size` | Mandatory size cap for the container root writable layer (default `8g`, `WORKER_SANDBOX_STORAGE_OPT`). Evaluation fails closed unless the Docker storage driver supports per-container quotas (for example XFS with `pquota`). The separate disposable anonymous volume at `/app` is not covered by this quota. |
+| `--storage-opt size` | Mandatory size cap for the container root writable layer (default `8g`, `WORKER_SANDBOX_STORAGE_OPT`). Evaluation fails closed unless the Docker storage driver supports per-container quotas (for example XFS with `pquota`). The separate disposable volume at `/app` is not covered by this quota. |
 | Output collection caps | `MAX_COLLECT_BUFFER_BYTES` / `MAX_EXTRACT_MEMBER_BYTES` (default 512 MB) cap how much output is pulled back from the sandbox. Oversized archives and individual members are skipped and logged rather than buffered unbounded on the host — protects the worker from decompression bombs. |
 
-### Docker Image Build Pipeline & Error Troubleshooting
+### Task Files on the Workers
 
-Each task gets a persistent container directory at `TASK_IMAGES_DIR/task_{id}/` containing a generated `Dockerfile` and `requirements.txt`. The container image is tagged `lavbench_task_{task_id}` and built automatically when task settings change. Every run checks its worker's image against the task's current settings, so a package or base image change reaches every worker, also one that built the task before. While one run builds the image, other runs on that worker wait for it (up to 15 minutes, `IMAGE_BUILD_WAIT_SECONDS`) instead of failing.
-
-#### Image Build Error Taxonomy:
-1. **Base Image Failure**: The specified `base_docker_image` repository tag does not exist or fails registry authentication.
-2. **APT Package Failure**: Invalid Ubuntu `apt_packages` names (e.g. typos or deprecated package names) cause `apt-get install` errors.
-3. **Pip Dependency Failure**: Incompatible Python `pip_requirements` or version conflicts cause `pip install` resolution errors.
-4. **Disk Space Exhaustion**: If the worker host falls below `MIN_BUILD_DISK_GB` (5 GB), task image compilation is aborted.
-
-#### Inspecting & Resolving Build Errors:
-1. Open **Admin Panel** → **Manage Competitions & Tasks** and click **Edit Config** on the failing task.
-2. The **Environment** tab of the task editor shows a **Task Problems** banner listing every machine-readable problem code (e.g. `ERR_TASK_BUILD_FAILED`, `ERR_BASELINE_FAILED`) with a human-readable explanation.
-3. Fix the base image, APT package string, or Pip requirements on the **Environment** tab and click **Save Changes**.
-4. Saving a change to the base image, packages, task files or evaluator code changes the image's configuration hash, so the next build (the baseline run that follows the change, or the next submission) builds a fresh image. A successful build removes the remaining build-family codes automatically; baseline problems clear when the baseline evaluation completes.
-5. **Re-uploading a task file (or `labels.parquet`) under the same filename always replaces the previous copy**: the platform stores uploads under unique `saved_name`s, so the worker cache detects the change, re-syncs the new bytes into `TASK_IMAGES_DIR/task_{id}/data` (snapshotted into the per-run sandbox at `/app/data` at launch) and re-bakes the image — students always see the current file, never a stale copy.
+Each worker keeps a cache of every task's public files under `TASK_CACHE_DIR/task_{id}/data` and copies it into the run directory `/app/data` when a run starts. **Re-uploading a task file (or `labels.parquet`) under the same filename always replaces the previous copy**: the platform stores uploads under unique `saved_name`s, so the worker cache detects the change and syncs the new bytes; students always see the current file, never a stale copy. A file sync that fails sets `ERR_TASK_FILE_SYNC_FAILED` under **Task Problems**, and the next run that gets past that step clears it. Labels never reach a worker: the server scores every run.
 
 ---
 
@@ -205,7 +328,7 @@ zip -r hf-data.zip models datasets
 - Every file must sit under `models/<org>/<name>/` or `datasets/<org>/<name>/`, and the ZIP must hold at least one such file. Anything else is refused, and the message names the offending path.
 - Hidden files and folders (any path part that starts with `.`, such as `.cache/huggingface/` or `.gitattributes`) are skipped, not refused. The editor shows how many were skipped.
 - Entries must be plain files, stored or deflated, without encryption or links.
-- Every model must fit in the workspace memory and, for a notebook task, in the task's RAM limit.
+- Every model must fit in the memory of the stage's machine, which the workspaces and the notebook runs share ([section 2](#2-python-environment-compute-and-the-sandbox)).
 
 ### Uploading, Replacing and Removing
 
@@ -251,8 +374,8 @@ Before any submission is queued for execution, the server executes static applic
    task-period quota accounting. **No submission entry is created and no quota is consumed.**
    Baseline runs and platform failures (`detailed_status` `failed_infra`: the submission could
    not be enqueued, no worker took it within 6 hours, its worker was lost, or the worker could
-   not sync task files or the task's `labels.parquet`, get a GPU, reach Docker, build the image
-   or finish within the Celery time limit) never count either. The limits are described in
+   not sync task files or the task's `labels.parquet`, get a GPU, reach Docker, pull the
+   environment image or finish within the Celery time limit) never count either. The limits are described in
    [Submission Limits](#submission-limits).
 
 ### Submission Limits
@@ -263,7 +386,10 @@ Two limits apply to every competitor, and a run is accepted only when both allow
    of runs each competitor may send to each task per day. Every task has its own allowance: with
    a limit of 5 and three tasks, a competitor may send 5 runs to each task. The count resets at
    midnight in the competition's time zone. A refused run creates nothing, and the server sends
-   the limit and the time it resets (`ERR_DAILY_LIMIT_REACHED`).
+   the limit and the time it resets (`ERR_DAILY_LIMIT_REACHED`). In **Create Competition**,
+   **Daily Limits (Submissions/day)** and **Time limit override (sec)** start empty with the
+   placeholder "Server default": left empty, the server applies its defaults, which **Edit** then
+   shows.
 2. **Rolling limit per task.** A task may also set a maximum number of runs per period of hours
    (`max_submissions_per_period` per `submission_period_hours`). It counts the runs of the last
    hours of that period, not a calendar day, and frees a run when the oldest one leaves the
@@ -482,12 +608,12 @@ Through the API, an administrator sends the script as the `evaluator_script` fil
 ### Baseline Solution Testing (`is_baseline`)
 
 Each task's baseline notebook is evaluated automatically to verify the task:
-- A baseline run is queued when the task is created and whenever its environment, files or scoring change; there is no manual toggle. Several changes in a row (a save, then its file uploads) give one run, about 60 seconds after the last change.
+- A baseline run is queued when the task is created, whenever its files or scoring change, and when its stage's environment image has been built; there is no manual toggle. Until the image is built, a notebook task's baseline waits for it. Several changes in a row (a save, then its file uploads) give one run, about 60 seconds after the last change.
 - Baseline runs are queued at priority 0, like admin and jury test runs, ahead of every competitor submission.
 - Baseline runs never count toward any quota.
 - Every way a baseline run ends settles the task the same way: the worker report, the score on the server, a run no worker picked up, a lost worker, the Celery time limit, **Kill**, or **Clear Queue** while it waits. A completed baseline removes `ERR_BASELINE_FAILED` from the task. A failed, killed or cleared baseline sets it, which blocks competitor submissions; saving the task queues a new baseline run.
 - A baseline that ends with a platform failure (`detailed_status` `failed_infra`: never picked up, lost worker, GPU, Docker or the Celery time limit) is retried automatically as a new baseline run, at most 2 times (3 attempts in total). Each attempt stays in the submission list with its own logs. After the last retry fails, the task gets `ERR_BASELINE_FAILED`.
-- There is no retry when the task already has another problem code, such as an image build or file sync failure, or when scoring the run failed in the task's evaluator (`evaluator_error`) or in the platform (`scoring_error`), because every run would fail the same way: fix the cause and save the task to queue a new baseline. For `scoring_error` the score worker's log has the traceback. There is no retry either when the queue refused the run (the broker was unavailable): save the task again once the queue is back.
+- There is no retry when the task already has another problem code, such as a file sync failure, or when scoring the run failed in the task's evaluator (`evaluator_error`) or in the platform (`scoring_error`), because every run would fail the same way: fix the cause and save the task to queue a new baseline. For `scoring_error` the score worker's log has the traceback. There is no retry either when the queue refused the run (the broker was unavailable): save the task again once the queue is back.
 - Successfully evaluated baseline solutions populate the downloadable **starter baseline notebook** for competitors and appear as a **Baseline** row on that task's leaderboard tab only, never on the general or stage tabs. The row shows the fixed label "Baseline" and its scores, never the staff account that ran it. It is an unranked reference line placed where its score falls in the task's metric direction (lower-is-better tasks too), so the best competitor is #1 on every tab. It is hidden once the challenge is finalized and results are revealed, because tabs are then ordered by manual points.
 
 ---
@@ -606,12 +732,14 @@ make setup-worker
 
 Update every evaluation worker together with the server: workers on another version do not take every priority of the queue, and the **System status** page marks them **Update needed**.
 
-External workers only run notebooks; they never score. The former `internal` and `both` worker types no longer exist — the internal workers are two services inside Docker Compose: `celery_worker` (`-Q celery,internal`) handles the short system tasks (watchdog, leaderboard recalculation), and `celery_worker_long` (`-Q internal_long`) the long ones (backups, nanoColab syncs), so a backup never delays the leaderboard. Every evaluation worker must run the same LavBench version as the server, because the queue priorities are part of the code. Every evaluation worker consumes `cpu_queue`; a host set up with GPUs (`WORKER_GPU_ID` set) also runs a second worker on `gpu_queue`, with one slot per listed device. The weekly Docker image prune and the daily task-directory sweep go to the `host_maintenance` broadcast queue, which only the CPU worker of each host consumes (`-Q cpu_queue,host_maintenance`), so each host cleans up after itself once and `cpu_queue` and `gpu_queue` carry only evaluations. A host that is offline when a run is sent misses that run; the next daily or weekly run catches up.
+External workers only run notebooks; they never score. The former `internal` and `both` worker types no longer exist — the internal workers are two services inside Docker Compose: `celery_worker` (`-Q celery,internal`) handles the short system tasks (watchdog, leaderboard recalculation), and `celery_worker_long` (`-Q internal_long`) the long ones (backups, nanoColab syncs), so a backup never delays the leaderboard. Every evaluation worker must run the same LavBench version as the server, because the queue priorities are part of the code. Every evaluation worker consumes `cpu_queue`; a host set up with GPUs (`WORKER_GPU_ID` set) also runs a second worker on `gpu_queue`, with one slot per listed device. The weekly Docker image prune (which also removes the environment images the host has not used for `ENVIRONMENT_IMAGE_KEEP_DAYS`, 14 by default) and the daily task-directory sweep go to the `host_maintenance` broadcast queue, which only the CPU worker of each host consumes (`-Q cpu_queue,host_maintenance`), so each host cleans up after itself once and `cpu_queue` and `gpu_queue` carry only evaluations. A host that is offline when a run is sent misses that run; the next daily or weekly run catches up.
 
 The `make setup-worker` wizard guides you through:
 1. **Execution Engine Mode**: Docker sandbox container (recommended) or local environment.
-2. **GPU Configuration**: Select GPU IDs detected via `nvidia-smi`.
-3. **CPU Core Allocation**: Set CPU core limits per task container.
+2. **GPU Configuration**: Select GPU IDs detected via `nvidia-smi`, the GPU type as nanoColab names it (`WORKER_GPU_TYPE`, for example `nvidia-l4`), and the cores and RAM per GPU task.
+3. **CPU Core Allocation**: Set the cores and RAM per CPU task.
+
+The cores and RAM per task are the size of one sandbox, and a hard limit: a notebook run gets exactly its stage's machine, and a worker whose sandbox is smaller than the machine refuses the run as a platform failure ([Limits of a Run](#limits-of-a-run)). Size them for the largest machine your stages use.
 4. **Worker Concurrency**: Auto-calculates optimal worker concurrency based on GPU and CPU availability.
 
 #### Per-Worker Hardening Knobs
@@ -621,8 +749,12 @@ Workers are configured **individually** in `worker.env` — there is no server-s
 | Variable | Purpose |
 | :--- | :--- |
 | `WORKER_GPU_ID` | Comma-separated GPU IDs this worker may use (e.g. `0,1,3`), written by `scripts/setup-worker.sh`. Each GPU run locks one free device in Redis and pins it (`DeviceRequest(device_ids=[...])`), and the host runs one `gpu_queue` slot per listed device. A sandbox never gets every GPU of the host: a GPU run that cannot lock a device (none listed, Redis unavailable, or none free within `GPU_ACQUISITION_TIMEOUT`) ends as a platform failure with the code `gpu_unavailable`, which does not count toward the student's limits, and **System status** shows the worker's problem "no GPU device could be allocated". |
+| `WORKER_GPU_TYPE` | The GPU type of those devices, exactly as nanoColab names it (e.g. `nvidia-l4`), written by `scripts/setup-worker.sh`. The competition and stage forms offer only GPU types a live worker reports, and a GPU run on a worker of another type, or without one, is refused as a platform failure. |
+| `CPU_RAM_PER_TASK_GB`, `CPU_CORES_PER_TASK`, `GPU_RAM_PER_TASK_GB`, `GPU_CORES_PER_TASK` | The memory and cores of one sandbox, for CPU and GPU runs. A run whose stage's machine needs more is refused as a platform failure; it does not count against the student. |
 | `WORKER_SANDBOX_STORAGE_OPT`, `MAX_COLLECT_BUFFER_BYTES`, `MAX_EXTRACT_MEMBER_BYTES` | Per-worker task-execution caps mirroring the server defaults. All are hard limits; the Docker storage driver must enforce `storage-opt`. |
 | `MAX_WORKER_LOG_BYTES` | Rotation threshold for the worker remote log (`worker_remote.log` shipped to the server via `/api/workers/logs`). Default 10 MB. |
+| `ENVIRONMENT_REGISTRY` | The registry nanoColab pushes the environment images to, exactly as nanoColab names its images (locally `localhost:5050/nanocolab`, in the cloud for example a GCP Artifact Registry repository). Required for notebook runs: the worker runs only images pinned by digest under it. |
+| `ENVIRONMENT_REGISTRY_USERNAME`, `ENVIRONMENT_REGISTRY_PASSWORD_FILE` | Optional read-only pull credentials; the password is read from the file. |
 
 The compose `celery_worker` service (system tasks only) runs with `init`, `cap-drop: ALL` plus the minimal `CHOWN`/`SETUID`/`SETGID` capabilities needed to drop privileges to `nobody`, `no-new-privileges`, and memory/CPU caps set via `WORKER_MEM_LIMIT`/`WORKER_CPU_LIMIT`. It never executes untrusted submission code: notebooks run in the eval-worker sandboxes, and custom evaluators in the isolated processes of `celery_score`, which runs with no capabilities, `no-new-privileges` and no Docker socket.
 
@@ -652,7 +784,7 @@ The page has three levels:
 - **Components** say what users feel: **Website and API**, **Scoring** and **Workspaces (nanoColab)**, each **Operational**, **Degraded performance**, **Partial outage** or **Major outage**, with the reasons. Workspaces have no status, and the page says why, while nanoColab is not set up (`NANOCOLAB_API_URL` is empty) or no competition or stage with workspaces is open or within `NANOCOLAB_AUTO_PUBLISH_LEAD_HOURS` of its start.
 - **Checks** say whether each part is healthy: **Database**, **Broker Redis**, **Cache Redis**, **Scheduler**, **Backups**, **Server disk**, **Workers** and **nanoColab** (only when nanoColab is connected). Each shows **OK**, **Warning**, **Error** or **Unknown**, the values read (for example "Last tick 30 seconds ago") and "Reading from ...", the time of that reading: the last scheduler tick, the last database backup, the last nanoColab contact, or the moment of the check. **No reading** means the value could not be read.
 
-Below them are the **Submissions** counts (queued, running of the slots of the evaluation workers and the score worker, the oldest wait, and completions, failures and platform failures in the last 15 minutes), the **Queues** (consumers and waiting runs of `score`, `cpu_queue` and `gpu_queue`, only `score` without evaluation workers, and any other queue a worker reports), the **Workers** (one card per worker with its status, type, queues, version, free disk, last heartbeat, concurrency, CPU cores, RAM, GPU and the last problem) and the **Workspaces** of the competitions. Workers send a heartbeat every 30 seconds (`WORKER_HEARTBEAT_SECONDS`) and count as stale after 90 seconds (`WORKER_HEARTBEAT_STALE_SECONDS`); a worker that stops cleanly removes itself from the list.
+Below them are the **Submissions** counts (queued, running of the slots of the evaluation workers and the score worker, the oldest wait, and completions, failures and platform failures in the last 15 minutes), the **Queues** (consumers and waiting runs of `score`, `cpu_queue` and `gpu_queue`, only `score` without evaluation workers, and any other queue a worker reports), the **Workers** (one card per worker with its status, type, queues, version, free disk, last heartbeat, concurrency, CPU cores, RAM, **Each run gets** (the memory and CPU cores of one sandbox), GPU and the last problem; a GPU worker without `WORKER_GPU_TYPE` shows "GPU, type not set (WORKER_GPU_TYPE)") and the **Workspaces** of the competitions. Workers send a heartbeat every 30 seconds (`WORKER_HEARTBEAT_SECONDS`) and count as stale after 90 seconds (`WORKER_HEARTBEAT_STALE_SECONDS`); a worker that stops cleanly removes itself from the list.
 
 #### Alerts
 
@@ -676,6 +808,7 @@ A link under an alert opens the section to act in: **Open the submission queue**
 | "The workspaces for ... report a problem." | Error | Open the competition's **Workspaces**; the reason is under the chip (section 10). |
 | "The workspaces for ... should be published by now" | Error | The stage has started without a publish. Publish it. |
 | "The workspaces for ... are not ready yet." | Warning | Published workspaces are still preparing, or their status is out of date. Check nanoColab. |
+| "No live evaluation worker can run the notebooks of ... with ... GiB of memory and ... CPU cores per run." (with "on a ... GPU" for a GPU stage) | Error from the stage's start, warning before | No online worker has a sandbox large enough for the stage's machine, or the stage's GPU type. Its runs end as platform errors and do not count. Raise `CPU_RAM_PER_TASK_GB` and `CPU_CORES_PER_TASK` (or `GPU_RAM_PER_TASK_GB`, `GPU_CORES_PER_TASK` and `WORKER_GPU_TYPE`) on a worker, or choose a smaller machine for the stage. The jury of that competition sees this alert too. |
 | "The last backup failed." | Error | Read the backend log and click **Force Backup Now**. The alert clears after a successful backup or after 7 days. |
 | "The backup disk has ... GiB free" | Error | Free space on the backup disk. |
 | "The last database backup is ... min old." | Warning, error after three intervals | Check `celery_beat` and the long-task worker. |
@@ -683,8 +816,8 @@ A link under an alert opens the section to act in: **Open the submission queue**
 | "Worker ... stopped sending heartbeats." | Warning | The worker stopped without a clean shutdown. Check that host. |
 | "Worker ... runs version ...; the server runs ..." | Warning | Update the worker. It still evaluates; this is only a warning. |
 | "Worker ... uses other queue priorities than the server" | Error | Update the worker now: it skips some runs. |
-| "Worker ... has ... GiB of disk free." | Warning below 2 GiB (`STATUS_WORKER_DISK_WARN_GIB`), error below 1 GiB | Free space on that worker (Hugging Face cache, task images). |
-| "Worker ... recently failed a run" | Warning | Its last run failed on the platform: the Hugging Face cache, a file sync, or another platform failure. It clears after the worker's next normal run or after an hour. |
+| "Worker ... has ... GiB of disk free." | Warning below 2 GiB (`STATUS_WORKER_DISK_WARN_GIB`), error below 1 GiB | Free space on that worker (Hugging Face cache, environment images). |
+| "Worker ... recently failed a run" | Warning | Its last run failed on the platform: the Hugging Face cache, a file sync, the pull of the environment image, a stage's machine or GPU the worker cannot give, or another platform failure. It clears after the worker's next normal run or after an hour. |
 | "Task ... in ...: ..." | Error while the competition runs, warning before | The task has a problem under **Task Problems** (section 2). Fix the task. |
 | "The evaluator of task ... in ... failed on ... runs in the last 15 min." | Error | The task's custom evaluator stopped with an error, ran out of time or memory, or returned no valid metric; each run's log says which. Correct the evaluator on the task's **Evaluation** tab, where the self-test checks it before saving. These runs have no score and do not count against the students. The jury of that competition sees this alert too. |
 | "... messages could not be delivered and wait in the dead-letter list." | Warning | Celery tasks that failed for good in the last 24 hours. Read them with `GET /api/admin/dead-letters`. |
@@ -730,7 +863,8 @@ Every sensitive administrative and jury operation is permanently recorded in the
   - Lifecycle state transitions (`finalize`, `archive`, `freeze`).
   - Account creation, CSV user imports, and password resets.
   - Manual score modifications, by jury members or admins.
-  - Workspace environments: **Publish**, **Extend** (with its reason), **Sync** (a problem that appears or clears, shown as **System**) and **Open workspace**, with the student who opened it as the actor. Changes to the **Student workspaces** setting are logged with the competition's **Update**.
+  - **Extend** of a stage or the competition, with the old and new end and the reason, by an administrator or the jury.
+  - Workspace environments: **Publish**, **Sync** (a problem that appears or clears, shown as **System**) and **Open workspace**, with the student who opened it as the actor. Changes to the **Student workspaces** setting are logged with the competition's **Update**.
 
 ### Post-Finalization Score Modification Justifications
 
@@ -759,35 +893,35 @@ Administrators can inspect these audit trails at any time via **Admin Panel** �
 
 When the platform is connected to nanoColab (`NANOCOLAB_API_URL` is set), students can work in a JupyterLab workspace that already holds their task files. Without that connection, no workspace setting or card appears anywhere.
 
-You choose the workspace setting once per competition. Every stage, the test stage included, gets its own workspaces from that setting; a competition without stages uses it directly. Each task gets a folder in the workspace root, named by the task's folder name (from its title, for example `image-classification/`), holding the task's public files and its baseline notebook as `solution.ipynb`. Hidden files such as `labels.parquet` never reach the workspaces.
+You choose the workspace setting once per competition. Every stage, the test stage included, gets its own workspaces from that setting; a competition without stages uses it directly. The workspaces run in the stage's Python environment and on its machine, the same as its notebook runs ([section 2](#2-python-environment-compute-and-the-sandbox)). Each task gets a folder in the workspace root, named by the task's folder name (from its title, for example `image-classification/`), holding the task's public files and its baseline notebook as `solution.ipynb`. Hidden files such as `labels.parquet` never reach the workspaces.
 
 ### Choosing the Setting
 
-1. Open **Admin Panel** → **Create Competition**, or **Manage Competitions & Tasks** → **Edit** on the competition. The **Student workspaces** section is part of the form; **Learn more** in its header opens this section of the guide.
+1. Open **Admin Panel** → **Create Competition**, or **Manage Competitions & Tasks** → **Edit** on the competition. The **Student workspaces** section is part of the form, below **Python environment and compute**; **Learn more** in its header opens this section of the guide.
 2. Turn on **Give students a workspace** and fill in:
-   - **Image**: chosen from nanoColab's catalog. Hover the info icon to see its installed libraries. If the list cannot load, the field says so and **Retry** asks again.
-   - **Machine**: one of the machines nanoColab offers, for example "CPU Compact (2 vCPU, 8 GiB memory)" or "CPU Standard (2 vCPU, 12 GiB memory)". They differ in memory, and a single model must fit in memory, so pick the larger machine for bigger models. When nanoColab lists none, these two are offered.
-   - **Storage per student (GiB)**: the student's own room for files and outputs, 10 GiB by default, from 10 to 100 GiB (the range nanoColab publishes; the task files come on top). The hint under it shows the disk per student with the task files, for example "Disk with task files: 13 GiB", or a range such as "12-15 GiB" when the stages' task files differ. The task files are each stage's package (the tasks' public files, solution notebooks and unpacked Hugging Face data), rounded up to whole GiB and recomputed when tasks change, until publish.
+   - **Storage per student (GiB)**: the student's own room for files and outputs, from 10 to 100 GiB (the range nanoColab publishes; the task files come on top). It starts at 10 GiB, or at the nearest end of that range when 10 GiB falls outside it. The hint under it shows the disk per student with the task files, for example "Disk with task files: 13 GiB", or a range such as "12-15 GiB" when the stages' task files differ. The task files are each stage's package (the tasks' public files, solution notebooks and unpacked Hugging Face data), rounded up to whole GiB and recomputed when tasks change, until publish.
    - **Publish automatically**, if you want it. The line under it says when: by default "24 h before each stage starts", or "24 h before the competition starts" without stages (the lead is `NANOCOLAB_AUTO_PUBLISH_LEAD_HOURS`).
    - **More options** → **Keep archives until**: optional. Left empty, each stage's archives are kept for 30 days after its end. A chosen date must be after the competition ends and at most 365 days later. A refused date opens **More options** and moves the cursor to the field.
 3. Click **Create Competition** or **Save Changes**. The setting is saved with the rest of the form.
 
-The setting applies to every stage; the line under the section title says "Applies to every stage. Published stages keep their settings.", or "Applies to the whole competition." when the competition has no stages. Stages that are not published yet follow later changes; published stages keep the setting they were published with, and the form names them under the storage field, for example "Round 1 is published and keeps 13 GiB". When every stage is published, the section shows "All stages are published, so these settings are locked." (without stages: "The workspaces are published, so these settings are locked.") and its fields are disabled (`ERR_ENVIRONMENT_LOCKED`). While the form is still checking this, the fields stay disabled for a moment. Stages have no setting of their own: the stage form says "Workspaces use the competition's settings." with an **Edit workspace settings** button that opens the competition's form at its **Student workspaces** section.
+The setting applies to every stage; the line under the section title says "Applies to every stage. Published stages keep their settings.", or "Applies to the whole competition." when the competition has no stages. Stages that are not published yet follow later changes; published stages keep the setting they were published with, and the form names them under the storage field, for example "Round 1 is published and keeps 13 GiB". When every stage is published, the section shows "All stages are published, so these settings are locked." (without stages: "The workspaces are published, so these settings are locked.") and its fields are disabled (`ERR_ENVIRONMENT_LOCKED`). While the form is still checking this, the fields stay disabled for a moment. Stages have no workspace setting of their own (only their own environment and compute, [Stage Environment and Compute](#stage-environment-and-compute)): the stage form says "Workspaces use the competition's settings." with an **Edit workspace settings** button that opens the competition's form at its **Student workspaces** section.
 
-Adding the first stage to a competition moves the workspaces from the competition to its stages, and deleting the last stage moves them back. Once a competition without stages has published its workspaces, it can no longer get stages (`ERR_ENVIRONMENT_LOCKED`).
+Adding the first stage to a competition moves its tasks and its workspaces to the stage ([Stages and Tasks](#stages-and-tasks)). The competition's own workspaces, not published yet, are turned off and kept, so deleting the last stage later turns them on again. Once a competition without stages has published its workspaces, it can no longer get stages, the test stage included (`ERR_ENVIRONMENT_LOCKED`), and once it has started it cannot get its first stage (`ERR_FIRST_STAGE_AFTER_START`).
+
+Turning **Give students a workspace** off before publishing keeps the stage's draft at nanoColab, so you can turn the workspaces on again. When a stage (or a competition without stages) ends without being published, LavBench cancels its draft at nanoColab automatically.
 
 ### Publishing
 
 1. On the competition card, click **Workspaces**. The view opens at its top and lists each stage, or the whole competition when it has no stages. **Edit settings** opens the competition's form scrolled to its **Student workspaces** section; **Back** returns to the competition card.
-2. Each stage shows a status chip and one line with its phase, see [Status Chip](#status-chip). The chip updates by itself: **Uploading** with a percentage, then **Preparing**, then **Ready**.
-3. Click **Publish**, or let automatic publishing do it (the line then says "Publishes automatically on ..."). The dialog **Publish Round 1?** (**Publish the workspaces?** for a competition without stages) shows the image and the machine, says when students can open their workspaces ("right away" once the start has passed) and that settings and task files then lock; it starts on **Cancel**. Click **Publish** to confirm. Publishing cannot be undone.
+2. Each stage shows a status chip and one line with its phase, see [Status Chip](#status-chip), and its environment with the build badge ([Build States](#build-states)). The chip updates by itself: **Uploading** with a percentage, then **Preparing**, then **Ready**.
+3. Click **Publish**, or let automatic publishing do it (the line then says "Publishes automatically on ..."). The dialog **Publish Round 1?** (**Publish the workspaces?** for a competition without stages) shows the **Environment** and the **Disk per student**, says when students can open their workspaces ("right away" once the start has passed) and that settings and task files then lock; it starts on **Cancel**. Click **Publish** to confirm. Publishing cannot be undone.
 
-Workspaces open at each stage's start and close at its end plus the grace period. For each stage the view also shows **Open** (the window, its end including the grace period), **Image**, **Machine** (vCPU, memory and disk), **Places** (registered students plus a margin) and **Task folders**; **More details** shows **Keep archives until**.
+Workspaces open at each stage's start and close at its end plus the grace period. For each stage the view also shows **Open** (the window, its end including the grace period), **Disk per student**, **Places** (registered students plus a margin) and **Task folders**; **More details** shows **Keep archives until**.
 
 ### After Publishing
 
-- The stage's workspace settings, its start, the task folder names, the public task files and the baseline are locked. Hidden files (the labels, the baseline submission) and the evaluator can still be replaced by an administrator with a reason, see [section 11](#11-task-evaluation-modes-and-workspace-submissions).
-- To give more time, click **Extend**, choose the **New end** and give a **Reason** of 8 to 2000 characters. It moves this stage's end later and works only before the current end plus the grace period; students keep working until the new end plus the grace period. The reason is saved in the audit log and sent to nanoColab. A refused value is shown under its field.
+- The stage's workspace settings, its environment, image and compute, its start, the task folder names, the public task files and the baseline are locked. Hidden files (the labels, the baseline submission) and the evaluator can still be replaced by an administrator with a reason, see [section 11](#11-task-evaluation-modes-and-workspace-submissions).
+- To give more time, click **Extend**, choose the **New end** and give a **Reason** of 8 to 2000 characters ([Fixed Times and Extend](#fixed-times-and-extend)). It moves this stage's end later and works only before the workspaces close; students keep working until the new end plus the grace period. The close is fixed at publish: a later change of the grace period does not move it. The reason is saved in the audit log and sent to nanoColab. A refused value is shown under its field.
 - **Show student workspaces** lists every registered student: alias and username, **First opened** (or **Not opened**), **Last opened** and the **Latest submission** with its status.
 
 ### Status Chip
@@ -814,25 +948,23 @@ The chip says how ready nanoColab is; under it, "Checked 20 seconds ago" tells h
 | **Uploading** | The task files are being packaged and uploaded. | Wait until **Ready**. |
 | **Preparing** (**Preparing for N min** after publishing) | nanoColab is preparing the workspaces. A red flag and "Preparing is taking longer than expected. Check nanoColab." appear after `NANOCOLAB_PREPARING_ALERT_MINUTES` (10 by default). | Wait until **Ready**; if the flag appears, check nanoColab or contact its team. |
 | **Ready** | Before publishing: ready to publish. After publishing: students can open their workspaces during the window. | Publish, or let automatic publishing do it. |
-| **Problem** | The reason is shown under the chip, with nanoColab's details. | Fix what is shown, often the task files. The next check, within a minute, picks up the fix. |
+| **Problem** | The reason is shown under the chip, with nanoColab's details. | Fix what is shown, often the task files. The next check, within a minute, picks up the fix. For "nanoColab runs a different image in these workspaces than notebook runs use, so runs wait until both match again.", see below. |
 | **Unknown** | The status from nanoColab is out of date; the line under the chip says "Last update ..." | It refreshes by itself; if it stays, check that the workers and the beat scheduler run. Students can still try to open their workspace. |
 
 ### Errors and Troubleshooting
 
-A refused value in **Student workspaces** is shown under its field and in a notification; the overlap and service errors appear as a notification only:
+A refused value in **Student workspaces** is shown under its field and in a notification; the overlap error appears as a notification only. Errors of the environment fields are in [section 2](#environment-errors):
 
 | Message | Cause |
 | :--- | :--- |
-| "Choose an image from the list." | The image is not in nanoColab's catalog (`ERR_INVALID_WORKSPACE_IMAGE`). |
-| "Machine must be one of: CPU Compact, CPU Standard." | The machine is not one nanoColab offers (`ERR_INVALID_WORKSPACE_PROFILE`). |
 | "Storage per student must be between 10 and 100 GiB." | The range is the work space nanoColab accepts per student; it adds the task files on top, so they no longer reduce the maximum (`ERR_INVALID_WORKSPACE_SIZE`). |
 | "Keep archives until a date after the competition ends, at most 365 days later." | The archive date is out of range (`ERR_INVALID_ARCHIVE_DATE`). |
 | "Round 1, Round 2 would have workspaces open at the same time, counting the grace period after each end. A student has one workspace at a time, so leave a gap between them." | Two stages overlap, counting the grace period after each end (`ERR_ENVIRONMENT_OVERLAP`). It is checked when you turn workspaces on, add a stage or move one; move a stage so they leave a gap. |
-| "The workspace service is unavailable" | nanoColab did not answer while you changed the image or machine (`ERR_NANOCOLAB_UNAVAILABLE`). Other edits of the competition still save; try the change again later. |
 
 - **Stuck in Preparing:** the chip flags it after `NANOCOLAB_PREPARING_ALERT_MINUTES`. LavBench cannot fix this itself; check nanoColab.
 - **"The workspaces have no free places left."** The places are the registered students plus a `NANOCOLAB_ATTENDANCE_HEADROOM_PERCENT` margin, fixed at publish. Students registered after publishing use up that margin, so register students before you publish.
-- **Problem** states name their cause: no task files to package, a package too large, more than 16 tasks, a package nanoColab rejected, or a failed sync with nanoColab's message. Fix the tasks; the next check retries.
+- **Problem** states name their cause: no task files to package, a package too large, more than 16 tasks, a package nanoColab rejected, a failed environment build ([When a Build Fails](#when-a-build-fails)), or a failed sync with nanoColab's message. Fix the cause; the next check retries.
+- **"nanoColab runs a different image in these workspaces than notebook runs use, so runs wait until both match again."** (`ERR_ENVIRONMENT_DIGEST_MISMATCH`) nanoColab reports another image for the published workspaces than the one LavBench's notebook runs use. Notebook submissions and baselines of that stage are paused until the two match again; students' workspaces are not affected. LavBench cannot fix this itself: contact the nanoColab operator, who must restore the image the stage was published with. Before publishing, LavBench builds the image again by itself instead.
 
 ---
 
@@ -856,15 +988,15 @@ Once any competitor has submitted to a task, how its runs are scored is fixed, s
 - the public split percentage;
 - the hidden scoring file `labels.parquet` (a new upload or its removal).
 
-The task editor disables these fields and says why. Limits (RAM, time, GPU) and the import rules stay editable, because they change which later runs succeed, not how a run is scored. Rescoring existing runs comes in a later release, so check the metrics, the evaluator and the labels with the baseline and in the test stage, before the first competitor submits.
+The task editor disables these fields and says why. The time limit and the import rules stay editable, because they change which later runs succeed, not how a run is scored. Rescoring existing runs comes in a later release, so check the metrics, the evaluator and the labels with the baseline and in the test stage, before the first competitor submits.
 
 ### Creating a Notebook Task
 
 1. Open **Manage Competitions & Tasks** and click **Add Task** on the competition.
-2. Leave **Evaluation mode** on **Notebook**. Fill in the **Task Title**; the **Workspace folder** is made from the title unless you type one.
-3. Set the scoring in **Evaluation**, the limits, the GPU switch and the import rules in **Sandbox**, and the image in **Environment**. When no GPU worker reports in, "No GPU worker online" appears next to the GPU switch; it blocks nothing, but GPU submissions wait until a GPU worker connects.
+2. Leave **Evaluation mode** on **Notebook**. Fill in the **Task Title**; the **Workspace folder** is made from the title unless you type one. When the competition has stages, choose the **Competition Stage** ([Stages and Tasks](#stages-and-tasks)).
+3. Set the scoring in **Evaluation**, and the time limit and the import rules in **Sandbox**. The Python environment, memory, CPU and GPU come from the task's stage ([section 2](#2-python-environment-compute-and-the-sandbox)).
 4. In **Files**, drop the baseline notebook and the data students need into **Students get these**, and `labels.parquet` into **Hidden: labels, baseline submission**. Models and datasets go in **Environment** as one ZIP ([section 3](#3-hugging-face-data-one-zip-per-task)).
-5. Click **Create Task**. The task is saved with its baseline notebook, then the data files upload in the upload list ([The Upload List](#the-upload-list)). The baseline notebook runs; the task opens for submissions once it completes.
+5. Click **Create Task**. The task is saved with its baseline notebook, then the data files upload in the upload list ([The Upload List](#the-upload-list)). The baseline notebook runs once the stage's environment is **Built** and its machine is checked; the task opens for submissions once it completes.
 
 ### Creating a File Task
 

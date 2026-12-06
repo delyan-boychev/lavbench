@@ -90,6 +90,9 @@ filterwarnings = [
     "ignore::sqlalchemy.exc.SAWarning",
     "ignore::ResourceWarning",
 ]
+markers = [
+    "real_execution_environment: notebook runs need nanoColab and a built environment image",
+]
 
 [tool.coverage.run]
 source = ["."]

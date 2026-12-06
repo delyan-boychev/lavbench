@@ -78,6 +78,7 @@ function withPaths(paths, row = {}) {
           can_submit: true,
           blocked: null,
           submit_paths: paths,
+          ready: true,
           ...row,
         },
       ],
@@ -93,7 +94,7 @@ const cells = [
 
 describe('NotebookSubmit', () => {
   const task = { id: 1, title: 'Task A', folder_name: 'task-a', window: OPEN };
-  const challenge = { id: 10, timezone: 'UTC', window: OPEN };
+  const challenge = { id: 10, timezone: 'UTC', window: OPEN, notebook_runs_available: true };
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -120,6 +121,20 @@ describe('NotebookSubmit', () => {
     expect(screen.getByTestId('submit-closed')).toHaveTextContent(text);
     expect(screen.queryByTestId('notebook-submit')).toBeNull();
   });
+
+  it.each([[{ ...task, evaluation_mode: 'notebook' }], [{ ...task, evaluation_mode: 'file' }]])(
+    'says a task that is not ready refuses submissions before any upload (%o)',
+    (shown) => {
+      withPaths(['workspace', 'upload'], { ready: false });
+      renderWithProviders(<NotebookSubmit task={shown} challenge={challenge} />);
+      expect(screen.getByTestId('task-not-ready')).toHaveTextContent(
+        'This task is not ready for submissions yet.',
+      );
+      expect(screen.queryByTestId('notebook-submit')).toBeNull();
+      expect(screen.queryByTestId('file-submit')).toBeNull();
+      expect(screen.queryByTestId('load-workspace-notebook')).toBeNull();
+    },
+  );
 
   it('accepts runs in the grace period', () => {
     renderWithProviders(
@@ -190,7 +205,7 @@ describe('NotebookSubmit', () => {
     );
     expect(
       screen.getByText(
-        'Notebook submissions are not available: this platform has no evaluation workers to run them. Ask the organisers.',
+        'Notebook submissions are not available: this platform cannot run notebooks. Ask the organisers.',
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText('Upload Jupyter Notebook (.ipynb)')).toBeNull();
@@ -205,6 +220,16 @@ describe('NotebookSubmit', () => {
       />,
     );
     expect(screen.getByTestId('file-submit')).toBeInTheDocument();
+  });
+
+  it('says a task that offers no way to submit, as How this stage works does', () => {
+    withPaths([]);
+    renderWithProviders(<NotebookSubmit task={task} challenge={challenge} />);
+    expect(screen.getByTestId('no-submit-path')).toHaveTextContent(
+      'This task offers no way to submit right now. Ask the organisers.',
+    );
+    expect(screen.queryByTestId('notebook-submit')).toBeNull();
+    expect(screen.queryByText('Upload Jupyter Notebook (.ipynb)')).toBeNull();
   });
 
   describe('upload', () => {

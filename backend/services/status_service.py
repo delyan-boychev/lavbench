@@ -16,18 +16,20 @@ import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func
+from sqlalchemy import and_, exists, func, or_
 
 from config import Config
-from models import Challenge, Environment, Submission, Task, db
+from models import Challenge, Environment, Stage, Submission, Task, db
 from services import status_checks as rules
 from services.execution import notebook_runs_available
 from services.status_checks import (
     CPU_QUEUE,
+    GPU_QUEUE,
     BackupReading,
     DiskReading,
     EnvironmentReading,
     EvaluatorFailureReading,
+    MachineReading,
     NanoColabReading,
     Readings,
     RedisReading,
@@ -208,12 +210,19 @@ def _worker_problems(client: Any, names: list[str]) -> dict[str, dict[str, Any]]
     return problems
 
 
+def _sandbox(value: Any) -> dict[str, int] | None:
+    """A heartbeat's per-run size, or None from a worker too old to report it."""
+    if not isinstance(value, dict):
+        return None
+    size = {key: _number(value.get(key), int) for key in ("memory_gib", "cpu_cores")}
+    return size if None not in size.values() else None
+
+
 def _worker_entry(
     key_name: str, spec: dict[str, Any], now_epoch: float, problem: dict[str, Any] | None
 ) -> dict[str, Any]:
     last_seen = _number(spec.get("last_seen"), float)
     online = last_seen is not None and now_epoch - last_seen < Config.WORKER_HEARTBEAT_STALE_SECONDS
-    gpu_type = spec.get("gpu_type")
     version = spec.get("version") if isinstance(spec.get("version"), str) else None
     return {
         "name": str(spec.get("name") or key_name),
@@ -224,8 +233,10 @@ def _worker_entry(
         "concurrency": _number(spec.get("concurrency"), int),
         "cpu_cores": _number(spec.get("cpu_cores"), int),
         "ram_gb": _number(spec.get("ram_gb"), float),
-        "gpu_type": gpu_type if isinstance(gpu_type, str) and gpu_type != "N/A" else None,
+        "gpu_type": _text(spec.get("gpu_type")) or None,
         "vram_gb": _number(spec.get("vram_gb"), float),
+        "cpu_sandbox": _sandbox(spec.get("cpu_sandbox")),
+        "gpu_sandbox": _sandbox(spec.get("gpu_sandbox")),
         # A worker on another version (or one too old to report it) misses priority lists
         "priority_steps_match": spec.get("priority_steps") == list(EVALUATION_PRIORITY_STEPS),
         "version": version,
@@ -438,11 +449,47 @@ def _environments(now: datetime) -> list[EnvironmentReading]:
                 state=str(status["state"]),
                 fetched_at=iso(_parse_time(status.get("fetched_at"))),
                 alert=bool(status["alert"]),
-                in_window=owner.start - lead <= now < owner.ends_at,
+                in_window=owner.start - lead <= now < envs.closes_at(env, owner),
                 since=iso(_parse_time(status.get("since"))),
             )
         )
     return sorted(readings, key=lambda e: (e.challenge_title, e.stage_title or ""))
+
+
+def _machines(now: datetime) -> list[MachineReading]:
+    """The compute of every owner with notebook tasks that has not ended, in one query."""
+    start = func.coalesce(Stage.start_time, Challenge.start_time)
+    end = func.coalesce(Stage.end_time, Challenge.end_time)
+    owns_task = or_(
+        and_(Environment.stage_id.isnot(None), Task.stage_id == Environment.stage_id),
+        and_(Task.challenge_id == Environment.challenge_id, Task.stage_id.is_(None)),
+    )
+    notebook_tasks = exists().where(owns_task, Task.evaluation_mode == "notebook")
+    rows = (
+        db.session.query(Environment, Challenge.id, Challenge.title, Stage.title, start)
+        .outerjoin(Stage, Environment.stage_id == Stage.id)
+        .join(
+            Challenge, Challenge.id == func.coalesce(Stage.challenge_id, Environment.challenge_id)
+        )
+        # A machine nanoColab has not confirmed yet runs nothing
+        .filter(
+            ~Challenge.is_archived, end > now, notebook_tasks, Environment.cpu_cores.isnot(None)
+        )
+        .all()
+    )
+    return [
+        MachineReading(
+            environment_id=str(env.id),
+            challenge_id=str(challenge_id),
+            challenge_title=str(challenge_title),
+            stage_title=stage_title,
+            cpu_cores=int(env.cpu_cores),
+            memory_gib=int(env.memory_gib),
+            gpu_type=env.gpu_type or None,
+            in_window=owner_start <= now,
+        )
+        for env, challenge_id, challenge_title, stage_title, owner_start in rows
+    ]
 
 
 def _nanocolab_reading(
@@ -596,6 +643,7 @@ def compute_system_status() -> dict[str, Any]:
     markers = _markers(client) if client is not None else {}
     environments = _environments(now) if database_ok else []
     letters = markers.get("letters")
+    uses_workers = notebook_runs_available()
 
     readings = Readings(
         now=now,
@@ -615,7 +663,8 @@ def compute_system_status() -> dict[str, Any]:
         evaluator_failures=_evaluator_failures(now) if database_ok else [],
         dead_letters=_dead_letters(letters, now) if letters is not None else None,
         server_version=BUILD_VERSION,
-        uses_workers=notebook_runs_available(),
+        uses_workers=uses_workers,
+        machines=_machines(now) if database_ok and uses_workers else [],
     )
     evaluation = rules.evaluate(readings)
     alerts = rules.sort_alerts(_track_alerts(client, evaluation.alerts, now))
@@ -642,7 +691,6 @@ def compute_system_status() -> dict[str, Any]:
             }
             for env in environments
         ],
-        "gpu_worker_online": any(w["online"] and "gpu_queue" in w["queues"] for w in workers),
         "server_version": BUILD_VERSION,
         "updated_at": iso(now),
     }
@@ -713,6 +761,15 @@ def _shared_status() -> dict[str, Any]:
         return snapshot
 
 
+def live_gpu_types() -> set[str]:
+    """The GPU types live workers on the GPU queue report, from the cached snapshot."""
+    return {
+        w["gpu_type"]
+        for w in system_status()["workers"]
+        if w["online"] and w["gpu_type"] and GPU_QUEUE in w["queues"]
+    }
+
+
 def server_time() -> str:
     """The server clock with milliseconds, read per request and never cached."""
     return utcnow().isoformat(timespec="milliseconds") + "Z"
@@ -747,6 +804,5 @@ def jury_status(snapshot: dict[str, Any], challenge_ids: set[str]) -> dict[str, 
         "alerts": alerts,
         "submissions": snapshot["submissions"],
         "workspaces": [w for w in snapshot["workspaces"] if w["challenge_id"] in challenge_ids],
-        "gpu_worker_online": snapshot["gpu_worker_online"],
         "updated_at": snapshot["updated_at"],
     }

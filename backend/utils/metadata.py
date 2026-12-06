@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import math
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from config import Config
 from utils.files import task_file_visibility
+
+if TYPE_CHECKING:
+    from services.notebook_mode import ExecutionEnvironment
 
 # Reading the predictions and the labels and the built-in metrics, in either mode
 SCORING_BASE_SECONDS = 120
@@ -51,7 +54,7 @@ def build_submission_metadata(
     challenge: Any,
     submission: Any,
     task_files_list: list[dict[str, Any]],
-    gpu_required: bool,
+    execution: ExecutionEnvironment | None,
     main_server_url: str | None = None,
 ) -> dict[str, Any]:
     time_limit = task.time_limit_sec or challenge.time_limit_sec or Config.DEFAULT_TIME_LIMIT_SEC
@@ -60,6 +63,8 @@ def build_submission_metadata(
     submission.time_limit_snapshot = time_limit
     hf_sha256 = run_hf_zip(task)
     submission.hf_zip_sha256 = hf_sha256
+    # The image the run executes in, recorded so a later rebuild never changes what it used
+    submission.environment_digest = execution.image if execution else None
     # What a worker needs to run the notebook: never labels, the evaluator or how to score
     return {
         "submission_id": submission.id,
@@ -68,11 +73,7 @@ def build_submission_metadata(
         "challenge_id": challenge.id,
         "evaluation_mode": task.evaluation_mode,
         "time_limit": time_limit,
-        "ram_limit": task.ram_limit_mb or challenge.ram_limit_mb or Config.DEFAULT_RAM_LIMIT_MB,
-        "gpu_required": gpu_required,
-        "base_docker_image": task.base_docker_image,
-        "apt_packages": task.apt_packages,
-        "pip_requirements": task.pip_requirements,
+        **(execution.metadata() if execution else {}),
         # The user's code is not embedded: the worker fetches it with a signed request
         "hf_zip_sha256": hf_sha256,
         "hf_zip_size": task.hf_zip_size if hf_sha256 else None,

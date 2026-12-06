@@ -80,4 +80,15 @@ describe('InputField Component', () => {
     expect(input).toHaveAttribute('aria-describedby', message.id);
     expect(screen.queryByText('10 to 98 GiB')).not.toBeInTheDocument();
   });
+  it('writes code in a monospace box without spell checking', () => {
+    const { rerender } = render(
+      <InputField label="Requirements" multiline monospace value="" onChange={() => {}} />,
+    );
+    const box = screen.getByLabelText('Requirements');
+    expect(box).toHaveClass('font-mono');
+    expect(box).toHaveAttribute('spellcheck', 'false');
+    rerender(<InputField label="Requirements" multiline value="" onChange={() => {}} />);
+    expect(screen.getByLabelText('Requirements')).toHaveClass('font-sans');
+    expect(screen.getByLabelText('Requirements')).not.toHaveAttribute('spellcheck');
+  });
 });

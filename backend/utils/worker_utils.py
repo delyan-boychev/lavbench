@@ -108,8 +108,6 @@ def upload_submission_output(metadata: dict[str, Any], path: str) -> bool:
 
 SANDBOX_UID = 65534
 SANDBOX_GID = 65534
-# Working directories run_sandbox mounts a fresh volume on; task images must own each one
-SANDBOX_WORKING_DIRS = ("/app",)
 
 
 def _normalize_seed_tar_member(member: tarfile.TarInfo) -> tarfile.TarInfo:
@@ -159,7 +157,7 @@ def _file_matches(path: str, size_bytes: int | None, sha256: str | None) -> bool
 
 
 def _lock_path(dest: str) -> str:
-    """``<dir>/../.locks/<dir>-<name>.lock``: outside the data dir baked into task images."""
+    """``<dir>/../.locks/<dir>-<name>.lock``: outside the data dir copied into the sandbox."""
     dest_dir, name = os.path.split(dest)
     parent, dir_name = os.path.split(dest_dir)
     return os.path.join(parent, ".locks", f"{dir_name}-{name}.lock")
@@ -264,25 +262,6 @@ def download_file(
             _install_verified(
                 res.iter_content(chunk_size=_DOWNLOAD_CHUNK), dest, size_bytes, sha256, mode
             )
-    return True
-
-
-def copy_file_verified(
-    src: str,
-    dest: str,
-    *,
-    size_bytes: int | None = None,
-    sha256: str | None = None,
-    mode: int = 0o644,
-) -> bool:
-    """Copy a local file into a shared cache under the same lock and checks as a download.
-
-    Returns False when *dest* already held the verified content.
-    """
-    with _file_lock(_lock_path(dest)):
-        if _file_matches(dest, size_bytes, sha256):
-            return False
-        _install_verified(_file_chunks(src), dest, size_bytes, sha256, mode)
     return True
 
 
@@ -440,6 +419,41 @@ def _clear_sandbox_live(attempt_id: str | None) -> None:
             r.delete(sandbox_live_key(attempt_id))
 
 
+def _seed_mount(volume: str, working_dir: str) -> Mount:
+    # No copy-up: the image's own directory there would hand the volume root back to root
+    return Mount(target=working_dir, source=volume, type="volume", no_copy=True)
+
+
+def _own_seed_volume(
+    docker_client: DockerClient,
+    image_tag: str,
+    volume: str,
+    working_dir: str,
+    run_kwargs: dict[str, Any],
+) -> None:
+    """Give the empty seed volume to the sandbox user before the run.
+
+    Environment images do not own the working directory, and put_archive ignores the
+    archive's root entry, so a short root container with only CAP_CHOWN hands it over.
+    The absolute path keeps a package's console script named chown in /usr/local/bin from
+    running as root.
+    """
+    docker_client.containers.run(
+        image=image_tag,
+        entrypoint=["/bin/chown", f"{SANDBOX_UID}:{SANDBOX_GID}", working_dir],
+        user="0:0",
+        network_mode="none",
+        cap_drop=["ALL"],
+        cap_add=["CHOWN"],
+        security_opt=["no-new-privileges:true"],
+        read_only=True,
+        pids_limit=8,
+        mounts=[_seed_mount(volume, working_dir)],
+        labels=run_kwargs["labels"],
+        remove=True,
+    )
+
+
 def run_command_streaming(
     docker_client: DockerClient,
     image_tag: str,
@@ -510,8 +524,6 @@ def run_command_streaming(
     }
     if storage_opt:
         run_kwargs["storage_opt"] = storage_opt
-    if mounts:
-        run_kwargs["mounts"] = mounts
 
     container: Any | None = None
     seed_volume: Any | None = None
@@ -523,7 +535,8 @@ def run_command_streaming(
         # world-accessible modes — the seed dir is host-owned (e.g. 0o700
         # mkdtemp) and the container runs as non-root nobody
         seed_volume = docker_client.volumes.create(labels=run_kwargs["labels"])
-        run_kwargs["volumes"] = {seed_volume.name: {"bind": working_dir, "mode": "rw"}}
+        _own_seed_volume(docker_client, image_tag, seed_volume.name, working_dir, run_kwargs)
+        run_kwargs["mounts"] = [_seed_mount(seed_volume.name, working_dir), *(mounts or [])]
         # A sandbox without an enforceable writable-layer quota can exhaust
         # the worker host, so unsupported storage drivers fail closed
         container = docker_client.containers.create(**run_kwargs)
@@ -531,19 +544,6 @@ def run_command_streaming(
         with tempfile.TemporaryDirectory(prefix="lavbench-seed-") as td:
             tar_path = os.path.join(td, "seed.tar")
             with tarfile.open(tar_path, "w") as tar:
-                # Put_archive ignores metadata on the '.' root entry, so
-                # /app would keep the daemon's root-owned 0o755 mount point
-                # and the non-root sandbox user could not write outputs
-                # A leading '/' entry makes older daemons chown/chmod the
-                # volume root (/app) itself before the seed contents. Newer
-                # daemons ignore it; task images own every directory in
-                # SANDBOX_WORKING_DIRS, which the empty volume inherits
-                root_entry = tarfile.TarInfo("/")
-                root_entry.type = tarfile.DIRTYPE
-                root_entry.mode = 0o777
-                root_entry.uid = SANDBOX_UID
-                root_entry.gid = SANDBOX_GID
-                tar.addfile(root_entry)
                 tar.add(seed_dir, arcname=".", filter=_normalize_seed_tar_member)
             with open(tar_path, "rb") as tf:
                 container.put_archive(working_dir, tf)
@@ -689,6 +689,19 @@ def run_command_streaming(
     return exit_code, stdout_str, stderr_str, process_timeout
 
 
+def sandbox_fits(need: dict[str, Any], size: dict[str, int], gpu_type: str | None) -> bool:
+    """A sandbox of this size, on a worker with this GPU type, gives a run its whole compute.
+
+    The run gets exactly its stage's memory and CPUs, never less, so a smaller sandbox
+    refuses it instead of running it on a machine its workspace never had.
+    """
+    return (
+        int(need["memory_gib"]) <= size["memory_gib"]
+        and int(need["cpu_cores"]) <= size["cpu_cores"]
+        and (not need["gpu_type"] or need["gpu_type"] == gpu_type)
+    )
+
+
 def run_sandbox(
     docker_client: DockerClient,
     image_tag: str,
@@ -818,6 +831,24 @@ def use_worker_server_url(metadata: dict[str, Any]) -> None:
         metadata["main_server_url"] = worker_url
 
 
+def report_task_problem(
+    task_id: str, worker_metadata: dict[str, Any], problem_codes: list[str]
+) -> None:
+    """Record problem codes on a task, so its submissions are refused until it is fixed."""
+    main_server_url = str(worker_metadata.get("main_server_url") or "")
+    if not task_id or not main_server_url or not problem_codes:
+        return
+    try:
+        requests.post(
+            f"{main_server_url.rstrip('/')}/api/worker/tasks/{task_id}/report-problem",
+            json={"problem_codes": problem_codes},
+            headers=worker_request_headers(worker_metadata, "report_problem"),
+            timeout=10,
+        )
+    except Exception:
+        logger.debug("Failed to report a problem of task %s", task_id)
+
+
 def report_status_to_server(
     metadata: dict[str, Any] | None,
     status: str,
@@ -888,9 +919,8 @@ def report_status_to_server(
 
 
 def _assets_manifest_path(task_id: Any) -> str:
-    """Path of the per-task asset manifest, kept OUTSIDE the data dir so it is
-    never baked into the image (COPY data/ /app/data/ would leak dotfiles)."""
-    return os.path.join(Config.TASK_IMAGES_DIR, f"task_{task_id}", ".assets.json")
+    """Path of the per-task asset manifest, kept outside the data dir that runs copy."""
+    return os.path.join(Config.TASK_CACHE_DIR, f"task_{task_id}", ".assets.json")
 
 
 def _read_assets_manifest(task_id: Any) -> dict[str, Any]:
@@ -933,7 +963,7 @@ def _update_assets_manifest(task_id: Any, mutate: Callable[[dict[str, Any]], Non
 def sync_task_files_to_assets_cache(metadata: dict[str, Any] | None, logs: list[str]) -> bool:
     """Synchronize task resource files into the persistent host-side cache.
 
-    The cache lives at ``TASK_IMAGES_DIR/task_{id}/data``; the runner snapshots
+    The cache lives at ``TASK_CACHE_DIR/task_{id}/data``; the runner snapshots
     it into each sandbox (``/app/data``) at launch, so in-flight runs keep the
     files they started with even when a rebuild re-syncs the cache mid-run.
     Files are only transferred when the server-side ``saved_name`` differs from
@@ -952,7 +982,7 @@ def sync_task_files_to_assets_cache(metadata: dict[str, Any] | None, logs: list[
     expected = [f for f in files_list if task_file_visibility(f) == "public"]
     expected_map = {f.get("filename", ""): f for f in expected}
 
-    cache_dir = os.path.join(Config.TASK_IMAGES_DIR, f"task_{task_id}", "data")
+    cache_dir = os.path.join(Config.TASK_CACHE_DIR, f"task_{task_id}", "data")
     os.makedirs(cache_dir, exist_ok=True)
 
     cached = _read_assets_manifest(task_id).get("files", {})

@@ -12,12 +12,10 @@ describe('ChallengeOverview Component', () => {
   it('renders challenge title, description, window badge and limits', () => {
     const challenge = {
       title: 'Image Classification Benchmark',
-      description: 'Classify images in a restricted RAM environment.',
+      description: 'Classify images in a restricted environment.',
       is_archived: false,
       max_eval_requests: 5,
-      ram_limit_mb: 4096,
       time_limit_sec: 60,
-      gpu_required: false,
       tasks: [1, 2],
       window: { state: 'open', results: 'pending' },
     };
@@ -25,9 +23,7 @@ describe('ChallengeOverview Component', () => {
     render(<ChallengeOverview challenge={challenge} />);
 
     expect(screen.getByText('Image Classification Benchmark')).toBeInTheDocument();
-    expect(
-      screen.getByText('Classify images in a restricted RAM environment.'),
-    ).toBeInTheDocument();
+    expect(screen.getByText('Classify images in a restricted environment.')).toBeInTheDocument();
     expect(screen.getByText('Open')).toBeInTheDocument();
     expect(screen.queryByText('Active')).toBeNull();
 
@@ -35,36 +31,31 @@ describe('ChallengeOverview Component', () => {
     expect(screen.getByText('Daily limit per task')).toBeInTheDocument();
     expect(screen.getByText('5 runs per task per day')).toBeInTheDocument();
 
-    expect(screen.getByText('RAM Limit')).toBeInTheDocument();
-    expect(screen.getByText('4 GB')).toBeInTheDocument(); // 4096 / 1024 = 4
-
     expect(screen.getByText('Time Limit')).toBeInTheDocument();
     expect(screen.getByText('60s')).toBeInTheDocument();
 
-    expect(screen.getByText('Hardware')).toBeInTheDocument();
-    expect(screen.getByText('CPU Only')).toBeInTheDocument();
+    // Memory and GPU come from the stage's environment, which competitors do not see here
+    expect(screen.queryByText('RAM Limit')).toBeNull();
+    expect(screen.queryByText('Hardware')).toBeNull();
 
     expect(screen.getByText('Tasks')).toBeInTheDocument();
     expect(screen.getByText('2')).toBeInTheDocument();
   });
 
-  it('shows the results state of a closed competition and the GPU indicator', () => {
+  it('shows the results state of a closed competition', () => {
     const challenge = {
       title: 'GPU Task',
       description: 'Heavy models.',
       is_archived: true,
       window: { state: 'closed', results: 'published' },
       max_eval_requests: 10,
-      ram_limit_mb: 8192,
       time_limit_sec: 300,
-      gpu_required: true,
     };
 
     render(<ChallengeOverview challenge={challenge} />);
 
     expect(screen.getByText('Results published')).toBeInTheDocument();
-    expect(screen.getByText('8 GB')).toBeInTheDocument();
-    expect(screen.getByText('GPU Cluster')).toBeInTheDocument();
+    expect(screen.getByText('300s')).toBeInTheDocument();
   });
 
   it('takes start and end from the window, and lists stages with their own window', () => {
@@ -73,9 +64,7 @@ describe('ChallengeOverview Component', () => {
       description: 'Check dates and times.',
       is_archived: false,
       max_eval_requests: 5,
-      ram_limit_mb: 2048,
       time_limit_sec: 30,
-      gpu_required: false,
       start_time: '2026-06-01T08:00:00Z',
       end_time: '2026-06-30T08:00:00Z',
       timezone: 'Europe/Sofia',
@@ -123,7 +112,7 @@ describe('ChallengeOverview Component', () => {
   });
 
   it('shows no stage list without stages', () => {
-    render(<ChallengeOverview challenge={{ title: 'Solo', stages: [], ram_limit_mb: 1024 }} />);
+    render(<ChallengeOverview challenge={{ title: 'Solo', stages: [] }} />);
     expect(screen.queryByText('Competition Stages')).toBeNull();
   });
 });

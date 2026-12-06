@@ -23,6 +23,10 @@ before asking for review.
 - A **throwaway** stack with an evaluation worker. `stack.sh` starts one the way the CI
   `docker-build` job does. The check creates challenges, users and submissions, finalises a
   challenge and archives another, so never run it against data you want to keep.
+- A nanoColab the stack's backend reaches. Notebook tasks run in environment images that
+  nanoColab builds, so without one the seed stops at its first notebook task. Set
+  `NANOCOLAB_API_URL` and its key for the backend and `ENVIRONMENT_REGISTRY` for the worker
+  before `stack.sh up`.
 
 ## Running
 
@@ -75,12 +79,11 @@ Output goes to `ui-check-output/` (git-ignored, override with `UI_CHECK_OUT`):
 | `shots/<role>--<scenario>--<viewport>-<lang>-<theme>.png` | Full-page screenshots |
 | `report.json` | The same results, machine-readable |
 
-The nanoColab workspace scenarios (`admin--environment-*`, `admin--audit-workspace-launch`
-and the `ws_competitor`, `ws_practice_competitor` and `ws_jury` roles) need a stack whose
-backend has `NANOCOLAB_API_URL` set and reaches a nanoColab. The seed then adds two
-competitions with environments, publishes one stage and opens a workspace in it, waiting up
-to 10 minutes for nanoColab at each of those steps. With nanoColab off, the seed skips them
-and the capture prints a note instead.
+The seed gives each competition its environment (exact pins of pandas and pyarrow) and waits
+for nanoColab to build the image before the first notebook run. It also adds two competitions
+with workspaces (the `ws_competitor`, `ws_practice_competitor` and `ws_jury` roles), publishes
+one stage and opens a workspace in it, waiting up to 10 minutes for nanoColab at each of those
+steps.
 
 ## Phases
 
@@ -143,9 +146,8 @@ Steps:
 | `("press", key, times)` | Press a key, for example `Tab` for focus states |
 | `("login_fail",)` / `("login_as", seed_key)` | Use the login form |
 | `("login_lockout",)` | Fail the login until the name is locked out |
-| `("session_ends_in", seconds)` | Rewrite the session end in `/api/auth/me` and reload, for the expiry warning |
 | `("api_submit", task_id)` | Submit a correct solution through the API as the scenario's user |
-| `("api_edit", url_regex, edit)` | Pass matching API calls on, change their JSON answer with `EDITS[edit]` and reload, for states the seed does not produce (a task problem, an anonymous competitor) |
+| `("api_edit", url_regex, edit, *args)` | Pass matching API calls on, change the JSON answer of a successful GET in place with `EDITS[edit]` (given any `args`) and reload, for states the seed does not produce: a task problem, an anonymous competitor, `session_ends_in` (seconds, the expiry warning), `build_states` (unpublished environment builds building, failed and waiting), `test_stage_differs` (the test-stage warning), `notebook_runs_off` (a platform that cannot run notebooks) |
 | `("api_answer", url_regex, status, body)` | Answer matching API calls without the server, for errors and for actions that would change seeded accounts |
 | `("reload",)` | Reload the page, for example after an `api_answer` for `/api/auth/me` |
 | `("wait", ms)` | Wait a fixed time, for example for a log to stream (other steps wait for the network) |

@@ -16,13 +16,12 @@ from services.environment_package import (
     package_entries,
     package_plan,
 )
-from services.nanocolab_limits import FALLBACK_LIMITS
 
 NOTEBOOK = json.dumps({"nbformat": 4, "nbformat_minor": 5, "metadata": {}, "cells": []}).encode()
 
 
 @pytest.fixture
-def uploads(monkeypatch, tmp_path):
+def uploads(monkeypatch, tmp_path, nanocolab_limits):
     monkeypatch.setattr(Config, "UPLOAD_FOLDER", str(tmp_path))
     return tmp_path
 
@@ -102,8 +101,8 @@ def test_empty_package_is_refused(db_session, sample_challenge, uploads):
     assert raised.value.code == "ERR_ENVIRONMENT_PACKAGE_EMPTY"
 
 
-def test_too_large_package_names_the_limit(db_session, sample_challenge, uploads, monkeypatch):
-    monkeypatch.setitem(FALLBACK_LIMITS["assets"], "zip_max_bytes", 10)
+def test_too_large_package_names_the_limit(db_session, sample_challenge, uploads, nanocolab_limits):
+    nanocolab_limits(assets={"zip_max_bytes": 10})
     task = make_task(
         db_session, sample_challenge, uploads, "Big", files=[("a.csv", b"x" * 64, None)]
     )
@@ -124,6 +123,8 @@ def test_unsafe_public_name_is_refused(db_session, sample_challenge, uploads):
 def test_duplicate_folders_are_refused(db_session, sample_challenge, uploads):
     first = make_task(db_session, sample_challenge, uploads, "Same")
     second = make_task(db_session, sample_challenge, uploads, "Same")
+    # Writers number clashes, so only a race leaves two tasks on one folder
+    second.folder_name = first.folder_name
     with pytest.raises(PackageError) as raised:
         package_plan([first, second])
     assert raised.value.code == "ERR_TASK_FOLDER_TAKEN"

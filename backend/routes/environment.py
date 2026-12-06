@@ -12,10 +12,8 @@ from config import Config
 from models import Challenge, Environment, Task, db
 from routes.tasks import check_task_started
 from schemas.environment import (
-    WORKSPACE_DEFAULT_GIB,
     BulkWorkspaceSchema,
     EndStaffAccessSchema,
-    ExtendEnvironmentSchema,
     IdleShutdownSchema,
     StaffAccessSchema,
     StopWorkspaceSchema,
@@ -38,11 +36,10 @@ from services import environment_service as envs
 from services import workspace_service as ws
 from services.environment_package import solution_path
 from services.nanocolab_client import STAFF, STUDENT
-from services.nanocolab_limits import current_limits, workspace_gib_range
 from utils.access import ensure_registered
 from utils.auth_utils import jury_access_required, login_required, rate_limit, role_required
 from utils.cache import invalidate_entity_cache
-from utils.dates import to_tz_iso, to_utc
+from utils.dates import to_tz_iso
 from utils.error_utils import err
 from utils.request_helpers import end_db_transaction
 from utils.spec import api
@@ -80,22 +77,22 @@ def _environment(challenge_id: Any, environment_id: Any) -> tuple[Environment, e
     security=[{"cookieAuth": []}],
 )
 def list_workspace_images() -> dict[str, Any] | ErrorResult:
-    """List nanoColab's workspace images and compute profiles, its published limits, the
-    work space range and the publish lead."""
-    catalog: dict[str, Any] = {"available": False, "images": [], "profiles": []}
+    """List the Python versions nanoColab builds, its compute profiles and GPU types, the work
+    space range and the publish lead."""
+    catalog: dict[str, Any] = {
+        "available": False,
+        "python_versions": [],
+        "profiles": [],
+        "gpu_types": [],
+        "workspace_gib": None,
+    }
     if envs.nanocolab_enabled():
         end_db_transaction()
         listed = envs.workspace_catalog()
         if isinstance(listed, tuple):
             return listed
         catalog = {"available": True, **listed}
-    low, high = workspace_gib_range()
-    return {
-        **catalog,
-        "workspace_gib": {"min": low, "max": high, "default": WORKSPACE_DEFAULT_GIB},
-        "auto_publish_lead_hours": Config.NANOCOLAB_AUTO_PUBLISH_LEAD_HOURS,
-        "limits": current_limits(),
-    }
+    return {**catalog, "auto_publish_lead_hours": Config.NANOCOLAB_AUTO_PUBLISH_LEAD_HOURS}
 
 
 @environment_bp.route("/challenges/<uuid:challenge_id>/environments", methods=["GET"])
@@ -111,12 +108,10 @@ def list_environments(challenge_id: Any) -> dict[str, Any]:
     challenge = db.get_or_404(Challenge, challenge_id)
     show_message = request.user["role"] == "admin"
     rows = [(owner.environment(), owner) for owner in envs.workspace_owners(challenge)]
-    names = envs.image_names()
     return {
-        "environments": [
-            envs.environment_dict(env, owner, show_message, names) for env, owner in rows
-        ],
+        "environments": [envs.environment_dict(env, owner, show_message) for env, owner in rows],
         "setting_locked": envs.setting_locked([env for env, _ in rows]),
+        "environment_locked": envs.every_environment_frozen(rows),
     }
 
 
@@ -149,34 +144,19 @@ def publish_environment(challenge_id: Any, environment_id: Any) -> dict[str, Any
 
 
 @environment_bp.route(
-    "/challenges/<uuid:challenge_id>/environments/<uuid:environment_id>/extension",
+    "/challenges/<uuid:challenge_id>/environments/<uuid:environment_id>/build",
     methods=["POST"],
 )
 @role_required(["admin"])
 @api.validate(
-    json=ExtendEnvironmentSchema,
-    resp=Response(
-        HTTP_200=EnvironmentResponse,
-        HTTP_400=ErrorResponse,
-        HTTP_404=ErrorResponse,
-        HTTP_409=ErrorResponse,
-        HTTP_422=ErrorResponse,
-        HTTP_502=ErrorResponse,
-        HTTP_503=ErrorResponse,
-    ),
+    resp=Response(HTTP_200=EnvironmentResponse, HTTP_404=ErrorResponse),
     tags=["Environment"],
     security=[{"cookieAuth": []}],
 )
-def extend_environment(
-    challenge_id: Any, environment_id: Any, json: ExtendEnvironmentSchema
-) -> dict[str, Any] | ErrorResult:
-    """Move the end of the stage or competition later, with a reason."""
+def retry_environment_build(challenge_id: Any, environment_id: Any) -> dict[str, Any]:
+    """Ask nanoColab again to build an environment image whose build failed."""
     env, owner = _environment(challenge_id, environment_id)
-    new_end = to_utc(json.end_time, owner.challenge.timezone or "UTC")
-    error = envs.extend_environment(env, new_end, json.reason, request.user["user_id"])
-    if error:
-        return error
-    invalidate_entity_cache(owner.challenge.id)
+    envs.retry_build(env, request.user["user_id"])
     return envs.environment_dict(env, owner)
 
 
@@ -192,6 +172,7 @@ def extend_environment(
         HTTP_404=ErrorResponse,
         HTTP_409=ErrorResponse,
         HTTP_422=ErrorResponse,
+        HTTP_503=ErrorResponse,
     ),
     tags=["Environment"],
     security=[{"cookieAuth": []}],
@@ -392,10 +373,17 @@ def stream_environment(
     """Signal ``{"event": "update"}`` when an environment of the competition changes (SSE)."""
     db.get_or_404(Challenge, challenge_id)
     user_id = request.user["user_id"]
-    if request.user["role"] == "competitor" and not ensure_registered(user_id, challenge_id):
-        return err("ERR_NOT_REGISTERED", 403)
+    channel = environment_channel(challenge_id)
+    # A student also hears their own workspace, the staff every student's
+    if request.user["role"] == "competitor":
+        if not ensure_registered(user_id, challenge_id):
+            return err("ERR_NOT_REGISTERED", 403)
+        mine = environment_channel(challenge_id, user_id)
+        stream = signal_stream(channel, user_id, also=[mine])
+    else:
+        stream = signal_stream(channel, user_id, patterns=[environment_channel(challenge_id, "*")])
     db.session.remove()
-    return sse_response(signal_stream(environment_channel(challenge_id), user_id))
+    return sse_response(stream)
 
 
 def _student_task(task_id: Any) -> Task | ErrorResult:
@@ -428,7 +416,7 @@ def get_task_environment(task_id: Any) -> dict[str, Any] | ErrorResult:
         return task
     owner = envs.owner_of_task(task)
     env = owner.environment()
-    if env is None or not env.enabled:
+    if env is None or not envs.workspaces_on(env):
         return err("ERR_ENVIRONMENT_NOT_ENABLED", 409)
     timezone = owner.challenge.timezone or "UTC"
     body = {
@@ -438,7 +426,7 @@ def get_task_environment(task_id: Any) -> dict[str, Any] | ErrorResult:
         "folder_name": task.folder_name,
         "open_path": solution_path(task),
         "starts_at": to_tz_iso(owner.start, timezone),
-        "ends_at": to_tz_iso(owner.ends_at, timezone),
+        "closes_at": to_tz_iso(envs.closes_at(env, owner), timezone),
     }
     body["workspace"] = ws.student_workspace(env, owner, request.user["user_id"])
     return body
@@ -495,7 +483,7 @@ def restart_task_environment(task_id: Any) -> tuple[dict[str, Any], int] | Error
         return task
     owner = envs.owner_of_task(task)
     env = owner.environment()
-    if env is None or not env.enabled:
+    if env is None or not envs.workspaces_on(env):
         return err("ERR_ENVIRONMENT_NOT_ENABLED", 409)
     if envs.student_status(env, owner) in ("not_open", "closed"):
         return err("ERR_ENVIRONMENT_NOT_OPEN", 409)

@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../services/ApiService';
 import { requireOk } from '../services/apiResult';
+import { environmentKeys } from './useEnvironmentQuery';
 
 const invalidateChallenges = (qc) => {
   qc.invalidateQueries({ queryKey: ['admin-challenges'] });
@@ -25,7 +26,10 @@ export function useUpdateStage() {
       const { challengeId, stageId, ...body } = variables;
       return api.put(`/challenges/${challengeId}/stages/${stageId}`, body).then(requireOk);
     },
-    onSuccess: () => invalidateChallenges(qc),
+    onSuccess: (_result, variables) => {
+      invalidateChallenges(qc);
+      qc.invalidateQueries({ queryKey: environmentKeys.challenge(variables.challengeId) });
+    },
   });
 }
 
@@ -37,6 +41,24 @@ export function useDeleteStage() {
       return api.delete(`/challenges/${challengeId}/stages/${stageId}`).then(requireOk);
     },
     onSuccess: () => invalidateChallenges(qc),
+  });
+}
+
+/** Moves a stage's end later, or the competition's when there is no stageId, with a reason. */
+export function useExtendEnd() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (/** @type {any} */ variables) => {
+      const { challengeId, stageId, ...body } = variables;
+      const owner = stageId
+        ? `/challenges/${challengeId}/stages/${stageId}`
+        : `/challenges/${challengeId}`;
+      return api.post(`${owner}/extension`, body).then(requireOk);
+    },
+    onSuccess: (_result, variables) => {
+      invalidateChallenges(qc);
+      qc.invalidateQueries({ queryKey: environmentKeys.challenge(variables.challengeId) });
+    },
   });
 }
 

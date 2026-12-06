@@ -37,9 +37,7 @@ describe('TaskDetail Component', () => {
     id: 5,
     title: 'Task Epsilon',
     description: 'Predict user engagement metrics.',
-    ram_limit_mb: 4096,
     time_limit_sec: 120,
-    gpu_required: true,
     ban_magic_commands: true,
     banned_imports: 'sys,os',
     max_submissions_per_period: 5,
@@ -68,9 +66,10 @@ describe('TaskDetail Component', () => {
 
     // Resource limits formatting
     expect(screen.getByText('Resource Limits')).toBeInTheDocument();
-    expect(screen.getByText('4096 MB')).toBeInTheDocument();
     expect(screen.getByText('120s')).toBeInTheDocument();
-    expect(screen.getAllByText('Yes')).toHaveLength(2); // GPU and Ban Magic Commands
+    // Memory and GPU come from the stage's environment; only the ban is a yes or no
+    expect(screen.queryByText(/RAM Limit|GPU Required/)).toBeNull();
+    expect(screen.getAllByText('Yes')).toHaveLength(1);
   });
 
   it('renders execution rules, banned libraries, and dataset properties', () => {

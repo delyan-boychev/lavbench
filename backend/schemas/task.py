@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -24,18 +23,6 @@ def _coerce_int(v: Any, default: int | None = None) -> int | None:
     if v is None or str(v).strip() == "":
         return default
     return int(v)
-
-
-APT_PACKAGE_RE = re.compile(r"^[a-zA-Z0-9.+-]+$")
-PIP_REQUIREMENT_RE = re.compile(
-    r"^[a-zA-Z0-9_.-]+(?:\s*(?:>=|<=|==|!=|~=|>|<)\s*[a-zA-Z0-9_.-]+"
-    r"(?:\s*,\s*(?:>=|<=|==|!=|~=|>|<)\s*[a-zA-Z0-9_.-]+)*)?$"
-)
-# A name with an optional tag and an optional sha256 digest, so images can be pinned
-DOCKER_IMAGE_RE = re.compile(
-    r"^[a-z0-9]+(?:[._-][a-z0-9]+)*/?[a-z0-9]+(?:[._-][a-z0-9]+)*(?::[a-zA-Z0-9_.-]+)?"
-    r"(?:@sha256:[a-f0-9]{64})?$"
-)
 
 
 def _validate_metrics_config_json(v: Any) -> dict[str, Any] | None:
@@ -82,7 +69,7 @@ def _validate_metrics_config_json(v: Any) -> dict[str, Any] | None:
 
 
 class _TaskMetaValidators:
-    @field_validator("gpu_required", "ban_magic_commands", mode="before")
+    @field_validator("ban_magic_commands", mode="before")
     @classmethod
     def _coerce_bools(cls, v: Any) -> bool | None:
         if v is None:
@@ -90,7 +77,6 @@ class _TaskMetaValidators:
         return _coerce_bool(v)
 
     @field_validator(
-        "ram_limit_mb",
         "time_limit_sec",
         "max_submissions_per_period",
         "submission_period_hours",
@@ -101,47 +87,6 @@ class _TaskMetaValidators:
         if v is None or str(v).strip() == "":
             return None
         return _coerce_int(v)
-
-    @field_validator("base_docker_image", mode="before")
-    @classmethod
-    def _validate_docker_image(cls, v: Any) -> str | None:
-        if v is None or str(v).strip() == "":
-            return None
-        if not isinstance(v, str):
-            raise SchemaError("ERR_INVALID_DOCKER_IMAGE")
-        if not DOCKER_IMAGE_RE.match(v):
-            raise SchemaError("ERR_INVALID_DOCKER_IMAGE", f"Invalid Docker image format: '{v}'.")
-        return v
-
-    @field_validator("apt_packages", mode="before")
-    @classmethod
-    def _validate_apt_packages(cls, v: Any) -> str | None:
-        if v is None or str(v).strip() == "":
-            return None
-        if not isinstance(v, str):
-            raise SchemaError("ERR_INVALID_APT_PACKAGE")
-        for pkg in v.replace(",", " ").split():
-            pkg = pkg.strip()
-            if pkg and not APT_PACKAGE_RE.match(pkg):
-                raise SchemaError("ERR_INVALID_APT_PACKAGE", f"Invalid APT package name: '{pkg}'.")
-        return v
-
-    @field_validator("pip_requirements", mode="before")
-    @classmethod
-    def _validate_pip_requirements(cls, v: Any) -> str | None:
-        if v is None or str(v).strip() == "":
-            return None
-        if not isinstance(v, str):
-            raise SchemaError("ERR_INVALID_PIP_REQUIREMENT")
-        for line in v.splitlines():
-            line = line.strip()
-            if not line or line.startswith("#"):
-                continue
-            if not PIP_REQUIREMENT_RE.match(line):
-                raise SchemaError(
-                    "ERR_INVALID_PIP_REQUIREMENT", f"Invalid pip requirement: '{line}'."
-                )
-        return v
 
     @field_validator("metrics_config", mode="before")
     @classmethod
@@ -176,12 +121,7 @@ class _TaskMetaBase(_TaskMetaValidators, BaseModel):
     evaluation_mode: EvaluationMode = "notebook"
     folder_name: str | None = Field(default=None)
     description: str | None = Field(default=None)
-    ram_limit_mb: int | None = Field(default=None, ge=128, le=8192)
     time_limit_sec: int | None = Field(default=None, ge=1, le=Config.MAX_TASK_TIME_LIMIT_SEC)
-    gpu_required: bool = False
-    base_docker_image: str | None = Field(default=None)
-    apt_packages: str | None = Field(default=None)
-    pip_requirements: str | None = Field(default=None)
     ban_magic_commands: bool = False
     banned_imports: str | None = Field(default=None)
     whitelisted_imports: str | None = Field(default=None)
@@ -197,12 +137,7 @@ class _TaskMetaUpdate(_TaskMetaValidators, _TaskMetaDeleteValidators, BaseModel)
     evaluation_mode: EvaluationMode | None = Field(default=None)
     folder_name: str | None = Field(default=None)
     description: str | None = Field(default=None)
-    ram_limit_mb: int | None = Field(default=None, ge=128, le=8192)
     time_limit_sec: int | None = Field(default=None, ge=1, le=Config.MAX_TASK_TIME_LIMIT_SEC)
-    gpu_required: bool | None = Field(default=None)
-    base_docker_image: str | None = Field(default=None)
-    apt_packages: str | None = Field(default=None)
-    pip_requirements: str | None = Field(default=None)
     ban_magic_commands: bool | None = Field(default=None)
     banned_imports: str | None = Field(default=None)
     whitelisted_imports: str | None = Field(default=None)

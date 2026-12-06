@@ -34,7 +34,8 @@ def test_task_list_query_count_does_not_grow_with_tasks(
 ):
     url = f"/api/challenges/{sample_task.challenge_id}"
     before = _queries(client, count_queries, url, tokens.competitor)
-    assert before <= 6
+    # One of them reads every task's environment, which decides its submit paths
+    assert before <= 7
     for index in range(5):
         db.session.add(Task(title=f"Extra {index}", challenge_id=sample_task.challenge_id))
     db.session.commit()

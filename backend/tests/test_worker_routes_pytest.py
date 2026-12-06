@@ -13,6 +13,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from config import Config
 from models import Challenge, Submission, Task, User, db
+from services.submission_service import quota_counted
 from services.submission_status import COMPLETED, FAILED, RUNNING, transition
 from utils.auth_utils import generate_token
 from utils.dates import utcnow
@@ -52,9 +53,7 @@ class TestWorkerEndpoints:
         self.task = Task(
             title="Task 1",
             challenge_id=self.challenge.id,
-            base_docker_image="python:3.10-slim",
             time_limit_sec=300,
-            ram_limit_mb=512,
             max_submissions_per_period=10,
             metrics_config={"accuracy": {"weight": 1.0, "higher_is_better": True}},
         )
@@ -289,6 +288,34 @@ class TestWorkerEndpoints:
         )
         assert self.submission.to_dict()["failure_code"] == "gpu_unavailable"
 
+    def test_a_capacity_refusal_is_a_platform_failure_with_its_own_verdict(self):
+        bad = self.client.post(
+            f"/api/worker/report/{self.submission.id}",
+            json={
+                "status": "failed",
+                "detailed_status": "failed",
+                "failure_code": "worker_capacity",
+            },
+            headers=self._worker_headers(),
+        )
+        assert bad.status_code == 400
+        resp = self.client.post(
+            f"/api/worker/report/{self.submission.id}",
+            json={
+                "status": "failed",
+                "detailed_status": "failed_infra",
+                "failure_code": "worker_capacity",
+            },
+            headers=self._worker_headers(),
+        )
+        assert resp.status_code == 200
+        db.session.refresh(self.submission)
+        assert self.submission.detailed_status == "failed_infra"
+        assert self.submission.to_dict()["failure_code"] == "worker_capacity"
+        # A platform failure never uses the student's quota
+        counted = quota_counted(Submission.query.filter_by(id=self.submission.id)).count()
+        assert counted == 0
+
     def test_report_progress_rejects_non_numeric_execution_time(self):
         resp = self.client.post(
             f"/api/worker/report/{self.submission.id}",
@@ -388,7 +415,7 @@ class TestWorkerEndpoints:
         assert sub.finished_at is not None and sub.finished_at >= before
 
     def test_report_progress_building_env_does_not_stamp_executed_at(self):
-        # Pre-execution phase (image build / GPU acquisition) must not start the
+        # Pre-execution phase (image pull / GPU acquisition) must not start the
         # watchdog clock
         self.client.post(
             f"/api/worker/report/{self.submission.id}",

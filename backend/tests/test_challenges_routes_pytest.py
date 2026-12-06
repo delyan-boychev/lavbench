@@ -13,7 +13,8 @@ os.environ["DATABASE_URL"] = "sqlite:///:memory:"
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from models import Challenge, Stage, User
+from config import Config
+from models import AuditLog, Challenge, Stage, User
 from utils.auth_utils import generate_token
 
 
@@ -50,9 +51,7 @@ class TestCreateChallenge:
             "start_time": (utcnow() + timedelta(hours=1)).isoformat(),
             "end_time": (utcnow() + timedelta(hours=24)).isoformat(),
             "max_eval_requests": 10,
-            "ram_limit_mb": 4096,
             "time_limit_sec": 300,
-            "gpu_required": False,
             "double_blind": True,
             "timezone": "UTC",
         }
@@ -70,9 +69,9 @@ class TestCreateChallenge:
         assert data["title"] == "Test Challenge"
         assert data["description"] == "A test challenge"
         assert data["max_eval_requests"] == 10
-        assert data["ram_limit_mb"] == 4096
         assert data["time_limit_sec"] == 300
-        assert data["gpu_required"] is False
+        # Memory and GPU come from each stage's compute, not the competition
+        assert "ram_limit_mb" not in data and "gpu_required" not in data
         assert data["double_blind"] is True
         assert data["timezone"] == "UTC"
         assert "id" in data
@@ -126,18 +125,6 @@ class TestCreateChallenge:
         assert res.status_code == 422
         assert res.get_json()["code"] == "ERR_VALIDATION"
 
-    def test_create_challenge_ram_too_low(self, client):
-        payload = self._valid_payload()
-        payload["ram_limit_mb"] = 64
-        res = client.post(
-            "/api/challenges",
-            data=json.dumps(payload),
-            content_type="application/json",
-            headers=self._auth(self.admin_token),
-        )
-        assert res.status_code == 422
-        assert res.get_json()["code"] == "ERR_VALIDATION"
-
     def test_create_challenge_competitor_forbidden(self, client):
         payload = self._valid_payload()
         res = client.post(
@@ -173,9 +160,7 @@ class TestUpdateChallenge:
             title="Original Title",
             description="Original description",
             max_eval_requests=5,
-            ram_limit_mb=4096,
             time_limit_sec=300,
-            gpu_required=True,
             start_time=utcnow() + timedelta(hours=1),
             end_time=utcnow() + timedelta(hours=24),
             double_blind=True,
@@ -230,16 +215,6 @@ class TestUpdateChallenge:
         assert res.status_code == 422
         assert res.get_json()["code"] == "ERR_VALIDATION"
 
-    def test_update_challenge_invalid_ram(self, client):
-        res = client.put(
-            f"/api/challenges/{self.challenge.id}",
-            data=json.dumps({"ram_limit_mb": 64}),
-            content_type="application/json",
-            headers=self._auth(self.admin_token),
-        )
-        assert res.status_code == 422
-        assert res.get_json()["code"] == "ERR_VALIDATION"
-
     def test_update_challenge_invalid_time_limit(self, client):
         res = client.put(
             f"/api/challenges/{self.challenge.id}",
@@ -249,16 +224,6 @@ class TestUpdateChallenge:
         )
         assert res.status_code == 422
         assert res.get_json()["code"] == "ERR_VALIDATION"
-
-    def test_update_challenge_gpu_required(self, client):
-        res = client.put(
-            f"/api/challenges/{self.challenge.id}",
-            data=json.dumps({"gpu_required": False}),
-            content_type="application/json",
-            headers=self._auth(self.admin_token),
-        )
-        assert res.status_code == 200
-        assert res.get_json()["gpu_required"] is False
 
     def test_update_challenge_dates_invalid_order(self, client):
         res = client.put(
@@ -1009,9 +974,7 @@ class TestTaskOrder:
                     id=task_id,
                     title=title,
                     challenge_id=sample_challenge.id,
-                    base_docker_image="python:3.10-slim",
                     time_limit_sec=300,
-                    ram_limit_mb=512,
                     max_submissions_per_period=10,
                 )
             )
@@ -1023,3 +986,152 @@ class TestTaskOrder:
         assert res.status_code == 200
         titles = [t["title"] for t in res.get_json()["tasks"]]
         assert titles == ["Created first", "Created second"]
+
+
+# ── Times after the start ──
+
+
+@pytest.fixture
+def started_stage(db_session, sample_challenge):
+    stage = Stage(
+        title="Round 1",
+        challenge_id=sample_challenge.id,
+        stage_number=1,
+        start_time=utcnow() - timedelta(minutes=30),
+        end_time=utcnow() + timedelta(minutes=60),
+    )
+    db_session.add(stage)
+    db_session.commit()
+    return stage
+
+
+def _extend(client, headers, url, end, reason="power cut in room 2"):
+    body = {"end_time": end.isoformat(), "reason": reason}
+    return client.post(f"{url}/extension", json=body, headers=headers)
+
+
+def test_a_started_competition_keeps_its_times_and_extends_without_workspaces(
+    client, db_session, sample_challenge, tokens, auth_headers
+):
+    admin = auth_headers(tokens.admin)
+    url = f"/api/challenges/{sample_challenge.id}"
+    end = sample_challenge.end_time
+    moved = client.put(
+        url, json={"end_time": (end + timedelta(hours=1)).isoformat()}, headers=admin
+    )
+    assert (moved.status_code, moved.get_json()["code"]) == (409, "ERR_TIMES_LOCKED")
+    earlier = _extend(client, admin, url, end - timedelta(minutes=5)).get_json()
+    assert (earlier["code"], earlier["field"]) == ("ERR_INVALID_DATE_RANGE", "end_time")
+    extended = _extend(client, admin, url, end + timedelta(hours=1))
+    assert extended.status_code == 200, extended.get_json()
+    assert db_session.get(Challenge, sample_challenge.id).end_time == end + timedelta(hours=1)
+    entry = AuditLog.query.filter_by(action_type="extend").one()
+    assert (entry.target_type, entry.reason) == ("challenge", "power cut in room 2")
+
+
+def test_a_stage_extends_within_the_competition_and_the_competition_end_first(
+    client, db_session, sample_challenge, started_stage, tokens, auth_headers
+):
+    admin = auth_headers(tokens.admin)
+    competition = f"/api/challenges/{sample_challenge.id}"
+    url = f"{competition}/stages/{started_stage.id}"
+    beyond = sample_challenge.end_time + timedelta(minutes=30)
+    refused = _extend(client, admin, url, beyond).get_json()
+    assert (refused["code"], refused["field"]) == (
+        "ERR_STAGE_OUT_OF_COMPETITION_BOUNDS",
+        "end_time",
+    )
+    assert _extend(client, admin, competition, beyond).status_code == 200
+    extended = _extend(client, admin, url, beyond)
+    assert extended.status_code == 200, extended.get_json()
+    assert db_session.get(Stage, started_stage.id).end_time == beyond
+    entry = AuditLog.query.filter_by(action_type="extend", target_type="stage").one()
+    assert str(entry.target_id) == str(started_stage.id)
+
+
+def test_an_extension_after_the_end_and_grace_is_too_late(
+    client, db_session, sample_challenge, started_stage, tokens, auth_headers
+):
+    grace = timedelta(seconds=Config.DEADLINE_GRACE_PERIOD_SECONDS)
+    started_stage.end_time = utcnow() - grace - timedelta(minutes=1)
+    db_session.commit()
+    url = f"/api/challenges/{sample_challenge.id}/stages/{started_stage.id}"
+    late = _extend(client, auth_headers(tokens.admin), url, utcnow() + timedelta(minutes=10))
+    assert (late.status_code, late.get_json()["code"]) == (409, "ERR_EXTENSION_TOO_LATE")
+
+
+def test_a_stage_moves_and_goes_freely_until_its_start(
+    client, db_session, sample_challenge, started_stage, tokens, auth_headers
+):
+    admin = auth_headers(tokens.admin)
+    url = f"/api/challenges/{sample_challenge.id}/stages/{started_stage.id}"
+    refused = client.delete(url, headers=admin)
+    assert (refused.status_code, refused.get_json()["code"]) == (409, "ERR_STAGE_LOCKED")
+    started_stage.start_time = utcnow() + timedelta(minutes=10)
+    db_session.commit()
+    later = {"start_time": (utcnow() + timedelta(minutes=20)).isoformat()}
+    assert client.put(url, json=later, headers=admin).status_code == 200
+    assert client.delete(url, headers=admin).status_code == 200
+
+
+def test_a_started_test_stage_keeps_its_times(
+    client, db_session, sample_challenge, tokens, auth_headers
+):
+    start = sample_challenge.start_time
+    db_session.add(
+        Stage(
+            title="Test Stage",
+            challenge_id=sample_challenge.id,
+            stage_number=0,
+            start_time=start - timedelta(hours=3),
+            end_time=start - timedelta(hours=1),
+            is_test=True,
+        )
+    )
+    db_session.commit()
+    moved = client.put(
+        f"/api/challenges/{sample_challenge.id}",
+        json={
+            "test_stage_start_time": (start - timedelta(hours=3)).isoformat(),
+            "test_stage_end_time": (start - timedelta(minutes=30)).isoformat(),
+        },
+        headers=auth_headers(tokens.admin),
+    )
+    assert (moved.status_code, moved.get_json()["code"]) == (409, "ERR_TIMES_LOCKED")
+
+
+def test_staff_see_which_times_are_fixed_and_competitors_do_not(
+    client, db_session, sample_challenge, started_stage, tokens, auth_headers
+):
+    upcoming = Stage(
+        title="Round 2",
+        challenge_id=sample_challenge.id,
+        stage_number=2,
+        start_time=utcnow() + timedelta(minutes=70),
+        end_time=utcnow() + timedelta(minutes=90),
+    )
+    db_session.add(upcoming)
+    db_session.commit()
+    url = f"/api/challenges/{sample_challenge.id}"
+    body = client.get(url, headers=auth_headers(tokens.admin)).get_json()
+    assert (body["times_locked"], body["can_extend"]) == (True, True)
+    flags = {row["id"]: (row["times_locked"], row["can_extend"]) for row in body["stages"]}
+    assert flags == {str(started_stage.id): (True, True), str(upcoming.id): (False, False)}
+    student = client.get(url, headers=auth_headers(tokens.competitor)).get_json()
+    assert student["times_locked"] is None
+    assert {row["times_locked"] for row in student["stages"]} == {None}
+
+
+def test_staff_get_the_new_task_public_split_from_the_server(
+    client, tokens, auth_headers, sample_challenge, sample_competitor
+):
+    from models.task import DEFAULT_PUBLIC_EVAL_PERCENTAGE
+
+    staff = client.get(f"/api/challenges/{sample_challenge.id}", headers=auth_headers(tokens.admin))
+    assert staff.status_code == 200
+    assert staff.get_json()["default_public_eval_percentage"] == DEFAULT_PUBLIC_EVAL_PERCENTAGE
+
+    listed = client.get("/api/challenges", headers=auth_headers(tokens.competitor))
+    assert listed.status_code == 200
+    (seen,) = listed.get_json()["items"]
+    assert seen["default_public_eval_percentage"] is None

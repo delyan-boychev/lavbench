@@ -59,10 +59,11 @@ def queue_baseline(
         if files is None:
             return None
     else:
-        from services.execution import notebook_runs_available
+        from services.environment_service import environment_for_task
+        from services.notebook_mode import environment_ready, notebook_mode_available
 
-        # Without a notebook runner the task is refused anyway (ERR_NOTEBOOK_RUNS_UNAVAILABLE)
-        if not notebook_runs_available():
+        # Readiness names what is missing; a build that turns READY reruns the baselines
+        if not notebook_mode_available() or not environment_ready(environment_for_task(task)):
             return None
         path = task.baseline_notebook_path
         sources = extract_code_from_notebook(path) if path and os.path.exists(path) else []

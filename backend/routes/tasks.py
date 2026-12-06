@@ -55,7 +55,6 @@ from services.environment_package import (
 )
 from services.evaluator_check import self_test_refusal
 from services.evaluator_script import parse_evaluator_script
-from services.execution import notebook_runs_available
 from services.file_submission import (
     ParquetRules,
     SubmissionFiles,
@@ -70,7 +69,9 @@ from services.file_submission import (
     read_notebook,
     task_file_path,
 )
+from services.notebook_mode import notebook_mode_available, notebook_mode_unavailable
 from services.scoring import end_as_too_large, receive_output
+from services.stage_service import task_stage_refusal
 from services.submission_service import (
     UPLOAD_PATH,
     create_submission,
@@ -311,8 +312,8 @@ def create_task(
     title = form.title
     description = form.description
     file_mode = form.evaluation_mode == "file"
-    if not file_mode and not notebook_runs_available():
-        return err("ERR_NOTEBOOK_RUNS_UNAVAILABLE", 409)
+    if not file_mode and not notebook_mode_available():
+        return notebook_mode_unavailable()
     if _evaluator_uploaded() and request.user.get("role") != "admin":
         return err("ERR_FORBIDDEN", 403)
 
@@ -326,18 +327,7 @@ def create_task(
     if refused:
         return refused
 
-    ram_limit_mb = form.ram_limit_mb
     time_limit_sec = form.time_limit_sec
-    gpu_required = form.gpu_required
-
-    base_docker_image = form.base_docker_image
-    apt_packages = form.apt_packages
-    pip_requirements = form.pip_requirements
-
-    if request.user.get("role") != "admin" and (
-        base_docker_image or apt_packages or pip_requirements
-    ):
-        return err("ERR_FORBIDDEN", 403)
 
     ban_magic_commands = form.ban_magic_commands
     banned_imports = form.banned_imports
@@ -371,47 +361,29 @@ def create_task(
     public_eval_percentage = form.public_eval_percentage
     max_submissions_per_period = form.max_submissions_per_period
     submission_period_hours = form.submission_period_hours
-    stage_id = form.stage_id
-    if stage_id == "":
-        stage_id = None
-
-    if stage_id:
-        st = Stage.query.filter_by(id=stage_id, challenge_id=challenge_id).first()
-        if not st:
-            return err("ERR_INVALID_STAGE_ID", 400)
-    else:
-        regular_stage_count = Stage.query.filter_by(
-            challenge_id=challenge_id, is_test=False
-        ).count()
-        if regular_stage_count > 0:
-            return err("ERR_STAGE_REQUIRED", 400)
+    stage_id = form.stage_id or None
+    refused = task_stage_refusal(challenge_id, stage_id)
+    if refused:
+        return refused
 
     locked = environment_service.task_files_locked(challenge, [stage_id])
     if locked:
         return locked
-    if form.folder_name:
-        if environment_service.folder_name_taken(challenge_id, stage_id, form.folder_name):
-            return err("ERR_TASK_FOLDER_TAKEN", 409)
-        folder_name = form.folder_name
-    else:
-        folder_name = environment_service.unique_folder_name(
-            challenge_id, stage_id, task_folder_name(title)
-        )
+    if form.folder_name and environment_service.folder_name_taken(
+        challenge_id, stage_id, form.folder_name
+    ):
+        return err("ERR_TASK_FOLDER_TAKEN", 409)
 
     task = Task(
         challenge_id=challenge_id,
         stage_id=stage_id,
         title=title,
         evaluation_mode=form.evaluation_mode,
-        folder_name=folder_name,
+        # Without a chosen folder, the first free one from the title (Task._assign_folders)
+        folder_name=form.folder_name,
         folder_name_custom=bool(form.folder_name),
         description=description,
-        ram_limit_mb=ram_limit_mb,
         time_limit_sec=time_limit_sec,
-        gpu_required=gpu_required,
-        base_docker_image=base_docker_image,
-        apt_packages=apt_packages,
-        pip_requirements=pip_requirements,
         ban_magic_commands=ban_magic_commands,
         banned_imports=banned_imports,
         whitelisted_imports=whitelisted_imports,
@@ -614,16 +586,22 @@ def _environment_change_blocked(
         )
     ):
         return err("ERR_TASK_FOLDER_TAKEN", 409)
-    if moved and environment_service.environments_on(task.challenge):
+    if moved:
         return _projected_after_move(task, target_stage)
     return None
 
 
-def _projected_after_move(task: Task, target_stage: Any) -> tuple[FlaskResponse, int] | None:
-    """The target owner's package caps and HF conflicts with the task moved in; the caller
-    holds the target owner's lock until the move commits."""
+def _target_owner(task: Task, target_stage: Any) -> environment_service.Owner:
     stage = db.session.get(Stage, target_stage) if target_stage else None
-    owner = environment_service.Owner(challenge=task.challenge, stage=stage)
+    return environment_service.Owner(challenge=task.challenge, stage=stage)
+
+
+def _projected_after_move(task: Task, target_stage: Any) -> tuple[FlaskResponse, int] | None:
+    """The target owner's package caps and HF conflicts with the task moved in, when it has
+    workspaces; the caller holds the target owner's lock until the move commits."""
+    owner = _target_owner(task, target_stage)
+    if not environment_service.workspaces_on(owner.environment()):
+        return None
     tasks = [each for each in owner.tasks() if str(each.id) != str(task.id)] + [task]
     try:
         check_projected(tasks, task)
@@ -656,7 +634,9 @@ def update_task(
     task = db.get_or_404(Task, task_id)
     target_stage = _target_stage(task, form, form.model_fields_set)
     with contextlib.ExitStack() as move_lock:
-        if _moved(task, target_stage) and environment_service.environments_on(task.challenge):
+        if _moved(task, target_stage) and environment_service.workspaces_on(
+            _target_owner(task, target_stage).environment()
+        ):
             # Held from the projected checks to the commit, so two moves cannot both pass
             if not move_lock.enter_context(store_lock(owner_lock(task, target_stage or ""))):
                 return busy()
@@ -708,30 +688,18 @@ def _update_task(
     fields = form.model_fields_set
     before_update = {attr.key: getattr(task, attr.key) for attr in sa_inspect(Task).column_attrs}
 
-    # Snapshot semantic inputs so we can decide whether the rebuild/baseline
-    # actually needs to run (title changes must not rebuild the image)
+    # Snapshot semantic inputs so we can decide whether the baseline needs to run
     semantic_before = {
-        "base_docker_image": task.base_docker_image,
-        "apt_packages": task.apt_packages,
-        "pip_requirements": task.pip_requirements,
         "custom_eval_code": task.custom_eval_code,
         "baseline_notebook_path": task.baseline_notebook_path,
         "evaluation_mode": task.evaluation_mode,
     }
 
-    if request.user.get("role") != "admin":
-        for field in ["base_docker_image", "apt_packages", "pip_requirements"]:
-            if field in fields:
-                val = getattr(form, field)
-                current_val = getattr(task, field)
-                if (val or "").strip() != (current_val or "").strip():
-                    return err("ERR_FORBIDDEN", 403)
-
     mode_changes = bool(form.evaluation_mode) and form.evaluation_mode != task.evaluation_mode
     if mode_changes and mode_locked(task):
         return err("ERR_TASK_MODE_LOCKED", 409)
-    if mode_changes and form.evaluation_mode != "file" and not notebook_runs_available():
-        return err("ERR_NOTEBOOK_RUNS_UNAVAILABLE", 409)
+    if mode_changes and form.evaluation_mode != "file" and not notebook_mode_available():
+        return notebook_mode_unavailable()
     if (_evaluator_uploaded() or form.delete_evaluator) and request.user.get("role") != "admin":
         return err("ERR_FORBIDDEN", 403)
     scoring_change = _scoring_change(task, form, fields)
@@ -760,26 +728,8 @@ def _update_task(
     if "description" in fields:
         task.description = form.description
 
-    if "ram_limit_mb" in fields:
-        task.ram_limit_mb = form.ram_limit_mb
-
-    if "base_docker_image" in fields:
-        task.base_docker_image = form.base_docker_image
-
-    if "apt_packages" in fields:
-        task.apt_packages = form.apt_packages
-
-    if "pip_requirements" in fields:
-        task.pip_requirements = form.pip_requirements
-
-    # NOTE: build-family problem codes are NOT cleared here. The gate stays
-    # closed until the worker reports a successful rebuild (report-build-error
-    # with empty error), so a broken env cannot silently re-open submissions
-
     if "time_limit_sec" in fields:
         task.time_limit_sec = form.time_limit_sec
-    if "gpu_required" in fields:
-        task.gpu_required = form.gpu_required
 
     if "ban_magic_commands" in fields:
         task.ban_magic_commands = form.ban_magic_commands
@@ -799,8 +749,6 @@ def _update_task(
     if "submission_period_hours" in fields:
         task.submission_period_hours = form.submission_period_hours
     if "stage_id" in fields:
-        from models import Stage
-
         stage_id_val = form.stage_id
         if stage_id_val == "":
             stage_id_val = None
@@ -828,20 +776,11 @@ def _update_task(
                 update_savepoint.rollback()
                 return err("ERR_CANNOT_MOVE_HAS_MANUAL_POINTS", 400)
 
-        if stage_id_val:
-            st = Stage.query.filter_by(id=stage_id_val, challenge_id=task.challenge_id).first()
-            if not st:
-                update_savepoint.rollback()
-                return err("ERR_INVALID_STAGE_ID", 400)
-            task.stage_id = stage_id_val
-        else:
-            regular_stage_count = Stage.query.filter_by(
-                challenge_id=task.challenge_id, is_test=False
-            ).count()
-            if regular_stage_count > 0:
-                update_savepoint.rollback()
-                return err("ERR_STAGE_REQUIRED", 400)
-            task.stage_id = None
+        refused = task_stage_refusal(task.challenge_id, stage_id_val)
+        if refused:
+            update_savepoint.rollback()
+            return refused
+        task.stage_id = stage_id_val
 
     task_upload_dir = os.path.join(current_app.config["UPLOAD_FOLDER"], f"task_{task.id}")
     os.makedirs(task_upload_dir, exist_ok=True)
@@ -994,13 +933,9 @@ def _update_task(
 
     invalidate_entity_cache(task.challenge_id)
 
-    # Only recompute the baseline and notify workers to rebuild when the
-    # image-affecting (semantic) or scoring inputs actually changed — title,
-    # description, periods, limits etc. must not churn images or baselines.
+    # Only rerun the baseline when its inputs or the scoring changed; title,
+    # description and periods must not churn baselines
     semantic_now = {
-        "base_docker_image": task.base_docker_image,
-        "apt_packages": task.apt_packages,
-        "pip_requirements": task.pip_requirements,
         "custom_eval_code": task.custom_eval_code,
         "baseline_notebook_path": task.baseline_notebook_path,
         "evaluation_mode": task.evaluation_mode,
@@ -1009,9 +944,7 @@ def _update_task(
     scoring_fields = {
         "metrics_config",
         "public_eval_percentage",
-        "ram_limit_mb",
         "time_limit_sec",
-        "gpu_required",
         "ban_magic_commands",
         "banned_imports",
         "whitelisted_imports",
@@ -1175,10 +1108,11 @@ def submit_task(
     """Submit code cells for execution under a specific task."""
     task = db.get_or_404(Task, task_id)
     role = request.user["role"]
-    if not task.is_file_mode and UPLOAD_PATH not in submit_paths(task, task.challenge, role):
+    env = environment_service.environment_for_task(task)
+    if not task.is_file_mode and UPLOAD_PATH not in submit_paths(task, env, role):
         return err("ERR_EMERGENCY_UPLOAD_DISABLED", 403)
     # A competitor's upload in a workspace round is the emergency path
-    in_workspace = role == "competitor" and environment_service.workspaces_on(task.challenge)
+    in_workspace = role == "competitor" and environment_service.workspaces_on(env)
     result = create_submission(
         task,
         task.challenge,
@@ -1459,8 +1393,8 @@ def _save_upload(field: str, directory: str, name: str) -> _SavedUpload | ErrorR
 def submit_file(task_id: Any) -> tuple[SubmitResponse, int] | ErrorResult:
     """Emergency path: upload submission.parquet and solution.ipynb while the admin allows it."""
     task = db.get_or_404(Task, task_id)
-    paths = submit_paths(task, task.challenge, request.user["role"])
-    if task.is_file_mode and UPLOAD_PATH not in paths:
+    env = environment_service.environment_for_task(task)
+    if task.is_file_mode and UPLOAD_PATH not in submit_paths(task, env, request.user["role"]):
         return err("ERR_EMERGENCY_UPLOAD_DISABLED", 403)
     blocked = _file_task_gate(task)
     if blocked:
@@ -1515,7 +1449,8 @@ def set_emergency_upload(task_id: Any, json: EmergencyUploadSchema) -> dict[str,
     """Let a task of a workspace round take direct uploads during a nanoColab outage."""
     task = db.get_or_404(Task, task_id)
     # A notebook task outside a workspace round takes uploads anyway
-    if not task.is_file_mode and not environment_service.workspaces_on(task.challenge):
+    in_workspace = environment_service.workspaces_on(environment_service.environment_for_task(task))
+    if not task.is_file_mode and not in_workspace:
         return err("ERR_EMERGENCY_NOT_APPLICABLE", 409)
     if json.enabled and not json.reason:
         return err("ERR_REASON_REQUIRED", 400)
@@ -1723,8 +1658,12 @@ def _clear_hf_data_failure(submission: Submission) -> None:
         set_problems(task, problem_codes=["ERR_HF_DATA_SYNC_FAILED"], present=False)
 
 
+# The task problems a worker may report: files, labels or HF data it could not sync
+WORKER_PROBLEM_CODES = frozenset({"ERR_TASK_FILE_SYNC_FAILED", "ERR_HF_DATA_SYNC_FAILED"})
+
+
 def _clear_sync_failures(submission: Submission) -> None:
-    """A run that got past a sync step proves it works again, cached image or not."""
+    """A run that got past a sync step proves it works again."""
     task = submission.task
     if task is None or not task.problem_codes:
         return
@@ -1803,7 +1742,7 @@ def report_worker_progress(
         if detailed_status in FAILURE_DETAILS and status_val != FAILED:
             return err("ERR_INVALID_REQUEST_BODY", 400)
     # Executed_at anchors the watchdog clock; it must reflect actual container
-    # execution, not pre-execution phases (image build, GPU acquisition) that the
+    # execution, not pre-execution phases (image pull, GPU acquisition) that the
     # runner reports under detailed_status="building_env" while status="running"
     detailed_val = detailed_status or submission.detailed_status
     if (
@@ -1956,7 +1895,7 @@ def worker_download_hf_zip(
     return stream_file_response(path, "application/zip", f"{recorded}.zip", sha256=recorded)
 
 
-@tasks_bp.route("/worker/tasks/<uuid:task_id>/report-build-error", methods=["POST"])
+@tasks_bp.route("/worker/tasks/<uuid:task_id>/report-problem", methods=["POST"])
 @rate_limit(max_requests=30, window_seconds=60, per_user=False, identity=_worker_token_identity)
 @api.validate(
     resp=Response(
@@ -1967,32 +1906,20 @@ def worker_download_hf_zip(
     ),
     tags=["Tasks"],
 )
-def report_build_error(
+def report_task_problem(
     task_id: Any,
 ) -> tuple[FlaskResponse, int] | tuple[dict[str, str], int]:
-    if not _task_capability("report_build_error", task_id):
+    """A worker could not sync the task's files or labels; the next good run clears it."""
+    if not _task_capability("report_problem", task_id):
         return err("ERR_UNAUTHORIZED", 401)
     data = request.get_json(silent=True) or {}
-    error_msg = (data.get("error") or "").strip()
+    reported = {c for c in data.get("problem_codes") or [] if c in WORKER_PROBLEM_CODES}
+    if not reported:
+        return err("ERR_INVALID_REQUEST_BODY", 400)
     task = db.session.get(Task, task_id)
     if not task:
         return err("ERR_TASK_NOT_FOUND", 404)
-    if error_msg:
-        # Record every reported root cause; if none were reported, fall back
-        # to the generic build-failed code
-        reported = [c for c in data.get("problem_codes", []) if isinstance(c, str)]
-        merged = set(task.problem_codes or [])
-        merged.update(reported or ["ERR_TASK_BUILD_FAILED"])
-        task.problem_codes = sorted(merged) or None
-    else:
-        # A successful build clears build problems; ERR_BASELINE_FAILED waits for a baseline
-        build_codes = {
-            "ERR_TASK_FILE_SYNC_FAILED",
-            "ERR_TASK_BUILD_FAILED",
-            "ERR_HF_DATA_SYNC_FAILED",
-        }
-        task.problem_codes = [c for c in (task.problem_codes or []) if c not in build_codes] or None
-    db.session.commit()
+    set_problems(task, problem_codes=sorted(reported), present=True)
     return {"message": "ok"}, 200
 
 

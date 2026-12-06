@@ -89,9 +89,8 @@ def _files(task: Task) -> list[dict[str, Any]]:
 
 def _after_change(task: Task, *, requeue: bool) -> None:
     """Caches, the admin's environment view (disk size, package) and the baseline."""
-    challenge = task.challenge
     invalidate_entity_cache(task.challenge_id)
-    if environment_service.environments_on(challenge):
+    if environment_service.workspaces_on(environment_service.environment_for_task(task)):
         publish_environment_update(task.challenge_id)
     if requeue:
         schedule_baseline(task, request.user["user_id"])
@@ -120,10 +119,11 @@ def _labels_locked(task: Task, filename: str) -> ErrorResult | None:
 
 
 def _projected(task: Task, **change: Any) -> ErrorResult | None:
-    """The package caps and HF conflicts after this change, when environments are on."""
-    if not environment_service.environments_on(task.challenge):
-        return None
+    """The package caps and HF conflicts after this change, when the task's owner has
+    workspaces."""
     owner = environment_service.owner_of_task(task)
+    if not environment_service.workspaces_on(owner.environment()):
+        return None
     try:
         check_projected(owner.tasks(), task, **change)
     except PackageError as exc:

@@ -19,9 +19,7 @@ class TestTaskFileDownload:
         task = Task(
             title="Download Test Task",
             challenge_id=sample_challenge.id,
-            base_docker_image="python:3.10-slim",
             time_limit_sec=300,
-            ram_limit_mb=512,
             max_submissions_per_period=10,
             files=json.dumps(
                 [
@@ -45,9 +43,7 @@ class TestTaskFileDownload:
         task = Task(
             title="No Files Task",
             challenge_id=sample_challenge.id,
-            base_docker_image="python:3.10-slim",
             time_limit_sec=300,
-            ram_limit_mb=512,
             max_submissions_per_period=10,
             files="[]",
         )
@@ -108,9 +104,7 @@ class TestTaskFileDownload:
         future_task = Task(
             title="Future Labels Task",
             challenge_id=sample_future_challenge.id,
-            base_docker_image="python:3.10-slim",
             time_limit_sec=300,
-            ram_limit_mb=512,
             max_submissions_per_period=10,
             files=json.dumps([{"filename": "labels.parquet", "saved_name": "lbl.parquet"}]),
         )
@@ -168,9 +162,7 @@ class TestTaskFileDownload:
         future_task = Task(
             title="Future Task",
             challenge_id=sample_future_challenge.id,
-            base_docker_image="python:3.10-slim",
             time_limit_sec=300,
-            ram_limit_mb=512,
             max_submissions_per_period=10,
             files=json.dumps([{"filename": "data.csv", "saved_name": "abc.csv"}]),
         )

@@ -93,6 +93,74 @@ SUBMIT_CLOSED = {"element": "[data-testid=submit-closed]"}
 # What the window shows after the steps, to check where a click scrolled to
 VIEWPORT = {"element": "viewport"}
 _notes: set[str] = set()
+# Every competition answer: the admin list, a competition and the competitor views
+CHALLENGES_API = r"/api/challenges(\?.*)?$|/api/challenges/[0-9a-f-]{36}(\?.*)?$"
+ENVIRONMENTS_API = r"/api/challenges/[0-9a-f-]{36}/environments$"
+# Unpublished builds in the states a seeded stack never holds for long
+BUILDS = [
+    {"state": "BUILDING", "error_code": None, "error": None, "digest": None},
+    {
+        "state": "FAILED",
+        "error_code": "TEST_FAILED",
+        "error": "import pyarrow failed: libarrow.so.2200: cannot open shared object file",
+        "digest": None,
+    },
+    {"state": "WAITING", "error_code": None, "error": None, "digest": None},
+]
+
+
+def challenge_dicts(body: object):
+    """Every competition in a JSON answer, wherever it is nested."""
+    if isinstance(body, dict):
+        if "notebook_runs_available" in body:
+            yield body
+        for value in body.values():
+            yield from challenge_dicts(value)
+    elif isinstance(body, list):
+        for value in body:
+            yield from challenge_dicts(value)
+
+
+def session_ends_in(body: dict, seconds: int) -> None:
+    """The session's end moves close, as if the login were a day old."""
+    ends = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + seconds))
+    body["session_expires_at"] = ends
+
+
+def build_states(body: dict, show_message: bool = True) -> None:
+    """Unpublished builds building, failed and waiting, with the status each one gives."""
+    unpublished = [
+        row for row in body.get("environments", []) if row.get("id") and not row["published_at"]
+    ]
+    for row, build in zip(unpublished, BUILDS, strict=False):
+        failed = build["state"] == "FAILED"
+        # Like the API, only admins read nanoColab's text
+        error = build["error"] if show_message else None
+        row["build"] = {**build, "error": error}
+        if row["status"]["state"] != "off":
+            row["status"] = {
+                **row["status"],
+                "state": "problem" if failed else "preparing",
+                "code": "ERR_ENVIRONMENT_BUILD_FAILED" if failed else None,
+                "message": error,
+            }
+
+
+def test_stage_differs(body: object) -> None:
+    for challenge in challenge_dicts(body):
+        if challenge.get("workspace"):
+            contest = [stage for stage in challenge.get("stages", []) if not stage.get("is_test")]
+            challenge["workspace"]["test_stage_differences"] = [
+                {"stage_title": stage["title"], "differs": differs}
+                for stage, differs in zip(
+                    contest, (["python_version", "packages", "compute"], ["compute"]), strict=False
+                )
+            ]
+
+
+def notebook_runs_off(body: object) -> None:
+    for challenge in challenge_dicts(body):
+        challenge["notebook_runs_available"] = False
 
 
 def label(lang: str, key: str) -> str:
@@ -161,7 +229,7 @@ def _block_every_task(body: dict, code: str, limit: int, **row) -> None:
     _set_all(body["tasks"], can_submit=False, blocked=blocked, **row)
 
 
-# What the api_edit step changes in an answer, for states the seed does not produce
+# ("api_edit", url regex, name, *args) changes a GET answer in place, for states the seed lacks
 EDITS = {
     "task_problems": lambda body: _set_all(
         _tasks(body), problem_codes=["ERR_TASK_LABELS_MISSING", "ERR_BASELINE_FAILED"]
@@ -178,6 +246,10 @@ EDITS = {
         body, "ERR_TASK_LIMIT_REACHED", 3, period_limit=3, period_used=3
     ),
     "active_blocked": lambda body: _block_every_task(body, "ERR_TOO_MANY_ACTIVE_RUNS", 2),
+    "session_ends_in": session_ends_in,
+    "build_states": build_states,
+    "test_stage_differs": test_stage_differs,
+    "notebook_runs_off": notebook_runs_off,
 }
 MY_STATUS = r"/api/challenges/[^/]+/my-status"
 BUSY = {"error": "The server is busy.", "code": "ERR_SERVICE_BUSY"}
@@ -347,7 +419,7 @@ def hf_scenarios() -> list[tuple]:
         ]
     else:
         note_once("seed.json has no Hugging Face data: re-seed to capture the HF data scenarios")
-    w = s.get("workspaces") or {}
+    w = s["workspaces"]
     if w.get("hf_task") and w.get("published"):
         wc = f"/challenges/{w['cid']}"
         out += [
@@ -355,17 +427,14 @@ def hf_scenarios() -> list[tuple]:
             ("ws_jury", "task-hf-locked", "/admin", edit(w["hf_task"]), HF_SECTION),
             ("ws_competitor", "task-hf-folders", wc, [("text", w["hf_task"])], HF_FOLDERS),
         ]
-    elif w:
+    else:
         note_once("the workspace task has no published HF data: no locked HF scenario")
     return out
 
 
 def workspace_scenarios() -> list[tuple]:
-    """nanoColab environment screens; seed.py seeds them only when the stack has nanoColab on."""
-    w = SEED.get("workspaces")
-    if not w:
-        note_once("nanoColab is off on this stack: the workspace scenarios are skipped")
-        return []
+    """nanoColab environment screens of the workspace competitions seed.py adds."""
+    w = SEED["workspaces"]
     wc = f"/challenges/{w['cid']}"
     tasks = w["tasks"]
 
@@ -422,6 +491,18 @@ def workspace_scenarios() -> list[tuple]:
             [("button", "admin.create_competition"), ("text_key", "environment.setting.enabled")],
             WORKSPACE_SETTINGS,
         ),
+        # The environment and compute section above the workspaces, with a build in each state
+        (
+            "admin",
+            "competition-form-environment-states",
+            "/admin",
+            [
+                ("api_edit", ENVIRONMENTS_API, "build_states"),
+                ("api_edit", CHALLENGES_API, "test_stage_differs"),
+                edit(w["challenge_title"]),
+            ],
+            WORKSPACE_SETTINGS,
+        ),
         (
             "admin",
             "stage-form-workspace-hint",
@@ -429,7 +510,45 @@ def workspace_scenarios() -> list[tuple]:
             [edit(stage_titles["next"])],
             STAGE_FORM,
         ),
+        # The stage's own environment and compute, filled in with the competition's
+        (
+            "admin",
+            "stage-form-environment-own",
+            "/admin",
+            [edit(stage_titles["next"]), ("text_key", "admin.stages.environment.use_default")],
+            STAGE_FORM,
+        ),
+        (
+            "admin",
+            "stage-form-environment-failed",
+            "/admin",
+            [("api_edit", ENVIRONMENTS_API, "build_states"), edit(stage_titles["next"])],
+            STAGE_FORM,
+        ),
+        # Publishing froze the live stage's environment and compute
+        (
+            "admin",
+            "stage-form-environment-locked",
+            "/admin",
+            [edit(stage_titles["live"])],
+            STAGE_FORM,
+        ),
+        # The closed stage started without being published, which froze it too
+        (
+            "admin",
+            "stage-form-environment-frozen",
+            "/admin",
+            [edit(stage_titles["closed"])],
+            STAGE_FORM,
+        ),
         ("admin", "workspaces-view", "/admin", [trial], WORKSPACES_VIEW),
+        (
+            "admin",
+            "workspaces-view-build-states",
+            "/admin",
+            [("api_edit", ENVIRONMENTS_API, "build_states"), trial],
+            WORKSPACES_VIEW,
+        ),
         (
             "admin",
             "workspaces-view-more",
@@ -486,6 +605,13 @@ def workspace_scenarios() -> list[tuple]:
             {},
         ),
         ("ws_jury", "workspaces-view-readonly", "/admin", [trial], WORKSPACES_VIEW),
+        (
+            "ws_jury",
+            "workspaces-view-build-states-readonly",
+            "/admin",
+            [("api_edit", ENVIRONMENTS_API, "build_states", False), trial],
+            WORKSPACES_VIEW,
+        ),
         (
             "ws_jury",
             "workspaces-competition-readonly",
@@ -1160,7 +1286,13 @@ def scenarios(phase: str) -> list[tuple]:
             NOTEBOOK_SUBMIT,
         ),
         ("competitor", "notebook-cell-picker", C, [("upload", "notebook")], {}),
-        ("competitor", "session-expiry-warning", C, [("session_ends_in", 300)], HEADER),
+        (
+            "competitor",
+            "session-expiry-warning",
+            C,
+            [("api_edit", r"/api/auth/me$", "session_ends_in", 300)],
+            HEADER,
+        ),
         ("competitor", "notebook-too-large", C, [("upload", "oversized")], {}),
         ("competitor", "submissions", f"{C}/submissions", [], {}),
         # One scored run on the task, so there is no final choice to make
@@ -1326,6 +1458,14 @@ def scenarios(phase: str) -> list[tuple]:
             )
         )
     out += [
+        # Without nanoColab only file tasks exist, and the mode field says why
+        (
+            "admin",
+            "task-create-notebook-unavailable",
+            "/admin",
+            [("api_edit", CHALLENGES_API, "notebook_runs_off"), MGMT, ("button", "admin.add_task")],
+            {},
+        ),
         # Competitors submitted to this task, so its scoring cannot change
         (
             "admin",
@@ -1669,24 +1809,15 @@ def run_steps(page, context, net: Network, steps: list, lang: str, variant: str)
                 page.locator("input[type=password]").fill("wrong-password")
                 page.locator("button[type=submit]").click()
                 net.settle()
-        elif kind == "session_ends_in":
-            # The session's end moves close, as if the login were a day old
-            ends = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + step[1]))
-
-            def patch_me(route, *_request, ends=ends) -> None:
-                response = route.fetch()
-                body = response.json()
-                body["session_expires_at"] = ends
-                route.fulfill(response=response, json=body)
-
-            page.route("**/api/auth/me", patch_me)
-            page.reload()
         elif kind == "api_edit":
 
-            def edit(route, *_request, change=EDITS[step[2]]) -> None:
+            def edit(route, *_request, change=EDITS[step[2]], args=step[3:]) -> None:
                 response = route.fetch()
+                if route.request.method != "GET" or not response.ok:
+                    route.fulfill(response=response)
+                    return
                 body = response.json()
-                change(body)
+                change(body, *args)
                 route.fulfill(response=response, json=body)
 
             page.route(re.compile(step[1]), edit)

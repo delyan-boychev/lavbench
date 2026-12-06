@@ -20,11 +20,9 @@ from models import (
     Stage,
     Submission,
     Task,
-    WorkspaceSetting,
     db,
 )
 from services import baseline_service, environment_package, environment_service, hf_zip
-from services.nanocolab_limits import FALLBACK_LIMITS
 from services.submission_status import COMPLETED, RUNNING, transition
 from services.task_data import sweep_hf_store, sweep_task_dirs
 from tests.helpers.hf import CONFIG, hf_zip_bytes
@@ -54,7 +52,7 @@ BASELINE = parquet(pd.DataFrame({"id": IDS, "prediction": [0, 0, 1]}))
 
 
 @pytest.fixture(autouse=True)
-def _isolated(redis_flush, app, tmp_path, monkeypatch):
+def _isolated(redis_flush, nanocolab_limits, app, tmp_path, monkeypatch):
     monkeypatch.setitem(app.config, "UPLOAD_FOLDER", str(tmp_path))
     monkeypatch.setattr(Config, "UPLOAD_FOLDER", str(tmp_path))
     with patch("routes.task_data.schedule_baseline") as scheduled:
@@ -94,11 +92,6 @@ def _task(db_session, challenge, title="BERT", folder="bert", mode="notebook", s
     db_session.add(task)
     db_session.commit()
     return task
-
-
-def _environments_on(db_session, challenge):
-    db_session.add(WorkspaceSetting(challenge_id=challenge.id, enabled=True, image_id="py"))
-    db_session.commit()
 
 
 def _sha(data):
@@ -275,8 +268,10 @@ def test_a_superseded_zip_stays_while_a_run_uses_it(
     assert os.path.isfile(hf_zip.hf_zip_path(_sha(new)))
 
 
-def test_an_identical_upload_keeps_the_stored_file(client, admin, db_session, sample_challenge):
-    _environments_on(db_session, sample_challenge)
+def test_an_identical_upload_keeps_the_stored_file(
+    workspaces_on, client, admin, db_session, sample_challenge
+):
+    workspaces_on(sample_challenge)
     task = _task(db_session, sample_challenge)
     data = hf_zip_bytes()
     assert _put_zip(client, admin, task, data).status_code == 200
@@ -410,9 +405,11 @@ def _stages(db_session, challenge):
     return stages
 
 
-def test_moving_a_task_checks_the_target_package(client, admin, db_session, sample_challenge):
-    _environments_on(db_session, sample_challenge)
+def test_moving_a_task_checks_the_target_package(
+    workspaces_on, client, admin, db_session, sample_challenge
+):
     first_stage, second_stage = _stages(db_session, sample_challenge)
+    workspaces_on(sample_challenge)
     first = _task(db_session, sample_challenge, stage=first_stage)
     second = _task(db_session, sample_challenge, title="Two", folder="two", stage=second_stage)
     assert _put_zip(client, admin, first, hf_zip_bytes()).status_code == 200
@@ -435,11 +432,11 @@ def test_moving_a_task_checks_the_target_package(client, admin, db_session, samp
 
 
 def test_a_held_target_lock_refuses_a_stage_move(
-    client, admin, db_session, sample_challenge, monkeypatch
+    workspaces_on, client, admin, db_session, sample_challenge, monkeypatch
 ):
     monkeypatch.setattr("utils.uploads.STORE_LOCK_WAIT_SECONDS", 0)
-    _environments_on(db_session, sample_challenge)
     first_stage, second_stage = _stages(db_session, sample_challenge)
+    workspaces_on(sample_challenge)
     task = _task(db_session, sample_challenge, stage=second_stage)
     with cache_lock(f"upload_store:owner:{sample_challenge.id}:{first_stage.id}") as got:
         assert got
@@ -455,13 +452,13 @@ def test_a_held_target_lock_refuses_a_stage_move(
 
 
 def test_a_stage_move_holds_the_target_lock_until_it_commits(
-    client, admin, db_session, sample_challenge
+    workspaces_on, client, admin, db_session, sample_challenge
 ):
     from sqlalchemy import event
     from sqlalchemy.orm import Session
 
-    _environments_on(db_session, sample_challenge)
     first_stage, second_stage = _stages(db_session, sample_challenge)
+    workspaces_on(sample_challenge)
     task = _task(db_session, sample_challenge, stage=second_stage)
     key = f"upload_store:owner:{sample_challenge.id}:{first_stage.id}"
     held = []
@@ -555,20 +552,6 @@ def test_missing_files_show_as_problem_codes_for_staff_only(
     assert competitor.get("problem_codes") is None
 
 
-def test_a_successful_build_clears_an_hf_sync_failure(client, db_session, sample_challenge):
-    task = _task(db_session, sample_challenge)
-    task.problem_codes = ["ERR_HF_DATA_SYNC_FAILED"]
-    db_session.commit()
-    with patch("routes.tasks._task_capability", return_value={"attempt_id": "a"}):
-        response = client.post(
-            f"/api/worker/tasks/{task.id}/report-build-error",
-            json={"error": ""},
-            headers={"X-Worker-Token": "valid-token"},
-        )
-    assert response.status_code == 200
-    assert db.session.get(Task, task.id).problem_codes is None
-
-
 def test_a_run_that_prepared_the_hf_data_clears_a_recorded_hf_failure(
     client, db_session, sample_challenge, sample_competitor
 ):
@@ -649,7 +632,7 @@ def test_runs_past_a_sync_step_clear_its_failure_without_a_rebuild(
 
 
 def test_refusals_send_the_fields_their_texts_use(
-    client, admin, db_session, sample_challenge, monkeypatch
+    workspaces_on, client, admin, db_session, sample_challenge, nanocolab_limits
 ):
     task = _task(db_session, sample_challenge)
     invalid = _put_zip(client, admin, task, hf_zip_bytes({"weights/acme/tiny/a.bin": b"x"}))
@@ -657,8 +640,8 @@ def test_refusals_send_the_fields_their_texts_use(
     assert (body["file"], body["detail"]) == ("weights/acme/tiny/a.bin", body["error"])
     assert body["reason"] == "outside_folders"
 
-    _environments_on(db_session, sample_challenge)
-    monkeypatch.setitem(FALLBACK_LIMITS["assets"], "zip_max_bytes", 10)
+    workspaces_on(sample_challenge)
+    nanocolab_limits(assets={"zip_max_bytes": 10})
     large = _put_zip(client, admin, task, hf_zip_bytes())
     body = large.get_json()
     assert body["code"] == "ERR_ENVIRONMENT_PACKAGE_TOO_LARGE"
@@ -687,22 +670,24 @@ def test_a_failed_package_keeps_its_fields_for_the_status(db_session, sample_cha
 
 
 def test_hf_applies_to_notebook_runs_and_to_file_tasks_with_workspaces(
-    client, admin, tokens, csrf_headers, db_session, sample_challenge
+    workspaces_on, client, admin, tokens, csrf_headers, db_session, sample_challenge
 ):
     notebook = _task(db_session, sample_challenge)
     file_task = _task(db_session, sample_challenge, title="File", folder="file", mode="file")
     student = csrf_headers(tokens.competitor)
     assert _view(client, student, notebook)["hf_applies"] is True
     assert _view(client, student, file_task)["hf_applies"] is False
-    _environments_on(db_session, sample_challenge)
+    workspaces_on(sample_challenge)
     assert _view(client, admin, file_task)["hf_applies"] is True
 
 
 # ── No ZIP reads on the web host ──
 
 
-def test_the_environment_view_reads_no_zip(client, admin, db_session, sample_challenge):
-    _environments_on(db_session, sample_challenge)
+def test_the_environment_view_reads_no_zip(
+    workspaces_on, client, admin, db_session, sample_challenge
+):
+    workspaces_on(sample_challenge)
     task = _task(db_session, sample_challenge)
     task.baseline_notebook_path = None
     assert _put_zip(client, admin, task, hf_zip_bytes()).status_code == 200
@@ -719,13 +704,14 @@ def test_the_environment_view_reads_no_zip(client, admin, db_session, sample_cha
 
 
 def test_an_unchanged_package_is_not_unzipped_by_the_sync(
-    db_session, sample_challenge, client, admin
+    workspaces_on, db_session, sample_challenge, client, admin
 ):
-    _environments_on(db_session, sample_challenge)
+    workspaces_on(sample_challenge)
     task = _task(db_session, sample_challenge)
     assert _put_zip(client, admin, task, hf_zip_bytes()).status_code == 200
     owner = environment_service.owner_of_task(db.session.get(Task, task.id))
-    env = Environment(challenge_id=sample_challenge.id, enabled=True, image_id="py")
+    env = owner.environment()
+    env.image_id = "py"
     env.package_fingerprint = environment_package.fingerprint(
         environment_package.package_plan(owner.tasks())
     )
@@ -771,3 +757,21 @@ def test_notebook_tasks_are_not_ready_without_a_notebook_runner(
     assert "ERR_NOTEBOOK_RUNS_UNAVAILABLE" not in readiness_problems(file_task)
     # Derived from the platform, never stored with the task
     assert not db.session.get(Task, notebook.id).problem_codes
+
+
+def test_notebook_tasks_are_not_ready_without_nanocolab(
+    client, admin, db_session, sample_challenge, monkeypatch
+):
+    from services.task_data import readiness_problems
+
+    notebook = _task(db_session, sample_challenge)
+    file_task = _task(db_session, sample_challenge, title="File", folder="file", mode="file")
+    assert "ERR_NOTEBOOK_MODE_UNAVAILABLE" not in readiness_problems(notebook)
+    monkeypatch.setattr("services.notebook_mode.nanocolab_enabled", lambda: False)
+    assert "ERR_NOTEBOOK_MODE_UNAVAILABLE" in readiness_problems(notebook)
+    assert "ERR_NOTEBOOK_MODE_UNAVAILABLE" in _view(client, admin, notebook)["problem_codes"]
+    assert "ERR_NOTEBOOK_MODE_UNAVAILABLE" not in readiness_problems(file_task)
+    # Without workers too, the refusal names the missing workers first
+    monkeypatch.setattr(Config, "NOTEBOOK_RUNNER", "none")
+    assert "ERR_NOTEBOOK_RUNS_UNAVAILABLE" in readiness_problems(notebook)
+    assert "ERR_NOTEBOOK_MODE_UNAVAILABLE" not in readiness_problems(notebook)

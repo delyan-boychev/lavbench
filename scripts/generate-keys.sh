@@ -298,6 +298,7 @@ WORKER_ENCRYPTION_KEY=${WORKER_ENCRYPTION_KEY}
 ${CERTS_SECTION}
 # Worker role and resources — set by 'make setup-worker' on the worker machine
 # WORKER_GPU_ID=0
+# WORKER_GPU_TYPE=nvidia-l4
 # CELERY_WORKER_CONCURRENCY=4
 WORKEREOF
 chmod 0600 "$ENV_FILE" "$WORKER_ENV"

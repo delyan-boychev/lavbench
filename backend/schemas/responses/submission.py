@@ -41,6 +41,13 @@ class SubmissionResponse(BaseModel):
             "sha256 of the custom evaluator source that scored the run; admin and jury only."
         ),
     )
+    environment_digest: str | None = Field(
+        default=None,
+        description=(
+            "The environment image a notebook run executed in, pinned by digest; "
+            "admin and jury only."
+        ),
+    )
     artifact_size: int | None = None
     has_notebook: bool = False
     artifact_sha256: str | None = None
@@ -65,7 +72,7 @@ class SubmissionResponse(BaseModel):
         description=(
             "Why a failed run failed: timeout, memory, runtime_error, missing_output,"
             " invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable,"
-            " killed or platform; null otherwise or unknown"
+            " worker_capacity, killed or platform; null otherwise or unknown"
         ),
     )
     selectable: bool | None = Field(

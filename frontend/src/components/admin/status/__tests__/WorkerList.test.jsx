@@ -31,6 +31,7 @@ describe('WorkerList', () => {
       'CPU cores': '8',
       RAM: '15.6 GB',
       GPU: 'None',
+      'Each run gets': '8 GiB, 3 CPU cores',
     });
 
     expect(within(cards[1]).getByRole('heading', { name: 'cpu@w3' })).toBeInTheDocument();
@@ -39,6 +40,34 @@ describe('WorkerList', () => {
     expect(
       within(cards[1]).getByText(/Last problem .*: the Hugging Face cache/),
     ).toBeInTheDocument();
+  });
+
+  it('names a GPU worker by its GPU type and the size of its GPU runs', () => {
+    const gpu = {
+      ...WORKERS[0],
+      name: 'gpu@w1',
+      type: 'gpu',
+      queues: ['gpu_queue'],
+      gpu_type: 'nvidia-l4',
+      vram_gb: 22.5,
+      gpu_sandbox: { memory_gib: 24, cpu_cores: 4 },
+    };
+    const untyped = { ...gpu, name: 'gpu@w2', gpu_type: null, gpu_sandbox: null };
+    const scorer = { ...WORKERS[0], name: 'score@srv', queues: ['score'] };
+    render(<WorkerList workers={[gpu, untyped, scorer]} updatedAt={UPDATED_AT} timeZone="UTC" />);
+    const [typed, unset, score] = within(screen.getByTestId('worker-cards')).getAllByRole(
+      'listitem',
+    );
+    expect(facts(typed)).toMatchObject({
+      GPU: 'nvidia-l4 (22.5 GB)',
+      'Each run gets': '24 GiB, 4 CPU cores',
+    });
+    expect(facts(unset)).toMatchObject({
+      GPU: 'GPU, type not set (WORKER_GPU_TYPE)',
+      'Each run gets': 'N/A',
+    });
+    // A worker that runs no notebook has no run size
+    expect(facts(score)).not.toHaveProperty('Each run gets');
   });
 
   it('flags a worker on other queue priorities', () => {

@@ -8,6 +8,7 @@ import pytest
 import utils.worker_utils as wu
 from config import Config
 from tasks.task_modules import submission_runner as sr
+from tests.helpers.environment import TEST_ENVIRONMENT_IMAGE
 from tests.helpers.hf import hf_zip_bytes
 from utils.metadata import hf_prep_seconds
 
@@ -135,9 +136,10 @@ def _metadata(**overrides):
     metadata = {
         "task_id": 456,
         "time_limit": 30,
-        "ram_limit": 4096,
-        "gpu_required": False,
-        "base_docker_image": "python:3.10-slim",
+        "memory_gib": 4,
+        "cpu_cores": 1,
+        "gpu_type": None,
+        "environment_image": TEST_ENVIRONMENT_IMAGE,
         "challenge_id": 789,
         "user_code": "print('hello')",
         "submission_id": "sub_hf_1",
@@ -159,7 +161,8 @@ def runner(mocker):
     )
     mocker.patch.object(sr, "check_docker_available", return_value=True)
     mocker.patch.object(sr, "_get_client", return_value=MagicMock())
-    mocker.patch("tasks.task_modules.image_builder.ensure_task_image", return_value=True)
+    mocker.patch.object(sr, "ensure_environment_image", return_value=TEST_ENVIRONMENT_IMAGE)
+    mocker.patch.object(sr, "note_use")
     mocker.patch.object(sr, "run_sandbox", return_value=(0, "", "", False))
     mocker.patch.object(sr, "sync_task_files_to_assets_cache", return_value=True)
     report = mocker.patch.object(sr, "report_status_to_server", return_value=True)

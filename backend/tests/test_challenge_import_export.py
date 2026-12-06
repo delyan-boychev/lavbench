@@ -19,6 +19,9 @@ from utils.dates import utcnow
 
 # ── Fixtures ──
 
+# An export's environment that takes nanoColab's defaults
+NO_CHOICE = {"python_version": "", "requirements": "", "profile_id": "", "gpu_type": None}
+
 
 @pytest.fixture
 def challenge_with_stages_and_tasks(db_session, sample_challenge):
@@ -44,16 +47,12 @@ def challenge_with_stages_and_tasks(db_session, sample_challenge):
         challenge_id=ch.id,
         stage_id=stage1.id,
         title="Task A",
-        base_docker_image="python:3.10-slim",
         time_limit_sec=300,
-        ram_limit_mb=512,
     )
     task2 = Task(
         challenge_id=ch.id,
         title="Task B (no stage)",
-        base_docker_image="python:3.11-slim",
         time_limit_sec=600,
-        ram_limit_mb=1024,
     )
     db_session.add_all([task1, task2])
     db_session.flush()
@@ -214,8 +213,7 @@ class TestExportChallenge:
         folders = {(t["folder_name"], t["folder_name_custom"]) for t in data["tasks"]}
         assert folders == {("my-folder", True), ("spam-filter", False)}
 
-        # A task from an export without folder names, and a hand-set name that clashes
-        data["tasks"].append({"title": "Spam Filter", "stage_id": str(stage.id)})
+        # A hand-set name that clashes is numbered
         data["tasks"].append(
             {
                 "title": "Other",
@@ -237,9 +235,24 @@ class TestExportChallenge:
         assert {(t.folder_name, t.folder_name_custom) for t in copy.tasks} == {
             ("my-folder", True),
             ("spam-filter", False),
-            ("spam-filter-2", False),
             ("my-folder-2", True),
         }
+
+        # Every export carries the folders, so a task without a valid one is refused
+        for folder in (None, "Not Valid"):
+            data["tasks"][-1]["folder_name"] = folder
+            archive_bytes = io.BytesIO()
+            with zipfile.ZipFile(archive_bytes, "w") as archive:
+                archive.writestr("challenge.json", json.dumps(data))
+            refused = client.post(
+                "/api/challenges/import",
+                data={"file": (io.BytesIO(archive_bytes.getvalue()), "challenge.zip")},
+                headers=headers,
+            )
+            assert (refused.status_code, refused.get_json()["code"]) == (
+                400,
+                "ERR_INVALID_IMPORT_DATA",
+            )
 
 
 # ── Import challenge (POST /api/challenges/import) ──
@@ -251,7 +264,7 @@ class TestImportChallenge:
     def test_import_rejects_unexpected_nested_file_area(self, client, tokens):
         task_id = "019efa69-ec26-718d-9fbc-d05408b246f3"
         payload = dict(self.EXPORT_PAYLOAD)
-        payload["tasks"] = [{"id": task_id, "title": "Task"}]
+        payload["tasks"] = [{"id": task_id, "title": "Task", "folder_name": "task"}]
         archive_bytes = io.BytesIO()
         with zipfile.ZipFile(archive_bytes, "w") as archive:
             archive.writestr("challenge.json", json.dumps(payload))
@@ -272,7 +285,9 @@ class TestImportChallenge:
         payload["tasks"] = [
             {
                 "id": task_id,
+                "stage_id": 100,
                 "title": "Task",
+                "folder_name": "task",
                 "baseline_notebook_path": solution_path,
                 "solution_notebook_path": solution_path,
             }
@@ -307,6 +322,7 @@ class TestImportChallenge:
         "timezone": "UTC",
         "start_time": (utcnow() + timedelta(hours=1)).isoformat(),
         "end_time": (utcnow() + timedelta(hours=24)).isoformat(),
+        "workspace": NO_CHOICE,
         "stages": [
             {
                 "id": 100,
@@ -320,6 +336,7 @@ class TestImportChallenge:
             {
                 "stage_id": 100,
                 "title": "Task 1",
+                "folder_name": "task-1",
                 "description": "First task",
                 "base_docker_image": "python:3.10-slim",
                 "time_limit_sec": 300,
@@ -360,7 +377,25 @@ class TestImportChallenge:
         assert data["title"] == "Imported Challenge"
         assert data["description"] == "Created via import"
         assert data["max_eval_requests"] == 20
-        assert data["ram_limit_mb"] == 4096
+        # An older export's memory default is ignored: each stage's compute sets it now
+        assert "ram_limit_mb" not in data
+
+    def test_import_of_notebook_tasks_needs_notebook_mode(self, client, tokens, monkeypatch):
+        monkeypatch.setattr("routes.challenges.notebook_mode_available", lambda: False)
+        headers = {
+            "Authorization": f"Bearer {tokens.admin}",
+            "X-CSRF-Token": "test-csrf-token",
+            "Cookie": "csrf_token=test-csrf-token",
+        }
+        # An export without a mode holds notebook tasks
+        res = self._import_zip(client, headers)
+        assert (res.status_code, res.get_json()["code"]) == (422, "ERR_NOTEBOOK_MODE_UNAVAILABLE")
+        assert Challenge.query.filter_by(title="Imported Challenge").count() == 0
+        file_only = {
+            **self.EXPORT_PAYLOAD,
+            "tasks": [{**self.EXPORT_PAYLOAD["tasks"][0], "evaluation_mode": "file"}],
+        }
+        assert self._import_zip(client, headers, payload=file_only).status_code == 201
 
     def test_import_challenge_over_the_size_limit_is_413_with_the_limit(
         self, client, tokens, monkeypatch
@@ -406,6 +441,14 @@ class TestImportChallenge:
         assert ch.tasks[0].title == "Task 1"
         assert len(ch.stages) == 1
         assert ch.stages[0].title == "Preliminary"
+        assert ch.tasks[0].stage_id == ch.stages[0].id
+
+    def test_import_refuses_a_task_without_a_stage_next_to_stages(self, client, tokens, db_session):
+        payload = {**self.EXPORT_PAYLOAD}
+        payload["tasks"] = [{**payload["tasks"][0], "stage_id": None}]
+        res = self._import_zip(client, {"Authorization": f"Bearer {tokens.admin}"}, payload)
+        assert (res.status_code, res.get_json()["code"]) == (400, "ERR_INVALID_IMPORT_DATA")
+        assert Challenge.query.filter_by(title="Imported Challenge").count() == 0
 
     def test_import_challenge_missing_title(self, client, tokens):
         payload = dict(self.EXPORT_PAYLOAD)
@@ -558,11 +601,13 @@ class TestImportChallenge:
             "time_limit_sec": 120,
             "gpu_required": False,
             "timezone": "UTC",
+            "workspace": NO_CHOICE,
             "stages": [],
             "tasks": [
                 {
                     "id": old_task_uuid,
                     "title": "ZIP Task 1",
+                    "folder_name": "zip-task-1",
                     "description": "ZIP Task 1 description",
                     "files": [
                         {
