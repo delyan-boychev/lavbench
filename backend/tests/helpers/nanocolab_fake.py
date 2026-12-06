@@ -235,7 +235,7 @@ class FakeNanoColab(requests.adapters.BaseAdapter):
             "key_expires_at": None,
             "scopes": sorted(nanocolab_client.REQUIRED_SCOPES),
         }
-        self.images: list[dict[str, Any]] = [dict(i) for i in IMAGES]
+        self.images: list[dict[str, Any]] = copy.deepcopy(IMAGES)
         # The state a new environment build reaches at once; tests move it on by hand
         self.build_state = "READY"
         self.build_requests: list[dict[str, Any]] = []
@@ -577,6 +577,14 @@ class FakeNanoColab(requests.adapters.BaseAdapter):
         base = self.image(body["base_image_id"])
         if base is None or base["kind"] != "python":
             raise ProblemError("PYTHON_BASE_UNKNOWN", "Unknown Python base")
+        pins = body["lock"].split()
+        for package in base.get("required_packages") or []:
+            if f"{package['name']}=={package['version']}" not in pins:
+                raise ProblemError(
+                    "LOCK_REQUIRED_PACKAGE",
+                    f"The lock must pin {package['name']}=={package['version']}",
+                    package=package["name"],
+                )
         key = hashlib.sha256(f"{body['base_image_id']}\n{body['lock']}".encode()).hexdigest()
         image_id = f"env-{key[:16]}"
         existing = self.image(image_id)

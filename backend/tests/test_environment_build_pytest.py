@@ -356,6 +356,67 @@ def test_a_build_nanocolab_lost_is_requested_again_and_recorded(stored):
     assert (client.requested, env.image_id) == (["python-3.12"], "env-2")
 
 
+class _Bumped(_Client):
+    """nanoColab after a Hub upgrade: a lock without the new ipykernel is refused."""
+
+    def request_image(self, base_image_id, lock, name, actor):
+        self.requested.append(lock)
+        if "ipykernel==6.30.1" not in lock or self.error:
+            raise self.error or NanoColabError(
+                422, "The lock must pin ipykernel", code="LOCK_REQUIRED_PACKAGE"
+            )
+        return self.image
+
+
+def test_a_lock_refused_for_new_required_packages_is_resolved_once_and_kept(stored):
+    env = stored(requirements="pandas==2.3.3")
+    client = _Bumped(image={"image_id": "env-2", "build_state": "QUEUED"})
+    assert builds.ensure_image(env, client, "Round 1", "a") is False
+    assert len(client.requested) == 2
+    assert env.build_state == "QUEUED"
+    assert env.lock == client.requested[1]
+    assert "ipykernel==6.30.1" in env.lock and "pandas==2.3.3" in env.lock
+
+
+def test_a_lock_refused_again_after_resolving_fails_without_a_loop(stored):
+    env = stored(requirements="pandas==2.3.3")
+    refused = NanoColabError(422, "Still refused", code="LOCK_REQUIRED_PACKAGE")
+
+    class _Refusing(_Bumped):
+        def request_image(self, base_image_id, lock, name, actor):
+            self.requested.append(lock)
+            raise refused
+
+    client = _Refusing()
+    assert builds.ensure_image(env, client, "Round 1", "a") is False
+    assert len(client.requested) == 2
+    assert (env.build_state, env.build_error_code) == ("FAILED", "LOCK_REQUIRED_PACKAGE")
+
+
+@pytest.mark.parametrize(
+    ("error", "state", "code"),
+    [
+        (
+            RequirementsError("conflict", "jupyterlab 4.5 needs a newer pandas"),
+            "FAILED",
+            "REQUIREMENTS_CONFLICT",
+        ),
+        (RequirementsError("index_unreachable", "No route", unavailable=True), "WAITING", None),
+    ],
+)
+def test_a_lock_that_no_longer_resolves_fails_or_waits_for_the_index(
+    stored, monkeypatch, error, state, code
+):
+    def unresolvable(pins, required, python_version):
+        raise error
+
+    monkeypatch.setattr(builds, "resolve_lock", unresolvable)
+    env = stored(requirements="pandas==2.3.3")
+    assert builds.ensure_image(env, _Bumped(), "Round 1", "a") is False
+    assert (env.build_state, env.build_error_code, env.lock) == (state, code, "pandas==2.3.3")
+    assert bool(env.sync_error) is (state == "WAITING")
+
+
 def test_a_python_base_nanocolab_dropped_fails_the_build(stored):
     env = stored(python_version="3.10")
     assert builds.ensure_image(env, _Client(), "Round 1", "a") is False

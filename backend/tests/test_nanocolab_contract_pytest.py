@@ -12,6 +12,7 @@ import requests
 
 from config import Config
 from services import nanocolab_client
+from services.environment_resolver import parse_requirements
 from services.nanocolab_client import (
     REQUIRED_SCOPES,
     WORKSPACE_PAGE,
@@ -29,6 +30,7 @@ from services.nanocolab_client import (
 )
 from services.nanocolab_limits import FALLBACK_LIMITS
 from services.nanocolab_problems import PROBLEM_TO_ERR
+from tests.helpers.environment import fake_lock
 from tests.helpers.nanocolab_fake import (
     ROUTES,
     SPEC,
@@ -98,7 +100,9 @@ def test_full_client_flow_matches_the_spec(fake, client, tmp_path):
     assert client.limits(etag) == (None, etag)
     catalog = client.catalog()
     assert catalog["images"][0]["image_id"] == "python-ml"
-    lock = "pandas==2.3.3 \\\n    --hash=sha256:" + "e" * 64 + "\n"
+    base = next(image for image in catalog["images"] if image["image_id"] == "python-3.12")
+    required = [(p["name"], p["version"]) for p in base["required_packages"]]
+    lock = fake_lock(parse_requirements("pandas==2.3.3"), required, "3.12")
     built = client.request_image("python-3.12", lock, "Olympiad", "lavbench:user:a")
     assert built["kind"] == "custom" and built["build_state"] == "READY"
     assert client.request_image("python-3.12", lock, "Olympiad", "lavbench:user:a") == built

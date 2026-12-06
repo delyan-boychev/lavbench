@@ -108,6 +108,10 @@ def python_version_error(bases: list[dict[str, Any]], field: str) -> ErrorResult
     )
 
 
+def _required(base: dict[str, Any]) -> list[tuple[str, str]]:
+    return [(p["name"], p["version"]) for p in base["required_packages"]]
+
+
 def prepare(
     python_version: str, requirements: str, *, field: str, name: str, actor: str
 ) -> dict[str, Any] | ErrorResult:
@@ -134,9 +138,8 @@ def prepare(
     base = next((b for b in bases if b["version"] == version), None)
     if base is None:
         return python_version_error(bases, field)
-    required = [(p["name"], p["version"]) for p in base["required_packages"]]
     try:
-        lock = resolve_lock(pins, required, version)
+        lock = resolve_lock(pins, _required(base), version)
     except RequirementsError as exc:
         return requirements_error(exc, field)
     try:
@@ -224,24 +227,50 @@ def _apply_refusal(env: Environment, exc: NanoColabError) -> None:
     raise exc
 
 
+def _relock_failed(env: Environment, exc: RequirementsError) -> None:
+    if exc.unavailable:
+        # The package index could not be asked: the next sync resolves again
+        env.build_state = WAITING
+        env.sync_error = f"The requirements could not be resolved again: {exc.detail}"[:500]
+        return
+    env.build_state = FAILED
+    env.build_error_code = f"REQUIREMENTS_{exc.reason.upper()}"[:64]
+    env.build_error = exc.detail[:1000] or None
+
+
 def _ask_for_image(
     env: Environment, client: NanoColabClient, name: str, actor: str
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], str]:
+    """nanoColab's answer, and the lock it answered for."""
+    lock = str(env.lock)
     if env.build_state in BUILDING_STATES and env.image_id:
-        return client.get_image(env.image_id)
+        return client.get_image(env.image_id), lock
     bases = python_bases(client.catalog()["images"])
     base = next((b for b in bases if b["version"] == env.python_version), None)
     if base is None:
         message = f"nanoColab no longer offers Python {env.python_version}."
-        return {"build_state": FAILED, "error": {"code": "PYTHON_BASE_UNKNOWN", "message": message}}
-    return client.request_image(base["image_id"], env.lock, name, actor)
+        failed = {
+            "build_state": FAILED,
+            "error": {"code": "PYTHON_BASE_UNKNOWN", "message": message},
+        }
+        return failed, lock
+    try:
+        return client.request_image(base["image_id"], lock, name, actor), lock
+    except NanoColabError as exc:
+        if exc.code != "LOCK_REQUIRED_PACKAGE":
+            raise
+    # nanoColab's required packages changed since the lock was resolved: resolve it once more
+    pins = parse_requirements(env.requirements)
+    lock = resolve_lock(pins, _required(base), env.python_version)
+    return client.request_image(base["image_id"], lock, name, actor), lock
 
 
 def ensure_image(env: Environment, client: NanoColabClient, name: str, actor: str) -> bool:
     """Request or follow the environment's build; True when it just became READY.
 
     A failed build stays failed until an admin asks again, since nanoColab rebuilds a
-    failed environment on every request. The answer is applied with the row locked, and
+    failed environment on every request. A lock nanoColab refuses for its changed required
+    packages is resolved again and kept. The answer is applied with the row locked, and
     dropped when an admin changed the requirements during the call; the caller commits.
     """
     if not env.lock or env.build_state in (NONE, FAILED):
@@ -249,12 +278,16 @@ def ensure_image(env: Environment, client: NanoColabClient, name: str, actor: st
     if env.build_state == READY and env.image_digest:
         return False
     lock = env.lock
-    answer: dict[str, Any] | NanoColabError
+    answer: dict[str, Any] | NanoColabError | RequirementsError
     try:
-        answer = _ask_for_image(env, client, name, actor)
-    except NanoColabError as exc:
-        answer = exc
+        answer, asked = _ask_for_image(env, client, name, actor)
+    except (NanoColabError, RequirementsError) as exc:
+        answer, asked = exc, lock
     if row_for_update(env).lock != lock:
+        return False
+    env.lock = asked
+    if isinstance(answer, RequirementsError):
+        _relock_failed(env, answer)
         return False
     if isinstance(answer, NanoColabError):
         _apply_refusal(env, answer)

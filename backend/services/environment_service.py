@@ -877,7 +877,15 @@ def save_workspace_setting(challenge: Challenge, values: dict[str, Any]) -> bool
 
 
 def _take_choice(env: Environment, choice: dict[str, Any], actor_id: Any) -> None:
-    """Give the environment a Python version, requirements and compute; a new lock rebuilds."""
+    """Give the environment a Python version, requirements and compute; changed ones rebuild.
+
+    The lock counts as the same when it was resolved from the same Python version and
+    requirements, since the sync resolves it again when nanoColab's required packages change.
+    """
+    same = bool(env.lock) == bool(choice["lock"]) and (env.python_version, env.requirements) == (
+        choice["python_version"],
+        choice["requirements"],
+    )
     env.profile_id = choice["profile_id"]
     env.cpu_cores = choice["cpu_cores"]
     env.memory_gib = choice["memory_gib"]
@@ -885,7 +893,7 @@ def _take_choice(env: Environment, choice: dict[str, Any], actor_id: Any) -> Non
     env.compute_kind = "GPU" if env.gpu_type else "CPU"
     env.python_version = choice["python_version"]
     env.requirements = choice["requirements"]
-    if env.lock == choice["lock"] and env.build_state != builds.NONE:
+    if same and env.build_state != builds.NONE:
         return
     env.lock = choice["lock"]
     builds.reset_build(env)

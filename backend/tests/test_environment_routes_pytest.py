@@ -2708,6 +2708,57 @@ def test_a_failed_build_refuses_publish_until_an_admin_retries(
     assert _publish(client, admin, sample_challenge, env_id).status_code == 200
 
 
+def _bump_required(fake):
+    """A Hub upgrade: every Python base now requires a newer JupyterLab."""
+    for image in fake.images:
+        for package in image.get("required_packages") or []:
+            if package["name"] == "jupyterlab":
+                package["version"] = "4.5.0"
+
+
+@pytest.mark.parametrize("path", ["waiting", "retry"])
+def test_a_lock_refused_for_new_required_packages_is_resolved_again_by_the_sync(
+    path,
+    client,
+    fake,
+    queued,
+    monkeypatch,
+    db_session,
+    sample_challenge,
+    stage,
+    task,
+    tokens,
+    auth_headers,
+):
+    monkeypatch.setattr("services.baseline_service.schedule_baseline", lambda *a: None)
+    # Before the start, so a later save derives the environment again
+    _not_started(db_session, stage)
+    admin = auth_headers(tokens.admin)
+    if path == "retry":
+        fake.build_state = "FAILED"
+    env_id = _save(client, admin, sample_challenge, stage).get_json()["id"]
+    if path == "retry":
+        environment_service.sync_environment(env_id)
+        assert db.session.get(Environment, env_id).build_state == "FAILED"
+        fake.build_state = "READY"
+    _bump_required(fake)
+    if path == "retry":
+        url = f"/api/challenges/{sample_challenge.id}/environments/{env_id}/build"
+        assert client.post(url, headers=admin).status_code == 200
+    assert environment_service.sync_environment(env_id) == "ok"
+    env = db.session.get(Environment, env_id)
+    assert env.build_state == "READY"
+    assert "jupyterlab==4.5.0" in env.lock and "pandas==2.3.3" in env.lock
+    # The re-resolved lock is kept: saving the same requirements again does not rebuild
+    builds = len(fake.build_requests)
+    saved = _set_workspace(client, admin, sample_challenge, auto_publish=True)
+    assert saved.status_code == 200, saved.get_json()
+    env = db.session.get(Environment, env_id)
+    assert (env.build_state, env.lock.count("jupyterlab==4.5.0")) == ("READY", 1)
+    assert environment_service.sync_environment(env_id) == "ok"
+    assert len(fake.build_requests) == builds
+
+
 def test_requirements_nanocolab_refuses_are_a_field_error(
     client, fake, queued, sample_challenge, stage, task, tokens, auth_headers
 ):
