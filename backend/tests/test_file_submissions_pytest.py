@@ -17,7 +17,6 @@ from models import (
     Submission,
     Task,
     Workspace,
-    WorkspaceSetting,
 )
 from services import environment_package, file_submission, nanocolab_client
 from services.notebook_mode import ExecutionEnvironment
@@ -1482,7 +1481,7 @@ NOTEBOOK_SHA = hashlib.sha256(NOTEBOOK_BYTES).hexdigest()
 @pytest.fixture
 def notebook_task(db_session, file_task, workspace, fake, sample_challenge):
     file_task.evaluation_mode = "notebook"
-    db_session.add(WorkspaceSetting(challenge_id=sample_challenge.id, enabled=True))
+    sample_challenge.workspace_setting.enabled = True
     db_session.commit()
     fake.put_file(workspace, f"{FOLDER}/solution.ipynb", NOTEBOOK_BYTES)
     return file_task
@@ -1571,7 +1570,7 @@ def test_upload_in_a_workspace_round_needs_the_emergency_switch(
 def test_the_switch_does_not_apply_outside_a_workspace_round(
     client, tokens, csrf_headers, notebook_task, db_session
 ):
-    WorkspaceSetting.query.delete()
+    notebook_task.challenge.workspace_setting.enabled = False
     db_session.commit()
     response = client.put(
         f"/api/tasks/{notebook_task.id}/emergency-upload",
@@ -1591,9 +1590,8 @@ def test_submit_paths_per_role(notebook_task, db_session):
     assert submit_paths(notebook_task, challenge, "jury") == ["workspace", "upload"]
     notebook_task.emergency_upload_enabled = True
     assert submit_paths(notebook_task, challenge, "competitor") == ["workspace", "upload"]
-    WorkspaceSetting.query.delete()
+    challenge.workspace_setting.enabled = False
     db_session.commit()
-    db_session.expire_all()
     notebook_task.emergency_upload_enabled = False
     assert submit_paths(notebook_task, challenge, "competitor") == ["upload"]
     notebook_task.evaluation_mode = "file"

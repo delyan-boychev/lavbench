@@ -65,8 +65,9 @@ vi.mock('../../ui/ToggleField', () => ({
   ),
 }));
 
-const catalogState = { isError: false, error: null, data: {} };
-const resetCatalog = () => Object.assign(catalogState, { isError: false, error: null, data: {} });
+const catalogState = { isError: false, error: null, data: { available: true } };
+const resetCatalog = () =>
+  Object.assign(catalogState, { isError: false, error: null, data: { available: true } });
 vi.mock('../../../hooks/useEnvironmentQuery', async (importOriginal) => ({
   ...(await importOriginal()),
   useWorkspaceCatalogQuery: () => catalogState,
@@ -287,6 +288,15 @@ describe('ChallengeConfig', () => {
 
     it('leaves the section out when the platform has no workspaces', async () => {
       catalogState.data = { available: false, python_versions: [], profiles: [], gpu_types: [] };
+      const handleCreateChallenge = vi.fn(async (e) => e.preventDefault());
+      render(<ChallengeConfig {...defaultProps} handleCreateChallenge={handleCreateChallenge} />);
+      fireEvent.submit(screen.getByRole('button', { name: /create/i }));
+      await waitFor(() => expect(handleCreateChallenge).toHaveBeenCalled());
+      expect(handleCreateChallenge.mock.calls[0][1]).toBeUndefined();
+    });
+
+    it('creates the competition without the section while the catalog fails', async () => {
+      Object.assign(catalogState, { isError: true, error: { status: 503 }, data: undefined });
       const handleCreateChallenge = vi.fn(async (e) => e.preventDefault());
       render(<ChallengeConfig {...defaultProps} handleCreateChallenge={handleCreateChallenge} />);
       fireEvent.submit(screen.getByRole('button', { name: /create/i }));

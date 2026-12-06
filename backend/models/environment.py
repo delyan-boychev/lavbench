@@ -1,10 +1,29 @@
 """Competition setting, the environment derived for each stage, and workspaces."""
 
+from typing import Any
+
 from models.base import GUID, db, uuid7
 from utils.dates import utcnow
 
+# A new competition's setting: workspaces off and a choice nanoColab has not checked yet
+UNCHECKED_SETTING: dict[str, Any] = {
+    "enabled": False,
+    "auto_publish": False,
+    "python_version": "",
+    "requirements": "",
+    "lock": None,
+    "profile_id": "",
+    "cpu_cores": 2,
+    "memory_gib": 8,
+    "gpu_type": None,
+    "workspace_gib": 10,
+    "archive_until": None,
+}
+
 
 class WorkspaceSetting(db.Model):  # type: ignore[misc, name-defined]
+    """One per competition, created with it (``Challenge.__init__``); stages start from it."""
+
     __tablename__ = "workspace_settings"
 
     challenge_id = db.Column(
@@ -15,7 +34,8 @@ class WorkspaceSetting(db.Model):  # type: ignore[misc, name-defined]
     # The default environment every stage starts from: a Python version and exact pins
     python_version = db.Column(db.String(16), nullable=False, default="")
     requirements = db.Column(db.Text, nullable=False, default="")
-    # The hashed lock resolved from them, which nanoColab builds as given
+    # The hashed lock resolved from them, which nanoColab builds as given; None until
+    # nanoColab has checked the choice, so its environments are not ready before that
     lock = db.Column(db.Text, nullable=True)
     # The default compute: nanoColab's CPU profile, plus a GPU type for GPU stages
     profile_id = db.Column(db.String(32), nullable=False, default="")
@@ -33,6 +53,10 @@ class WorkspaceSetting(db.Model):  # type: ignore[misc, name-defined]
         "Challenge",
         backref=db.backref("workspace_setting", uselist=False, cascade="all, delete-orphan"),
     )
+
+    def __init__(self, **kwargs: Any) -> None:
+        # Column defaults apply only at insert, and the setting is read before that
+        super().__init__(**{**UNCHECKED_SETTING, **kwargs})
 
 
 class Environment(db.Model):  # type: ignore[misc, name-defined]

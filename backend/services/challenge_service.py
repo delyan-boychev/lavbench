@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 from config import Config
 from models import Challenge, Stage, Task, User, db, decrypt_field
 from models.task import DEFAULT_PUBLIC_EVAL_PERCENTAGE, EVALUATION_MODES
+from schemas.environment import EnvironmentChoiceSchema
 from schemas.exceptions import SchemaError
 from services.environment_service import unique_folder_name
 from services.file_validation import check_dangerous_extension
@@ -25,6 +26,9 @@ from utils.files import copy_with_digest
 from utils.text import is_valid_folder_name
 
 logger = logging.getLogger(__name__)
+
+# The environment an export carries; workspaces start off in the imported competition
+IMPORTED_CHOICE = ("python_version", "requirements", "profile_id", "gpu_type")
 
 
 def generate_scores_csv(challenge: Challenge) -> str:
@@ -146,6 +150,13 @@ def import_challenge_from_dict(
             raise ValueError("Imported stage dates must be within the challenge timeframe.")
         parsed_stages.append((s_data, stage_start, stage_end))
 
+    workspace = data.get("workspace")
+    if not isinstance(workspace, dict) or any(key not in workspace for key in IMPORTED_CHOICE):
+        raise ValueError("The import has no workspace environment.")
+    choice = EnvironmentChoiceSchema.model_validate(
+        {key: workspace[key] for key in IMPORTED_CHOICE}
+    )
+
     for t_data in data.get("tasks", []):
         folder = t_data.get("folder_name")
         if t_data.get("title") and not (isinstance(folder, str) and is_valid_folder_name(folder)):
@@ -166,6 +177,9 @@ def import_challenge_from_dict(
         reveal_results=bool(data.get("reveal_results", True)),
         timezone=timezone_name,
     )
+    # Unchecked until the import route asks nanoColab, like a new competition's default
+    for key in IMPORTED_CHOICE:
+        setattr(challenge.workspace_setting, key, getattr(choice, key))
     db.session.add(challenge)
     db.session.flush()
 

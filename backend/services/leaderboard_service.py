@@ -26,6 +26,7 @@ from models import (
     db,
     is_metric_lower_better,
 )
+from models.task import STAFF_ROLES
 from schemas.responses import TaskResponse
 from schemas.responses.leaderboard import (
     CompetitorLeaderboardEntry,
@@ -44,6 +45,7 @@ from services.contest_rules import (
     window_state,
 )
 from services.submission_status import COMPLETED
+from services.task_data import problem_codes_by_task
 from services.task_locks import task_locks
 from utils.cache_utils import (
     bump_leaderboard_version,
@@ -794,6 +796,7 @@ def build_board(challenge: Challenge, version: int, audience: Audience) -> dict[
     stage_orders = _compute_stage_ranks(rows, tasks, audience.stage_ids, audience.points_stage_ids)
     orders = {OVERALL_VIEW: competitors, **stage_orders, **task_orders}
     locks = task_locks(tasks, audience.role)
+    problems = problem_codes_by_task(tasks) if audience.role in STAFF_ROLES else {}
     entry_model = (
         CompetitorLeaderboardEntry if audience.role == "competitor" else StaffLeaderboardEntry
     )
@@ -811,7 +814,11 @@ def build_board(challenge: Challenge, version: int, audience: Audience) -> dict[
         tasks=[
             TaskResponse.model_validate(
                 {
-                    **t.to_dict(view_role=audience.role, locks=locks[str(t.id)]),
+                    **t.to_dict(
+                        view_role=audience.role,
+                        locks=locks[str(t.id)],
+                        problems=problems.get(str(t.id)),
+                    ),
                     "window": windows[str(t.id)],
                 }
             )

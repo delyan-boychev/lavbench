@@ -50,12 +50,25 @@ class Challenge(db.Model):  # type: ignore[misc, name-defined]
             return False
         return bool(utcnow() >= self.start_time)
 
+    def __init__(self, **kwargs: Any) -> None:
+        from models.environment import WorkspaceSetting
+
+        # Every competition has its setting from the start, in the same transaction
+        kwargs.setdefault("workspace_setting", WorkspaceSetting())
+        super().__init__(**kwargs)
+
     def task_dicts(self, view_role: str) -> list[dict[str, Any]]:
+        from models.task import STAFF_ROLES
+        from services.task_data import problem_codes_by_task
         from services.task_locks import task_locks
 
         tasks = list(self.tasks)
         locks = task_locks(tasks, view_role)
-        return [t.to_dict(view_role=view_role, locks=locks[str(t.id)]) for t in tasks]
+        problems = problem_codes_by_task(tasks) if view_role in STAFF_ROLES else {}
+        return [
+            t.to_dict(view_role=view_role, locks=locks[str(t.id)], problems=problems.get(str(t.id)))
+            for t in tasks
+        ]
 
     def to_dict(self, view_role: str = "competitor") -> dict[str, Any]:
         from config import Config
@@ -94,13 +107,11 @@ class Challenge(db.Model):  # type: ignore[misc, name-defined]
         }
         return attach_windows(payload, self, view_role)
 
-    def workspace_dict(self) -> dict[str, Any] | None:
-        """The competition's environment, compute and workspaces, or None until one is saved."""
+    def workspace_dict(self) -> dict[str, Any]:
+        """The competition's environment, compute and workspaces."""
         from services.environment_service import differences_from_test_stage
 
         setting = self.workspace_setting
-        if setting is None:
-            return None
         archive_until = setting.archive_until
         return {
             "enabled": setting.enabled,

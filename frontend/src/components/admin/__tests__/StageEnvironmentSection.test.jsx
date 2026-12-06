@@ -43,7 +43,6 @@ function Harness({ row = ROW, onDraft = vi.fn(), onFieldEdit = vi.fn(), ...props
       }}
       row={row}
       catalog={loaded}
-      hasSetting
       onFieldEdit={onFieldEdit}
       {...props}
     />
@@ -99,21 +98,19 @@ describe('StageEnvironmentSection', () => {
     expect(screen.queryByTestId('environment-build')).not.toBeInTheDocument();
   });
 
-  it('points to the competition settings when it has no environment yet', () => {
-    const onOpenSettings = vi.fn();
+  it('explains a failed catalog load instead of the fields', () => {
+    const refetch = vi.fn();
     renderWithProviders(
-      <Harness hasSetting={false} onOpenSettings={onOpenSettings} settingsReturnId="stage-env" />,
+      <Harness catalog={{ data: undefined, isError: true, error: { status: 503 }, refetch }} />,
     );
     expect(
-      screen.getByText(/The competition has no environment and compute yet/),
+      screen.getByText(/Could not load the environment choices from nanoColab/),
     ).toBeInTheDocument();
     expect(
       screen.queryByLabelText("Use the competition's environment and compute"),
     ).not.toBeInTheDocument();
-    const link = screen.getByRole('button', { name: 'Edit workspace settings' });
-    expect(link).toHaveAttribute('data-return-id', 'stage-env');
-    fireEvent.click(link);
-    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(refetch).toHaveBeenCalledTimes(1);
   });
 
   it('shows a refused choice', () => {

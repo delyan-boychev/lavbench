@@ -78,6 +78,7 @@ function withPaths(paths, row = {}) {
           can_submit: true,
           blocked: null,
           submit_paths: paths,
+          ready: true,
           ...row,
         },
       ],
@@ -120,6 +121,20 @@ describe('NotebookSubmit', () => {
     expect(screen.getByTestId('submit-closed')).toHaveTextContent(text);
     expect(screen.queryByTestId('notebook-submit')).toBeNull();
   });
+
+  it.each([[{ ...task, evaluation_mode: 'notebook' }], [{ ...task, evaluation_mode: 'file' }]])(
+    'says a task that is not ready refuses submissions before any upload (%o)',
+    (shown) => {
+      withPaths(['workspace', 'upload'], { ready: false });
+      renderWithProviders(<NotebookSubmit task={shown} challenge={challenge} />);
+      expect(screen.getByTestId('task-not-ready')).toHaveTextContent(
+        'This task is not ready for submissions yet.',
+      );
+      expect(screen.queryByTestId('notebook-submit')).toBeNull();
+      expect(screen.queryByTestId('file-submit')).toBeNull();
+      expect(screen.queryByTestId('load-workspace-notebook')).toBeNull();
+    },
+  );
 
   it('accepts runs in the grace period', () => {
     renderWithProviders(

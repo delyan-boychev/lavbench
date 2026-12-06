@@ -96,11 +96,25 @@ def _check_workspace(
     return environment_service.check_workspace_setting(challenge, values, ends_at, actor)
 
 
+def _first_check(
+    challenge: Challenge, workspace: WorkspaceSettingSchema, timezone: str, end_time: datetime
+) -> dict[str, Any]:
+    """A new competition's choice as checked values, or none while nanoColab cannot check it:
+    the choice then stays unchecked and readiness reports its environments not ready."""
+    checked = _check_workspace(challenge, workspace, timezone, end_time)
+    if isinstance(checked, tuple):
+        logger.warning(
+            "Competition %s keeps an unchecked environment: %s",
+            challenge.title,
+            checked[0].get_json().get("code"),
+        )
+        return {}
+    return checked
+
+
 def _save_workspace(challenge: Challenge, values: dict[str, Any]) -> dict[str, Any] | None:
     """Store the setting and derive the environments; the audit summary when it changed."""
     changed = bool(values) and environment_service.save_workspace_setting(challenge, values)
-    if challenge.workspace_setting is None:
-        return None
     db.session.commit()
     environment_service.apply_workspace_setting(challenge, request.user["user_id"])
     if not changed:
@@ -350,8 +364,9 @@ def create_challenge(json: CreateChallengeSchema) -> dict[str, Any] | tuple[Flas
         double_blind=double_blind,
         timezone=json.timezone,
     )
-    workspace: dict[str, Any] = {}
-    if json.workspace is not None:
+    if json.workspace is None:
+        workspace = _first_check(challenge, WorkspaceSettingSchema(), json.timezone, end_time)
+    else:
         checked = _check_workspace(challenge, json.workspace, json.timezone, end_time)
         if isinstance(checked, tuple):
             return checked
@@ -1004,8 +1019,7 @@ def create_stage(
         details={"title": stage.title, "challenge_id": challenge_id},
     )
     db.session.commit()
-    if challenge.workspace_setting is not None:
-        environment_service.apply_workspace_setting(challenge)
+    environment_service.apply_workspace_setting(challenge)
 
     invalidate_entity_cache(challenge_id)
 
@@ -1107,8 +1121,7 @@ def update_stage(
 
     log_audit(request.user["user_id"], "update", "stage", target_id=stage.id, details=details)
     db.session.commit()
-    if challenge.workspace_setting is not None:
-        environment_service.apply_workspace_setting(challenge, request.user["user_id"])
+    environment_service.apply_workspace_setting(challenge, request.user["user_id"])
 
     invalidate_entity_cache(challenge_id)
 
@@ -1179,8 +1192,7 @@ def delete_stage(challenge_id: Any, stage_id: Any) -> MessageResponse | tuple[Fl
         details={"title": stage.title, "challenge_id": challenge_id},
     )
     db.session.commit()
-    if challenge.workspace_setting is not None:
-        environment_service.apply_workspace_setting(challenge)
+    environment_service.apply_workspace_setting(challenge)
 
     invalidate_entity_cache(challenge_id)
 
@@ -1373,7 +1385,11 @@ def import_challenge() -> tuple[dict[str, Any], int] | tuple[FlaskResponse, int]
         if not isinstance(import_data, dict):
             return err("ERR_INVALID_IMPORT_DATA", 400)
 
-        from services.challenge_service import import_challenge_from_dict, imports_notebook_tasks
+        from services.challenge_service import (
+            IMPORTED_CHOICE,
+            import_challenge_from_dict,
+            imports_notebook_tasks,
+        )
 
         # The same rule as creating a task: without workers or nanoColab only file tasks run
         if imports_notebook_tasks(import_data) and not notebook_mode_available():
@@ -1394,6 +1410,11 @@ def import_challenge() -> tuple[dict[str, Any], int] | tuple[FlaskResponse, int]
         with contextlib.suppress(OSError):
             os.unlink(archive_path)
 
+    imported = WorkspaceSettingSchema.model_validate(
+        {key: getattr(challenge.workspace_setting, key) for key in IMPORTED_CHOICE}
+    )
+    timezone = challenge.timezone or "UTC"
+    _save_workspace(challenge, _first_check(challenge, imported, timezone, challenge.end_time))
     log_audit(
         request.user["user_id"],
         "import",

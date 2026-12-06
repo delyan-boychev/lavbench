@@ -5,6 +5,7 @@ import Disclosure from '../ui/Disclosure';
 import InputField from '../ui/InputField';
 import Notice from '../ui/Notice';
 import ToggleField from '../ui/ToggleField';
+import CatalogError from './CatalogError';
 import EnvironmentBuild from './EnvironmentBuild';
 import EnvironmentFields from './EnvironmentFields';
 import { useGuide } from '../../context/GuideContext';
@@ -74,6 +75,8 @@ export default function WorkspaceSettingsSection({
     if (Object.keys(filled).some((key) => filled[key] !== draft[key])) onChange(filled);
   }, [data, draft, onChange]);
 
+  // A failed refetch keeps the catalog it had, which the fields still use
+  if (catalog.isError && !catalog.data) return <CatalogError catalog={catalog} />;
   if (!workspacesOffered(catalog)) return null;
 
   const set = (key, value) => {

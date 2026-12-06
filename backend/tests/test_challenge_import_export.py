@@ -19,6 +19,9 @@ from utils.dates import utcnow
 
 # ── Fixtures ──
 
+# An export's environment that takes nanoColab's defaults
+NO_CHOICE = {"python_version": "", "requirements": "", "profile_id": "", "gpu_type": None}
+
 
 @pytest.fixture
 def challenge_with_stages_and_tasks(db_session, sample_challenge):
@@ -318,6 +321,7 @@ class TestImportChallenge:
         "timezone": "UTC",
         "start_time": (utcnow() + timedelta(hours=1)).isoformat(),
         "end_time": (utcnow() + timedelta(hours=24)).isoformat(),
+        "workspace": NO_CHOICE,
         "stages": [
             {
                 "id": 100,
@@ -588,6 +592,7 @@ class TestImportChallenge:
             "time_limit_sec": 120,
             "gpu_required": False,
             "timezone": "UTC",
+            "workspace": NO_CHOICE,
             "stages": [],
             "tasks": [
                 {

@@ -701,9 +701,6 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
               onChange={setStageEnv}
               row={stageEnvRow}
               catalog={workspaceCatalog}
-              hasSetting={Boolean(stageChallenge?.workspace)}
-              onOpenSettings={openWorkspaceSettings}
-              settingsReturnId={`competition-edit-${stageChallenge?.id}`}
               errors={stageEnvErrors.errors}
               onFieldEdit={stageEnvErrors.clear}
             />

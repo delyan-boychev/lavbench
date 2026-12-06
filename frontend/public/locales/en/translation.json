@@ -299,7 +299,6 @@
     "ERR_INVALID_PYTHON_VERSION": "Choose one of the offered Python versions.",
     "ERR_ENVIRONMENT_REQUIREMENTS_INVALID": "The Python requirements cannot be installed: {{reason}}",
     "ERR_ENVIRONMENT_RESOLVE_UNAVAILABLE": "The requirements could not be checked: {{reason}} Please try again shortly.",
-    "ERR_ENVIRONMENT_NOT_SET": "Save the competition's Python environment first.",
     "ERR_ENVIRONMENT_NOT_READY": "The Python environment for this task is not built yet. Please try again once it is ready.",
     "ERR_ENVIRONMENT_BUILD_FAILED": "The Python environment could not be built. Change the requirements or build it again.",
     "ERR_NOTEBOOK_MODE_UNAVAILABLE": "Notebook tasks need nanoColab, which this platform does not use. Use file tasks.",
@@ -487,6 +486,7 @@
     }
   },
   "challenge": {
+    "task_not_ready": "This task is not ready for submissions yet. The organisers are preparing it; check back later.",
     "judge_session_active": "Judge / Admin Session Active",
     "judge_session_desc": "Submission is restricted to registered competitors. Use the Admin Panel to register competitors and manage tasks.",
     "only_ipynb_supported": "Only .ipynb files are supported.",
@@ -861,8 +861,7 @@
         "title": "Environment and compute",
         "hint": "A stage starts with the competition's. Give it its own until the stage starts or its workspaces are published.",
         "use_default": "Use the competition's environment and compute",
-        "locked": "This stage has started or its workspaces are published, so its environment and compute are locked.",
-        "not_set": "The competition has no environment and compute yet. Save them in the competition's settings first."
+        "locked": "This stage has started or its workspaces are published, so its environment and compute are locked."
       }
     },
     "competitor_reg": {
@@ -1234,6 +1233,7 @@
     "audit_pagination_item_name": "entries"
   },
   "environment": {
+    "catalog_failed": "Could not load the environment choices from nanoColab, so they cannot be changed now. Saving keeps the current environment; a new competition gets the default one once nanoColab can check it, and its notebook tasks are not ready until then.",
     "image_retired": "{{id}} (no longer offered)",
     "auto_publish": "Publish automatically",
     "environment": "Environment",
@@ -1318,7 +1318,6 @@
       "gpu": "GPU",
       "no_gpu": "No GPU",
       "gpu_hint": "Only when the models need one",
-      "catalog_failed": "Could not load the Python versions and machines from nanoColab.",
       "test_stage_differs": "The test stage's environment or compute differs from these contest stages, so students would practise on something else:",
       "test_stage_difference": "{{stage}}: {{items}}",
       "workspace_gib": "Storage per student (GiB)",

@@ -26,11 +26,11 @@ export function isEnvironmentHidden(error) {
 }
 
 /**
- * False only when the catalog says nanoColab is switched off on this platform.
+ * True once the catalog has loaded and says nanoColab is on; never while it loads or fails.
  * @param {{ data?: { available?: boolean } }} catalog
  */
 export function workspacesOffered(catalog) {
-  return catalog.data?.available !== false;
+  return catalog.data?.available === true;
 }
 
 export const dataOf = (promise) => promise.then(requireOk).then((res) => res.data);

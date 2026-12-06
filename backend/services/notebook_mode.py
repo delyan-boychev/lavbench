@@ -7,7 +7,7 @@ from typing import Any
 
 from flask import Response
 
-from models import Task
+from models import Environment, Task
 from services.environment_service import environment_for_task, image_ready, nanocolab_enabled
 from services.execution import notebook_runs_available
 from utils.error_utils import err
@@ -54,12 +54,17 @@ class ExecutionEnvironment:
         }
 
 
+def environment_ready(env: Environment | None) -> bool:
+    """The single rule for readiness, baselines and dispatch: the image is built and pinned."""
+    return env is not None and image_ready(env)
+
+
 def execution_environment(task: Task) -> ExecutionEnvironment | ErrorResult:
     """The environment of the task's stage, or of its competition, once its image is built."""
     if not notebook_mode_available():
         return notebook_mode_unavailable()
     env = environment_for_task(task)
-    if env is None or not image_ready(env):
+    if env is None or not environment_ready(env):
         return err("ERR_ENVIRONMENT_NOT_READY", 409)
     return ExecutionEnvironment(
         image=str(env.image_digest),

@@ -20,7 +20,6 @@ from models import (
     Stage,
     Submission,
     Task,
-    WorkspaceSetting,
     db,
 )
 from services import baseline_service, environment_package, environment_service, hf_zip
@@ -97,7 +96,7 @@ def _task(db_session, challenge, title="BERT", folder="bert", mode="notebook", s
 
 
 def _environments_on(db_session, challenge):
-    db_session.add(WorkspaceSetting(challenge_id=challenge.id, enabled=True))
+    challenge.workspace_setting.enabled = True
     db_session.commit()
 
 

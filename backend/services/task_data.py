@@ -132,31 +132,46 @@ def sweep_task_dirs(now: float | None = None) -> int:
     return removed
 
 
+def readiness_by_task(tasks: list[Task]) -> dict[str, list[str]]:
+    """Codes that refuse submissions, per task: the stored ones, the scoring files a task lacks
+    (labels.parquet, and a file task's baseline_submission.parquet), and for a notebook task
+    what the platform lacks or an environment image not built yet; the derived ones are never
+    stored. The environments come from one query, so a list costs no query per task."""
+    from services.environment_service import task_environments
+    from services.notebook_mode import environment_ready, notebook_mode_problem
+
+    platform = notebook_mode_problem()
+    notebook_tasks = [task for task in tasks if not task.is_file_mode]
+    envs = task_environments(notebook_tasks) if notebook_tasks and platform is None else {}
+    result = {}
+    for task in tasks:
+        codes = {c for c in task.problem_codes or [] if isinstance(c, str)}
+        names = {entry.get("filename") for entry in _entries(task)}
+        if LABELS_FILE not in names:
+            codes.add("ERR_TASK_LABELS_MISSING")
+        if task.is_file_mode:
+            if BASELINE_SUBMISSION_FILE not in names:
+                codes.add("ERR_BASELINE_SUBMISSION_MISSING")
+        elif platform:
+            codes.add(platform)
+        elif not environment_ready(envs[str(task.id)]):
+            codes.add("ERR_ENVIRONMENT_NOT_READY")
+        result[str(task.id)] = sorted(codes)
+    return result
+
+
 def readiness_problems(task: Task) -> list[str]:
-    """Codes that refuse submissions: the stored ones, the scoring files a task lacks
-    (labels.parquet, and a file task's baseline_submission.parquet), and a notebook task
-    on a platform that runs no notebooks; the derived ones are never stored."""
-    from services.notebook_mode import notebook_mode_problem
-
-    codes = {c for c in task.problem_codes or [] if isinstance(c, str)}
-    names = {entry.get("filename") for entry in _entries(task)}
-    if LABELS_FILE not in names:
-        codes.add("ERR_TASK_LABELS_MISSING")
-    if task.is_file_mode and BASELINE_SUBMISSION_FILE not in names:
-        codes.add("ERR_BASELINE_SUBMISSION_MISSING")
-    missing = None if task.is_file_mode else notebook_mode_problem()
-    if missing:
-        codes.add(missing)
-    return sorted(codes)
+    return readiness_by_task([task])[str(task.id)]
 
 
-def problem_codes(task: Task) -> list[str]:
+def problem_codes_by_task(tasks: list[Task]) -> dict[str, list[str]]:
     """Readiness problems plus one staff see without a refusal: an HF ZIP missing from the
     server (e.g. after a restore)."""
-    codes = set(readiness_problems(task))
-    if task.hf_zip_sha256 and not os.path.isfile(hf_zip.hf_zip_path(str(task.hf_zip_sha256))):
-        codes.add("ERR_HF_ZIP_MISSING")
-    return sorted(codes)
+    result = readiness_by_task(tasks)
+    for task in tasks:
+        if task.hf_zip_sha256 and not os.path.isfile(hf_zip.hf_zip_path(str(task.hf_zip_sha256))):
+            result[str(task.id)] = sorted({*result[str(task.id)], "ERR_HF_ZIP_MISSING"})
+    return result
 
 
 def problem_fields(task: Task, codes: list[str]) -> dict[str, dict[str, Any]]:

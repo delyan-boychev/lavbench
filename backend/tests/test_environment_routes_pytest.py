@@ -2608,8 +2608,6 @@ def test_a_stage_takes_its_own_environment_until_published(
 ):
     admin = auth_headers(tokens.admin)
     _not_started(db_session, stage)
-    refused = _set_stage(client, admin, sample_challenge, stage, use_default=False)
-    assert refused.get_json()["code"] == "ERR_ENVIRONMENT_NOT_SET"
     assert _set_workspace(client, admin, sample_challenge).status_code == 200
     own = {
         "use_default": False,
@@ -2760,3 +2758,204 @@ def test_the_setup_warns_while_a_test_stage_differs_from_a_contest_stage(
     assert differences()[0]["differs"] == ["python_version", "packages", "compute"]
     assert _set_stage(client, admin, sample_challenge, warm_up, use_default=True).status_code == 200
     assert differences() == []
+
+
+# ── Every competition has its setting; readiness follows the environment ──
+
+LABELLED_FILES = json.dumps(
+    [{"filename": "labels.parquet", "saved_name": "labels.parquet", "size_bytes": 1}]
+)
+
+
+def _create(client, admin, **extra):
+    return client.post(
+        "/api/challenges",
+        json={
+            "title": "No workspace section",
+            "start_time": (utcnow() + timedelta(days=1)).isoformat(),
+            "end_time": (utcnow() + timedelta(days=2)).isoformat(),
+            **extra,
+        },
+        headers=admin,
+    )
+
+
+def test_a_competition_created_without_the_section_gets_the_default_environment(
+    client, fake, queued, tokens, auth_headers
+):
+    created = _create(client, auth_headers(tokens.admin))
+    assert created.status_code == 201, created.get_json()
+    challenge = db.session.get(Challenge, created.get_json()["id"])
+    setting = challenge.workspace_setting
+    assert (setting.enabled, setting.python_version, setting.requirements) == (False, "3.12", "")
+    assert setting.profile_id == fake.profiles[0]["id"]
+    assert "ipykernel" in setting.lock
+    env = Environment.query.filter_by(challenge_id=challenge.id).one()
+    assert (env.enabled, env.python_version, env.build_state) == (False, "3.12", "WAITING")
+    assert env.id in queued
+
+
+@pytest.mark.real_execution_environment
+@pytest.mark.parametrize("nanocolab", ["unreachable", "absent"])
+def test_a_competition_keeps_an_unchecked_environment_until_nanocolab_checks_it(
+    nanocolab, client, fake, queued, monkeypatch, tokens, auth_headers
+):
+    admin = auth_headers(tokens.admin)
+    if nanocolab == "unreachable":
+        fake.fail("GET", "/v1/images", status=503)
+    else:
+        monkeypatch.setattr(Config, "NANOCOLAB_API_URL", "")
+    created = _create(client, admin)
+    assert created.status_code == 201, created.get_json()
+    challenge = db.session.get(Challenge, created.get_json()["id"])
+    assert challenge.workspace_setting.lock is None
+    assert created.get_json()["workspace"]["python_version"] == ""
+    env = Environment.query.filter_by(challenge_id=challenge.id).one()
+    assert (env.lock, env.build_state) == (None, "NONE")
+    task = Task(challenge_id=challenge.id, title="Notebook", files=LABELLED_FILES)
+    db.session.add(task)
+    db.session.commit()
+    # Without nanoColab the platform's own problem is the one reported
+    missing = (
+        "ERR_ENVIRONMENT_NOT_READY"
+        if nanocolab == "unreachable"
+        else "ERR_NOTEBOOK_MODE_UNAVAILABLE"
+    )
+    assert task.to_dict("admin")["problem_codes"] == [missing]
+    if nanocolab == "absent":
+        return
+    # Saving the same empty choice once nanoColab answers checks it
+    fake.failures.clear()
+    saved = client.put(
+        f"/api/challenges/{challenge.id}",
+        json={"workspace": {"enabled": False}},
+        headers=admin,
+    )
+    assert saved.status_code == 200, saved.get_json()
+    env = db.session.get(Environment, env.id)
+    assert (env.python_version, env.build_state) == ("3.12", "WAITING")
+    assert "ipykernel" in env.lock
+
+
+@pytest.mark.real_execution_environment
+@pytest.mark.parametrize(
+    ("state", "ready"),
+    [
+        (None, False),
+        ("NONE", False),
+        ("WAITING", False),
+        ("BUILDING", False),
+        ("FAILED", False),
+        ("READY", True),
+    ],
+)
+def test_a_notebook_task_is_ready_only_with_a_built_environment(
+    state,
+    ready,
+    client,
+    db_session,
+    fake,
+    monkeypatch,
+    sample_challenge,
+    stage,
+    task,
+    sample_competitor,
+    tokens,
+    auth_headers,
+):
+    from services.baseline_service import queue_baseline
+    from services.task_data import readiness_problems
+
+    monkeypatch.setattr("services.notebook_mode.notebook_runs_available", lambda: True)
+    if state is not None:
+        env = environment_service.new_environment(
+            environment_service.Owner(challenge=sample_challenge, stage=stage)
+        )
+        env.build_state, env.image_id = state, "env-1"
+        env.image_digest = "registry.test/nanocolab/environments@sha256:" + "e" * 64
+    db_session.commit()
+    codes = [] if ready else ["ERR_ENVIRONMENT_NOT_READY"]
+    assert readiness_problems(task) == codes
+    assert task.to_dict("admin")["problem_codes"] == codes
+    status = client.get(
+        f"/api/challenges/{sample_challenge.id}/my-status",
+        headers=auth_headers(tokens.competitor),
+    ).get_json()
+    assert status["tasks"][0]["ready"] is ready
+    if not ready:
+        # The baseline waits for the build, whose READY reruns it, instead of failing to queue
+        assert queue_baseline(task, sample_challenge, None) is None
+        assert Submission.query.count() == 0
+
+
+@pytest.mark.real_execution_environment
+def test_task_lists_read_the_environments_once_for_every_task(
+    db_session, fake, sample_challenge, stage, count_queries
+):
+    other = Stage(
+        title="Round 2",
+        challenge_id=sample_challenge.id,
+        stage_number=2,
+        start_time=stage.start_time,
+        end_time=stage.end_time,
+    )
+    db_session.add(other)
+    db_session.flush()
+
+    def environment_queries(count):
+        for index in range(count):
+            db_session.add(
+                Task(
+                    challenge_id=sample_challenge.id,
+                    stage_id=(stage, other)[index % 2].id,
+                    title="T",
+                )
+            )
+        db_session.commit()
+        db_session.expire_all()
+        with count_queries() as statements:
+            rows = db.session.get(Challenge, sample_challenge.id).task_dicts("admin")
+        assert all("ERR_ENVIRONMENT_NOT_READY" in row["problem_codes"] for row in rows)
+        return sum("FROM environments" in statement for statement in statements)
+
+    assert environment_queries(2) == environment_queries(6)
+
+
+def test_import_carries_the_environment_choice(
+    client, db_session, fake, queued, sample_challenge, tokens, auth_headers
+):
+    admin = auth_headers(tokens.admin)
+    saved = _set_workspace(client, admin, sample_challenge, enabled=False, python_version="3.13")
+    assert saved.status_code == 200, saved.get_json()
+    exported = client.get(f"/api/challenges/{sample_challenge.id}/export", headers=admin)
+    with zipfile.ZipFile(io.BytesIO(exported.data)) as archive:
+        data = json.loads(archive.read("challenge.json"))
+
+    def imported(payload):
+        archive_bytes = io.BytesIO()
+        with zipfile.ZipFile(archive_bytes, "w") as archive:
+            archive.writestr("challenge.json", json.dumps(payload))
+        return client.post(
+            "/api/challenges/import",
+            data={"file": (io.BytesIO(archive_bytes.getvalue()), "challenge.zip")},
+            headers=admin,
+        )
+
+    copy = imported(data)
+    assert copy.status_code == 201, copy.get_json()
+    setting = db.session.get(Challenge, copy.get_json()["id"]).workspace_setting
+    assert (setting.enabled, setting.python_version, setting.profile_id) == (
+        False,
+        "3.13",
+        "cpu-compact",
+    )
+    assert setting.requirements == WORKSPACE["requirements"]
+    assert "pandas==2.3.3" in setting.lock
+    # With nanoColab down the choice is kept as exported, unchecked until an admin saves it
+    fake.fail("GET", "/v1/images", status=503)
+    unchecked = imported(data)
+    assert unchecked.status_code == 201, unchecked.get_json()
+    setting = db.session.get(Challenge, unchecked.get_json()["id"]).workspace_setting
+    assert (setting.python_version, setting.lock) == ("3.13", None)
+    refused = imported({key: value for key, value in data.items() if key != "workspace"})
+    assert (refused.status_code, refused.get_json()["code"]) == (400, "ERR_INVALID_IMPORT_DATA")

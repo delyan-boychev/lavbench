@@ -12,7 +12,7 @@ import pandas as pd
 import pytest
 
 from config import Config
-from models import AuditLog, Environment, Stage, Task, WorkspaceSetting
+from models import AuditLog, Environment, Stage, Task
 from services import hf_zip
 from services.nanocolab_limits import FALLBACK_LIMITS
 from tests.helpers.hf import CONFIG, hf_zip_bytes
@@ -58,7 +58,7 @@ def _task(db_session, challenge, title="BERT", folder="bert", mode="notebook", s
 
 
 def _environments_on(db_session, challenge):
-    db_session.add(WorkspaceSetting(challenge_id=challenge.id, enabled=True))
+    challenge.workspace_setting.enabled = True
     db_session.commit()
 
 

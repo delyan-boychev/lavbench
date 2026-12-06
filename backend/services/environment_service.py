@@ -32,7 +32,6 @@ from models import (
     WorkspaceSetting,
     db,
 )
-from schemas.environment import WORKSPACE_DEFAULT_GIB
 from services import environment_build as builds
 from services.audit_service import log_action
 from services.contest_rules import NOT_STARTED, window_state
@@ -176,8 +175,7 @@ def nanocolab_enabled() -> bool:
 
 def environments_on(challenge: Challenge) -> bool:
     """The competition's workspace setting is on, so task data ships in a package."""
-    setting = challenge.workspace_setting
-    return bool(setting is not None and setting.enabled)
+    return bool(challenge.workspace_setting.enabled)
 
 
 def workspaces_on(challenge: Challenge) -> bool:
@@ -211,6 +209,21 @@ def owner_of_task(task: Task) -> Owner:
 
 def environment_for_task(task: Task) -> Environment | None:
     return owner_of_task(task).environment()
+
+
+def task_environments(tasks: list[Task]) -> dict[str, Environment | None]:
+    """Each task's environment (its stage's, or its competition's), from one query."""
+    if not tasks:
+        return {}
+    stage_ids = {task.stage_id for task in tasks if task.stage_id}
+    challenge_ids = {task.challenge_id for task in tasks if not task.stage_id}
+    rows = Environment.query.filter(
+        db.or_(Environment.stage_id.in_(stage_ids), Environment.challenge_id.in_(challenge_ids))
+    ).all()
+    by_owner = {_owner_key(env.stage_id or env.challenge_id): env for env in rows}
+    return {
+        str(task.id): by_owner.get(_owner_key(task.stage_id or task.challenge_id)) for task in tasks
+    }
 
 
 def _utc_iso(value: datetime) -> str:
@@ -374,8 +387,7 @@ def stage_create_blocked(
     env = Owner(challenge=challenge, stage=None).environment()
     if env is not None and env.is_published:
         return err("ERR_ENVIRONMENT_LOCKED", 409)
-    setting = challenge.workspace_setting
-    if setting is None or not setting.enabled:
+    if not challenge.workspace_setting.enabled:
         return None
     ends_at = end + timedelta(seconds=Config.DEADLINE_GRACE_PERIOD_SECONDS)
     for owner in workspace_owners(challenge):
@@ -642,13 +654,12 @@ def environment_dict(
 ) -> dict[str, Any]:
     """Settings and status; nanoColab's raw texts (status message, build error) are for admins."""
     timezone = owner.challenge.timezone or "UTC"
-    setting = owner.challenge.workspace_setting
-    source: Environment | WorkspaceSetting | None = env or setting
+    source: Environment | WorkspaceSetting = env or owner.challenge.workspace_setting
     archive_until = env.archive_until if env else None
     status = environment_status(env, timezone)
     if not show_message:
         status["message"] = None
-    workspace_gib = int(source.workspace_gib) if source else WORKSPACE_DEFAULT_GIB
+    workspace_gib = int(source.workspace_gib)
     data = environment_data_gib(owner)
     publish_at = auto_publish_at(env, owner)
     # Once due it is no longer a time ahead; the phase line then says it publishes when ready
@@ -664,13 +675,13 @@ def environment_dict(
         "published_at": to_tz_iso(env.published_at, timezone) if env and env.published_at else None,
         "follows_default": env.follows_default if env else True,
         "locked": environment_frozen(env, owner),
-        "python_version": source.python_version if source else "",
-        "requirements": source.requirements if source else "",
-        "profile_id": source.profile_id if source else "",
-        "compute_kind": "GPU" if source and source.gpu_type else "CPU",
-        "cpu_cores": source.cpu_cores if source else 2,
-        "memory_gib": source.memory_gib if source else 8,
-        "gpu_type": source.gpu_type if source else None,
+        "python_version": source.python_version,
+        "requirements": source.requirements,
+        "profile_id": source.profile_id,
+        "compute_kind": "GPU" if source.gpu_type else "CPU",
+        "cpu_cores": source.cpu_cores,
+        "memory_gib": source.memory_gib,
+        "gpu_type": source.gpu_type,
         "workspace_gib": workspace_gib,
         "data_gib": data,
         "disk_gib": workspace_gib + data,
@@ -745,7 +756,7 @@ def compute_choice(
 
 
 def check_choice(
-    stored: dict[str, Any] | None,
+    stored: dict[str, Any],
     values: dict[str, Any],
     *,
     field: str,
@@ -755,25 +766,27 @@ def check_choice(
 ) -> dict[str, Any] | ErrorResult:
     """Check a Python version, requirements and compute against what is stored.
 
-    Only a changed choice asks nanoColab, so other edits work while it is down. Returns the
-    stored values with the changes and the resolved lock.
+    Only a changed choice, or one nanoColab has not checked yet (no lock), asks nanoColab, so
+    other edits work while it is down. Returns the stored values with the changes and the
+    resolved lock.
     """
     requirements = normalized_requirements(values.get("requirements") or "")
-    python_version = values.get("python_version") or (stored or {}).get("python_version") or ""
-    profile_id = values.get("profile_id") or (stored or {}).get("profile_id") or ""
+    python_version = values.get("python_version") or stored["python_version"]
+    profile_id = values.get("profile_id") or stored["profile_id"]
     gpu_type = values.get("gpu_type") or None
-    environment_changed = stored is None or (python_version, requirements) != (
+    unchecked = stored["lock"] is None
+    environment_changed = unchecked or (python_version, requirements) != (
         stored["python_version"],
         stored["requirements"],
     )
-    compute_changed = stored is None or (profile_id, gpu_type) != (
+    compute_changed = unchecked or (profile_id, gpu_type) != (
         stored["profile_id"],
         stored["gpu_type"],
     )
-    choice = dict(stored or {})
+    choice = dict(stored)
     if not environment_changed and not compute_changed:
         return choice
-    if frozen and stored is not None:
+    if frozen and not unchecked:
         changed = {
             "python_version": python_version,
             "requirements": requirements,
@@ -798,16 +811,15 @@ def check_choice(
     return choice
 
 
-def _setting_values(setting: WorkspaceSetting | None) -> dict[str, Any] | None:
-    return {key: getattr(setting, key) for key in SETTING_FIELDS} if setting else None
+def _setting_values(setting: WorkspaceSetting) -> dict[str, Any]:
+    return {key: getattr(setting, key) for key in SETTING_FIELDS}
 
 
 def check_workspace_setting(
     challenge: Challenge, values: dict[str, Any], ends_at: datetime, actor: str
 ) -> dict[str, Any] | ErrorResult:
     """Check a setting against the competition's end plus grace; adds the lock and resources."""
-    setting = challenge.workspace_setting
-    stored = _setting_values(setting)
+    stored = _setting_values(challenge.workspace_setting)
     if values["enabled"]:
         archive_until = values["archive_until"]
         latest = ends_at + timedelta(days=int(current_limits()["events"]["retention_days_max"]))
@@ -820,10 +832,10 @@ def check_workspace_setting(
     rows = [(owner.environment(), owner) for owner in workspace_owners(challenge)]
     workspace_keys = ("enabled", "auto_publish", "workspace_gib", "archive_until")
     locked = setting_locked([env for env, _ in rows])
-    if stored is not None and locked and any(values[key] != stored[key] for key in workspace_keys):
+    if locked and any(values[key] != stored[key] for key in workspace_keys):
         return err("ERR_ENVIRONMENT_LOCKED", 409)
     choice = check_choice(
-        {key: stored[key] for key in CHOICE_FIELDS} if stored else None,
+        {key: stored[key] for key in CHOICE_FIELDS},
         values,
         field="workspace.",
         name=challenge.title,
@@ -838,10 +850,6 @@ def check_workspace_setting(
 def save_workspace_setting(challenge: Challenge, values: dict[str, Any]) -> bool:
     """Store a checked setting; True when it changed."""
     setting = challenge.workspace_setting
-    if setting is None:
-        setting = WorkspaceSetting(challenge_id=challenge.id)
-        db.session.add(setting)
-        challenge.workspace_setting = setting
     changed = _setting_values(setting) != {key: values[key] for key in SETTING_FIELDS}
     for key in SETTING_FIELDS:
         setattr(setting, key, values[key])
@@ -866,12 +874,7 @@ def _take_choice(env: Environment, choice: dict[str, Any], actor_id: Any) -> Non
     env.requested_by = actor_id
 
 
-def _derive(
-    env: Environment, owner: Owner, setting: WorkspaceSetting | None, actor_id: Any
-) -> None:
-    if setting is None:
-        env.enabled = False
-        return
+def _derive(env: Environment, owner: Owner, setting: WorkspaceSetting, actor_id: Any) -> None:
     for key in ("enabled", "auto_publish", "workspace_gib", "archive_until"):
         setattr(env, key, getattr(setting, key))
     env.sync_error = None
@@ -907,11 +910,7 @@ def apply_workspace_setting(challenge: Challenge, actor_id: Any = None) -> None:
         owners.append(Owner(challenge=challenge, stage=None))
     to_sync = []
     for owner in owners:
-        env = owner.environment(for_update=True)
-        if env is None:
-            if setting is None:
-                continue
-            env = new_environment(owner)
+        env = owner.environment(for_update=True) or new_environment(owner)
         if not env.is_published:
             _derive(env, owner, setting, actor_id)
             if staged and owner.stage is None:
@@ -934,8 +933,6 @@ def check_stage_choice(
 ) -> dict[str, Any] | ErrorResult:
     """Check a stage's own environment and compute, or its return to the competition's."""
     setting = stage.challenge.workspace_setting
-    if setting is None:
-        return err("ERR_ENVIRONMENT_NOT_SET", 409, field="environment.use_default")
     owner = Owner(challenge=stage.challenge, stage=stage)
     env = owner.environment()
     frozen = environment_frozen(env, owner)

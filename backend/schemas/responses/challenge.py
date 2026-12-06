@@ -168,6 +168,9 @@ class MyTaskStatus(BaseModel):
     blocked: SubmitBlock | None = None
     scored_runs: int
     submit_paths: list[Literal["workspace", "upload"]]
+    ready: bool = Field(
+        ..., description="False while the task refuses submissions with ERR_TASK_NOT_READY"
+    )
 
     model_config = RESPONSE_CONFIG
 

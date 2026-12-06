@@ -171,7 +171,6 @@ DEFAULT_ERROR_MESSAGES = {
     "ERR_INVALID_PYTHON_VERSION": "Choose one of the offered Python versions.",
     "ERR_ENVIRONMENT_REQUIREMENTS_INVALID": "The Python requirements cannot be installed.",
     "ERR_ENVIRONMENT_RESOLVE_UNAVAILABLE": "The package index could not be reached to check the requirements. Please try again shortly.",
-    "ERR_ENVIRONMENT_NOT_SET": "Save the competition's Python environment first.",
     "ERR_ENVIRONMENT_NOT_READY": "The Python environment for this task is not built yet. Please try again once it is ready.",
     "ERR_ENVIRONMENT_BUILD_FAILED": "The Python environment could not be built. Change the requirements or build it again.",
     "ERR_NOTEBOOK_MODE_UNAVAILABLE": "Notebook tasks need nanoColab, which this platform does not use. Use file tasks.",

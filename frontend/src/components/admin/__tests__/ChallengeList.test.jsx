@@ -62,10 +62,10 @@ vi.mock('../../../services/ApiService', () => ({
   default: { fetch: vi.fn(), get: vi.fn() },
 }));
 
-const catalogState = vi.hoisted(() => ({ isError: false, error: null, data: {} }));
+const catalogState = vi.hoisted(() => ({ isError: false, error: null, data: { available: true } }));
 const listState = vi.hoisted(() => ({ environments: [], setting_locked: false }));
 const resetCatalog = () => {
-  Object.assign(catalogState, { isError: false, error: null, data: {} });
+  Object.assign(catalogState, { isError: false, error: null, data: { available: true } });
   Object.assign(listState, { environments: [], setting_locked: false });
 };
 vi.mock('../../../hooks/useEnvironmentQuery', async (importOriginal) => ({

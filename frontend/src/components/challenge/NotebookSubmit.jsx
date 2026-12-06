@@ -149,15 +149,24 @@ export default function NotebookSubmit({ task, challenge }) {
   }
 
   const taskRow = taskStatus(myStatus, task?.id);
-  if (task?.evaluation_mode === 'file') {
-    return <FileSubmit task={task} challenge={challenge} taskRow={taskRow} />;
-  }
-  if (!notebookModeOn(challenge)) {
+  const fileTask = task?.evaluation_mode === 'file';
+  if (!fileTask && !notebookModeOn(challenge)) {
     return (
       <div className="surface" style={{ padding: '22px 26px' }} data-testid="notebook-submit">
         <Notice tone="warning">{t('challenge.notebook.runs_unavailable')}</Notice>
       </div>
     );
+  }
+  // The server refuses every submission until the task is ready, so nothing is picked first
+  if (taskRow?.ready === false) {
+    return (
+      <div className="surface" style={{ padding: '22px 26px' }} data-testid="task-not-ready">
+        <Notice tone="warning">{t('challenge.task_not_ready')}</Notice>
+      </div>
+    );
+  }
+  if (fileTask) {
+    return <FileSubmit task={task} challenge={challenge} taskRow={taskRow} />;
   }
 
   const paths = taskRow?.submit_paths ?? task?.submit_paths ?? [];

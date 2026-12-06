@@ -60,6 +60,7 @@ def ready_execution_environment(request, monkeypatch):
         image=TEST_ENVIRONMENT_IMAGE, cpu_cores=2, memory_gib=8, gpu_type=None
     )
     monkeypatch.setattr("services.submission_service.execution_environment", lambda task: ready)
+    monkeypatch.setattr("services.notebook_mode.environment_ready", lambda env: True)
     # NanoColab counts as on; whether workers run notebooks stays NOTEBOOK_RUNNER's answer
     monkeypatch.setattr("services.notebook_mode.nanocolab_enabled", lambda: True)
 

@@ -23,6 +23,7 @@ const CATALOG = {
   auto_publish_lead_hours: 6,
 };
 const loaded = { data: CATALOG, isError: false, error: null };
+const NEW_ERROR = 'Could not load the environment choices from nanoColab';
 
 function Harness({ initial, catalog = loaded, onDraft = vi.fn(), ...props }) {
   const [draft, setDraft] = useState(initial);
@@ -53,7 +54,9 @@ describe('WorkspaceSettingsSection', () => {
       data: { available: false, python_versions: [], profiles: [], gpu_types: [] },
     };
     expect(workspacesOffered(off)).toBe(false);
-    expect(workspacesOffered({ isError: true, error: { status: 503 } })).toBe(true);
+    // Neither a failed nor a loading catalog offers workspaces
+    expect(workspacesOffered({ isError: true, error: { status: 503 } })).toBe(false);
+    expect(workspacesOffered({ isError: false, error: null })).toBe(false);
     expect(workspacesOffered({ isError: false, error: null, data: { available: true } })).toBe(
       true,
     );
@@ -350,9 +353,8 @@ describe('WorkspaceSettingsSection', () => {
         catalog={{ data: undefined, isError: true, error: { status: 503 }, refetch }}
       />,
     );
-    expect(
-      screen.getByText('Could not load the Python versions and machines from nanoColab.'),
-    ).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(NEW_ERROR))).toBeInTheDocument();
+    expect(screen.queryByTestId('environment-fields')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(refetch).toHaveBeenCalled();
   });

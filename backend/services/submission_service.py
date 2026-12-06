@@ -36,7 +36,7 @@ from services.submission_status import (
     QUEUED,
     transition,
 )
-from services.task_data import problem_fields, readiness_problems
+from services.task_data import problem_fields, readiness_by_task, readiness_problems
 from utils.access import ensure_registered
 from utils.cache_utils import SCORE_QUEUE
 from utils.dates import iso_z, local_day_start_utc, next_local_midnight_utc, utcnow
@@ -628,6 +628,7 @@ def my_status(user_id: Any, challenge: Challenge, now: datetime | None = None) -
     scored = scored_runs(user_id, tasks, challenge)
     resets_at = iso_z(next_local_midnight_utc(challenge.timezone, now))
     limit = challenge.max_eval_requests
+    readiness = readiness_by_task(tasks)
     rows = []
     for task in tasks:
         period = periods.get(str(task.id))
@@ -647,6 +648,8 @@ def my_status(user_id: Any, challenge: Challenge, now: datetime | None = None) -
                 "blocked": block.to_dict() if block else None,
                 "scored_runs": scored[str(task.id)],
                 "submit_paths": submit_paths(task, challenge, "competitor"),
+                # The readiness gate refuses every submission, so the card says so first
+                "ready": not readiness[str(task.id)],
             }
         )
     queued = (

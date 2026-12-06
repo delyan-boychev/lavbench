@@ -133,17 +133,6 @@ describe('EnvironmentFields', () => {
     expect(mockStatus).toHaveBeenCalledWith({ role: 'admin' });
   });
 
-  it('explains a failed catalog load and retries it', () => {
-    const refetch = vi.fn();
-    renderFields({ catalog: { isError: true, refetch } });
-    expect(
-      screen.getByText('Could not load the Python versions and machines from nanoColab.'),
-    ).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: /Python version/ })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    expect(refetch).toHaveBeenCalledTimes(1);
-  });
-
   it('shows the server errors under their fields and disables every field', () => {
     renderFields({
       disabled: true,

@@ -1,6 +1,5 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import Button from '../ui/Button';
 import InputField from '../ui/InputField';
 import SelectField from '../ui/SelectField';
 import { useSystemStatusQuery } from '../../hooks/useSystemStatusQuery';
@@ -40,7 +39,7 @@ function withStored(options, stored, loaded, t) {
  * @param {{
  *   value: import('../../utils/workspaceSetting').EnvironmentChoice,
  *   onChange: (key: string, value: string) => void,
- *   catalog: { data?: any, isError: boolean, refetch?: () => void },
+ *   catalog: { data?: any },
  *   disabled?: boolean,
  *   errors?: Record<string, string>,
  * }} props
@@ -55,7 +54,6 @@ export default function EnvironmentFields({
   const { t } = useTranslation();
   const data = catalog.data;
   const loaded = Boolean(data);
-  const loadFailed = catalog.isError && !loaded;
   const defaults = catalogDefaults(data);
 
   const pythonOptions = withStored(
@@ -90,7 +88,7 @@ export default function EnvironmentFields({
     loaded,
     t,
   );
-  const placeholder = loaded || loadFailed ? '' : t('common.loading');
+  const placeholder = loaded ? '' : t('common.loading');
 
   return (
     <div className="flex flex-col gap-4" data-testid="environment-fields">
@@ -103,20 +101,9 @@ export default function EnvironmentFields({
             options={pythonOptions}
             placeholder={placeholder}
             hint={t('environment.setting.python_hint')}
-            error={
-              errors.python_version || (loadFailed ? t('environment.setting.catalog_failed') : '')
-            }
+            error={errors.python_version}
             disabled={disabled || !loaded}
           />
-          {loadFailed && catalog.refetch && (
-            <Button
-              variant="link"
-              className="!px-0 !py-1 self-start"
-              onClick={() => catalog.refetch()}
-            >
-              {t('common.retry')}
-            </Button>
-          )}
         </div>
         <SelectField
           label={t('environment.setting.profile')}

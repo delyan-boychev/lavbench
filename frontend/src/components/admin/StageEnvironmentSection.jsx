@@ -2,6 +2,7 @@ import React, { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import Notice from '../ui/Notice';
 import ToggleField from '../ui/ToggleField';
+import CatalogError from './CatalogError';
 import EnvironmentBuild from './EnvironmentBuild';
 import EnvironmentFields from './EnvironmentFields';
 import { workspacesOffered } from '../../hooks/useEnvironmentQuery';
@@ -13,9 +14,6 @@ import { workspacesOffered } from '../../hooks/useEnvironmentQuery';
  *   onChange: (draft: import('../../utils/workspaceSetting').StageEnvironmentDraft) => void,
  *   row?: any,
  *   catalog: { data?: any, isError: boolean, refetch?: () => void },
- *   hasSetting: boolean,
- *   onOpenSettings?: () => void,
- *   settingsReturnId?: string,
  *   errors?: Record<string, string>,
  *   onFieldEdit?: (field: string) => void,
  * }} props
@@ -25,14 +23,13 @@ export default function StageEnvironmentSection({
   onChange,
   row = undefined,
   catalog,
-  hasSetting,
-  onOpenSettings = undefined,
-  settingsReturnId = undefined,
   errors = /** @type {Record<string, string>} */ ({}),
   onFieldEdit = undefined,
 }) {
   const { t } = useTranslation();
   const fieldId = useId();
+  // A failed refetch keeps the catalog it had, which the fields still use
+  if (catalog.isError && !catalog.data) return <CatalogError catalog={catalog} />;
   if (!workspacesOffered(catalog)) return null;
 
   const locked = Boolean(row?.locked);
@@ -52,45 +49,25 @@ export default function StageEnvironmentSection({
         <h3 className="text-sm font-bold text-white">{t('admin.stages.environment.title')}</h3>
         <p className="text-xs text-slate-400">{t('admin.stages.environment.hint')}</p>
       </div>
-      {!hasSetting ? (
-        <Notice>
-          {t('admin.stages.environment.not_set')}{' '}
-          {onOpenSettings && (
-            <button
-              type="button"
-              className="underline font-semibold"
-              data-return-id={settingsReturnId}
-              onClick={onOpenSettings}
-            >
-              {t('admin.stages.workspace_settings_link')}
-            </button>
-          )}
-        </Notice>
-      ) : (
-        <>
-          {locked && <Notice tone="warning">{t('admin.stages.environment.locked')}</Notice>}
-          <ToggleField
-            id={`${fieldId}-default`}
-            label={t('admin.stages.environment.use_default')}
-            checked={draft ? draft.use_default : true}
-            onChange={(e) => set('use_default', e.target.checked)}
-            disabled={disabled}
-          />
-          {errors.use_default && <Notice tone="error">{errors.use_default}</Notice>}
-          {draft && !draft.use_default && (
-            <EnvironmentFields
-              value={draft}
-              onChange={set}
-              catalog={catalog}
-              disabled={disabled}
-              errors={errors}
-            />
-          )}
-          {row && (
-            <EnvironmentBuild env={row} profiles={catalog.data?.profiles} showSetup={false} />
-          )}
-        </>
+      {locked && <Notice tone="warning">{t('admin.stages.environment.locked')}</Notice>}
+      <ToggleField
+        id={`${fieldId}-default`}
+        label={t('admin.stages.environment.use_default')}
+        checked={draft ? draft.use_default : true}
+        onChange={(e) => set('use_default', e.target.checked)}
+        disabled={disabled}
+      />
+      {errors.use_default && <Notice tone="error">{errors.use_default}</Notice>}
+      {draft && !draft.use_default && (
+        <EnvironmentFields
+          value={draft}
+          onChange={set}
+          catalog={catalog}
+          disabled={disabled}
+          errors={errors}
+        />
       )}
+      {row && <EnvironmentBuild env={row} profiles={catalog.data?.profiles} showSetup={false} />}
     </section>
   );
 }

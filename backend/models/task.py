@@ -111,22 +111,27 @@ class Task(db.Model):  # type: ignore[misc, name-defined]
 
         return submit_paths(self, self.challenge, view_role) if self.challenge else []
 
-    def _problems(self) -> tuple[list[str], dict[str, dict[str, Any]]]:
-        from services.task_data import problem_codes, problem_fields
-
-        codes = problem_codes(self)
-        return codes, problem_fields(self, codes)
-
     def to_dict(
-        self, view_role: str = "competitor", locks: dict[str, bool] | None = None
+        self,
+        view_role: str = "competitor",
+        locks: dict[str, bool] | None = None,
+        problems: list[str] | None = None,
     ) -> dict[str, Any]:
-        """Serialize the task; pass ``locks`` from ``task_locks`` when listing many tasks."""
+        """Serialize the task; when listing many, pass ``locks`` from ``task_locks`` and staff
+        ``problems`` from ``problem_codes_by_task``."""
+        from services.task_data import problem_codes_by_task, problem_fields
+
         if locks is None:
             from services.task_locks import task_locks
 
             locks = task_locks([self], view_role)[str(self.id)]
         show_internal = view_role in STAFF_ROLES
-        codes, fields = self._problems() if show_internal else (None, None)
+        codes = fields = None
+        if show_internal:
+            codes = (
+                problems if problems is not None else problem_codes_by_task([self])[str(self.id)]
+            )
+            fields = problem_fields(self, codes)
         try:
             files_list = json.loads(self.files)
         except Exception as e:
