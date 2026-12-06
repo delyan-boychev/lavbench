@@ -369,9 +369,11 @@ The card shows one status and one line under it; it updates by itself:
 | :--- | :--- | :--- |
 | **Not open yet** | "Opens ..." | The workspace opens at that time. Without a time, the organisers have not opened it yet; check again later. |
 | **Preparing** | "Starting your workspace" | Your workspace is being prepared. |
-| **Ready** | "Files in `image-classification/` · Closes ..." | Click **Open workspace**. The workspace closes at that time, which includes the grace period. |
+| **Ready** | "Files in `image-classification/` · Workspace closes at ..." | Click **Open workspace**. The workspace closes at that time, which includes the grace period. |
 | **Unknown** | "Status unavailable. You can still try to open it." | You can still click **Open workspace**. |
-| **Closed** | "Closed ..." | The stage and its grace period are over. |
+| **Closed** | "Workspace closed at ..." | The stage and its grace period are over, or the stage's results are final. |
+
+When the organisers pause submissions (the stage shows **Frozen**), the card adds "Submissions paused". Your workspace stays open: keep working, and submit once they resume.
 
 The countdown in the navbar shows how long the stage stays open.
 

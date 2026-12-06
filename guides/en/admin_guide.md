@@ -66,6 +66,17 @@ A competition without stages holds its tasks itself. Once it has a stage, the te
 - A test stage cannot be the first stage while the competition has tasks: "The competition has tasks without a stage (N). Create a stage for them first: a test stage cannot hold them." (`ERR_TASKS_NEED_STAGE`). Add a regular stage first, then the test stage.
 - A stage that still has tasks cannot be deleted: "This stage still has tasks (N). Move them to another stage or delete them, then delete the stage." (`ERR_STAGE_HAS_TASKS`). To move a task, choose another **Competition Stage** in its editor. The same applies when you clear **Test Stage Start (optional)** and **Test Stage End (optional)** in the competition form: delete the test stage's warm-up task first.
 
+### Fixed Times and Extend
+
+Before a stage or the competition starts, you can change its start and end freely. Once it has started, or its workspaces are published, its times are fixed:
+
+- In the stage or competition form, **Start Time** and **End Time** are greyed out with "The start and end are fixed once it starts or its workspaces are published. Use Extend to move the end later." and an **Extend** button. This holds with or without workspaces. A save that changes them anyway is refused with the same message (`ERR_TIMES_LOCKED`).
+- The test stage's times in the competition form are fixed the same way once the test stage starts: "The test stage has started or its workspaces are published, so its times are fixed."
+- **Delete** on a stage that has started or is published is disabled: "A stage cannot be deleted once it starts or its workspaces are published." (`ERR_STAGE_LOCKED`).
+- After the end and its grace period, the form says "The start and end are fixed, and the end and its grace period have passed." and has no **Extend**.
+
+To give more time, click **Extend** in the form (or, with workspaces, on the stage in **Workspaces**, [section 10](#10-student-workspaces-nanocolab)). The dialog **Move the end later** asks for the **New end**, in the competition's time zone, and a **Reason** of 8 to 2000 characters, which the audit log keeps. Extend works until the end plus the grace period; after that it is refused with "The end and its grace period have passed, so it can no longer be extended." (`ERR_EXTENSION_TOO_LATE`). A stage cannot end after the competition: extend the competition first ("Stage timeline must be within competition bounds."). The jury can extend a stage too, but not the competition.
+
 ### Lifecycle States
 
 | State | Condition / Indicator | System & Competitor Behavior |
@@ -848,7 +859,8 @@ Every sensitive administrative and jury operation is permanently recorded in the
   - Lifecycle state transitions (`finalize`, `archive`, `freeze`).
   - Account creation, CSV user imports, and password resets.
   - Manual score modifications, by jury members or admins.
-  - Workspace environments: **Publish**, **Extend** (with its reason), **Sync** (a problem that appears or clears, shown as **System**) and **Open workspace**, with the student who opened it as the actor. Changes to the **Student workspaces** setting are logged with the competition's **Update**.
+  - **Extend** of a stage or the competition, with the old and new end and the reason, by an administrator or the jury.
+  - Workspace environments: **Publish**, **Sync** (a problem that appears or clears, shown as **System**) and **Open workspace**, with the student who opened it as the actor. Changes to the **Student workspaces** setting are logged with the competition's **Update**.
 
 ### Post-Finalization Score Modification Justifications
 
@@ -905,7 +917,7 @@ Workspaces open at each stage's start and close at its end plus the grace period
 ### After Publishing
 
 - The stage's workspace settings, its environment, image and compute, its start, the task folder names, the public task files and the baseline are locked. Hidden files (the labels, the baseline submission) and the evaluator can still be replaced by an administrator with a reason, see [section 11](#11-task-evaluation-modes-and-workspace-submissions).
-- To give more time, click **Extend**, choose the **New end** and give a **Reason** of 8 to 2000 characters. It moves this stage's end later and works only before the current end plus the grace period; students keep working until the new end plus the grace period. The reason is saved in the audit log and sent to nanoColab. A refused value is shown under its field.
+- To give more time, click **Extend**, choose the **New end** and give a **Reason** of 8 to 2000 characters ([Fixed Times and Extend](#fixed-times-and-extend)). It moves this stage's end later and works only before the workspaces close; students keep working until the new end plus the grace period. The close is fixed at publish: a later change of the grace period does not move it. The reason is saved in the audit log and sent to nanoColab. A refused value is shown under its field.
 - **Show student workspaces** lists every registered student: alias and username, **First opened** (or **Not opened**), **Last opened** and the **Latest submission** with its status.
 
 ### Status Chip

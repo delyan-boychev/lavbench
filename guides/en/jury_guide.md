@@ -44,7 +44,9 @@ Jury members possess specialized operational privileges to manage competitors, r
 | Manage admin or jury user accounts | **No** | **Yes** |
 | Trigger database backups or configure worker nodes | **No** | **Yes** |
 | View student workspaces (nanoColab): status, details and the workspace list | **Yes** | **Yes** |
-| Set up, publish or extend student workspaces | **No** | **Yes** |
+| Set up or publish student workspaces | **No** | **Yes** |
+| Move a started stage's end later (**Extend** in the stage form, with a reason) | **Yes** | **Yes** |
+| Move a started competition's end later | **No** | **Yes** |
 
 ---
 
@@ -282,13 +284,23 @@ Exports are available only once the results allow it:
 
 ## 9. Student Workspaces (nanoColab)
 
-When the platform is connected to nanoColab, students can work in a JupyterLab workspace per stage, or per competition when it has no stages. The jury sees the workspaces read-only; only administrators set them up, publish and extend them.
+When the platform is connected to nanoColab, students can work in a JupyterLab workspace per stage, or per competition when it has no stages. The jury sees the workspaces read-only; only administrators set them up and publish them. The jury can still give a stage more time with **Extend** in the stage form, see below.
 
 - **Where:** click **Workspaces** on the competition card in **Manage Competitions & Tasks**. The view lists each stage, or the whole competition when it has no stages, opening at its top; **Back** returns to the competition card.
 - **Status chip and phase line:** the same as the administrators see. The chip is **Off**, **Uploading**, **Preparing**, **Ready**, **Problem** or **Unknown**, with how old the status is ("Checked 20 seconds ago"); the line under the stage's title gives the phase, for example "Not published - opens ...", "Not published yet" (the start has passed without a publish), "Open - closes ..." or "Ended ..." (an ended stage shows no chip). For a problem the jury sees the reason without nanoColab's technical details; ask an administrator to fix it.
 - **Environment:** the Python version, the machine and the GPU with the build badge (for example **Building**, **Built** or **Build failed**), and whether the stage uses the competition's environment and compute or its own.
-- **Facts:** **Open** (the window, its end including the grace period), **Disk per student**, **Places** and **Task folders**; **More details** shows **Keep archives until**. The jury has no **Publish**, **Extend**, **Build again** or **Edit settings** buttons.
+- **Facts:** **Open** (the window, its end including the grace period), **Disk per student**, **Places** and **Task folders**; **More details** shows **Keep archives until**. The jury has no **Publish**, **Extend**, **Build again** or **Edit settings** buttons here.
 - **Show student workspaces:** every registered student with **First opened** (or **Not opened**), **Last opened** and the **Latest submission**. While the competition is double-blind, students appear by alias only.
+
+### Giving a Stage More Time
+
+Once a stage has started, or its workspaces are published, its start and end are fixed, with or without workspaces. Its form in **Manage Competitions & Tasks** (**Edit** on the stage) greys them out with "The start and end are fixed once it starts or its workspaces are published. Use Extend to move the end later." and an **Extend** button.
+
+1. Click **Extend**. The dialog **Move the end later** opens.
+2. Choose the **New end**, in the competition's time zone, and give a **Reason** of 8 to 2000 characters. The audit log keeps it, and for published workspaces nanoColab receives it too.
+3. Click **Extend**. Students keep working until the new end plus the grace period.
+
+Extend works until the stage's end plus the grace period ("The end and its grace period have passed, so it can no longer be extended."). A stage cannot end after the competition ("Stage timeline must be within competition bounds."); only an administrator can extend the competition.
 
 ---
 
