@@ -239,7 +239,7 @@ Track your submission progress on the **Submissions** tab:
 | **Completed** | Pipeline finished successfully; public score calculated and displayed. |
 | **Failed** | The run failed. The viewer shows a one-line verdict above the log (see below). |
 | **Stopped** | You or an organiser stopped the run with **Stop run**. It counts toward your limits. |
-| **Platform error** | The platform could not run or score the submission (for example, no worker took it, the environment could not be prepared, or the task's scoring script failed). It is shown as failed but does not count toward your submission limits; submit again. |
+| **Platform error** | The platform could not run or score the submission (for example, no worker took it, the environment could not be prepared, the task's scoring script failed, or the platform could not score it). It is shown as failed but does not count toward your submission limits; submit again. |
 
 ### Why a Run Failed
 
@@ -254,7 +254,7 @@ A failed run shows one line that says why:
 | The output file does not have the expected format | Compare its columns and ids with the task description. |
 | A required metric could not be computed | Check the prediction columns the task asks for. |
 
-When the task's scoring script finds a problem in your file, the log below gives its message. A platform failure has its own notice and does not count. If the task's own scoring script failed, the notice says so: "The task's scoring script failed on this submission. This is not a problem with your submission, and it does not count toward your submission limits." Tell an organiser.
+When the task's scoring script finds a problem in your file, the log below gives its message. A platform failure has its own notice and does not count. If the task's own scoring script failed, the notice says so: "The task's scoring script failed on this submission. This is not a problem with your submission, and it does not count toward your submission limits." Tell an organiser. If the platform itself could not score the file, the notice says "The platform could not score this submission." and the run does not count either.
 
 ### Stopping a Run
 

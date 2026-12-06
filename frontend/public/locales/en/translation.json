@@ -379,6 +379,7 @@
   "submissions": {
     "failed_infra_note": "The platform failed to run this submission. It does not count toward your submission limits.",
     "evaluator_error_note": "The task's scoring script failed on this submission. This is not a problem with your submission, and it does not count toward your submission limits.",
+    "scoring_error_note": "The platform could not score this submission. This is not a problem with your submission, and it does not count toward your submission limits.",
     "loading": "Loading submissions...",
     "none_found": "No submissions found for this task.",
     "title_with_count": "Submissions ({{count}})",

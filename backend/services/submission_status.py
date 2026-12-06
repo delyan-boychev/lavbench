@@ -37,9 +37,12 @@ FAILURE_DETAILS: tuple[str, ...] = (KILLED, INFRA_FAILURE)
 
 # ── Failure codes ──
 # Why a failed run failed, for a one-line verdict: a worker reports WORKER_FAILURE_CODES, the
-# score step invalid_output, metric_missing or evaluator_error, and failure_code() adds
-# killed and platform
+# score step invalid_output, metric_missing, evaluator_error or scoring_error, and
+# failure_code() adds killed and platform
 EVALUATOR_ERROR = "evaluator_error"
+SCORING_ERROR = "scoring_error"
+# Platform failures that keep their own verdict instead of "platform"
+_PLATFORM_VERDICTS = frozenset({EVALUATOR_ERROR, SCORING_ERROR})
 # What a worker may report: never a scoring verdict, which only the server reaches
 WORKER_FAILURE_CODES: tuple[str, ...] = ("timeout", "memory", "runtime_error", "missing_output")
 _DETAIL_FAILURE_CODES = {KILLED: "killed", INFRA_FAILURE: "platform"}
@@ -50,13 +53,13 @@ def failure_code(
 ) -> str | None:
     """The verdict of a failed run: a kill or platform failure, else what was reported.
 
-    A failing evaluator ends a run as ``failed_infra`` (it uses no quota) but keeps its
-    own verdict, so students and staff see that the task's evaluator failed.
+    A failing evaluator or an unexpected scoring error ends a run as ``failed_infra`` (it
+    uses no quota) but keeps its own verdict, so students and staff see which step failed.
     """
     if status != FAILED:
         return None
-    if detailed_status == INFRA_FAILURE and reported == EVALUATOR_ERROR:
-        return EVALUATOR_ERROR
+    if detailed_status == INFRA_FAILURE and reported in _PLATFORM_VERDICTS:
+        return reported
     return _DETAIL_FAILURE_CODES.get(detailed_status or "") or reported
 
 

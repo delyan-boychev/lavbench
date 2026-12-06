@@ -220,6 +220,17 @@ describe('SubmissionViewer Component', () => {
       expect(screen.getByText(/scoring script failed on this submission/)).toBeInTheDocument();
     });
 
+    it('explains an unexpected scoring error as a fault of the platform', () => {
+      render(
+        <SubmissionViewer
+          submission={{ ...failed, failure_code: 'scoring_error', detailed_status: 'failed_infra' }}
+          currentUser={{ role: 'competitor' }}
+        />,
+      );
+      expect(screen.queryByTestId('failure-verdict')).toBeNull();
+      expect(screen.getByText(/platform could not score this submission/)).toBeInTheDocument();
+    });
+
     it('shows nothing for a run without a failure code', () => {
       render(<SubmissionViewer submission={failed} currentUser={{ role: 'competitor' }} />);
       expect(screen.queryByTestId('failure-verdict')).toBeNull();

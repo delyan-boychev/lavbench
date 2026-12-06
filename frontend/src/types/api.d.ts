@@ -2323,7 +2323,7 @@ export interface components {
             execution_time_ms: number | null;
             /**
              * Failure Code
-             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, killed or platform; null otherwise or unknown
+             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, killed or platform; null otherwise or unknown
              * @default null
              */
             failure_code: string | null;
@@ -6995,7 +6995,7 @@ export interface components {
             execution_time_ms: number | null;
             /**
              * Failure Code
-             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, killed or platform; null otherwise or unknown
+             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, killed or platform; null otherwise or unknown
              * @default null
              */
             failure_code: string | null;
@@ -7637,7 +7637,7 @@ export interface components {
             execution_time_ms: number | null;
             /**
              * Failure Code
-             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, killed or platform; null otherwise or unknown
+             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, killed or platform; null otherwise or unknown
              * @default null
              */
             failure_code: string | null;
@@ -7957,7 +7957,7 @@ export interface components {
             execution_time_ms: number | null;
             /**
              * Failure Code
-             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, killed or platform; null otherwise or unknown
+             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, killed or platform; null otherwise or unknown
              * @default null
              */
             failure_code: string | null;
@@ -8986,7 +8986,7 @@ export interface components {
             execution_time_ms: number | null;
             /**
              * Failure Code
-             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, killed or platform; null otherwise or unknown
+             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, killed or platform; null otherwise or unknown
              * @default null
              */
             failure_code: string | null;

@@ -19,6 +19,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import IO, TYPE_CHECKING, Any
 
+from celery.exceptions import SoftTimeLimitExceeded  # type: ignore[import-untyped]
+
 from config import Config
 from models import Submission, Task, db, metric_direction_from_config
 from models.submission import submission_files_dir
@@ -42,6 +44,7 @@ from services.submission_status import (
     INFRA_FAILURE,
     QUEUED,
     RUNNING,
+    SCORING_ERROR,
     transition,
 )
 from utils.cache_utils import (
@@ -427,15 +430,11 @@ def classify(exc: Exception) -> ScoreOutcome:
         return ScoreOutcome(
             FAILED, FAILED, [f"Evaluation failed ({exc.code}): {exc}"], {"failure_code": code}
         )
-    # A file the check passed may still break a built-in metric, as it did before
-    return ScoreOutcome(
-        FAILED,
-        FAILED,
-        ["Evaluation failed unexpectedly. Contact an administrator for details."],
-    )
+    # The check already passed the file, so any other error is the platform's
+    return _platform_outcome("The platform could not score this submission.", SCORING_ERROR)
 
 
-def _platform_outcome(message: str) -> ScoreOutcome:
+def _platform_outcome(message: str, code: str | None = None) -> ScoreOutcome:
     return ScoreOutcome(
         FAILED,
         INFRA_FAILURE,
@@ -444,7 +443,7 @@ def _platform_outcome(message: str) -> ScoreOutcome:
             "This run was not scored. This is a platform problem and does not count "
             "toward your submission limit.",
         ],
-        {"failure_code": None},
+        {"failure_code": code},
     )
 
 
@@ -469,6 +468,9 @@ def run_score_step(submission_id: Any, attempt_id: str) -> str:
         if task is None:
             raise _PlatformFailureError("The task of this submission no longer exists.")
         outcome = _score(submission, task)
+    except SoftTimeLimitExceeded:
+        # The score task ends it as a timeout, not as a scoring error
+        raise
     except Exception as exc:
         from services.evaluation import EvaluationError
 
