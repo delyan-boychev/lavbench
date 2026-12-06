@@ -1733,13 +1733,29 @@ def test_first_stage_takes_the_tasks_and_replaces_the_competition_environment(
     assert str(db_session.get(Task, task.id).stage_id) == stage_id
     entry = AuditLog.query.filter_by(target_type="stage", action_type="create").one()
     assert entry.details["moved_task_ids"] == [str(task.id)]
-    # The competition's draft event goes with its environment
-    assert db_session.get(Environment, own_id) is None
-    assert fake.events[external_id]["cancelled_at"]
+    # The competition's environment is off but keeps its draft event for a later return
+    own = db_session.get(Environment, own_id)
+    assert own.enabled is False and own.event_id
+    assert not fake.events[external_id].get("cancelled_at")
     stage_env = Environment.query.filter_by(stage_id=stage_id).one()
     assert stage_env.enabled
+    # Turned off, it never counts as a window that overlaps a stage
+    start, end = sample_challenge.start_time, sample_challenge.end_time
+    assert environment_service.find_overlap(sample_challenge.id, start, end, stage_env.id) is None
     paths = client.get(f"/api/tasks/{task.id}", headers=admin).get_json()["submit_paths"]
     assert paths == ["workspace", "upload"]
+    # Without stages again, the same environment and event serve the competition
+    assert client.delete(f"/api/tasks/{task.id}", headers=admin).status_code == 200
+    deleted = client.delete(
+        f"/api/challenges/{sample_challenge.id}/stages/{stage_id}", headers=admin
+    )
+    assert deleted.status_code == 200, deleted.get_json()
+    assert db_session.get(Environment, own_id).enabled is True
+    _task(db_session, sample_challenge, None, title="Second Task")
+    fake.calls.clear()
+    assert environment_service.sync_environment(own_id) == "ok"
+    assert ("PUT", "/v1/events/{external_id}") in fake.calls
+    assert not fake.events[external_id].get("cancelled_at")
 
 
 def test_a_competition_that_gains_stages_keeps_one_way_to_submit_each_task(

@@ -898,7 +898,8 @@ def apply_workspace_setting(challenge: Challenge, actor_id: Any = None) -> None:
     """Derive every unpublished environment of the competition from its setting, then sync."""
     setting = challenge.workspace_setting
     owners = workspace_owners(challenge)
-    dropped = _drop_competition_environment(challenge) if owners[0].stage is not None else []
+    if owners[0].stage is not None:
+        _retire_competition_environment(challenge)
     to_sync = []
     for owner in owners:
         env = owner.environment(for_update=True) or new_environment(owner)
@@ -909,19 +910,16 @@ def apply_workspace_setting(challenge: Challenge, actor_id: Any = None) -> None:
     db.session.commit()
     for env in to_sync:
         enqueue_sync(env.id)
-    cancel_events(dropped, "The competition's tasks moved into its stages")
     publish_environment_update(challenge.id)
 
 
-def _drop_competition_environment(challenge: Challenge) -> list[str]:
-    """Once a competition has stages they own its tasks, so its own environment goes; a
-    published one cannot exist, since the first stage is refused then. Returns its event."""
+def _retire_competition_environment(challenge: Challenge) -> None:
+    """Once a competition has stages they own its tasks: its own environment is turned off,
+    so it never overlaps a stage, and kept with its draft event, which a cancel would make
+    unusable when every stage is deleted again. A published one refuses the first stage."""
     env = Owner(challenge=challenge, stage=None).environment(for_update=True)
-    if env is None or env.is_published:
-        return []
-    event_ids = synced_external_ids([env])
-    db.session.delete(env)
-    return event_ids
+    if env is not None and not env.is_published:
+        env.enabled = False
 
 
 def stage_choice_values(env: Environment) -> dict[str, Any]:
