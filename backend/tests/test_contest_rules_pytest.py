@@ -7,7 +7,7 @@ from datetime import timedelta
 import pytest
 
 from config import Config
-from models import Stage, Submission, Task, db
+from models import Stage, Submission, db
 from services import contest_rules as rules
 from services.challenge_service import generate_scores_csv
 from services.leaderboard_service import build_and_cache_leaderboard
@@ -269,26 +269,6 @@ def test_staff_runs_and_baselines_never_hold_finalising(ended, sample_admin, sam
     assert _readiness(challenge).ready is True
 
 
-def test_a_test_stage_never_holds_the_competition(ended, sample_competitor):
-    challenge, _task = ended
-    test_stage = Stage(
-        challenge_id=challenge.id,
-        title="Practice",
-        stage_number=9,
-        start_time=utcnow() - timedelta(hours=5),
-        end_time=utcnow() - timedelta(hours=2),
-        is_test=True,
-    )
-    db.session.add(test_stage)
-    db.session.flush()
-    practice = Task(title="Practice task", challenge_id=challenge.id, stage_id=test_stage.id)
-    db.session.add(practice)
-    db.session.commit()
-    _run(sample_competitor, practice, status="queued", created=test_stage.end_time)
-    assert _readiness(challenge).ready is True
-    assert _readiness(challenge, test_stage).reason == rules.FINALIZE_RUNS_PENDING
-
-
 def test_a_stage_is_judged_on_its_own_tasks_and_deadline(ended, sample_stage, sample_competitor):
     challenge, task = ended
     sample_stage.end_time = utcnow() - timedelta(minutes=30)
@@ -359,27 +339,11 @@ class TestWindowState:
         sample_challenge.reveal_results = True
         assert rules.window_state(sample_challenge).results == rules.RESULTS_PUBLISHED
 
-    def test_a_test_stage_has_its_own_window(self, sample_challenge):
-        now = utcnow()
-        _windowed(sample_challenge, start=60, end=600, now=now)
-        stage = Stage(
-            challenge_id=sample_challenge.id,
-            title="Practice",
-            stage_number=1,
-            is_test=True,
-            start_time=now - timedelta(minutes=10),
-            end_time=now + timedelta(minutes=20),
-        )
-        db.session.add(stage)
-        db.session.commit()
-        assert rules.window_state(sample_challenge, stage, now).state == rules.OPEN
-        assert rules.window_state(sample_challenge, None, now).state == rules.NOT_STARTED
-
     def test_times_are_utc_with_z(self, sample_challenge):
         payload = rules.window_state(sample_challenge).to_dict("admin")
         assert payload["ends_at"].endswith("Z") and payload["closes_at"].endswith("Z")
 
-    def test_competitors_follow_the_current_then_next_regular_stage(self, sample_challenge):
+    def test_competitors_follow_the_current_then_next_stage(self, sample_challenge):
         now = utcnow()
         _windowed(sample_challenge, start=-60, end=600, now=now)
         first = Stage(

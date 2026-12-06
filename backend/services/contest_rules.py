@@ -123,18 +123,17 @@ def task_window(task: Task, challenge: Challenge, now: datetime | None = None) -
 
 def competitor_window_stage(challenge: Challenge, now: datetime | None = None) -> Stage | None:
     """The stage a competitor's countdown follows: the current, else the next, else the last
-    regular stage; None when the competition has no regular stage."""
+    stage; None when the competition has no stage."""
     now = now or utcnow()
-    stages: list[Stage] = list(challenge.stages)
-    regular = sorted((s for s in stages if not s.is_test), key=lambda s: s.start_time)
-    if not regular:
+    stages: list[Stage] = sorted(challenge.stages, key=lambda s: s.start_time)
+    if not stages:
         return None
     grace = grace_period()
-    for stage in regular:
+    for stage in stages:
         if stage.start_time <= now <= stage.end_time + grace:
             return stage
-    upcoming = [s for s in regular if s.start_time > now]
-    return upcoming[0] if upcoming else regular[-1]
+    upcoming = [s for s in stages if s.start_time > now]
+    return upcoming[0] if upcoming else stages[-1]
 
 
 def attach_windows(
@@ -418,7 +417,7 @@ def finalize_readiness(
     challenge: Challenge, stage: Stage | None = None, now: datetime | None = None
 ) -> FinalizeReadiness:
     """Finalising needs the deadline and grace over, no competitor run left and every
-    competitor's final-selection window closed; the competition skips its test stages."""
+    competitor's final-selection window closed."""
     now = now or utcnow()
     end = stage.end_time if stage is not None else challenge.end_time
     if end is not None and now <= end + grace_period():
@@ -426,14 +425,7 @@ def finalize_readiness(
     if stage is not None:
         tasks = Task.query.filter_by(stage_id=stage.id).all()
     else:
-        test_stage_ids = {
-            s.id for s in Stage.query.filter_by(challenge_id=challenge.id) if s.is_test
-        }
-        tasks = [
-            t
-            for t in Task.query.filter_by(challenge_id=challenge.id).all()
-            if t.stage_id not in test_stage_ids
-        ]
+        tasks = Task.query.filter_by(challenge_id=challenge.id).all()
     pending = pending_competitor_runs(tasks)
     if pending:
         return FinalizeReadiness(False, FINALIZE_RUNS_PENDING, None, pending)

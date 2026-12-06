@@ -1074,32 +1074,6 @@ def test_a_stage_moves_and_goes_freely_until_its_start(
     assert client.delete(url, headers=admin).status_code == 200
 
 
-def test_a_started_test_stage_keeps_its_times(
-    client, db_session, sample_challenge, tokens, auth_headers
-):
-    start = sample_challenge.start_time
-    db_session.add(
-        Stage(
-            title="Test Stage",
-            challenge_id=sample_challenge.id,
-            stage_number=0,
-            start_time=start - timedelta(hours=3),
-            end_time=start - timedelta(hours=1),
-            is_test=True,
-        )
-    )
-    db_session.commit()
-    moved = client.put(
-        f"/api/challenges/{sample_challenge.id}",
-        json={
-            "test_stage_start_time": (start - timedelta(hours=3)).isoformat(),
-            "test_stage_end_time": (start - timedelta(minutes=30)).isoformat(),
-        },
-        headers=auth_headers(tokens.admin),
-    )
-    assert (moved.status_code, moved.get_json()["code"]) == (409, "ERR_TIMES_LOCKED")
-
-
 def test_staff_see_which_times_are_fixed_and_competitors_do_not(
     client, db_session, sample_challenge, started_stage, tokens, auth_headers
 ):

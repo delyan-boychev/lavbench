@@ -108,13 +108,11 @@ vi.mock('../WorkspaceSettingsSection', () => ({
     settingLocked,
     environmentLocked,
     listFailed,
-    differences,
   }) => (
     <div
       data-testid="workspace-settings"
       data-draft={JSON.stringify(draft)}
       data-errors={JSON.stringify(errors)}
-      data-differences={JSON.stringify(differences)}
       data-reveal={String(reveal)}
       data-has-stages={String(hasStages)}
       data-locked={String(settingLocked)}
@@ -361,7 +359,6 @@ describe('ChallengeList role-based actions', () => {
       gpu_type: null,
       workspace_gib: 10,
       archive_until: null,
-      test_stage_differences: [{ stage_title: 'Stage 1', differs: ['packages'] }],
     };
     const withWorkspaces = { ...challenge, workspace: setting };
 
@@ -445,10 +442,6 @@ describe('ChallengeList role-based actions', () => {
         gpu_type: '',
         workspace_gib: 10,
       });
-      // The section warns about the test stage with what the API computed
-      expect(JSON.parse(section.getAttribute('data-differences'))).toEqual([
-        { stage_title: 'Stage 1', differs: ['packages'] },
-      ]);
       fireEvent.click(screen.getByRole('button', { name: 'resize work space' }));
       saveCompetition();
       await waitFor(() => expect(mockUpdateChallenge).toHaveBeenCalledTimes(1));

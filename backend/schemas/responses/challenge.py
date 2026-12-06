@@ -24,7 +24,6 @@ class StageResponse(BaseModel):
     end_time: str | None = None
     is_finalized: bool | None = None
     reveal_results: bool | None = None
-    is_test: bool | None = None
     window: WindowState | None = None
     times_locked: bool | None = Field(
         None, description="Staff only: started or published, so only Extend moves the end"

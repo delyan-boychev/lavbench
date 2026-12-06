@@ -1,4 +1,4 @@
-"""Once a competition has any stage, test stage included, every task belongs to one of them."""
+"""Once a competition has any stage, every task belongs to one of them."""
 
 from __future__ import annotations
 
@@ -48,14 +48,6 @@ def take_stageless_tasks(stage: Stage) -> list[str]:
             {Task.stage_id: stage.id}, synchronize_session=False
         )
     return [str(task_id) for task_id in task_ids]
-
-
-def test_stage_refusal(challenge_id: Any) -> ErrorResult | None:
-    """A first stage takes the tasks without a stage, which a test stage cannot hold."""
-    count = len(stageless_task_ids(challenge_id))
-    if count:
-        return err("ERR_TASKS_NEED_STAGE", 409, field="test_stage_start_time", count=count)
-    return None
 
 
 def delete_refusal(stage: Stage) -> ErrorResult | None:

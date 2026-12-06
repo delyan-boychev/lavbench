@@ -340,32 +340,6 @@
         "title": "FileInfo",
         "type": "object"
       },
-      "ArchiveResponse.7ed3705.StageDifferenceResponse": {
-        "properties": {
-          "differs": {
-            "items": {
-              "enum": [
-                "python_version",
-                "packages",
-                "compute"
-              ],
-              "type": "string"
-            },
-            "title": "Differs",
-            "type": "array"
-          },
-          "stage_title": {
-            "title": "Stage Title",
-            "type": "string"
-          }
-        },
-        "required": [
-          "stage_title",
-          "differs"
-        ],
-        "title": "StageDifferenceResponse",
-        "type": "object"
-      },
       "ArchiveResponse.7ed3705.StageResponse": {
         "properties": {
           "can_extend": {
@@ -414,18 +388,6 @@
             ],
             "default": null,
             "title": "Is Finalized"
-          },
-          "is_test": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Is Test"
           },
           "reveal_results": {
             "anyOf": [
@@ -1055,14 +1017,6 @@
           "requirements": {
             "title": "Requirements",
             "type": "string"
-          },
-          "test_stage_differences": {
-            "description": "Contest stages whose environment or compute differs from the test stage's",
-            "items": {
-              "$ref": "#/components/schemas/ArchiveResponse.7ed3705.StageDifferenceResponse"
-            },
-            "title": "Test Stage Differences",
-            "type": "array"
           },
           "workspace_gib": {
             "title": "Workspace Gib",
@@ -2616,32 +2570,6 @@
         "title": "FileInfo",
         "type": "object"
       },
-      "ChallengeResponse.7ed3705.StageDifferenceResponse": {
-        "properties": {
-          "differs": {
-            "items": {
-              "enum": [
-                "python_version",
-                "packages",
-                "compute"
-              ],
-              "type": "string"
-            },
-            "title": "Differs",
-            "type": "array"
-          },
-          "stage_title": {
-            "title": "Stage Title",
-            "type": "string"
-          }
-        },
-        "required": [
-          "stage_title",
-          "differs"
-        ],
-        "title": "StageDifferenceResponse",
-        "type": "object"
-      },
       "ChallengeResponse.7ed3705.StageResponse": {
         "properties": {
           "can_extend": {
@@ -2690,18 +2618,6 @@
             ],
             "default": null,
             "title": "Is Finalized"
-          },
-          "is_test": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Is Test"
           },
           "reveal_results": {
             "anyOf": [
@@ -3332,14 +3248,6 @@
             "title": "Requirements",
             "type": "string"
           },
-          "test_stage_differences": {
-            "description": "Contest stages whose environment or compute differs from the test stage's",
-            "items": {
-              "$ref": "#/components/schemas/ChallengeResponse.7ed3705.StageDifferenceResponse"
-            },
-            "title": "Test Stage Differences",
-            "type": "array"
-          },
           "workspace_gib": {
             "title": "Workspace Gib",
             "type": "integer"
@@ -3404,32 +3312,6 @@
             "format": "date-time",
             "title": "Start Time",
             "type": "string"
-          },
-          "test_stage_end_time": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Test Stage End Time"
-          },
-          "test_stage_start_time": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Test Stage Start Time"
           },
           "time_limit_sec": {
             "anyOf": [
@@ -4512,19 +4394,6 @@
             "default": null,
             "title": "Id"
           },
-          "idle_shutdown_seconds": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Practice rounds only: nanoColab stops servers idle this long",
-            "title": "Idle Shutdown Seconds"
-          },
           "image_digest": {
             "anyOf": [
               {
@@ -4926,19 +4795,6 @@
             ],
             "default": null,
             "title": "Id"
-          },
-          "idle_shutdown_seconds": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Practice rounds only: nanoColab stops servers idle this long",
-            "title": "Idle Shutdown Seconds"
           },
           "image_digest": {
             "anyOf": [
@@ -5677,32 +5533,6 @@
         "title": "FileInfo",
         "type": "object"
       },
-      "FinalizeChallengeResponse.7ed3705.StageDifferenceResponse": {
-        "properties": {
-          "differs": {
-            "items": {
-              "enum": [
-                "python_version",
-                "packages",
-                "compute"
-              ],
-              "type": "string"
-            },
-            "title": "Differs",
-            "type": "array"
-          },
-          "stage_title": {
-            "title": "Stage Title",
-            "type": "string"
-          }
-        },
-        "required": [
-          "stage_title",
-          "differs"
-        ],
-        "title": "StageDifferenceResponse",
-        "type": "object"
-      },
       "FinalizeChallengeResponse.7ed3705.StageResponse": {
         "properties": {
           "can_extend": {
@@ -5751,18 +5581,6 @@
             ],
             "default": null,
             "title": "Is Finalized"
-          },
-          "is_test": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Is Test"
           },
           "reveal_results": {
             "anyOf": [
@@ -6393,14 +6211,6 @@
             "title": "Requirements",
             "type": "string"
           },
-          "test_stage_differences": {
-            "description": "Contest stages whose environment or compute differs from the test stage's",
-            "items": {
-              "$ref": "#/components/schemas/FinalizeChallengeResponse.7ed3705.StageDifferenceResponse"
-            },
-            "title": "Test Stage Differences",
-            "type": "array"
-          },
           "workspace_gib": {
             "title": "Workspace Gib",
             "type": "integer"
@@ -6560,28 +6370,6 @@
           "checks"
         ],
         "title": "HealthResponse",
-        "type": "object"
-      },
-      "IdleShutdownSchema.7706a86": {
-        "additionalProperties": false,
-        "description": "A test stage's idle shutdown; null never stops idle servers.",
-        "properties": {
-          "idle_shutdown_seconds": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Idle Shutdown Seconds"
-          }
-        },
-        "required": [
-          "idle_shutdown_seconds"
-        ],
-        "title": "IdleShutdownSchema",
         "type": "object"
       },
       "ImportCompetitorsForm.e1ac751": {
@@ -9355,32 +9143,6 @@
         "title": "FileInfo",
         "type": "object"
       },
-      "PaginatedResponse[ChallengeResponse].3f28e93.StageDifferenceResponse": {
-        "properties": {
-          "differs": {
-            "items": {
-              "enum": [
-                "python_version",
-                "packages",
-                "compute"
-              ],
-              "type": "string"
-            },
-            "title": "Differs",
-            "type": "array"
-          },
-          "stage_title": {
-            "title": "Stage Title",
-            "type": "string"
-          }
-        },
-        "required": [
-          "stage_title",
-          "differs"
-        ],
-        "title": "StageDifferenceResponse",
-        "type": "object"
-      },
       "PaginatedResponse[ChallengeResponse].3f28e93.StageResponse": {
         "properties": {
           "can_extend": {
@@ -9429,18 +9191,6 @@
             ],
             "default": null,
             "title": "Is Finalized"
-          },
-          "is_test": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Is Test"
           },
           "reveal_results": {
             "anyOf": [
@@ -10070,14 +9820,6 @@
           "requirements": {
             "title": "Requirements",
             "type": "string"
-          },
-          "test_stage_differences": {
-            "description": "Contest stages whose environment or compute differs from the test stage's",
-            "items": {
-              "$ref": "#/components/schemas/PaginatedResponse[ChallengeResponse].3f28e93.StageDifferenceResponse"
-            },
-            "title": "Test Stage Differences",
-            "type": "array"
           },
           "workspace_gib": {
             "title": "Workspace Gib",
@@ -11298,32 +11040,6 @@
         "title": "FileInfo",
         "type": "object"
       },
-      "RevealResultsResponse.7ed3705.StageDifferenceResponse": {
-        "properties": {
-          "differs": {
-            "items": {
-              "enum": [
-                "python_version",
-                "packages",
-                "compute"
-              ],
-              "type": "string"
-            },
-            "title": "Differs",
-            "type": "array"
-          },
-          "stage_title": {
-            "title": "Stage Title",
-            "type": "string"
-          }
-        },
-        "required": [
-          "stage_title",
-          "differs"
-        ],
-        "title": "StageDifferenceResponse",
-        "type": "object"
-      },
       "RevealResultsResponse.7ed3705.StageResponse": {
         "properties": {
           "can_extend": {
@@ -11372,18 +11088,6 @@
             ],
             "default": null,
             "title": "Is Finalized"
-          },
-          "is_test": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Is Test"
           },
           "reveal_results": {
             "anyOf": [
@@ -12013,14 +11717,6 @@
           "requirements": {
             "title": "Requirements",
             "type": "string"
-          },
-          "test_stage_differences": {
-            "description": "Contest stages whose environment or compute differs from the test stage's",
-            "items": {
-              "$ref": "#/components/schemas/RevealResultsResponse.7ed3705.StageDifferenceResponse"
-            },
-            "title": "Test Stage Differences",
-            "type": "array"
           },
           "workspace_gib": {
             "title": "Workspace Gib",
@@ -13306,18 +13002,6 @@
             ],
             "default": null,
             "title": "Is Finalized"
-          },
-          "is_test": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Is Test"
           },
           "reveal_results": {
             "anyOf": [
@@ -17379,32 +17063,6 @@
             "default": null,
             "title": "Start Time"
           },
-          "test_stage_end_time": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Test Stage End Time"
-          },
-          "test_stage_start_time": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Test Stage Start Time"
-          },
           "time_limit_sec": {
             "anyOf": [
               {
@@ -21379,105 +21037,6 @@
           }
         ],
         "summary": "Ask nanoColab again to build an environment image whose build failed.",
-        "tags": [
-          "Environment"
-        ]
-      }
-    },
-    "/api/challenges/{challenge_id}/environments/{environment_id}/idle-shutdown": {
-      "put": {
-        "description": "",
-        "operationId": "put__api_challenges_{challenge_id}_environments_{environment_id}_idle-shutdown",
-        "parameters": [
-          {
-            "description": "",
-            "in": "path",
-            "name": "challenge_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          },
-          {
-            "description": "",
-            "in": "path",
-            "name": "environment_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/IdleShutdownSchema.7706a86"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EnvironmentResponse.0a78ff8"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
-                }
-              }
-            },
-            "description": "Unprocessable Content"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
-                }
-              }
-            },
-            "description": "Service Unavailable"
-          }
-        },
-        "security": [
-          {
-            "cookieAuth": []
-          }
-        ],
-        "summary": "Set how long a test stage's server may stay idle before nanoColab stops it; null never stops it. Contest stages never stop idle servers.",
         "tags": [
           "Environment"
         ]

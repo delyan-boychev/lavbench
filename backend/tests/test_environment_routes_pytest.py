@@ -1143,7 +1143,7 @@ def test_roster_creates_contest_workspaces_within_the_lead_time(
     assert AuditLog.query.filter_by(action_type="roster_sync").count() == 2
 
 
-@pytest.mark.parametrize("case", ["test_stage", "started", "turned_off", "unpublished"])
+@pytest.mark.parametrize("case", ["started", "turned_off", "unpublished"])
 def test_roster_is_only_for_published_contests_before_the_start(
     client,
     fake,
@@ -1162,7 +1162,6 @@ def test_roster_is_only_for_published_contests_before_the_start(
     if case != "started":
         stage.start_time = utcnow() + timedelta(hours=2)
         stage.end_time = utcnow() + timedelta(hours=4)
-    stage.is_test = case == "test_stage"
     db_session.commit()
     if case == "turned_off":
         monkeypatch.setattr(Config, "NANOCOLAB_ROSTER_LEAD_HOURS", 0)
@@ -1174,55 +1173,19 @@ def test_roster_is_only_for_published_contests_before_the_start(
     assert fake.workspaces == {}
 
 
-def test_idle_shutdown_is_for_test_stages_only(
-    client,
-    fake,
-    queued,
-    db_session,
-    sample_challenge,
-    stage,
-    task,
-    tokens,
-    jury_token,
-    auth_headers,
+def test_events_never_stop_idle_servers_and_list_without_limits(
+    client, fake, queued, sample_challenge, stage, task, tokens, auth_headers
 ):
     admin = auth_headers(tokens.admin)
     env_id = _ready_environment(client, admin, sample_challenge, stage)
-    event = f"stage-{stage.id}"
-    assert fake.events[event]["idle_shutdown_seconds"] is None
-    url = f"/api/challenges/{sample_challenge.id}/environments/{env_id}/idle-shutdown"
-    refused = client.put(url, json={"idle_shutdown_seconds": 1800}, headers=admin)
-    assert (refused.status_code, refused.get_json()["code"]) == (
-        409,
-        "ERR_IDLE_SHUTDOWN_TEST_STAGE_ONLY",
-    )
-    stage.is_test = True
-    db_session.commit()
-    assert environment_service.sync_environment(env_id) == "ok"
-    assert fake.events[event]["idle_shutdown_seconds"] == 3600
-    short = client.put(url, json={"idle_shutdown_seconds": 60}, headers=admin).get_json()
-    assert (short["code"], short["min"], short["max"]) == ("ERR_INVALID_IDLE_SHUTDOWN", 15, 1440)
-    # Without nanoColab's limits the range is unknown, so nothing is stored
+    assert env_id
+    assert fake.events[f"stage-{stage.id}"]["idle_shutdown_seconds"] is None
+    # Without nanoColab's limits the attendance is unknown, and the list still shows
     delete_cached(nanocolab_limits.LIMITS_KEY)
     fake.fail("GET", "/v1/limits", status=503)
-    unknown = client.put(url, json={"idle_shutdown_seconds": 1800}, headers=admin)
-    assert (unknown.status_code, unknown.get_json()["code"]) == (503, "ERR_NANOCOLAB_UNAVAILABLE")
     shown = client.get(f"/api/challenges/{sample_challenge.id}/environments", headers=admin)
     assert shown.status_code == 200
     assert [row["max_attendance"] for row in shown.get_json()["environments"]] == [None]
-    fake.failures.clear()
-    saved = client.put(url, json={"idle_shutdown_seconds": 1800}, headers=admin)
-    assert saved.get_json()["idle_shutdown_seconds"] == 1800
-    assert environment_service.sync_environment(env_id) == "ok"
-    assert fake.events[event]["idle_shutdown_seconds"] == 1800
-    assert _publish(client, admin, sample_challenge, env_id).status_code == 200
-    never = client.put(url, json={"idle_shutdown_seconds": None}, headers=admin)
-    assert never.get_json()["idle_shutdown_seconds"] is None
-    assert environment_service.sync_environment(env_id) == "ok"
-    assert fake.events[event]["idle_shutdown_seconds"] is None
-    assert AuditLog.query.filter_by(action_type="update", target_type="environment").count() == 2
-    jury = auth_headers(jury_token)
-    assert client.put(url, json={"idle_shutdown_seconds": None}, headers=jury).status_code == 403
 
 
 def test_publish_waits_for_the_package(
@@ -1995,20 +1958,6 @@ def test_a_competition_that_gains_stages_keeps_one_way_to_submit_each_task(
     assert _set_workspace(client, admin, sample_challenge).status_code == 200
     url = f"/api/challenges/{sample_challenge.id}"
     start = sample_challenge.start_time
-    test_stage = {
-        "test_stage_start_time": (start - timedelta(hours=2)).isoformat(),
-        "test_stage_end_time": (start - timedelta(hours=1)).isoformat(),
-    }
-    # A test stage cannot hold the competition's tasks, so it is never their first stage
-    refused = client.put(url, json=test_stage, headers=admin)
-    assert refused.status_code == 409
-    body = refused.get_json()
-    assert (body["code"], body["count"], body["field"]) == (
-        "ERR_TASKS_NEED_STAGE",
-        1,
-        "test_stage_start_time",
-    )
-    assert Stage.query.filter_by(challenge_id=sample_challenge.id).count() == 0
     # A first stage comes before the competition starts; then both open at the original start
     sample_challenge.start_time = utcnow() + timedelta(hours=1)
     db_session.commit()
@@ -2025,18 +1974,12 @@ def test_a_competition_that_gains_stages_keeps_one_way_to_submit_each_task(
     sample_challenge.start_time = start
     db_session.get(Stage, created.get_json()["id"]).start_time = start
     db_session.commit()
-    assert client.put(url, json=test_stage, headers=admin).status_code == 200
     task = db_session.get(Task, task.id)
     env = environment_service.environment_for_task(task)
     assert env.stage_id == task.stage_id and environment_service.workspaces_on(env)
     student = client.get(url, headers=auth_headers(tokens.competitor)).get_json()
     row = next(each for each in student["tasks"] if each["id"] == str(task.id))
     assert row["submit_paths"] == ["workspace"]
-    # A test stage that has started stays
-    removed = client.put(
-        url, json={"test_stage_start_time": None, "test_stage_end_time": None}, headers=admin
-    )
-    assert (removed.status_code, removed.get_json()["code"]) == (409, "ERR_STAGE_LOCKED")
 
 
 def _edit_task(client, admin, task, **fields):
@@ -2767,7 +2710,7 @@ def test_workspace_actions_need_a_published_stage_and_a_registered_student(
     assert jury.status_code == 403
 
 
-# ── Environment images, stage choices and the test stage ──
+# ── Environment images and stage choices ──
 
 
 def _stage_url(challenge, stage):
@@ -3168,57 +3111,6 @@ def test_a_frozen_environment_takes_its_first_choice_and_builds_again(
     assert retried.get_json()["build"]["state"] == "WAITING"
     assert environment_service.sync_environment(env_id) == "ok"
     assert db.session.get(Environment, env_id).build_state == "READY"
-
-
-def test_the_setup_warns_while_a_test_stage_differs_from_a_contest_stage(
-    client, fake, queued, db_session, sample_challenge, stage, task, tokens, auth_headers
-):
-    admin = auth_headers(tokens.admin)
-    _not_started(db_session, stage)
-    warm_up = Stage(
-        title="Warm-up",
-        challenge_id=sample_challenge.id,
-        stage_number=0,
-        is_test=True,
-        start_time=stage.start_time - timedelta(minutes=20),
-        end_time=stage.start_time - timedelta(minutes=10),
-    )
-    db_session.add(warm_up)
-    db_session.commit()
-    url = f"/api/challenges/{sample_challenge.id}"
-
-    def differences():
-        return client.get(url, headers=admin).get_json()["workspace"]["test_stage_differences"]
-
-    assert _set_workspace(client, admin, sample_challenge).status_code == 200
-    assert differences() == []
-    changed = _set_stage(
-        client,
-        admin,
-        sample_challenge,
-        warm_up,
-        use_default=False,
-        python_version="3.13",
-        requirements=WORKSPACE["requirements"],
-        profile_id="cpu-standard",
-    )
-    assert changed.status_code == 200, changed.get_json()
-    expected = [{"stage_title": "Round 1", "differs": ["python_version", "compute"]}]
-    assert differences() == expected
-    assert environment_service.differences_from_test_stage(sample_challenge) == expected
-    # The same pins in another order, with a comment, are the same packages
-    own = {"use_default": False, "python_version": "3.13", "profile_id": "cpu-standard"}
-    reordered = "# The warm-up\npyarrow==22.0.0\npandas==2.3.3"
-    changed = _set_stage(client, admin, sample_challenge, warm_up, **own, requirements=reordered)
-    assert changed.status_code == 200, changed.get_json()
-    assert differences() == expected
-    changed = _set_stage(
-        client, admin, sample_challenge, warm_up, **own, requirements="pandas==2.3.3"
-    )
-    assert changed.status_code == 200, changed.get_json()
-    assert differences()[0]["differs"] == ["python_version", "packages", "compute"]
-    assert _set_stage(client, admin, sample_challenge, warm_up, use_default=True).status_code == 200
-    assert differences() == []
 
 
 # ── Every competition has its setting; readiness follows the environment ──

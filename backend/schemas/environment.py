@@ -63,15 +63,6 @@ class StageEnvironmentSchema(EnvironmentChoiceSchema):
     use_default: bool = True
 
 
-class IdleShutdownSchema(BaseModel):
-    """A test stage's idle shutdown; null never stops idle servers."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    # Checked against nanoColab's range when it is stored
-    idle_shutdown_seconds: int | None = Field(strict=True)
-
-
 def _reason(v: Any, required: bool) -> str | None:
     """A staff reason for nanoColab's audit log: 8 to 500 characters when given or required."""
     text = v.strip() if isinstance(v, str) else ""

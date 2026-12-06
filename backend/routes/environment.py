@@ -14,7 +14,6 @@ from routes.tasks import check_task_started
 from schemas.environment import (
     BulkWorkspaceSchema,
     EndStaffAccessSchema,
-    IdleShutdownSchema,
     StaffAccessSchema,
     StopWorkspaceSchema,
     WorkspaceReasonSchema,
@@ -157,35 +156,6 @@ def retry_environment_build(challenge_id: Any, environment_id: Any) -> dict[str,
     """Ask nanoColab again to build an environment image whose build failed."""
     env, owner = _environment(challenge_id, environment_id)
     envs.retry_build(env, request.user["user_id"])
-    return envs.environment_dict(env, owner)
-
-
-@environment_bp.route(
-    "/challenges/<uuid:challenge_id>/environments/<uuid:environment_id>/idle-shutdown",
-    methods=["PUT"],
-)
-@role_required(["admin"])
-@api.validate(
-    json=IdleShutdownSchema,
-    resp=Response(
-        HTTP_200=EnvironmentResponse,
-        HTTP_404=ErrorResponse,
-        HTTP_409=ErrorResponse,
-        HTTP_422=ErrorResponse,
-        HTTP_503=ErrorResponse,
-    ),
-    tags=["Environment"],
-    security=[{"cookieAuth": []}],
-)
-def set_idle_shutdown(
-    challenge_id: Any, environment_id: Any, json: IdleShutdownSchema
-) -> dict[str, Any] | ErrorResult:
-    """Set how long a test stage's server may stay idle before nanoColab stops it; null
-    never stops it. Contest stages never stop idle servers."""
-    env, owner = _environment(challenge_id, environment_id)
-    error = envs.set_idle_shutdown(env, json.idle_shutdown_seconds, request.user["user_id"])
-    if error:
-        return error
     return envs.environment_dict(env, owner)
 
 

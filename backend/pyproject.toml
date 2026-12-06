@@ -114,7 +114,7 @@ directory = "htmlcov"
 line-length = 100
 target-version = "py312"
 # Removed "tests" from global exclude – now formatter will include tests
-exclude = ["venv", ".git", "__pycache__", "test_stage_templates"]
+exclude = ["venv", ".git", "__pycache__"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "N", "W", "UP", "B", "SIM", "S", "A", "T", "C4", "RUF", "PERF", "LOG"]

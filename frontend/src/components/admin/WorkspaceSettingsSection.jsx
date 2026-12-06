@@ -34,7 +34,6 @@ const GUIDE_SECTION = '10';
  *   listFailed?: boolean,
  *   onRetryList?: () => void,
  *   hasStages?: boolean,
- *   differences?: { stage_title: string, differs: string[] }[],
  *   reveal?: boolean,
  *   errors?: Record<string, string>,
  *   onFieldEdit?: (field: string) => void,
@@ -51,7 +50,6 @@ export default function WorkspaceSettingsSection({
   listFailed = false,
   onRetryList = undefined,
   hasStages = false,
-  differences = [],
   reveal = false,
   errors = /** @type {Record<string, string>} */ ({}),
   onFieldEdit = undefined,
@@ -136,23 +134,6 @@ export default function WorkspaceSettingsSection({
               : t('environment.setting.environment_locked_competition')}
           </Notice>
         )
-      )}
-      {differences.length > 0 && (
-        <Notice tone="warning">
-          <p className="font-semibold">{t('environment.setting.test_stage_differs')}</p>
-          <ul className="mt-1 list-disc pl-4" data-testid="test-stage-differences">
-            {differences.map((difference) => (
-              <li key={difference.stage_title}>
-                {t('environment.setting.test_stage_difference', {
-                  stage: difference.stage_title,
-                  items: difference.differs
-                    .map((item) => t(`environment.setting.differs.${item}`))
-                    .join(', '),
-                })}
-              </li>
-            ))}
-          </ul>
-        </Notice>
       )}
       <EnvironmentFields
         value={draft}

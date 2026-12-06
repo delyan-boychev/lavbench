@@ -25,11 +25,6 @@ class EnvironmentStatusResponse(BaseModel):
     fetched_at: str | None = None
 
 
-class StageDifferenceResponse(BaseModel):
-    stage_title: str
-    differs: list[Literal["python_version", "packages", "compute"]]
-
-
 class WorkspaceSettingResponse(BaseModel):
     enabled: bool
     auto_publish: bool
@@ -41,10 +36,6 @@ class WorkspaceSettingResponse(BaseModel):
     gpu_type: str | None = None
     workspace_gib: int
     archive_until: str | None = None
-    test_stage_differences: list[StageDifferenceResponse] = Field(
-        default_factory=list,
-        description="Contest stages whose environment or compute differs from the test stage's",
-    )
 
 
 class EnvironmentBuildResponse(BaseModel):
@@ -77,9 +68,6 @@ class EnvironmentResponse(BaseModel):
     workspace_gib: int
     data_gib: int
     disk_gib: int
-    idle_shutdown_seconds: int | None = Field(
-        None, description="Practice rounds only: nanoColab stops servers idle this long"
-    )
     gpu_type: str | None = None
     image_id: str
     image_digest: str | None = None

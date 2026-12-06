@@ -147,7 +147,7 @@ Steps:
 | `("login_fail",)` / `("login_as", seed_key)` | Use the login form |
 | `("login_lockout",)` | Fail the login until the name is locked out |
 | `("api_submit", task_id)` | Submit a correct solution through the API as the scenario's user |
-| `("api_edit", url_regex, edit, *args)` | Pass matching API calls on, change the JSON answer of a successful GET in place with `EDITS[edit]` (given any `args`) and reload, for states the seed does not produce: a task problem, an anonymous competitor, `session_ends_in` (seconds, the expiry warning), `build_states` (unpublished environment builds building, failed and waiting), `test_stage_differs` (the test-stage warning), `notebook_runs_off` (a platform that cannot run notebooks) |
+| `("api_edit", url_regex, edit, *args)` | Pass matching API calls on, change the JSON answer of a successful GET in place with `EDITS[edit]` (given any `args`) and reload, for states the seed does not produce: a task problem, an anonymous competitor, `session_ends_in` (seconds, the expiry warning), `build_states` (unpublished environment builds building, failed and waiting), `notebook_runs_off` (a platform that cannot run notebooks) |
 | `("api_answer", url_regex, status, body)` | Answer matching API calls without the server, for errors and for actions that would change seeded accounts |
 | `("reload",)` | Reload the page, for example after an `api_answer` for `/api/auth/me` |
 | `("wait", ms)` | Wait a fixed time, for example for a log to stream (other steps wait for the network) |

@@ -575,23 +575,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/challenges/{challenge_id}/environments/{environment_id}/idle-shutdown": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Set how long a test stage's server may stay idle before nanoColab stops it; null never stops it. Contest stages never stop idle servers. */
-        put: operations["put__api_challenges_{challenge_id}_environments_{environment_id}_idle-shutdown"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/challenges/{challenge_id}/environments/{environment_id}/publish": {
         parameters: {
             query?: never;
@@ -1830,13 +1813,6 @@ export interface components {
              */
             visibility: string | null;
         };
-        /** StageDifferenceResponse */
-        "ArchiveResponse.7ed3705.StageDifferenceResponse": {
-            /** Differs */
-            differs: ("python_version" | "packages" | "compute")[];
-            /** Stage Title */
-            stage_title: string;
-        };
         /** StageResponse */
         "ArchiveResponse.7ed3705.StageResponse": {
             /**
@@ -1865,11 +1841,6 @@ export interface components {
              * @default null
              */
             is_finalized: boolean | null;
-            /**
-             * Is Test
-             * @default null
-             */
-            is_test: boolean | null;
             /**
              * Reveal Results
              * @default null
@@ -2163,11 +2134,6 @@ export interface components {
             python_version: string;
             /** Requirements */
             requirements: string;
-            /**
-             * Test Stage Differences
-             * @description Contest stages whose environment or compute differs from the test stage's
-             */
-            test_stage_differences?: components["schemas"]["ArchiveResponse.7ed3705.StageDifferenceResponse"][];
             /** Workspace Gib */
             workspace_gib: number;
         };
@@ -2845,13 +2811,6 @@ export interface components {
              */
             visibility: string | null;
         };
-        /** StageDifferenceResponse */
-        "ChallengeResponse.7ed3705.StageDifferenceResponse": {
-            /** Differs */
-            differs: ("python_version" | "packages" | "compute")[];
-            /** Stage Title */
-            stage_title: string;
-        };
         /** StageResponse */
         "ChallengeResponse.7ed3705.StageResponse": {
             /**
@@ -2880,11 +2839,6 @@ export interface components {
              * @default null
              */
             is_finalized: boolean | null;
-            /**
-             * Is Test
-             * @default null
-             */
-            is_test: boolean | null;
             /**
              * Reveal Results
              * @default null
@@ -3178,11 +3132,6 @@ export interface components {
             python_version: string;
             /** Requirements */
             requirements: string;
-            /**
-             * Test Stage Differences
-             * @description Contest stages whose environment or compute differs from the test stage's
-             */
-            test_stage_differences?: components["schemas"]["ChallengeResponse.7ed3705.StageDifferenceResponse"][];
             /** Workspace Gib */
             workspace_gib: number;
         };
@@ -3218,16 +3167,6 @@ export interface components {
              * Format: date-time
              */
             start_time: string;
-            /**
-             * Test Stage End Time
-             * @default null
-             */
-            test_stage_end_time: string | null;
-            /**
-             * Test Stage Start Time
-             * @default null
-             */
-            test_stage_start_time: string | null;
             /**
              * Time Limit Sec
              * @default null
@@ -3707,12 +3646,6 @@ export interface components {
              */
             id: string | null;
             /**
-             * Idle Shutdown Seconds
-             * @description Practice rounds only: nanoColab stops servers idle this long
-             * @default null
-             */
-            idle_shutdown_seconds: number | null;
-            /**
              * Image Digest
              * @default null
              */
@@ -3877,12 +3810,6 @@ export interface components {
              * @default null
              */
             id: string | null;
-            /**
-             * Idle Shutdown Seconds
-             * @description Practice rounds only: nanoColab stops servers idle this long
-             * @default null
-             */
-            idle_shutdown_seconds: number | null;
             /**
              * Image Digest
              * @default null
@@ -4209,13 +4136,6 @@ export interface components {
              */
             visibility: string | null;
         };
-        /** StageDifferenceResponse */
-        "FinalizeChallengeResponse.7ed3705.StageDifferenceResponse": {
-            /** Differs */
-            differs: ("python_version" | "packages" | "compute")[];
-            /** Stage Title */
-            stage_title: string;
-        };
         /** StageResponse */
         "FinalizeChallengeResponse.7ed3705.StageResponse": {
             /**
@@ -4244,11 +4164,6 @@ export interface components {
              * @default null
              */
             is_finalized: boolean | null;
-            /**
-             * Is Test
-             * @default null
-             */
-            is_test: boolean | null;
             /**
              * Reveal Results
              * @default null
@@ -4542,11 +4457,6 @@ export interface components {
             python_version: string;
             /** Requirements */
             requirements: string;
-            /**
-             * Test Stage Differences
-             * @description Contest stages whose environment or compute differs from the test stage's
-             */
-            test_stage_differences?: components["schemas"]["FinalizeChallengeResponse.7ed3705.StageDifferenceResponse"][];
             /** Workspace Gib */
             workspace_gib: number;
         };
@@ -4620,14 +4530,6 @@ export interface components {
             status: string;
             /** Version */
             version: string;
-        };
-        /**
-         * IdleShutdownSchema
-         * @description A test stage's idle shutdown; null never stops idle servers.
-         */
-        "IdleShutdownSchema.7706a86": {
-            /** Idle Shutdown Seconds */
-            idle_shutdown_seconds: number | null;
         };
         /**
          * ImportCompetitorsForm
@@ -5932,13 +5834,6 @@ export interface components {
              */
             visibility: string | null;
         };
-        /** StageDifferenceResponse */
-        "PaginatedResponse[ChallengeResponse].3f28e93.StageDifferenceResponse": {
-            /** Differs */
-            differs: ("python_version" | "packages" | "compute")[];
-            /** Stage Title */
-            stage_title: string;
-        };
         /** StageResponse */
         "PaginatedResponse[ChallengeResponse].3f28e93.StageResponse": {
             /**
@@ -5967,11 +5862,6 @@ export interface components {
              * @default null
              */
             is_finalized: boolean | null;
-            /**
-             * Is Test
-             * @default null
-             */
-            is_test: boolean | null;
             /**
              * Reveal Results
              * @default null
@@ -6265,11 +6155,6 @@ export interface components {
             python_version: string;
             /** Requirements */
             requirements: string;
-            /**
-             * Test Stage Differences
-             * @description Contest stages whose environment or compute differs from the test stage's
-             */
-            test_stage_differences?: components["schemas"]["PaginatedResponse[ChallengeResponse].3f28e93.StageDifferenceResponse"][];
             /** Workspace Gib */
             workspace_gib: number;
         };
@@ -6779,13 +6664,6 @@ export interface components {
              */
             visibility: string | null;
         };
-        /** StageDifferenceResponse */
-        "RevealResultsResponse.7ed3705.StageDifferenceResponse": {
-            /** Differs */
-            differs: ("python_version" | "packages" | "compute")[];
-            /** Stage Title */
-            stage_title: string;
-        };
         /** StageResponse */
         "RevealResultsResponse.7ed3705.StageResponse": {
             /**
@@ -6814,11 +6692,6 @@ export interface components {
              * @default null
              */
             is_finalized: boolean | null;
-            /**
-             * Is Test
-             * @default null
-             */
-            is_test: boolean | null;
             /**
              * Reveal Results
              * @default null
@@ -7112,11 +6985,6 @@ export interface components {
             python_version: string;
             /** Requirements */
             requirements: string;
-            /**
-             * Test Stage Differences
-             * @description Contest stages whose environment or compute differs from the test stage's
-             */
-            test_stage_differences?: components["schemas"]["RevealResultsResponse.7ed3705.StageDifferenceResponse"][];
             /** Workspace Gib */
             workspace_gib: number;
         };
@@ -7686,11 +7554,6 @@ export interface components {
              * @default null
              */
             is_finalized: boolean | null;
-            /**
-             * Is Test
-             * @default null
-             */
-            is_test: boolean | null;
             /**
              * Reveal Results
              * @default null
@@ -9514,16 +9377,6 @@ export interface components {
              * @default null
              */
             start_time: string | null;
-            /**
-             * Test Stage End Time
-             * @default null
-             */
-            test_stage_end_time: string | null;
-            /**
-             * Test Stage Start Time
-             * @default null
-             */
-            test_stage_start_time: string | null;
             /**
              * Time Limit Sec
              * @default null
@@ -11788,69 +11641,6 @@ export interface operations {
             };
             /** @description Unprocessable Content */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
-                };
-            };
-        };
-    };
-    "put__api_challenges_{challenge_id}_environments_{environment_id}_idle-shutdown": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                challenge_id: string;
-                environment_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["IdleShutdownSchema.7706a86"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EnvironmentResponse.0a78ff8"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
-                };
-            };
-            /** @description Unprocessable Content */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
                 headers: {
                     [name: string]: unknown;
                 };

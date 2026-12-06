@@ -65,20 +65,11 @@ describe('TaskManager', () => {
     expect(screen.getByTestId('public-eval-percentage')).toHaveTextContent('25');
   });
 
-  it("starts a new task in the competition's only regular stage", () => {
-    const test = { id: 7, is_test: true };
-    expect(renderNewTask([test, { id: 8, is_test: false }])).toBe('8');
+  it("starts a new task in the competition's only stage", () => {
+    expect(renderNewTask([{ id: 8 }])).toBe('8');
   });
 
-  it('leaves the stage to the admin when there are several regular stages', () => {
-    const rounds = [
-      { id: 8, is_test: false },
-      { id: 9, is_test: false },
-    ];
-    expect(renderNewTask(rounds)).toBe('');
-  });
-
-  it('never starts a new task in the test stage', () => {
-    expect(renderNewTask([{ id: 7, is_test: true }])).toBe('');
+  it('leaves the stage to the admin when there are several stages', () => {
+    expect(renderNewTask([{ id: 8 }, { id: 9 }])).toBe('');
   });
 });

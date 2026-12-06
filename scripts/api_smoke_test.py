@@ -987,7 +987,6 @@ def main() -> int:
     check("nonexistent challenge → 404", code == 404)
     # Routes removed as dead code must stay gone (the UI submits via /api/tasks/<id>/submit)
     for method, path, label in (
-        ("POST", f"/api/challenges/{cid}/test-stage", "challenges/<id>/test-stage"),
         ("GET", f"/api/challenges/{cid}/export-results", "challenges/<id>/export-results"),
         ("GET", f"/api/tasks/{tid}/leaderboard", "tasks/<id>/leaderboard"),
         ("POST", f"/api/challenges/{cid}/submit", "challenges/<id>/submit"),

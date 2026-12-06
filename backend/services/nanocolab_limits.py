@@ -24,13 +24,7 @@ KEEP_SECONDS = 7 * 86400
 # The limits LavBench reads; an answer without any of them as a positive integer is refused
 READ_LIMITS = {
     "disk": ("work_gib_min", "work_gib_max"),
-    "events": (
-        "max_attendance",
-        "retention_days_max",
-        "export_paths_max",
-        "idle_shutdown_seconds_min",
-        "idle_shutdown_seconds_max",
-    ),
+    "events": ("max_attendance", "retention_days_max", "export_paths_max"),
     "assets": ("zip_max_bytes", "files_max"),
     "roster": ("users_per_request_max",),
 }

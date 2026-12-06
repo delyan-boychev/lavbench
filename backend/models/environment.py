@@ -106,8 +106,6 @@ class Environment(db.Model):  # type: ignore[misc, name-defined]
     archive_until = db.Column(db.DateTime, nullable=True)
     max_attendance = db.Column(db.Integer, nullable=True)
     retention_days = db.Column(db.Integer, nullable=True)
-    # Test stages only: NULL is the default, 0 never stops idle servers
-    idle_shutdown_seconds = db.Column(db.Integer, nullable=True)
 
     asset_version = db.Column(db.String(100), nullable=True)
     package_state = db.Column(db.String(16), nullable=False, default="NONE")

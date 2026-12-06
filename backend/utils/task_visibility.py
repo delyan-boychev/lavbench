@@ -12,17 +12,15 @@ from utils.files import task_file_visibility
 def _visible_stage_ids(challenge: Any, now: datetime) -> set[Any] | None:
     """The stages whose tasks a competitor sees now; None when every task is shown.
 
-    Before the start only a running test stage's tasks are shown. After it, a competition
-    with regular stages shows the tasks of the stages that have started; one without
-    stages shows every task.
+    Before the start no task is shown. After it, a competition with stages shows the tasks
+    of the stages that have started; one without stages shows every task.
     """
-    stages = list(challenge.stages)
     if challenge.start_time and now < challenge.start_time:
-        return {s.id for s in stages if s.is_test and s.start_time <= now <= s.end_time}
-    regular = [s for s in stages if not s.is_test]
-    if not regular:
+        return set()
+    stages = list(challenge.stages)
+    if not stages:
         return None
-    return {s.id for s in regular if s.start_time and s.start_time <= now}
+    return {s.id for s in stages if s.start_time and s.start_time <= now}
 
 
 def competitor_visible_tasks(challenge: Any, now: datetime | None = None) -> list[Any]:
@@ -59,7 +57,5 @@ def filter_challenge_for_competitor(challenge: Any) -> dict[str, Any]:
         tasks.append(t)
     challenge_dict["tasks"] = tasks
     if challenge.start_time and now < challenge.start_time:
-        # Before the start only the stages whose tasks are shown, the running test stage
-        shown = {str(t.get("stage_id")) for t in tasks}
-        challenge_dict["stages"] = [s for s in challenge_dict["stages"] if str(s["id"]) in shown]
+        challenge_dict["stages"] = []
     return challenge_dict

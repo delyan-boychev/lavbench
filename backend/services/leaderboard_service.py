@@ -139,13 +139,6 @@ def _compute_leaderboard_entries(challenge_id: uuid.UUID | str) -> list[dict[str
 
     from sqlalchemy import func
 
-    test_stage_task_ids = [
-        s[0]
-        for s in db.session.query(Task.id)
-        .join(Stage, Task.stage_id == Stage.id)
-        .filter(Stage.challenge_id == challenge_id, Stage.is_test)
-        .all()
-    ]
     is_baseline = Submission.is_baseline.is_(True)
     eligible_clauses = []
     for task in tasks:
@@ -175,7 +168,6 @@ def _compute_leaderboard_entries(challenge_id: uuid.UUID | str) -> list[dict[str
         .filter(
             Submission.challenge_id == challenge_id,
             Submission.status == COMPLETED,
-            ~Submission.task_id.in_(test_stage_task_ids) if test_stage_task_ids else True,
             or_(*eligible_clauses) if eligible_clauses else False,
         )
         .subquery()

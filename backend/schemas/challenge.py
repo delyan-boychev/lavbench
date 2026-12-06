@@ -34,13 +34,9 @@ class CreateChallengeSchema(_ChallengeLimits):
     end_time: datetime = Field(...)
     timezone: str = "UTC"
     is_frozen: bool = False
-    test_stage_start_time: datetime | None = Field(default=None)
-    test_stage_end_time: datetime | None = Field(default=None)
     workspace: WorkspaceSettingSchema | None = Field(default=None)
 
-    @field_validator(
-        "start_time", "end_time", "test_stage_start_time", "test_stage_end_time", mode="before"
-    )
+    @field_validator("start_time", "end_time", mode="before")
     @classmethod
     def _parse_dt(cls, v: Any) -> datetime | None:
         return _parse_datetime_strict(v)
@@ -75,13 +71,9 @@ class UpdateChallengeSchema(BaseModel):
     end_time: datetime | None = Field(default=None)
     timezone: str | None = Field(default=None)
     is_frozen: bool | None = Field(default=None)
-    test_stage_start_time: datetime | None = Field(default=None)
-    test_stage_end_time: datetime | None = Field(default=None)
     workspace: WorkspaceSettingSchema | None = Field(default=None)
 
-    @field_validator(
-        "start_time", "end_time", "test_stage_start_time", "test_stage_end_time", mode="before"
-    )
+    @field_validator("start_time", "end_time", mode="before")
     @classmethod
     def _parse_dt(cls, v: Any) -> datetime | None:
         return _parse_datetime_strict(v)

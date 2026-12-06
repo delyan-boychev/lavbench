@@ -123,8 +123,6 @@ class Challenge(db.Model):  # type: ignore[misc, name-defined]
 
     def workspace_dict(self) -> dict[str, Any]:
         """The competition's environment, compute and workspaces."""
-        from services.environment_service import differences_from_test_stage
-
         setting = self.workspace_setting
         archive_until = setting.archive_until
         return {
@@ -136,7 +134,6 @@ class Challenge(db.Model):  # type: ignore[misc, name-defined]
             "cpu_cores": setting.cpu_cores,
             "memory_gib": setting.memory_gib,
             "gpu_type": setting.gpu_type,
-            "test_stage_differences": differences_from_test_stage(self),
             "workspace_gib": setting.workspace_gib,
             "archive_until": to_tz_iso(archive_until, self.timezone or "UTC")
             if archive_until

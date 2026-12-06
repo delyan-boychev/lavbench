@@ -229,10 +229,8 @@
     "ERR_STAGE_NOT_FINISHED": "Submissions cannot be downloaded until this stage has finished.",
     "ERR_STAGE_NOT_STARTED": "The stage has not started yet.",
     "ERR_STAGE_OUT_OF_COMPETITION_BOUNDS": "Stage timeline must be within competition bounds.",
-    "ERR_TEST_STAGE_AFTER_START": "The test stage must end before the competition starts.",
     "ERR_STAGE_REQUIRED": "Task must be assigned to a stage when the competition has stages.",
     "ERR_STAGE_HAS_TASKS": "This stage still has tasks ({{count}}). Move them to another stage or delete them, then delete the stage.",
-    "ERR_TASKS_NEED_STAGE": "The competition has tasks without a stage ({{count}}). Create a stage for them first: a test stage cannot hold them.",
     "ERR_FIRST_STAGE_AFTER_START": "The competition has started, so it cannot get its first stage: its tasks would move into a new window.",
     "ERR_SUBMISSIONS_LOCKED": "Submissions are locked because the competition has been finalized.",
     "ERR_SUBMISSION_LATE": "Cannot select a submission created after the stage deadline.",
@@ -274,8 +272,6 @@
     "ERR_EXTENSION_TOO_LATE": "The end and its grace period have passed, so it can no longer be extended.",
     "ERR_TIMES_LOCKED": "The start and end are fixed once it starts or its workspaces are published. Use Extend to move the end later.",
     "ERR_STAGE_LOCKED": "A stage cannot be deleted once it starts or its workspaces are published.",
-    "ERR_INVALID_IDLE_SHUTDOWN": "Idle shutdown must be between {{min}} and {{max}} minutes, or off.",
-    "ERR_IDLE_SHUTDOWN_TEST_STAGE_ONLY": "Only the test stage stops idle workspaces; contest workspaces stay open until the contest ends.",
     "ERR_TASK_MODE_LOCKED": "The evaluation mode cannot change once a competitor has submitted.",
     "ERR_TASK_MODE_MISMATCH": "This task does not accept this kind of submission.",
     "ERR_WORKSPACE_FILE_MISSING": "No {{file}} in {{folder}}/ of your workspace. Save it from solution.ipynb, then Submit again.",
@@ -802,8 +798,6 @@
     "no_competitions_created": "No competitions created yet.",
     "restore": "Restore",
     "archive": "Archive",
-    "test_stage_start": "Test Stage Start (optional)",
-    "test_stage_end": "Test Stage End (optional)",
     "export_short": "Export",
     "import_challenge": "Import Challenge",
     "download_audits_json_short": "Audits (JSON)",
@@ -1250,8 +1244,7 @@
       "bulk_reset_competition": "Competition"
     },
     "system_status": "System status",
-    "audit_pagination_item_name": "entries",
-    "test_stage_locked": "The test stage has started or its workspaces are published, so its times are fixed."
+    "audit_pagination_item_name": "entries"
   },
   "environment": {
     "catalog_failed": "Could not load the environment choices from nanoColab, so they cannot be changed now. Saving keeps the current environment; a new competition gets the default one once nanoColab can check it, and its notebook tasks are not ready until then.",
@@ -1343,8 +1336,6 @@
       "gpu_hint": "Only when the models need one",
       "gpu_unavailable": "{{id}} (unavailable now)",
       "gpu_no_worker": "No live evaluation worker has this GPU now, or nanoColab no longer offers it. Graded runs end as platform errors until a worker with it connects.",
-      "test_stage_differs": "The test stage's environment or compute differs from these contest stages, so students would practise on something else:",
-      "test_stage_difference": "{{stage}}: {{items}}",
       "workspace_gib": "Storage per student (GiB)",
       "workspace_gib_hint": "{{min}}-{{max}} GiB. Disk with task files: {{disk}} GiB",
       "disk_line_locked": "{{stage}} is published and keeps {{disk}} GiB",
@@ -1355,12 +1346,7 @@
       "locked": "All stages are published, so these settings are locked.",
       "locked_competition": "The workspaces are published, so these settings are locked.",
       "environment_locked": "Every stage has started or is published, so the environment and compute are locked.",
-      "environment_locked_competition": "The competition has started or its workspaces are published, so its environment and compute are locked.",
-      "differs": {
-        "python_version": "Python version",
-        "packages": "packages",
-        "compute": "compute"
-      }
+      "environment_locked_competition": "The competition has started or its workspaces are published, so its environment and compute are locked."
     },
     "view": {
       "button": "Workspaces",

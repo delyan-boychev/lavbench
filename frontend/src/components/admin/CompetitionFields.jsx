@@ -11,35 +11,20 @@ const asLocal = (value) => (value ? String(value).substring(0, 16) : '');
 
 /**
  * The fields of a competition, shared by the create and edit forms. An edited competition's
- * and test stage's `times_locked` from the API grey out their times.
+ * `times_locked` from the API greys out its times.
  * @param {{
  *   value: Record<string, any>,
  *   onChange: (patch: Record<string, any>) => void,
  *   idPrefix: string,
- *   testStage?: { start_time?: string, end_time?: string, times_locked?: boolean | null } | null,
- *   errors?: Record<string, string>,
- *   onFieldEdit?: (name: string) => void,
  *   limitsPlaceholder?: string,
  * }} props
  */
-export default function CompetitionFields({
-  value,
-  onChange,
-  idPrefix,
-  testStage = null,
-  errors = {},
-  onFieldEdit = undefined,
-  limitsPlaceholder = '',
-}) {
+export default function CompetitionFields({ value, onChange, idPrefix, limitsPlaceholder = '' }) {
   const { t } = useTranslation();
   const timesLocked = Boolean(value.times_locked);
-  const testLocked = Boolean(testStage?.times_locked);
   // An empty limit is left out of the request, so the server keeps or applies its value
   const number = (key) => (e) =>
     onChange({ [key]: e.target.value === '' ? undefined : Number(e.target.value) });
-  // The edit form shows the existing test stage until its times are changed
-  const testTime = (key, stageKey) =>
-    value[key] !== undefined ? value[key] || '' : asLocal(testStage?.[stageKey]);
 
   return (
     <>
@@ -104,27 +89,6 @@ export default function CompetitionFields({
           timezone={value.timezone || 'UTC'}
         />
       )}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-2">
-        <InputField
-          label={t('admin.test_stage_start')}
-          type="datetime-local"
-          value={testTime('test_stage_start_time', 'start_time')}
-          onChange={(e) => onChange({ test_stage_start_time: e.target.value })}
-          disabled={testLocked}
-          hint={testLocked ? t('admin.test_stage_locked') : ''}
-        />
-        <InputField
-          label={t('admin.test_stage_end')}
-          type="datetime-local"
-          value={testTime('test_stage_end_time', 'end_time')}
-          onChange={(e) => {
-            onFieldEdit?.('test_stage_end_time');
-            onChange({ test_stage_end_time: e.target.value });
-          }}
-          error={errors.test_stage_end_time}
-          disabled={testLocked}
-        />
-      </div>
       <div className="flex flex-col gap-3 mt-2.5">
         <ToggleField
           label={t('admin.double_blind_eval')}
