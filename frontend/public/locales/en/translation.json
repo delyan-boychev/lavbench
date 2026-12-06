@@ -370,6 +370,7 @@
   "submissions": {
     "failed_infra_note": "The platform failed to run this submission. It does not count toward your submission limits.",
     "evaluator_error_note": "The task's scoring script failed on this submission. This is not a problem with your submission, and it does not count toward your submission limits.",
+    "scoring_error_note": "The platform could not score this submission. This is not a problem with your submission, and it does not count toward your submission limits.",
     "loading": "Loading submissions...",
     "none_found": "No submissions found for this task.",
     "title_with_count": "Submissions ({{count}})",
@@ -543,9 +544,7 @@
       "daily": "{{count}} of {{limit}} runs left today on this task; new runs from {{time}}.",
       "daily_one": "{{count}} of {{limit}} runs left today on this task; new runs from {{time}}.",
       "daily_other": "{{count}} of {{limit}} runs left today on this task; new runs from {{time}}.",
-      "none": "You have used all {{limit}} runs for this task today. New runs from {{time}}.",
-      "period": "Task limit: {{used}} of {{limit}} runs used in the current period.",
-      "period_full": "You have used all {{limit}} runs of this task's period. The next run frees at {{time}}."
+      "period": "Task limit: {{used}} of {{limit}} runs used in the current period."
     },
     "submit_closed": {
       "title": "You cannot submit now",
@@ -1418,6 +1417,7 @@
       "hf_cache": "the Hugging Face cache could not be prepared",
       "sync": "files could not be synced from the server",
       "sandbox": "the sandbox could not be started",
+      "gpu": "no GPU device could be allocated",
       "platform": "a platform failure"
     },
     "components": {

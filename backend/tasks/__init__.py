@@ -26,9 +26,9 @@ from services.submission_status import (
     INFRA_FAILURE,
     QUEUED,
     RUNNING,
-    WORKER_FAILURE_CODES,
     predecessors,
     transition,
+    worker_may_report,
 )
 from utils.cache_utils import EVALUATION_PRIORITY_STEPS, EVALUATION_QUEUES, SCORE_QUEUE
 from utils.dates import utcnow
@@ -755,7 +755,7 @@ def _apply_fallback(submission_id: Any, fb: dict[str, Any]) -> bool:
     try:
         if fb.get("execution_time_ms") is not None:
             fields["execution_time_ms"] = int(fb["execution_time_ms"])
-        if detailed != INFRA_FAILURE and fb.get("failure_code") in WORKER_FAILURE_CODES:
+        if worker_may_report(fb.get("failure_code"), detailed):
             fields["failure_code"] = fb["failure_code"]
         applied = transition(
             submission_id,

@@ -8,13 +8,17 @@ export function isPlatformFailure(submission) {
   return submission?.detailed_status === 'failed_infra';
 }
 
+// Platform failures whose verdict has its own note
+const NOTED_PLATFORM_VERDICTS = new Set(['evaluator_error', 'scoring_error']);
+
 /**
- * The translation key explaining a platform failure: the task's evaluator failing has
- * its own note, every other cause the general one.
+ * The translation key explaining a platform failure: a failing evaluator and an unexpected
+ * scoring error have their own notes, every other cause the general one.
  * @param {{ failure_code?: string | null } | null | undefined} submission
  */
 export function platformFailureNoteKey(submission) {
-  return submission?.failure_code === 'evaluator_error'
-    ? 'submissions.evaluator_error_note'
+  const code = submission?.failure_code;
+  return NOTED_PLATFORM_VERDICTS.has(code)
+    ? `submissions.${code}_note`
     : 'submissions.failed_infra_note';
 }

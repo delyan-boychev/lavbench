@@ -142,6 +142,16 @@ class SubmitResponse(BaseModel):
 # ── Final selection (model lives in submission.py to avoid circular refs) ──
 
 
+class SubmitBlock(BaseModel):
+    """The quota a new run would exceed: the error code a submit would get, and its fields."""
+
+    code: Literal["ERR_DAILY_LIMIT_REACHED", "ERR_TASK_LIMIT_REACHED", "ERR_TOO_MANY_ACTIVE_RUNS"]
+    limit: int
+    resets_at: str | None = Field(None, description="When the quota frees; null for active runs")
+
+    model_config = RESPONSE_CONFIG
+
+
 class MyTaskStatus(BaseModel):
     task_id: UUID
     runs_used_today: int
@@ -153,6 +163,8 @@ class MyTaskStatus(BaseModel):
     period_resets_at: str | None = Field(
         None, description="When the oldest run in the rolling window stops counting"
     )
+    can_submit: bool = Field(..., description="Whether the quotas allow a new run now")
+    blocked: SubmitBlock | None = None
     scored_runs: int
     submit_paths: list[Literal["workspace", "upload"]]
 

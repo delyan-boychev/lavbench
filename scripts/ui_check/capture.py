@@ -150,6 +150,17 @@ TASK_PROBLEM_ALERT = {
     "since": None,
     "link": {"section": "competition-mgmt", "challenge_id": None, "task_id": None},
 }
+
+
+def _block_every_task(body: dict, code: str, limit: int, **row) -> None:
+    """Every task of a my-status answer refused by one quota, as the server reports it."""
+    resets_at = None
+    if code != "ERR_TOO_MANY_ACTIVE_RUNS":
+        resets_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 7200))
+    blocked = {"code": code, "limit": limit, "resets_at": resets_at}
+    _set_all(body["tasks"], can_submit=False, blocked=blocked, **row)
+
+
 # What the api_edit step changes in an answer, for states the seed does not produce
 EDITS = {
     "task_problems": lambda body: _set_all(
@@ -163,7 +174,12 @@ EDITS = {
     "final_selection": lambda body: body.update(is_final_selection=True),
     "task_problem_alert": lambda body: body["alerts"].insert(0, TASK_PROBLEM_ALERT),
     "baseline": lambda body: body.update(is_baseline=True),
+    "period_blocked": lambda body: _block_every_task(
+        body, "ERR_TASK_LIMIT_REACHED", 3, period_limit=3, period_used=3
+    ),
+    "active_blocked": lambda body: _block_every_task(body, "ERR_TOO_MANY_ACTIVE_RUNS", 2),
 }
+MY_STATUS = r"/api/challenges/[^/]+/my-status"
 BUSY = {"error": "The server is busy.", "code": "ERR_SERVICE_BUSY"}
 ARCHIVED = {
     "message": "Competition has been successfully archived!",
@@ -240,6 +256,13 @@ def file_task_scenarios() -> list[tuple]:
             {},
         ),
         ("competitor", "file-task-card", C, [("text", ft)], FILE_SUBMIT),
+        (
+            "competitor",
+            "file-task-blocked-period",
+            C,
+            [("api_edit", MY_STATUS, "period_blocked"), ("text", ft)],
+            FILE_SUBMIT,
+        ),
         ("competitor", "file-task-emergency-upload", C, [("text", et)], FILE_SUBMIT),
         (
             "competitor",
@@ -1062,6 +1085,14 @@ def scenarios(phase: str) -> list[tuple]:
                 [("text", s["stage_title"])],
                 {},
             ),
+            # A revealed stage's points are read-only
+            (
+                "jury",
+                "stage-revealed-points-locked",
+                f"{C}/leaderboard",
+                [("text", s["stage_title"]), EXPAND_ROW],
+                {},
+            ),
         ]
     if phase == "archived":
         return [
@@ -1121,6 +1152,21 @@ def scenarios(phase: str) -> list[tuple]:
         ),
         # Another student, so its uploads stay within the notebook-parse limit of the others
         ("competitor3", "runs-left", C, [("upload", "notebook")], NOTEBOOK_SUBMIT),
+        # The rolling quota is full while daily runs remain; then the active-run limit
+        (
+            "competitor",
+            "submit-blocked-period",
+            C,
+            [("api_edit", MY_STATUS, "period_blocked")],
+            NOTEBOOK_SUBMIT,
+        ),
+        (
+            "competitor",
+            "submit-blocked-active-runs",
+            C,
+            [("api_edit", MY_STATUS, "active_blocked")],
+            NOTEBOOK_SUBMIT,
+        ),
         ("competitor", "notebook-cell-picker", C, [("upload", "notebook")], {}),
         ("competitor", "session-expiry-warning", C, [("session_ends_in", 300)], HEADER),
         ("competitor", "notebook-too-large", C, [("upload", "oversized")], {}),
@@ -1171,6 +1217,14 @@ def scenarios(phase: str) -> list[tuple]:
         ("jury", "challenges", "/challenges", [], {}),
         ("jury", "challenge-task", C, [], {}),
         ("jury", "leaderboard-private-hidden", f"{C}/leaderboard", [], {}),
+        # Stage sums come from the server; the jury edits points from a row's details
+        (
+            "jury",
+            "leaderboard-stage-tab",
+            f"{C}/leaderboard",
+            [("text", s["stage_title"]), EXPAND_ROW],
+            {},
+        ),
         (
             "jury",
             "leaderboard-task-tab",
@@ -1196,6 +1250,13 @@ def scenarios(phase: str) -> list[tuple]:
         ),
         ("admin", "challenge-task", C, [], {}),
         ("admin", "leaderboard", f"{C}/leaderboard", [], {}),
+        (
+            "admin",
+            "leaderboard-stage-tab",
+            f"{C}/leaderboard",
+            [("text", s["stage_title"])],
+            {},
+        ),
         (
             "admin",
             "manual-points-modal",

@@ -50,6 +50,14 @@ class StaffLeaderboardUser(LeaderboardUser):
     challenge_id: UUID | None = None
 
 
+class LeaderboardViewSums(BaseModel):
+    public_score: float | None = None
+    private_score: float | None = None
+    total_points: float = 0
+
+    model_config = RESPONSE_CONFIG
+
+
 class CompetitorLeaderboardEntry(BaseModel):
     """A row as competitors get it: no submission ids, no times, no other student's data."""
 
@@ -64,6 +72,9 @@ class CompetitorLeaderboardEntry(BaseModel):
     has_submitted: bool = False
     task_ranks: dict[str, int | None] = {}
     stage_ranks: dict[str, int | None] = {}
+    stage_scores: dict[str, LeaderboardViewSums] = Field(
+        {}, description="Per stage: the row's summed scores and points over the stage's tasks"
+    )
 
     model_config = RESPONSE_CONFIG
 
@@ -90,12 +101,18 @@ class LeaderboardHeader(BaseModel):
     window: WindowState | None = None
     tasks: list[TaskResponse]
     participants: int = Field(0, description="Competitors on the leaderboard, Baseline rows aside")
+    editable_task_ids: list[UUID] | None = Field(
+        None, description="Staff only: the tasks whose manual points may still change"
+    )
+    points_reason_required: bool | None = Field(
+        None, description="Staff only: whether a change of manual points needs a reason"
+    )
 
     model_config = RESPONSE_CONFIG
 
 
 class LeaderboardViewColumns(BaseModel):
-    """Whether the whole view, not only this page, has private scores or points to show."""
+    """Whether the whole view, not only this page, shows private scores and points."""
 
     has_private_scores: bool = False
     has_points: bool = False

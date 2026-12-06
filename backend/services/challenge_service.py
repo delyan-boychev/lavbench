@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 
 from config import Config
 from models import Challenge, Stage, Task, User, db, decrypt_field
-from models.task import EVALUATION_MODES
+from models.task import DEFAULT_PUBLIC_EVAL_PERCENTAGE, EVALUATION_MODES
 from schemas.exceptions import SchemaError
 from services.environment_service import unique_folder_name
 from services.file_validation import check_dangerous_extension
@@ -257,7 +257,9 @@ def import_challenge_from_dict(
             metrics_config=t_data.get("metrics_config"),
             # The export leaves the HF ZIP out; the form asks for it again
             hf_zip_not_imported=bool(t_data.get("hf_zip_sha256")),
-            public_eval_percentage=int(t_data.get("public_eval_percentage", 30)),
+            public_eval_percentage=int(
+                t_data.get("public_eval_percentage", DEFAULT_PUBLIC_EVAL_PERCENTAGE)
+            ),
             max_submissions_per_period=t_data.get("max_submissions_per_period"),
             submission_period_hours=t_data.get("submission_period_hours"),
         )

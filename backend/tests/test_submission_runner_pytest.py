@@ -213,7 +213,6 @@ class TestSubmissionRunnerDocker:
         # passes the per-submission contract
         assert captured_run_kwargs.get("mem_limit") == "4096m"
         assert captured_run_kwargs.get("working_dir") == "/app"
-        assert captured_run_kwargs.get("gpu_required") is False
         assert captured_run_kwargs.get("gpu_id") is None
         assert captured_run_kwargs.get("command") == ["python", "-u", "submission_sub_123.py"]
         seed_dir = captured_run_kwargs.get("seed_dir")
@@ -343,26 +342,43 @@ class TestSubmissionRunnerDocker:
 
         assert captured_run_kwargs.get("mem_limit") == "2048m"
 
-    def test_gpu_routing_all(self):
+    @pytest.mark.parametrize(
+        ("devices", "client"),
+        [
+            # No devices configured: there is nothing to lock
+            ("", "up"),
+            # Redis down, whether the client cannot be built or a command fails
+            ("0", None),
+            ("0", "down"),
+        ],
+    )
+    def test_a_gpu_run_without_a_locked_device_never_starts(self, mocker, devices, client):
+        import redis
+
         from tasks.task_modules.submission_runner import run_notebook_submission
 
-        # Config.WORKER_GPU_ID defaults to "" (falsy), so gpu_id = None
-
+        coordination = mocker.MagicMock()
+        if client == "down":
+            coordination.set.side_effect = redis.ConnectionError("refused")
+        mocker.patch(
+            "tasks.task_modules.submission_runner.get_coordination_client",
+            return_value=None if client is None else coordination,
+        )
+        report = mocker.patch(
+            "tasks.task_modules.submission_runner.report_status_to_server", return_value=True
+        )
         metadata = {
             "task_id": 456,
             "time_limit": 30,
             "ram_limit": 4096,
             "gpu_required": True,
-            "base_docker_image": "python:3.10-slim",
-            "apt_packages": "",
-            "pip_requirements": "",
             "challenge_id": 789,
             "user_code": "print('user code')",
             "submission_id": "sub_123",
             "main_server_url": "http://localhost:5000",
         }
 
-        with pytest.raises(CommandInterruptedError):
+        with patch.object(Config, "WORKER_GPU_ID", devices):
             run_notebook_submission(
                 self_task=None,
                 submission_id="sub_123",
@@ -372,9 +388,15 @@ class TestSubmissionRunnerDocker:
                 submission_cls=None,
             )
 
-        assert captured_run_kwargs.get("gpu_required") is True
-        assert captured_run_kwargs.get("gpu_id") is None
-        assert "CUDA_VISIBLE_DEVICES" not in captured_run_kwargs.get("environment", {})
+        # Never a sandbox with every GPU of the host
+        assert captured_run_kwargs == {}
+        final = report.call_args.kwargs
+        assert (final["status"], final["detailed_status"], final["failure_code"]) == (
+            "failed",
+            "failed_infra",
+            "gpu_unavailable",
+        )
+        assert "No GPU device could be allocated" in final["logs"]
 
     def test_gpu_routing_specific_device(self):
         from tasks.task_modules.submission_runner import run_notebook_submission
@@ -403,7 +425,6 @@ class TestSubmissionRunnerDocker:
                 submission_cls=None,
             )
 
-        assert captured_run_kwargs.get("gpu_required") is True
         assert captured_run_kwargs.get("gpu_id") == "2"
         assert "CUDA_VISIBLE_DEVICES" not in captured_run_kwargs.get("environment", {})
 
@@ -434,7 +455,6 @@ class TestSubmissionRunnerDocker:
                 submission_cls=None,
             )
 
-        assert captured_run_kwargs.get("gpu_required") is False
         assert captured_run_kwargs.get("gpu_id") is None
         assert "CUDA_VISIBLE_DEVICES" not in captured_run_kwargs.get("environment", {})
 

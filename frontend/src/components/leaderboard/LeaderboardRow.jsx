@@ -29,11 +29,10 @@ export default function Row({
   showPublicCols,
   showPrivateCols,
   showPointsCols,
-  perTaskShowPrivateCols,
-  perTaskShowPointsCols,
   activeTab,
+  isStageTab,
+  editableTaskIds,
   rowRef,
-  challenge,
   onEditPoints,
 }) {
   const { currentUser } = useAuth();
@@ -61,46 +60,13 @@ export default function Row({
   const isBaseline = entry.is_baseline_entry;
   const medalStyle = !isBaseline && rank >= 1 && rank <= 3 ? MEDAL_STYLES[rank - 1] : null;
 
-  const isCompetitor = currentUser?.role === 'competitor';
-  const challengeStages = challenge?.stages;
-  const visibleStages = React.useMemo(() => {
-    if (!isCompetitor) return challengeStages || [];
-    return challengeStages?.filter((st) => st.window?.state !== 'not_started') || [];
-  }, [challengeStages, isCompetitor]);
-
-  const isStageTab = visibleStages.some((st) => st.id === activeTab);
-  const stageTasks = isStageTab ? tasks.filter((t) => t.stage_id === activeTab) : [];
-
-  let displayPublic = entry.public_score;
-  let displayPrivate = entry.private_score;
-  let displayPoints = roundPoints(entry.total_points);
-
-  if (isStageTab) {
-    let hasPublic = false;
-    let hasPrivate = false;
-    let pubSum = 0;
-    let privSum = 0;
-    let ptsSum = 0;
-
-    stageTasks.forEach((t) => {
-      const scObj = entry.task_scores?.[t.id.toString()];
-      if (scObj) {
-        if (scObj.public_score != null) {
-          pubSum += scObj.public_score;
-          hasPublic = true;
-        }
-        if (scObj.private_score != null) {
-          privSum += scObj.private_score;
-          hasPrivate = true;
-        }
-      }
-      ptsSum += entry.user?.manual_points?.[t.id.toString()] ?? 0;
-    });
-
-    displayPublic = hasPublic ? pubSum : null;
-    displayPrivate = hasPrivate ? privSum : null;
-    displayPoints = roundPoints(ptsSum);
-  }
+  // The server sums a stage's scores and points over what this viewer may see
+  const stageSums = isStageTab ? entry.stage_scores?.[activeTab] : null;
+  const displayPublic = isStageTab ? (stageSums?.public_score ?? null) : entry.public_score;
+  const displayPrivate = isStageTab ? (stageSums?.private_score ?? null) : entry.private_score;
+  const displayPoints = roundPoints(
+    isStageTab ? (stageSums?.total_points ?? 0) : entry.total_points,
+  );
 
   const activeTask =
     !isStageTab && activeTab !== 'general' ? tasks.find((t) => t.id === activeTab) : null;
@@ -184,30 +150,13 @@ export default function Row({
     if (showPointsCols) colSpanCount += 1;
   } else {
     if (showPublicCols) colSpanCount++;
-    if (perTaskShowPrivateCols) colSpanCount++;
-    if (perTaskShowPointsCols) colSpanCount++;
+    if (showPrivateCols) colSpanCount++;
+    if (showPointsCols) colSpanCount++;
   }
-
-  const isTaskEditingBlocked = (task) => {
-    if (!task) return true;
-    if (challenge?.scores_finalized && challenge?.reveal_results) {
-      return true;
-    }
-    if (task.stage_id && challenge?.stages) {
-      const stage = challenge.stages.find((st) => st.id === task.stage_id);
-      if (stage && stage.is_finalized && stage.reveal_results) {
-        return true;
-      }
-    }
-    return false;
-  };
 
   const renderManualPointsBadge = (task, pts) => {
     if (isBaseline) return '—';
-    const blocked = isTaskEditingBlocked(task);
-    const canEdit = isJuryOrAdmin && !blocked;
-
-    if (canEdit) {
+    if (editableTaskIds?.has(String(task.id))) {
       return (
         <button
           onClick={() => onEditPoints && onEditPoints(entry.user, task, pts, displayName)}
@@ -357,14 +306,14 @@ export default function Row({
                 {formatScore(scoreObj.public_score)}
               </td>
             )}
-            {perTaskShowPrivateCols && (
+            {showPrivateCols && (
               <td
                 className={`px-4 py-3 text-right font-mono text-emerald-400 text-xs transition-all duration-300 ${flashPrivate ? 'animate-pulse-highlight' : ''}`}
               >
                 {formatScore(scoreObj.private_score)}
               </td>
             )}
-            {perTaskShowPointsCols && (
+            {showPointsCols && (
               <td className="px-4 py-3 text-right">
                 {renderManualPointsBadge(
                   activeTask,

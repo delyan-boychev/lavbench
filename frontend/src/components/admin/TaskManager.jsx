@@ -51,7 +51,7 @@ function formOfTask(task, selectedChallenge) {
     banned_imports: task.banned_imports || '',
     whitelisted_imports: task.whitelisted_imports || '',
     metrics_config: task.metrics_config ? JSON.stringify(task.metrics_config) : '',
-    public_eval_percentage: task.public_eval_percentage ?? 30,
+    public_eval_percentage: task.public_eval_percentage,
     max_submissions_per_period:
       task.max_submissions_per_period != null ? task.max_submissions_per_period : '',
     submission_period_hours:

@@ -93,9 +93,9 @@ from services.submission_status import (
     RUNNING_INFERENCE,
     STATUSES,
     TERMINAL_STATUSES,
-    WORKER_FAILURE_CODES,
     is_allowed,
     transition,
+    worker_may_report,
 )
 from services.task_data import owner_lock, remove_unreferenced_hf_zip
 from services.task_locks import mode_locked, scoring_refusal
@@ -1834,7 +1834,7 @@ def report_worker_progress(
             return err("ERR_INVALID_EXECUTION_TIME", 400)
         values["execution_time_ms"] = exec_time
     if "failure_code" in data:
-        if data["failure_code"] not in WORKER_FAILURE_CODES or status_val != FAILED:
+        if status_val != FAILED or not worker_may_report(data["failure_code"], detailed_val):
             return err("ERR_INVALID_REQUEST_BODY", 400)
         values["failure_code"] = data["failure_code"]
     if "gpu_node" in data:

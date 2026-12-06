@@ -1983,11 +1983,8 @@ export interface components {
                     [key: string]: unknown;
                 };
             } | null;
-            /**
-             * Public Eval Percentage
-             * @default null
-             */
-            public_eval_percentage: number | null;
+            /** Public Eval Percentage */
+            public_eval_percentage: number;
             /**
              * Ram Limit Mb
              * @default null
@@ -2318,7 +2315,7 @@ export interface components {
             execution_time_ms: number | null;
             /**
              * Failure Code
-             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, killed or platform; null otherwise or unknown
+             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, killed or platform; null otherwise or unknown
              * @default null
              */
             failure_code: string | null;
@@ -2973,11 +2970,8 @@ export interface components {
                     [key: string]: unknown;
                 };
             } | null;
-            /**
-             * Public Eval Percentage
-             * @default null
-             */
-            public_eval_percentage: number | null;
+            /** Public Eval Percentage */
+            public_eval_percentage: number;
             /**
              * Ram Limit Mb
              * @default null
@@ -3279,9 +3273,9 @@ export interface components {
             pip_requirements: string | null;
             /**
              * Public Eval Percentage
-             * @default null
+             * @default 30
              */
-            public_eval_percentage: number | null;
+            public_eval_percentage: number;
             /**
              * Ram Limit Mb
              * @default null
@@ -4248,11 +4242,8 @@ export interface components {
                     [key: string]: unknown;
                 };
             } | null;
-            /**
-             * Public Eval Percentage
-             * @default null
-             */
-            public_eval_percentage: number | null;
+            /** Public Eval Percentage */
+            public_eval_percentage: number;
             /**
              * Ram Limit Mb
              * @default null
@@ -4686,6 +4677,12 @@ export interface components {
              */
             challenge_title: string | null;
             /**
+             * Editable Task Ids
+             * @description Staff only: the tasks whose manual points may still change
+             * @default null
+             */
+            editable_task_ids: string[] | null;
+            /**
              * Has Points
              * @default false
              */
@@ -4729,6 +4726,12 @@ export interface components {
             participants: number;
             /** Per Page */
             per_page: number;
+            /**
+             * Points Reason Required
+             * @description Staff only: whether a change of manual points needs a reason
+             * @default null
+             */
+            points_reason_required: boolean | null;
             /**
              * Reveal Results
              * @default true
@@ -4788,6 +4791,14 @@ export interface components {
              */
             stage_ranks: {
                 [key: string]: number | null;
+            };
+            /**
+             * Stage Scores
+             * @description Per stage: the row's summed scores and points over the stage's tasks
+             * @default {}
+             */
+            stage_scores: {
+                [key: string]: components["schemas"]["LeaderboardResponse.cc8acb7.LeaderboardViewSums"];
             };
             /**
              * Task Ranks
@@ -4893,6 +4904,24 @@ export interface components {
              */
             surname: string | null;
         };
+        /** LeaderboardViewSums */
+        "LeaderboardResponse.cc8acb7.LeaderboardViewSums": {
+            /**
+             * Private Score
+             * @default null
+             */
+            private_score: number | null;
+            /**
+             * Public Score
+             * @default null
+             */
+            public_score: number | null;
+            /**
+             * Total Points
+             * @default 0
+             */
+            total_points: number;
+        };
         /**
          * OwnLeaderboardRow
          * @description The competitor's own row in this view, and the page that lists it.
@@ -4953,6 +4982,14 @@ export interface components {
              */
             stage_ranks: {
                 [key: string]: number | null;
+            };
+            /**
+             * Stage Scores
+             * @description Per stage: the row's summed scores and points over the stage's tasks
+             * @default {}
+             */
+            stage_scores: {
+                [key: string]: components["schemas"]["LeaderboardResponse.cc8acb7.LeaderboardViewSums"];
             };
             /**
              * Task Ranks
@@ -5222,11 +5259,8 @@ export interface components {
              * @default null
              */
             pip_requirements: string | null;
-            /**
-             * Public Eval Percentage
-             * @default null
-             */
-            public_eval_percentage: number | null;
+            /** Public Eval Percentage */
+            public_eval_percentage: number;
             /**
              * Ram Limit Mb
              * @default null
@@ -5505,6 +5539,13 @@ export interface components {
         };
         /** MyTaskStatus */
         "MyStatusResponse.7ed3705.MyTaskStatus": {
+            /** @default null */
+            blocked: components["schemas"]["MyStatusResponse.7ed3705.SubmitBlock"] | null;
+            /**
+             * Can Submit
+             * @description Whether the quotas allow a new run now
+             */
+            can_submit: boolean;
             /** Daily Limit */
             daily_limit: number;
             /**
@@ -5541,6 +5582,25 @@ export interface components {
              * Format: uuid
              */
             task_id: string;
+        };
+        /**
+         * SubmitBlock
+         * @description The quota a new run would exceed: the error code a submit would get, and its fields.
+         */
+        "MyStatusResponse.7ed3705.SubmitBlock": {
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "ERR_DAILY_LIMIT_REACHED" | "ERR_TASK_LIMIT_REACHED" | "ERR_TOO_MANY_ACTIVE_RUNS";
+            /** Limit */
+            limit: number;
+            /**
+             * Resets At
+             * @description When the quota frees; null for active runs
+             * @default null
+             */
+            resets_at: string | null;
         };
         /** PaginatedResponse[ChallengeResponse] */
         "PaginatedResponse[ChallengeResponse].3f28e93": {
@@ -5908,11 +5968,8 @@ export interface components {
                     [key: string]: unknown;
                 };
             } | null;
-            /**
-             * Public Eval Percentage
-             * @default null
-             */
-            public_eval_percentage: number | null;
+            /** Public Eval Percentage */
+            public_eval_percentage: number;
             /**
              * Ram Limit Mb
              * @default null
@@ -6742,11 +6799,8 @@ export interface components {
                     [key: string]: unknown;
                 };
             } | null;
-            /**
-             * Public Eval Percentage
-             * @default null
-             */
-            public_eval_percentage: number | null;
+            /** Public Eval Percentage */
+            public_eval_percentage: number;
             /**
              * Ram Limit Mb
              * @default null
@@ -6944,7 +6998,7 @@ export interface components {
             execution_time_ms: number | null;
             /**
              * Failure Code
-             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, killed or platform; null otherwise or unknown
+             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, killed or platform; null otherwise or unknown
              * @default null
              */
             failure_code: string | null;
@@ -7586,7 +7640,7 @@ export interface components {
             execution_time_ms: number | null;
             /**
              * Failure Code
-             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, killed or platform; null otherwise or unknown
+             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, killed or platform; null otherwise or unknown
              * @default null
              */
             failure_code: string | null;
@@ -7906,7 +7960,7 @@ export interface components {
             execution_time_ms: number | null;
             /**
              * Failure Code
-             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, killed or platform; null otherwise or unknown
+             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, killed or platform; null otherwise or unknown
              * @default null
              */
             failure_code: string | null;
@@ -8616,11 +8670,8 @@ export interface components {
                     [key: string]: unknown;
                 };
             } | null;
-            /**
-             * Public Eval Percentage
-             * @default null
-             */
-            public_eval_percentage: number | null;
+            /** Public Eval Percentage */
+            public_eval_percentage: number;
             /**
              * Ram Limit Mb
              * @default null
@@ -8935,7 +8986,7 @@ export interface components {
             execution_time_ms: number | null;
             /**
              * Failure Code
-             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, killed or platform; null otherwise or unknown
+             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, killed or platform; null otherwise or unknown
              * @default null
              */
             failure_code: string | null;

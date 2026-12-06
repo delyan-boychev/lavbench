@@ -14,6 +14,12 @@ describe('submissionStatus', () => {
     ).toBe('submissions.evaluator_error_note');
   });
 
+  it('explains an unexpected scoring error with its own note', () => {
+    expect(
+      platformFailureNoteKey({ detailed_status: 'failed_infra', failure_code: 'scoring_error' }),
+    ).toBe('submissions.scoring_error_note');
+  });
+
   it('uses the general note for every other platform failure', () => {
     expect(
       platformFailureNoteKey({ detailed_status: 'failed_infra', failure_code: 'platform' }),

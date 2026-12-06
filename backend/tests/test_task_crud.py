@@ -103,6 +103,8 @@ class TestCreateTask:
         assert body["challenge_id"] == sample_challenge.id
         assert "baseline.ipynb" in [f["filename"] for f in body["files"]]
         assert body["stage_id"] is None
+        # Resolved and stored at create, so scoring never falls back to a setting
+        assert body["public_eval_percentage"] == 30
 
     @patch("routes.tasks.schedule_baseline")
     @patch("utils.cache_utils.invalidate_challenge_cache")
@@ -852,6 +854,26 @@ class TestUpdateTask:
         body = resp.get_json()
         assert body["ram_limit_mb"] is None
         assert body["time_limit_sec"] is None
+
+    def test_update_cannot_clear_the_public_split(
+        self, client, db_session, sample_challenge, tokens, auth_headers
+    ):
+        from models import Task
+
+        task = Task(title="Split", challenge_id=sample_challenge.id, public_eval_percentage=40)
+        db_session.add(task)
+        db_session.commit()
+
+        resp = client.put(
+            f"/api/tasks/{task.id}",
+            data={"public_eval_percentage": ""},
+            headers=auth_headers(tokens.admin),
+            content_type="multipart/form-data",
+        )
+        assert resp.status_code == 422
+        assert resp.get_json()["code"] == "ERR_VALIDATION"
+        db_session.refresh(task)
+        assert task.public_eval_percentage == 40
 
     @patch("routes.tasks.schedule_baseline")
     @patch("utils.cache_utils.invalidate_challenge_cache")

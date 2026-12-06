@@ -456,7 +456,6 @@ def run_command_streaming(
     tmpfs: dict[str, str] | None = None,
     working_dir: str = "/app",
     environment: dict[str, str] | None = None,
-    gpu_required: bool = False,
     gpu_id: str | None = None,
     seed_dir: str,
     user: str | None = None,
@@ -484,16 +483,10 @@ def run_command_streaming(
         Ulimit(name="nofile", soft=256, hard=256),
     ]
 
-    device_requests = None
-    if gpu_required:
-        if gpu_id is not None:
-            device_requests = [DeviceRequest(device_ids=[str(gpu_id)], capabilities=[["gpu"]])]
-        else:
-            logger.warning(
-                "gpu_required but no gpu_id (WORKER_GPU_ID unset) — "
-                "falling back to count=-1 (requests ALL GPUs)"
-            )
-            device_requests = [DeviceRequest(count=-1, capabilities=[["gpu"]])]
+    # Only the one device the run locked, never every GPU on the host
+    device_requests = (
+        [DeviceRequest(device_ids=[gpu_id], capabilities=[["gpu"]])] if gpu_id else None
+    )
 
     run_kwargs = {
         "image": image_tag,
@@ -709,7 +702,6 @@ def run_sandbox(
     cpu_count: int = 2,
     working_dir: str = "/app",
     environment: dict[str, str] | None = None,
-    gpu_required: bool = False,
     gpu_id: str | None = None,
     storage_opt: dict[str, str] | None = None,
     mounts: list[Mount] | None = None,
@@ -747,7 +739,6 @@ def run_sandbox(
         tmpfs={"/tmp": "noexec,nosuid,size=128m"},  # noqa: S108
         working_dir=working_dir,
         environment=environment,
-        gpu_required=gpu_required,
         gpu_id=gpu_id,
         user=f"{SANDBOX_UID}:{SANDBOX_GID}",
         read_only=True,
