@@ -449,7 +449,7 @@ def _environments(now: datetime) -> list[EnvironmentReading]:
                 state=str(status["state"]),
                 fetched_at=iso(_parse_time(status.get("fetched_at"))),
                 alert=bool(status["alert"]),
-                in_window=owner.start - lead <= now < owner.ends_at,
+                in_window=owner.start - lead <= now < envs.closes_at(env, owner),
                 since=iso(_parse_time(status.get("since"))),
             )
         )

@@ -19,7 +19,7 @@ from config import Config
 from models import Environment, Submission, User, Workspace, db
 from models.base import decrypt_field
 from services.audit_service import log_action
-from services.environment_service import Owner, user_actor
+from services.environment_service import Owner, closes_at, user_actor
 from services.nanocolab_client import (
     STAFF,
     STUDENT,
@@ -448,7 +448,7 @@ def workspace_list(env: Environment, owner: Owner, viewer_role: str) -> dict[str
             }
         )
     viewer = Viewer(role=viewer_role, staff_names=staff_names() if admin else {})
-    ended = utcnow() >= owner.ends_at
+    ended = utcnow() >= closes_at(env, owner)
     # Before publish nanoColab has no workspaces, and after the end every row is closed
     due = bool(env.is_published) and not ended
     external_id = owner.external_id
@@ -508,7 +508,7 @@ def targets(
             Workspace.user_id.in_([student.id for student in students]),
         )
     }
-    ended = utcnow() >= owner.ends_at
+    ended = utcnow() >= closes_at(env, owner)
     found = {
         str(student.id): Target(
             env_id=env.id,
@@ -883,7 +883,7 @@ def bulk(
 
 def student_workspace(env: Environment, owner: Owner, user_id: Any) -> dict[str, Any] | None:
     """The student's own live state and actions inside the window, and any open staff access."""
-    if not env.is_published or not owner.start <= utcnow() < owner.ends_at:
+    if not env.is_published or not owner.start <= utcnow() < closes_at(env, owner):
         return None
     opened = Workspace.query.filter_by(environment_id=env.id, user_id=user_id).first() is not None
     external_id = owner.external_id

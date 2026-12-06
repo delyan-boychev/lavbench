@@ -78,6 +78,8 @@ class Environment(db.Model):  # type: ignore[misc, name-defined]
     enabled = db.Column(db.Boolean, nullable=False, default=False)
     auto_publish = db.Column(db.Boolean, nullable=False, default=False)
     published_at = db.Column(db.DateTime, nullable=True)
+    # The workspaces' close sent at publish; only Extend moves it, never a later grace change
+    closes_at = db.Column(db.DateTime, nullable=True)
 
     # Workspaces and every notebook run of the owner use this compute; the machine is None
     # until nanoColab has confirmed the profile

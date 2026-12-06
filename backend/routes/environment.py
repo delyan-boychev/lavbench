@@ -459,7 +459,7 @@ def get_task_environment(task_id: Any) -> dict[str, Any] | ErrorResult:
         "folder_name": task.folder_name,
         "open_path": solution_path(task),
         "starts_at": to_tz_iso(owner.start, timezone),
-        "ends_at": to_tz_iso(owner.ends_at, timezone),
+        "ends_at": to_tz_iso(envs.closes_at(env, owner), timezone),
     }
     body["workspace"] = ws.student_workspace(env, owner, request.user["user_id"])
     return body

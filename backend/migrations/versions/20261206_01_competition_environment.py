@@ -67,6 +67,7 @@ def upgrade() -> None:
             ondelete="SET NULL",
         )
         batch_op.add_column(sa.Column("event_digest", sa.String(500), nullable=True))
+        batch_op.add_column(sa.Column("closes_at", sa.DateTime(), nullable=True))
     with op.batch_alter_table("tasks") as batch_op:
         batch_op.alter_column("folder_name", existing_type=sa.String(40), nullable=False)
         batch_op.drop_column("base_docker_image")
@@ -96,6 +97,7 @@ def downgrade() -> None:
         batch_op.add_column(sa.Column("base_docker_image", sa.String(255), nullable=True))
         batch_op.alter_column("folder_name", existing_type=sa.String(40), nullable=True)
     with op.batch_alter_table("environments") as batch_op:
+        batch_op.drop_column("closes_at")
         batch_op.drop_column("event_digest")
         batch_op.drop_constraint("fk_environments_requested_by_users", type_="foreignkey")
         batch_op.drop_column("requested_by")

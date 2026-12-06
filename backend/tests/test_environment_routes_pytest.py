@@ -553,8 +553,8 @@ def test_phase_follows_publish_and_the_stage_window(
     stage.start_time = utcnow() + timedelta(minutes=10)
     db_session.commit()
     assert _get(client, admin, sample_challenge, stage).get_json()["phase"] == "published"
-    stage.start_time = utcnow() - timedelta(hours=3)
-    stage.end_time = utcnow() - timedelta(hours=2)
+    # A published event keeps the close it was sent
+    db_session.get(Environment, env_id).closes_at = utcnow() - timedelta(hours=2)
     db_session.commit()
     assert _get(client, admin, sample_challenge, stage).get_json()["phase"] == "ended"
 
@@ -1405,6 +1405,30 @@ def test_extension_after_the_end_is_too_late(
 
 def _naive_utc(value):
     return datetime.fromisoformat(value).astimezone(UTC).replace(tzinfo=None)
+
+
+def test_a_published_event_keeps_its_close_when_the_grace_setting_changes(
+    client, fake, queued, monkeypatch, sample_challenge, stage, task, tokens, auth_headers
+):
+    admin = auth_headers(tokens.admin)
+    env_id = _ready_environment(client, admin, sample_challenge, stage)
+    assert _publish(client, admin, sample_challenge, env_id).status_code == 200
+    sent = fake.events[f"stage-{stage.id}"]["ends_at"]
+    monkeypatch.setattr(Config, "DEADLINE_GRACE_PERIOD_SECONDS", 0)
+    assert environment_service.sync_environment(env_id) == "ok"
+    assert fake.events[f"stage-{stage.id}"]["ends_at"] == sent
+    extended = client.post(
+        f"/api/challenges/{sample_challenge.id}/environments/{env_id}/extension",
+        json={
+            "end_time": (stage.end_time + timedelta(minutes=30)).isoformat(),
+            "reason": "power cut",
+        },
+        headers=admin,
+    )
+    assert extended.status_code == 200, extended.get_json()
+    moved = _naive_utc(fake.events[f"stage-{stage.id}"]["ends_at"])
+    assert moved == _naive_utc(sent) + timedelta(minutes=30)
+    assert db.session.get(Environment, env_id).closes_at == moved
 
 
 def test_archive_date_defaults_per_stage_until_chosen(

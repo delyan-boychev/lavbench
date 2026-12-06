@@ -35,6 +35,7 @@ from models import (
 from schemas.environment import WORKSPACE_DEFAULT_GIB
 from services import environment_build as builds
 from services.audit_service import log_action
+from services.contest_rules import grace_period
 from services.environment_package import (
     PackageError,
     build,
@@ -139,11 +140,6 @@ class Owner:
     @property
     def end(self) -> datetime:
         return (self.stage or self.challenge).end_time  # type: ignore[no-any-return]
-
-    @property
-    def ends_at(self) -> datetime:
-        """Workspaces stay open through the submission grace period."""
-        return self.end + timedelta(seconds=Config.DEADLINE_GRACE_PERIOD_SECONDS)
 
     @property
     def external_id(self) -> str:
@@ -259,13 +255,20 @@ def _attendance(owner: Owner) -> int | None:
         return None
 
 
-def default_archive_until(owner: Owner) -> datetime:
-    return owner.ends_at + timedelta(days=DEFAULT_RETENTION_DAYS)
+def closes_at(env: Environment | None, owner: Owner) -> datetime:
+    """When the workspaces close: the time sent at publish, else the end plus the grace."""
+    if env is not None and env.closes_at is not None:
+        return env.closes_at  # type: ignore[no-any-return]
+    return owner.end + grace_period()
+
+
+def default_archive_until(env: Environment | None, owner: Owner) -> datetime:
+    return closes_at(env, owner) + timedelta(days=DEFAULT_RETENTION_DAYS)
 
 
 def retention_days(env: Environment, owner: Owner) -> int:
-    archive_until = env.archive_until or default_archive_until(owner)
-    days = math.ceil((archive_until - owner.ends_at).total_seconds() / 86400)
+    archive_until = env.archive_until or default_archive_until(env, owner)
+    days = math.ceil((archive_until - closes_at(env, owner)).total_seconds() / 86400)
     return max(1, min(days, int(current_limits()["events"]["retention_days_max"])))
 
 
@@ -290,7 +293,7 @@ def event_payload(
     payload: dict[str, Any] = {
         "name": owner.name[:200],
         "starts_at": _utc_iso(owner.start),
-        "ends_at": _utc_iso(owner.ends_at),
+        "ends_at": _utc_iso(closes_at(env, owner)),
         "profile": {
             "compute_kind": env.compute_kind,
             "cpu_cores": env.cpu_cores,
@@ -320,7 +323,7 @@ def event_payload(
 
 def _window(env: Environment) -> tuple[datetime, datetime]:
     owner = owner_of(env)
-    return owner.start, owner.ends_at
+    return owner.start, closes_at(env, owner)
 
 
 def find_overlap(
@@ -379,8 +382,7 @@ def window_change_blocked(
         return None
     if env.is_published and (new_start != owner.start or new_end != owner.end):
         return err("ERR_ENVIRONMENT_LOCKED", 409)
-    grace = timedelta(seconds=Config.DEADLINE_GRACE_PERIOD_SECONDS)
-    other = find_overlap(owner.challenge.id, new_start, new_end + grace, exclude_id=env.id)
+    other = find_overlap(owner.challenge.id, new_start, new_end + grace_period(), exclude_id=env.id)
     if other is not None:
         return _overlap_with(owner.title, other)
     return None
@@ -401,9 +403,11 @@ def stage_create_blocked(
         return err("ERR_ENVIRONMENT_LOCKED", 409)
     if not challenge.workspace_setting.enabled:
         return None
-    ends_at = end + timedelta(seconds=Config.DEADLINE_GRACE_PERIOD_SECONDS)
+    ends_at = end + grace_period()
     for owner in workspace_owners(challenge):
-        if owner.stage is not None and start < owner.ends_at and owner.start < ends_at:
+        if owner.stage is None:
+            continue
+        if start < closes_at(owner.environment(), owner) and owner.start < ends_at:
             return overlap_error(title, owner.title)
     return None
 
@@ -592,7 +596,7 @@ def environment_status(env: Environment | None, timezone: str = "UTC") -> dict[s
 def student_status(env: Environment, owner: Owner) -> str:
     """One word for the task card: not_open, preparing, ready, unknown or closed."""
     now = utcnow()
-    if now >= owner.ends_at:
+    if now >= closes_at(env, owner):
         return "closed"
     if not env.is_published or now < owner.start:
         return "not_open"
@@ -605,7 +609,7 @@ def environment_phase(env: Environment | None, owner: Owner) -> str:
     if env is None or not env.enabled:
         return "off"
     now = utcnow()
-    if now >= owner.ends_at:
+    if now >= closes_at(env, owner):
         return "ended"
     if not env.is_published:
         return "overdue" if now >= owner.start else "unpublished"
@@ -706,10 +710,10 @@ def environment_dict(
         "image_id": env.image_id if env else "",
         "image_digest": env.image_digest if env else None,
         "build": build_dict(env, show_message),
-        "archive_until": to_tz_iso(archive_until or default_archive_until(owner), timezone),
+        "archive_until": to_tz_iso(archive_until or default_archive_until(env, owner), timezone),
         "max_attendance": env.max_attendance if env and env.is_published else _attendance(owner),
         "starts_at": to_tz_iso(owner.start, timezone),
-        "ends_at": to_tz_iso(owner.ends_at, timezone),
+        "ends_at": to_tz_iso(closes_at(env, owner), timezone),
         "asset_version": env.asset_version if env else None,
         "folders": [task.folder_name for task in owner.tasks()],
         "status": status,
@@ -1256,6 +1260,8 @@ def _apply_event(
     env: Environment, payload: dict[str, Any], event: dict[str, Any], actor_id: Any = None
 ) -> None:
     env.event_id = str(event.get("event_id") or "")[:64] or None
+    if payload["published"]:
+        env.closes_at = parse_iso_utc(payload["ends_at"])
     if env.is_published:
         _audit_growth(env, payload, actor_id)
     env.max_attendance = payload["max_attendance"]
@@ -1370,7 +1376,7 @@ def sync_environment(environment_id: Any) -> str:
         owner = owner_of(env)
         now = utcnow()
         # An ended owner's workspaces are done, but its image still builds for staff runs
-        ended = now >= owner.ends_at
+        ended = now >= closes_at(env, owner)
         if ended and env.build_state not in builds.ACTIVE_STATES:
             return "ended"
         # The package and the event are checked against the limits
@@ -1526,7 +1532,7 @@ def publish_environment(env: Environment, actor_id: Any) -> ErrorResult | None:
     if env.is_published:
         return None
     owner = owner_of(env)
-    if utcnow() >= owner.ends_at:
+    if utcnow() >= closes_at(env, owner):
         return err("ERR_ENVIRONMENT_NOT_OPEN", 409)
     try:
         current = fingerprint(package_plan(owner.tasks()))
@@ -1543,7 +1549,7 @@ def publish_environment(env: Environment, actor_id: Any) -> ErrorResult | None:
         return err("ERR_ENVIRONMENT_BUILD_FAILED", 409, detail=env.build_error)
     if not draft_ready(env):
         return _preparing()
-    other = find_overlap(owner.challenge.id, owner.start, owner.ends_at, exclude_id=env.id)
+    other = find_overlap(owner.challenge.id, owner.start, closes_at(env, owner), exclude_id=env.id)
     if other is not None:
         return _overlap_with(owner.title, other)
     client = NanoColabClient.from_config()
@@ -1578,23 +1584,25 @@ def extend_environment(
 ) -> ErrorResult | None:
     """Move the owner's end later, before the current end plus grace has passed."""
     owner = owner_of(env)
-    if utcnow() >= owner.ends_at:
+    if utcnow() >= closes_at(env, owner):
         return err("ERR_EXTENSION_TOO_LATE", 409)
     if new_end <= owner.end:
         return err("ERR_INVALID_DATE_RANGE", 400)
     if owner.stage is not None and new_end > owner.challenge.end_time:
         return err("ERR_STAGE_OUT_OF_COMPETITION_BOUNDS", 400)
-    grace = timedelta(seconds=Config.DEADLINE_GRACE_PERIOD_SECONDS)
+    old_end = owner.end
+    new_close = closes_at(env, owner) + (new_end - old_end)
     other = (
-        find_overlap(owner.challenge.id, owner.start, new_end + grace, exclude_id=env.id)
+        find_overlap(owner.challenge.id, owner.start, new_close, exclude_id=env.id)
         if env.enabled
         else None
     )
     if other is not None:
         return _overlap_with(owner.title, other)
-    old_end = owner.end
     target = owner.stage or owner.challenge
     target.end_time = new_end
+    if env.closes_at is not None:
+        env.closes_at = new_close
     if env.archive_until is not None:
         env.archive_until += new_end - old_end
     if env.is_published:
@@ -1697,7 +1705,7 @@ def launch_workspace(task: Task, user_id: Any) -> dict[str, Any] | ErrorResult:
     if env is None or not workspaces_on(env):
         return err("ERR_ENVIRONMENT_NOT_ENABLED", 409)
     now = utcnow()
-    if not env.is_published or not owner.start <= now < owner.ends_at:
+    if not env.is_published or not owner.start <= now < closes_at(env, owner):
         return err("ERR_ENVIRONMENT_NOT_OPEN", 409)
     readiness = cached_readiness(env)
     if readiness and readiness.get("status") == "PREPARING":
