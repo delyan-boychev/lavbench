@@ -339,6 +339,7 @@ class TestBackendExceptionAndErrorCases:
             "submission_id": 1,
             "attempt_id": "attempt-callback-failure",
             "task_id": 2,
+            "time_limit": 30,
             "user_code": "def predict(x): return 1",
             # Dispatch always sends the environment and compute of a notebook run
             "environment_image": mock_image.return_value,

@@ -18,7 +18,7 @@ from models import Task
 from services import environment_package, hf_zip
 from services.environment_package import PackageError
 from tasks.task_modules.submission_runner import RunLayout
-from tests.helpers.hf import CONFIG, hf_zip_bytes
+from tests.helpers.hf import CONFIG, hf_zip_bytes, serve_zip
 
 
 @pytest.fixture
@@ -231,12 +231,14 @@ def test_large_entries_are_written_as_zip64(tmp_path, monkeypatch, nanocolab_lim
 # ── Worker cache ──
 
 
-def test_the_cache_is_extracted_once_and_reused(cache, tmp_path):
+def test_the_cache_is_extracted_once_and_reused(cache, tmp_path, monkeypatch):
     data = hf_zip_bytes()
     sha256 = hashlib.sha256(data).hexdigest()
     local = _write(tmp_path / "local.zip", data)
     logs = []
-    first = wu.ensure_hf_cache(sha256, len(data), len(CONFIG), logs, local_zip=local)
+    first = wu.ensure_hf_cache(
+        sha256, len(data), len(CONFIG), logs, metadata=serve_zip(monkeypatch, local)
+    )
     assert first == str(cache / sha256)
     assert (cache / sha256 / "models/acme/tiny/config.json").read_bytes() == CONFIG
     assert not (cache / sha256 / "models/acme/tiny/.gitattributes").exists()
@@ -244,16 +246,21 @@ def test_the_cache_is_extracted_once_and_reused(cache, tmp_path):
     marker = cache / sha256 / wu.HF_LAST_USED
     os.utime(marker, (1, 1))
     os.remove(local)
-    assert wu.ensure_hf_cache(sha256, len(data), len(CONFIG), logs, local_zip=local) == first
+    assert (
+        wu.ensure_hf_cache(
+            sha256, len(data), len(CONFIG), logs, metadata=serve_zip(monkeypatch, local)
+        )
+        == first
+    )
     assert marker.stat().st_mtime > 1
     leftovers = [name for name in os.listdir(cache) if name not in (sha256, ".locks")]
     assert leftovers == []
 
 
-def test_a_zip_that_does_not_match_its_hash_is_a_platform_failure(cache, tmp_path):
+def test_a_zip_that_does_not_match_its_hash_is_a_platform_failure(cache, tmp_path, monkeypatch):
     local = _write(tmp_path / "local.zip", hf_zip_bytes())
     with pytest.raises(wu.HfCacheError, match="sha256"):
-        wu.ensure_hf_cache("0" * 64, None, None, [], local_zip=local)
+        wu.ensure_hf_cache("0" * 64, None, None, [], metadata=serve_zip(monkeypatch, local))
     assert os.listdir(cache) == [".locks"]
 
 
@@ -275,11 +282,11 @@ def test_the_worker_downloads_with_the_hf_zip_capability(cache, monkeypatch):
     assert os.path.isdir(os.path.join(path, "models"))
 
 
-def test_the_sweep_removes_only_caches_unused_for_the_configured_days(cache, tmp_path):
+def test_the_sweep_removes_only_caches_unused_for_the_configured_days(cache, tmp_path, monkeypatch):
     data = hf_zip_bytes()
     sha256 = hashlib.sha256(data).hexdigest()
     local = _write(tmp_path / "local.zip", data)
-    wu.ensure_hf_cache(sha256, None, None, [], local_zip=local)
+    wu.ensure_hf_cache(sha256, None, None, [], metadata=serve_zip(monkeypatch, local))
     fresh = "f" * 64
     (cache / fresh).mkdir()
     (cache / fresh / wu.HF_LAST_USED).touch()
@@ -404,7 +411,11 @@ def test_one_notebook_runs_unchanged_in_the_sandbox_and_the_workspace(
     _write(os.path.join(layout.public_dir, "train.csv"), b"a\nb\n")
     layout.stage(["print(1)"], with_hf=True)
     hf_dir = wu.ensure_hf_cache(
-        sha256, len(data), task.hf_unpacked_bytes, [], local_zip=hf_zip.hf_zip_path(sha256)
+        sha256,
+        len(data),
+        task.hf_unpacked_bytes,
+        [],
+        metadata=serve_zip(monkeypatch, hf_zip.hf_zip_path(sha256)),
     )
     monkeypatch.setattr(wu, "_own_container_mounts", lambda client: None)
     for mount in wu.hf_sandbox_mounts(MagicMock(), hf_dir):

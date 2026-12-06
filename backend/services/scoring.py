@@ -134,9 +134,6 @@ def accept_executed_output(
     path: str,
     sha256: str,
     size: int,
-    *,
-    logs: str | None = None,
-    execution_time_ms: int | None = None,
 ) -> bool:
     """Keep the Parquet a notebook run produced and queue its score job.
 
@@ -154,8 +151,6 @@ def accept_executed_output(
         "celery_task_id": score_attempt,
         "queue_name": SCORE_QUEUE,
     }
-    if execution_time_ms is not None:
-        fields["execution_time_ms"] = execution_time_ms
     if not transition(
         submission_id,
         RUNNING,
@@ -170,8 +165,6 @@ def accept_executed_output(
         return False
     os.replace(path, target)
     submission = _row(submission_id)
-    if logs is not None:
-        submission.logs = logs
     db.session.commit()
     # The execute attempt is over; its worker's leases and sandbox go with it
     mark_attempt_ended(attempt_id)
@@ -188,10 +181,7 @@ def receive_output(
     submission_id: Any,
     attempt_id: str | None,
     source: IO[bytes],
-    *,
-    expected: tuple[int, str] | None = None,
-    logs: str | None = None,
-    execution_time_ms: int | None = None,
+    expected: tuple[int, str],
 ) -> bool | None:
     """Copy a run's Parquet onto the upload volume and accept it (accept_executed_output).
 
@@ -207,17 +197,9 @@ def receive_output(
         except (OSError, ValueError):
             logger.exception("Could not receive the output of submission %s", submission_id)
             return None
-        if expected is not None and expected != (size, sha256):
+        if expected != (size, sha256):
             return None
-        return accept_executed_output(
-            submission_id,
-            attempt_id,
-            path,
-            sha256,
-            size,
-            logs=logs,
-            execution_time_ms=execution_time_ms,
-        )
+        return accept_executed_output(submission_id, attempt_id, path, sha256, size)
     finally:
         shutil.rmtree(directory, ignore_errors=True)
 

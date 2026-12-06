@@ -208,9 +208,6 @@ class TestSubmissionRunnerDocker:
                 self_task=None,
                 submission_id="sub_123",
                 metadata=metadata,
-                app=None,
-                db=None,
-                submission_cls=None,
             )
 
         # Hardened policy flags are applied inside run_sandbox (asserted in
@@ -267,7 +264,7 @@ class TestSubmissionRunnerDocker:
             "main_server_url": "http://localhost:5000",
         }
         with pytest.raises(CommandInterruptedError):
-            run_notebook_submission(None, "sub_threads", metadata, None, None, None)
+            run_notebook_submission(None, "sub_threads", metadata)
         assert captured_run_kwargs["cpu_count"] == 2
         environment = captured_run_kwargs["environment"]
         assert [environment[name] for name in THREAD_VARIABLES] == ["2"] * 6
@@ -313,9 +310,6 @@ class TestSubmissionRunnerDocker:
             self_task=None,
             submission_id="sub_fail",
             metadata=metadata,
-            app=None,
-            db=None,
-            submission_cls=None,
         )
         final = report.call_args_list[-1].kwargs
         assert (final["status"], final["failure_code"]) == ("failed", expected)
@@ -344,7 +338,7 @@ class TestSubmissionRunnerDocker:
             "submission_id": "sub_kernel",
             "main_server_url": "http://localhost:5000",
         }
-        run_notebook_submission(None, "sub_kernel", metadata, None, None, None)
+        run_notebook_submission(None, "sub_kernel", metadata)
         ends = [
             (c.kwargs.get("status") or c.args[1], c.kwargs.get("detailed_status") or c.args[2])
             for c in report.call_args_list
@@ -380,9 +374,6 @@ class TestSubmissionRunnerDocker:
                 self_task=None,
                 submission_id="sub_mount",
                 metadata=metadata,
-                app=None,
-                db=None,
-                submission_cls=None,
             )
 
         # The asset cache must be snapshotted into the sandbox dir, not
@@ -421,9 +412,6 @@ class TestSubmissionRunnerDocker:
                 self_task=None,
                 submission_id="sub_123",
                 metadata=metadata,
-                app=None,
-                db=None,
-                submission_cls=None,
             )
 
         assert captured_run_kwargs.get("mem_limit") == "2048m"
@@ -456,9 +444,6 @@ class TestSubmissionRunnerDocker:
             self_task=None,
             submission_id="sub_compute",
             metadata=metadata,
-            app=None,
-            db=None,
-            submission_cls=None,
         )
         return report
 
@@ -545,9 +530,6 @@ class TestSubmissionRunnerDocker:
                 self_task=None,
                 submission_id="sub_123",
                 metadata=metadata,
-                app=None,
-                db=None,
-                submission_cls=None,
             )
 
         # Never a sandbox with every GPU of the host
@@ -581,9 +563,6 @@ class TestSubmissionRunnerDocker:
                 self_task=None,
                 submission_id="sub_123",
                 metadata=metadata,
-                app=None,
-                db=None,
-                submission_cls=None,
             )
 
         assert captured_run_kwargs.get("gpu_id") == "2"
@@ -610,9 +589,6 @@ class TestSubmissionRunnerDocker:
                 self_task=None,
                 submission_id="sub_123",
                 metadata=metadata,
-                app=None,
-                db=None,
-                submission_cls=None,
             )
 
         assert captured_run_kwargs.get("gpu_id") is None
@@ -774,13 +750,10 @@ class TestDockerNotAvailable:
             self_task=None,
             submission_id="sub_docker_test",
             metadata=self._metadata(),
-            app=None,
-            db=None,
-            submission_cls=None,
         )
         assert result is None
         # A worker without Docker is the platform's fault, so the run costs no quota
-        reported = [c.args[1:3] for c in report.call_args_list if len(c.args) >= 3]
+        reported = [(c.kwargs["status"], c.kwargs["detailed_status"]) for c in report.mock_calls]
         assert ("failed", "failed_infra") in reported
 
     def test_task_file_sync_failure_is_an_infrastructure_failure(self, mocker):
@@ -798,11 +771,8 @@ class TestDockerNotAvailable:
             self_task=None,
             submission_id="sub_docker_test",
             metadata=self._metadata(),
-            app=None,
-            db=None,
-            submission_cls=None,
         )
-        reported = [c.args[1:3] for c in report.call_args_list if len(c.args) >= 3]
+        reported = [(c.kwargs["status"], c.kwargs["detailed_status"]) for c in report.mock_calls]
         assert ("failed", "failed_infra") in reported
 
 
@@ -820,7 +790,7 @@ class TestNothingToRun:
             "submission_id": "sub_empty",
             "main_server_url": "http://localhost:5000",
         }
-        result = run_notebook_submission(None, "sub_empty", metadata, None, None, None)
+        result = run_notebook_submission(None, "sub_empty", metadata)
         assert result == "Submission has no code cells to execute."
         sandbox.assert_not_called()
 
@@ -839,14 +809,6 @@ class TestEvaluationEngineImport:
 
 
 class TestReportRuntimeSyncFailure:
-    def test_noop_without_metadata(self, mocker):
-        from tasks.task_modules.submission_runner import _report_runtime_sync_failure
-
-        mock_report = mocker.patch("tasks.task_modules.submission_runner.report_task_problem")
-        _report_runtime_sync_failure(1, None, ["ERR_TASK_FILE_SYNC_FAILED"])
-        _report_runtime_sync_failure(1, {}, ["ERR_TASK_FILE_SYNC_FAILED"])
-        mock_report.assert_not_called()
-
     def test_reports_problem_codes_to_the_server(self, mocker):
         from tasks.task_modules.submission_runner import _report_runtime_sync_failure
 
@@ -905,9 +867,6 @@ class TestReportRuntimeSyncFailure:
             self_task=None,
             submission_id="sub_sync_fail",
             metadata=metadata,
-            app=None,
-            db=None,
-            submission_cls=None,
         )
         assert result is None
         failed_reports = [

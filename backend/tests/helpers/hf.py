@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import io
+import os
 import stat
 import zipfile
+from types import SimpleNamespace
+from typing import Any
 
 CONFIG = b'{"model_type": "bert", "hidden_size": 8}'
 
@@ -47,3 +50,20 @@ def _set_encrypted_flags(raw: bytearray, names: tuple[str, ...]) -> None:
             flags = int.from_bytes(raw[position + 8 : position + 10], "little") | 1
             raw[position + 8 : position + 10] = flags.to_bytes(2, "little")
         position += 4
+
+
+def serve_zip(monkeypatch: Any, path: str) -> dict[str, Any]:
+    """Serve the file at *path* as the server's HF ZIP download; returns the run metadata."""
+    from utils import worker_utils as wu
+
+    def fake_get(url: str, headers: dict[str, str], timeout: Any, stream: bool) -> Any:
+        if not os.path.isfile(path):
+            return SimpleNamespace(status_code=404, iter_content=None, close=lambda: None)
+        with open(path, "rb") as handle:
+            data = handle.read()
+        return SimpleNamespace(
+            status_code=200, iter_content=lambda chunk_size: iter([data]), close=lambda: None
+        )
+
+    monkeypatch.setattr(wu.requests, "get", fake_get)
+    return {"main_server_url": "http://server", "worker_capabilities": {"hf_zip": "cap"}}

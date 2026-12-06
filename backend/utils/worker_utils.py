@@ -249,12 +249,6 @@ def _install_verified(
             os.remove(tmp_path)
 
 
-def _file_chunks(path: str) -> Iterator[bytes]:
-    with open(path, "rb") as fh:
-        while chunk := fh.read(_DOWNLOAD_CHUNK):
-            yield chunk
-
-
 def download_file(
     url: str,
     headers: dict[str, str],
@@ -881,7 +875,7 @@ def report_task_problem(
 
 
 def report_status_to_server(
-    metadata: dict[str, Any] | None,
+    metadata: dict[str, Any],
     status: str,
     detailed_status: str,
     logs: str | list[str] | None = None,
@@ -893,7 +887,7 @@ def report_status_to_server(
     backoff_factor: int = 2,
 ) -> bool:
     """POST a run's progress or failure to the main server with exponential backoff retry."""
-    if not metadata or "main_server_url" not in metadata:
+    if "main_server_url" not in metadata:
         return False
 
     submission_id = metadata.get("submission_id", "unknown")
@@ -991,7 +985,7 @@ def _update_assets_manifest(task_id: Any, mutate: Callable[[dict[str, Any]], Non
     return True
 
 
-def sync_task_files_to_assets_cache(metadata: dict[str, Any] | None, logs: list[str]) -> bool:
+def sync_task_files_to_assets_cache(metadata: dict[str, Any], logs: list[str]) -> bool:
     """Synchronize task resource files into the persistent host-side cache.
 
     The cache lives at ``TASK_CACHE_DIR/task_{id}/data``; the runner snapshots
@@ -1004,7 +998,7 @@ def sync_task_files_to_assets_cache(metadata: dict[str, Any] | None, logs: list[
 
     Returns True when the cache is current; False when any download failed.
     """
-    if not metadata or not metadata.get("main_server_url"):
+    if not metadata.get("main_server_url"):
         return True
     task_id = metadata.get("task_id")
     if not task_id:
@@ -1170,14 +1164,12 @@ def ensure_hf_cache(
     unpacked_bytes: int | None,
     logs: list[str],
     *,
-    metadata: dict[str, Any] | None = None,
-    local_zip: str | None = None,
+    metadata: dict[str, Any],
 ) -> str:
     """``HF_CACHE_DIR/<sha256>/`` with the ZIP's visible files, fetched and extracted once.
 
-    The ZIP comes from the server (``metadata``) or the local upload folder, is checked
-    against its sha256 and size, extracted into a temp dir and renamed into place under a
-    per-hash lock. Raises ``HfCacheError``.
+    The ZIP comes from the server, is checked against its sha256 and size, extracted into
+    a temp dir and renamed into place under a per-hash lock. Raises ``HfCacheError``.
     """
     if not hf_zip.SHA256_RE.fullmatch(sha256):
         raise HfCacheError("invalid sha256", task_problem=True)
@@ -1202,21 +1194,16 @@ def ensure_hf_cache(
             zip_path = os.path.join(root, f"{DOWNLOAD_TEMP_PREFIX}{sha256}.zip")
             temp_dir = tempfile.mkdtemp(prefix=f".extract-{sha256[:12]}-", dir=root)
             try:
-                if metadata is not None:
-                    logs.append("Downloading the task's Hugging Face data...")
-                    url = f"{metadata.get('main_server_url')}/api/worker/hf-zip/{sha256}"
-                    download_file(
-                        url,
-                        worker_request_headers(metadata, "hf_zip"),
-                        zip_path,
-                        size_bytes=size_bytes,
-                        sha256=sha256,
-                        mode=0o600,
-                    )
-                elif local_zip and os.path.isfile(local_zip):
-                    _install_verified(_file_chunks(local_zip), zip_path, size_bytes, sha256, 0o600)
-                else:
-                    raise HfCacheError("the ZIP is missing", task_problem=True)
+                logs.append("Downloading the task's Hugging Face data...")
+                url = f"{metadata.get('main_server_url')}/api/worker/hf-zip/{sha256}"
+                download_file(
+                    url,
+                    worker_request_headers(metadata, "hf_zip"),
+                    zip_path,
+                    size_bytes=size_bytes,
+                    sha256=sha256,
+                    mode=0o600,
+                )
                 limit = unpacked_bytes if unpacked_bytes is not None else Config.HF_ZIP_MAX_BYTES
                 written = hf_zip.extract(zip_path, temp_dir, limit)
                 # The sandbox user (65534) reads the mounted folders

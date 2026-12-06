@@ -9,7 +9,7 @@ import utils.worker_utils as wu
 from config import Config
 from tasks.task_modules import submission_runner as sr
 from tests.helpers.environment import TEST_ENVIRONMENT_IMAGE
-from tests.helpers.hf import hf_zip_bytes
+from tests.helpers.hf import hf_zip_bytes, serve_zip
 from tests.helpers.run_content import fake_run_content
 from utils.metadata import hf_prep_seconds
 
@@ -54,14 +54,15 @@ def test_the_hf_lock_wait_follows_the_zip_size(cache, tmp_path, monkeypatch):
     real_lock = wu._file_lock
 
     def spy(path, max_wait=None):
-        waits.append(max_wait)
+        if path == wu._hf_lock(sha256):
+            waits.append(max_wait)
         return real_lock(path, max_wait=max_wait)
 
     monkeypatch.setattr(wu, "_file_lock", spy)
     size = 10 * 1024**3
     with pytest.raises(wu.HfCacheError):
-        wu.ensure_hf_cache(sha256, size, None, [], local_zip=str(local))
-    wu.ensure_hf_cache(sha256, None, None, [], local_zip=str(local))
+        wu.ensure_hf_cache(sha256, size, None, [], metadata=serve_zip(monkeypatch, str(local)))
+    wu.ensure_hf_cache(sha256, None, None, [], metadata=serve_zip(monkeypatch, str(local)))
     assert waits == [hf_prep_seconds(size), wu.DOWNLOAD_LOCK_MAX_WAIT]
     assert hf_prep_seconds(size) == 60 + 1024
 
@@ -71,13 +72,15 @@ def test_a_held_lock_is_a_worker_problem_not_the_tasks(cache, monkeypatch):
     monkeypatch.setattr(wu, "_LOCK_POLL_SECONDS", 0.01)
     monkeypatch.setattr(wu, "hf_prep_seconds", lambda size: 0)
     with wu._file_lock(wu._hf_lock(sha256)), pytest.raises(wu.HfCacheError) as caught:
-        wu.ensure_hf_cache(sha256, 1, None, [], local_zip="/missing.zip")
+        wu.ensure_hf_cache(sha256, 1, None, [], metadata=serve_zip(monkeypatch, "/missing.zip"))
     assert caught.value.task_problem is False
 
 
-def test_a_missing_zip_is_a_task_problem(cache):
+def test_a_missing_zip_is_a_task_problem(cache, monkeypatch):
     with pytest.raises(wu.HfCacheError) as caught:
-        wu.ensure_hf_cache("a" * 64, None, None, [], local_zip="/missing.zip")
+        wu.ensure_hf_cache(
+            "a" * 64, None, None, [], metadata=serve_zip(monkeypatch, "/missing.zip")
+        )
     assert caught.value.task_problem is True
 
 
@@ -172,14 +175,7 @@ def runner(mocker):
 
 
 def _run(metadata):
-    return sr.run_notebook_submission(
-        self_task=None,
-        submission_id="sub_hf_1",
-        metadata=metadata,
-        app=None,
-        db=None,
-        submission_cls=None,
-    )
+    return sr.run_notebook_submission(None, "sub_hf_1", metadata)
 
 
 def _failed_logs(report):
@@ -249,7 +245,7 @@ def test_a_short_cache_disk_is_swept_before_unpacking(cache, mocker):
 
 
 def test_a_cache_disk_still_short_after_the_sweep_fails_before_the_download(
-    cache, tmp_path, mocker, caplog
+    cache, tmp_path, mocker, caplog, monkeypatch
 ):
     data = hf_zip_bytes()
     sha256 = hashlib.sha256(data).hexdigest()
@@ -258,7 +254,7 @@ def test_a_cache_disk_still_short_after_the_sweep_fails_before_the_download(
     mocker.patch.object(wu.shutil, "disk_usage", side_effect=_usage(10, 20))
     sweep = mocker.patch.object(wu, "run_hf_cache_sweep", return_value=0)
     with pytest.raises(wu.HfCacheError, match="worker disk full") as raised:
-        wu.ensure_hf_cache(sha256, len(data), 1000, [], local_zip=str(local))
+        wu.ensure_hf_cache(sha256, len(data), 1000, [], metadata=serve_zip(monkeypatch, str(local)))
     sweep.assert_called_once()
     assert not raised.value.task_problem
     assert "1024 MB needed" in str(raised.value)
@@ -278,16 +274,6 @@ def test_a_mount_that_fails_closed_is_a_platform_failure(runner, mocker):
     assert "no mount" not in logs
     problem.assert_not_called()
     sr.run_sandbox.assert_not_called()
-
-
-def test_the_local_run_uses_the_zip_recorded_at_dispatch():
-    task = MagicMock(hf_zip_sha256="n" * 64)
-    submission = MagicMock(task=task, hf_zip_sha256="o" * 64)
-    assert sr.same_hf_zip(submission) is False
-    submission.hf_zip_sha256 = "n" * 64
-    assert sr.same_hf_zip(submission) is True
-    submission.hf_zip_sha256 = None
-    assert sr.same_hf_zip(submission) is False
 
 
 # ── Startup sweep ──

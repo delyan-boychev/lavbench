@@ -21,7 +21,6 @@ from celery.signals import worker_ready, worker_shutdown
 from config import Config
 from services import hf_zip
 from services.submission_status import (
-    ACTIVE_STATUSES,
     BUILDING_ENV,
     EVALUATING,
     FAILED,
@@ -32,8 +31,6 @@ from services.submission_status import (
     RUNNING_INFERENCE,
     TERMINAL_STATUSES,
     WORKER_CAPACITY,
-    predecessors,
-    transition,
 )
 from utils import notebook_driver
 from utils.cache_utils import (
@@ -46,7 +43,6 @@ from utils.cache_utils import (
     worker_spec_key,
 )
 from utils.dates import utcnow
-from utils.files import task_file_visibility
 from utils.notebook_driver import EXIT_KERNEL_START, EXIT_OK, EXIT_OUT_OF_MEMORY, EXIT_USAGE
 from utils.version import BUILD_VERSION
 from utils.worker_auth import (
@@ -73,7 +69,6 @@ from utils.worker_utils import (
     sync_task_files_to_assets_cache,
     upload_executed_notebook,
     upload_submission_output,
-    use_worker_server_url,
     worker_path_mounts,
 )
 
@@ -145,19 +140,6 @@ THREAD_VARIABLES = (
 EXECUTION_KEYS = ("environment_image", "cpu_cores", "memory_gib", "gpu_type")
 
 
-def local_execution(db_submission: Any) -> dict[str, Any]:
-    """A run without worker metadata: the digest recorded at dispatch, its stage's compute."""
-    from services.environment_service import environment_for_task
-
-    env = environment_for_task(db_submission.task) if db_submission.task else None
-    return {
-        "environment_image": db_submission.environment_digest,
-        "cpu_cores": env.cpu_cores if env else None,
-        "memory_gib": env.memory_gib if env else None,
-        "gpu_type": env.gpu_type if env else None,
-    }
-
-
 def sandbox_size(gpu: bool) -> dict[str, int]:
     """The memory (GiB) and CPU cores one sandbox of this worker gets, for a GPU run or not."""
     per_task = (
@@ -188,16 +170,13 @@ def _capacity_line(execution: dict[str, Any], size: dict[str, int]) -> str:
 
 
 def _report_runtime_sync_failure(
-    task_id: int | str, metadata: dict[str, Any] | None, problem_codes: list[str]
+    task_id: int | str, metadata: dict[str, Any], problem_codes: list[str]
 ) -> None:
-    """Arm task problem codes when a runtime asset/labels sync fails (worker mode).
+    """Arm task problem codes when a runtime asset/labels sync fails.
 
     A broken task becomes "not ready" (403) instead of silently failing every submission.
-    No-op in local (non-worker) runs, which have no server to report to.
     """
     _note_problem("sync")
-    if not metadata or not metadata.get("main_server_url"):
-        return
     report_task_problem(str(task_id), metadata, problem_codes)
 
 
@@ -327,43 +306,21 @@ def run_failure(retcode: int) -> str:
     }.get(retcode, "runtime_error")
 
 
-def _keep_executed_notebook(
-    submission_id: Any,
-    attempt_id: str | None,
-    path: str,
-    metadata: dict[str, Any] | None,
-    app: Any,
-) -> None:
+def _keep_executed_notebook(submission_id: Any, path: str, metadata: dict[str, Any]) -> None:
     """Hand the executed notebook to the server for staff; a failure loses only the notebook."""
     if not os.path.isfile(path) or os.path.getsize(path) > Config.EXECUTED_NOTEBOOK_MAX_BYTES:
         return
     try:
-        if metadata:
-            upload_executed_notebook(metadata, path)
-            return
-        from services.executed_notebook import keep_executed_notebook
-
-        with app.app_context():
-            keep_executed_notebook(submission_id, attempt_id, path)
+        upload_executed_notebook(metadata, path)
     except Exception:
         logger.exception("Could not keep the executed notebook of %s", submission_id)
-
-
-def same_hf_zip(submission: Any) -> bool:
-    """Whether the task still holds the HF ZIP the submission recorded at dispatch."""
-    task = submission.task
-    return bool(
-        task is not None
-        and submission.hf_zip_sha256
-        and task.hf_zip_sha256 == submission.hf_zip_sha256
-    )
 
 
 def _hf_failed(
     exc: HfCacheError,
     task: Any,
     submission_id: Any,
-    metadata: dict[str, Any] | None,
+    metadata: dict[str, Any],
     logs: list[str],
 ) -> None:
     """Log the cause for operators and a generic line for the competitor."""
@@ -374,64 +331,32 @@ def _hf_failed(
         _report_runtime_sync_failure(task.id, metadata, ["ERR_HF_DATA_SYNC_FAILED"])
 
 
-def _ensure_hf_data(
-    task: Any, metadata: dict[str, Any] | None, app: Any, logs: list[str]
-) -> str | None:
+def _ensure_hf_data(task: Any, metadata: dict[str, Any], logs: list[str]) -> str | None:
     """The task's extracted HF cache dir, or None without HF data; raises ``HfCacheError``."""
     sha256 = getattr(task, "hf_zip_sha256", None)
     if not sha256:
         return None
-    from services.hf_zip import hf_zip_path
-
-    local_zip = None
-    if metadata is None and app is not None:
-        with app.app_context():
-            local_zip = hf_zip_path(sha256)
     return ensure_hf_cache(
         sha256,
         getattr(task, "hf_zip_size", None),
         getattr(task, "hf_unpacked_bytes", None),
         logs,
         metadata=metadata,
-        local_zip=local_zip,
     )
 
 
 def _hand_off_output(
-    submission_id: Any,
-    attempt_id: str | None,
-    path: str,
-    logs: list[str],
-    execution_time_ms: int,
-    metadata: dict[str, Any] | None,
-    app: Any,
+    path: str, logs: list[str], execution_time_ms: int, metadata: dict[str, Any]
 ) -> bool:
     """Give the produced Parquet to the server, which keeps it and queues its score job.
 
     False when it could not be handed over; the run then ends as a platform failure.
     """
-    if metadata:
-        # The logs and run time first: once the server takes the file, this attempt is over
-        report_status_to_server(
-            metadata, RUNNING, EVALUATING, logs=logs, execution_time_ms=execution_time_ms
-        )
-        return upload_submission_output(metadata, path)
-    from services.scoring import end_as_too_large, receive_output
-
-    with app.app_context():
-        if os.path.getsize(path) > Config.MAX_PARQUET_FILE_BYTES:
-            # As the upload route does: an oversized output is the run's own fault
-            end_as_too_large(submission_id, attempt_id)
-            return True
-        with open(path, "rb") as source:
-            accepted = receive_output(
-                submission_id,
-                attempt_id,
-                source,
-                logs=joined_log(logs),
-                execution_time_ms=execution_time_ms,
-            )
-        return accepted is not None
+    # The logs and run time first: once the server takes the file, this attempt is over
+    report_status_to_server(
+        metadata, RUNNING, EVALUATING, logs=logs, execution_time_ms=execution_time_ms
+    )
+    return upload_submission_output(metadata, path)
 
 
 def gpu_lock_expiry(self_task: Any, run_started: float) -> float:
@@ -446,143 +371,40 @@ def gpu_lock_expiry(self_task: Any, run_started: float) -> float:
 def run_notebook_submission(
     self_task: Any,
     submission_id: Any,
-    metadata: dict[str, Any] | None,
-    app: Any,
-    db: Any,
-    submission_cls: Any,
+    metadata: dict[str, Any],
 ) -> str | None:
-    running_as_worker = app is None
+    """Run a dispatched notebook submission from its worker metadata, the only run path."""
     run_started = time.monotonic()
-    attempt_id = (metadata or {}).get("attempt_id") or getattr(
+    attempt_id = metadata.get("attempt_id") or getattr(
         getattr(self_task, "request", None), "id", None
     )
-    # 1. Setup mock/real models
-    if metadata:
-        # Submission callbacks (progress report, file, label and HF ZIP fetch)
-        # read metadata["main_server_url"], which the server bakes in from ITS OWN
-        # MAIN_SERVER_URL. On external workers that value may be a container-internal
-        # hostname (e.g. "frontend:80") unreachable from the worker network. If the
-        # worker operator explicitly configured MAIN_SERVER_URL (worker.env), prefer
-        # it; otherwise keep the server-provided URL
-        use_worker_server_url(metadata)
-        try:
-            fetch_submission_capabilities(metadata)
-        except WorkerCapabilityClaimError as exc:
-            if self_task is not None and hasattr(self_task, "retry"):
-                raise self_task.retry(exc=exc, countdown=exc.retry_after, max_retries=5) from exc
-            raise
-        # The user's code is not embedded in the Celery message; it is fetched on demand
-        try:
-            from utils.worker_utils import fetch_submission_run_content
+    try:
+        fetch_submission_capabilities(metadata)
+    except WorkerCapabilityClaimError as exc:
+        if self_task is not None and hasattr(self_task, "retry"):
+            raise self_task.retry(exc=exc, countdown=exc.retry_after, max_retries=5) from exc
+        raise
+    # The user's code is not embedded in the Celery message; it is fetched on demand
+    try:
+        from utils.worker_utils import fetch_submission_run_content
 
-            content = fetch_submission_run_content(metadata)
-        except Exception as e:
-            logger.exception("Failed to fetch run content for submission %s", submission_id)
-            return f"Failed to fetch submission run content: {e}"
-        if content is None:
-            return "Submission has no code cells to execute."
-        metadata["cells"], metadata["folder"] = content["cells"], content["folder"]
-        execution: dict[str, Any] = {key: metadata.get(key) for key in EXECUTION_KEYS}
-        task = MockModel(
-            id=metadata.get("task_id"),
-            time_limit_sec=metadata.get("time_limit"),
-            hf_zip_sha256=metadata.get("hf_zip_sha256"),
-            hf_zip_size=metadata.get("hf_zip_size"),
-            hf_unpacked_bytes=metadata.get("hf_unpacked_bytes"),
-            evaluation_mode=metadata.get("evaluation_mode") or "notebook",
-        )
-        challenge = MockModel(
-            id=metadata.get("challenge_id"),
-            time_limit_sec=metadata.get("time_limit"),
-        )
-        submission = MockModel(
-            id=submission_id,
-            task_id=task.id,
-            challenge_id=challenge.id,
-            cells=metadata["cells"],
-            folder=metadata["folder"],
-            status=QUEUED,
-            detailed_status=QUEUED,
-            logs="",
-            gpu_node=None,
-        )
-    else:
-        with app.app_context():
-            db_submission = db.session.get(submission_cls, submission_id)
-            if not db_submission:
-                return f"Submission {submission_id} not found."
-            # Idempotency: skip if already in a terminal state
-            if not transition(
-                submission_id,
-                RUNNING,
-                from_statuses=ACTIVE_STATUSES,
-                detailed_status=RUNNING,
-                attempt_id=attempt_id,
-            ):
-                db.session.rollback()
-                return (
-                    f"Submission {submission_id} already in terminal state: {db_submission.status}"
-                )
-            db.session.commit()
-            task = MockModel(
-                id=db_submission.task.id if db_submission.task else None,
-                time_limit_sec=db_submission.task.time_limit_sec if db_submission.task else None,
-                # The ZIP recorded at dispatch; a later replace must not change this run
-                hf_zip_sha256=db_submission.hf_zip_sha256,
-                hf_zip_size=(
-                    db_submission.task.hf_zip_size if same_hf_zip(db_submission) else None
-                ),
-                hf_unpacked_bytes=(
-                    db_submission.task.hf_unpacked_bytes if same_hf_zip(db_submission) else None
-                ),
-                files=db_submission.task.files if db_submission.task else None,
-                evaluation_mode=(
-                    db_submission.task.evaluation_mode if db_submission.task else "notebook"
-                ),
-            )
-            challenge = MockModel(
-                id=db_submission.challenge.id if db_submission.challenge else None,
-                time_limit_sec=(
-                    db_submission.challenge.time_limit_sec if db_submission.challenge else None
-                ),
-            )
-            execution = local_execution(db_submission)
-            # Log file sizes before accessing file-backed properties
-            for _field, path, label, limit_key in [
-                (
-                    "code_cells",
-                    db_submission.code_storage_path,
-                    "code_cells",
-                    "MAX_CODE_CELLS_CHARS",
-                ),
-                ("logs", db_submission.log_storage_path, "logs", "MAX_LOG_CHARS"),
-            ]:
-                if path and os.path.exists(path):
-                    size = os.path.getsize(path)
-                    limit = getattr(Config, limit_key, float("inf"))
-                    if size > limit:
-                        logger.warning(
-                            "Submission %s %s file is %d bytes (limit %d) — may cause slow reads",
-                            db_submission.id,
-                            label,
-                            size,
-                            limit,
-                        )
-
-            from services.submission_service import run_cells, run_folder
-
-            submission = MockModel(
-                id=db_submission.id,
-                task_id=db_submission.task_id,
-                challenge_id=db_submission.challenge_id,
-                user_id=db_submission.user_id,
-                cells=run_cells(db_submission),
-                folder=run_folder(db_submission.task),
-                status=db_submission.status,
-                detailed_status=db_submission.detailed_status,
-                logs=db_submission.logs,
-                gpu_node=db_submission.gpu_node,
-            )
+        content = fetch_submission_run_content(metadata)
+    except Exception as e:
+        logger.exception("Failed to fetch run content for submission %s", submission_id)
+        return f"Failed to fetch submission run content: {e}"
+    if content is None:
+        return "Submission has no code cells to execute."
+    execution: dict[str, Any] = {key: metadata.get(key) for key in EXECUTION_KEYS}
+    task = MockModel(
+        id=metadata.get("task_id"),
+        hf_zip_sha256=metadata.get("hf_zip_sha256"),
+        hf_zip_size=metadata.get("hf_zip_size"),
+        hf_unpacked_bytes=metadata.get("hf_unpacked_bytes"),
+        evaluation_mode=metadata.get("evaluation_mode") or "notebook",
+    )
+    submission = MockModel(
+        id=submission_id, cells=content["cells"], folder=content["folder"], gpu_node=None
+    )
 
     # 2. Define status callback helper
     def update_status(
@@ -598,110 +420,61 @@ def run_notebook_submission(
                 getattr(getattr(self_task, "request", None), "hostname", None),
                 detailed_val == INFRA_FAILURE,
             )
-        if metadata:
-            logs_str = None
-            if logs_list is not None and any(x is not None for x in logs_list):
-                logs_str = joined_log(logs_list)
-            success = report_status_to_server(
-                metadata=metadata,
-                status=status_val,
-                detailed_status=detailed_val,
-                logs=logs_str,
-                execution_time_ms=time_ms,
-                gpu_node=submission.gpu_node,
-                hf_ready=hf_ready,
-                failure_code=failure,
-            )
-            if not success:
-                if status_val in TERMINAL_STATUSES:
-                    # Final status: critical — must persist via Redis fallback
-                    fallback = {
-                        "submission_id": submission_id,
-                        "attempt_id": metadata.get("attempt_id"),
-                        "worker_id": Config.WORKER_ID,
-                        "status": status_val,
-                        "detailed_status": detailed_val,
-                        "logs": logs_str or "",
-                        "execution_time_ms": time_ms,
-                        "failure_code": failure,
-                    }
-                    try:
-                        r = get_coordination_client()
-                        if r is None:
-                            raise RuntimeError("Redis coordination is unavailable")
-                        r.set(
-                            submission_fallback_key(submission_id),
-                            json.dumps(fallback, default=str),
-                            ex=7200,
-                        )
-                        logs_list.append(
-                            "[WARNING] Could not reach main server. Result saved "
-                            "to Redis fallback — server watchdog will recover it."
-                        )
-                    except Exception as fallback_err:
-                        logs_list.append(
-                            f"[CRITICAL] Failed to store fallback result: {fallback_err}"
-                        )
-                        # Local file fallback instead of raising RuntimeError
-                        try:
-                            fallback_path = os.path.join(
-                                tempfile.gettempdir(),
-                                f"submission_{submission_id}_result.json",
-                            )
-                            with open(fallback_path, "w") as ff:
-                                json.dump(fallback, ff, default=str)
-                            logs_list.append(
-                                f"[CRITICAL] Result saved to local file: {fallback_path}"
-                            )
-                        except Exception as e:
-                            logger.warning(
-                                ("Failed to write local fallback file for submission %s: %s"),
-                                submission_id,
-                                e,
-                            )
-                else:
-                    # Intermediate status: best-effort —
-                    # already logged to Redis via StreamingLogList
-
-                    pass
-        else:
-            with app.app_context():
-                from utils.sse_utils import publish_queue_update
-
-                db.session.expire_all()
-                fields: dict[str, Any] = {}
-                if time_ms is not None:
-                    fields["execution_time_ms"] = time_ms
-                if failure is not None:
-                    fields["failure_code"] = failure
-                # A run killed or timed out meanwhile keeps that end
-                applied = transition(
-                    submission_id,
-                    status_val,
-                    from_statuses=predecessors(status_val),
-                    detailed_status=detailed_val,
-                    attempt_id=attempt_id,
-                    fields=fields,
+        logs_str = None
+        if logs_list is not None and any(x is not None for x in logs_list):
+            logs_str = joined_log(logs_list)
+        success = report_status_to_server(
+            metadata=metadata,
+            status=status_val,
+            detailed_status=detailed_val,
+            logs=logs_str,
+            execution_time_ms=time_ms,
+            gpu_node=submission.gpu_node,
+            hf_ready=hf_ready,
+            failure_code=failure,
+        )
+        # Intermediate statuses are best-effort; a final one must persist through Redis
+        if not success and status_val in TERMINAL_STATUSES:
+            fallback = {
+                "submission_id": submission_id,
+                "attempt_id": metadata.get("attempt_id"),
+                "worker_id": Config.WORKER_ID,
+                "status": status_val,
+                "detailed_status": detailed_val,
+                "logs": logs_str or "",
+                "execution_time_ms": time_ms,
+                "failure_code": failure,
+            }
+            try:
+                r = get_coordination_client()
+                if r is None:
+                    raise RuntimeError("Redis coordination is unavailable")
+                r.set(
+                    submission_fallback_key(submission_id),
+                    json.dumps(fallback, default=str),
+                    ex=7200,
                 )
-                sub = db.session.get(submission_cls, submission_id) if applied else None
-                if sub is None:
-                    db.session.rollback()
-                else:
-                    if logs_list is not None:
-                        sub.logs = joined_log(logs_list)
-                    db.session.commit()
-
-                    if status_val in TERMINAL_STATUSES:
-                        try:
-                            from utils.cache_utils import invalidate_leaderboard_cache
-
-                            invalidate_leaderboard_cache(sub.challenge_id)
-                        except Exception:
-                            logger.exception(
-                                "Failed to invalidate leaderboard cache in submission runner"
-                            )
-
-                    publish_queue_update()
+                logs_list.append(
+                    "[WARNING] Could not reach main server. Result saved "
+                    "to Redis fallback — server watchdog will recover it."
+                )
+            except Exception as fallback_err:
+                logs_list.append(f"[CRITICAL] Failed to store fallback result: {fallback_err}")
+                # Local file fallback instead of raising RuntimeError
+                try:
+                    fallback_path = os.path.join(
+                        tempfile.gettempdir(),
+                        f"submission_{submission_id}_result.json",
+                    )
+                    with open(fallback_path, "w") as ff:
+                        json.dump(fallback, ff, default=str)
+                    logs_list.append(f"[CRITICAL] Result saved to local file: {fallback_path}")
+                except Exception as e:
+                    logger.warning(
+                        ("Failed to write local fallback file for submission %s: %s"),
+                        submission_id,
+                        e,
+                    )
 
     logs: StreamingLogList | None = None
     status: str = QUEUED
@@ -722,15 +495,8 @@ def run_notebook_submission(
                 logs_list=["Error: File submissions are scored on the server, not on a worker."],
             )
             return None
-        # Determine resource limits — always enforce the dispatch-time limit so
-        # both the runner and the server watchdog share one clock
-        time_limit = 300
-        if metadata and metadata.get("time_limit"):
-            time_limit = int(metadata["time_limit"])
-        elif task and task.time_limit_sec is not None:
-            time_limit = task.time_limit_sec
-        elif challenge and challenge.time_limit_sec is not None:
-            time_limit = challenge.time_limit_sec
+        # The limit resolved at dispatch, the one the server watchdog also reads
+        time_limit = int(metadata["time_limit"])
 
         # The run's own directory: the seed of /workspace, the task data for /competition
         workspace_root = Config.LAVBENCH_WORKSPACE_DIR
@@ -753,47 +519,21 @@ def run_notebook_submission(
             return
 
         # Retrieve task files
-        if metadata:
-            sync_ok = sync_task_files_to_assets_cache(metadata, logs)
-            if not sync_ok:
-                err_msg = (
-                    "Error: Could not fetch task resource files for execution."
-                    " The submission was blocked."
-                )
-                logs.append(err_msg)
-                # Report the problem code first: the server takes it only during the run
-                if task is not None:
-                    _report_runtime_sync_failure(task.id, metadata, ["ERR_TASK_FILE_SYNC_FAILED"])
-                update_status(FAILED, INFRA_FAILURE, logs_list=logs)
-                report_status_to_server(metadata, FAILED, INFRA_FAILURE, logs=logs)
-                return
-        else:
-            if task and task.files:
-                try:
-                    files_meta = json.loads(task.files)
-                    task_files_dir = os.path.join(
-                        (app.config["UPLOAD_FOLDER"] if app else Config.UPLOAD_FOLDER),
-                        f"task_{task.id}",
-                    )
-                    if os.path.exists(task_files_dir):
-                        for f in files_meta:
-                            # Hidden files never reach student code
-                            if task_file_visibility(f) == "hidden":
-                                continue
-                            src_file = os.path.join(task_files_dir, f["saved_name"])
-                            dest_file = os.path.join(data_dir, f["filename"])
-                            if os.path.exists(src_file):
-                                shutil.copy(src_file, dest_file)
-                except Exception as copy_err:
-                    logs.append(f"Error copying task files: {copy_err}")
+        if not sync_task_files_to_assets_cache(metadata, logs):
+            logs.append(
+                "Error: Could not fetch task resource files for execution."
+                " The submission was blocked."
+            )
+            # Report the problem code first: the server takes it only during the run
+            _report_runtime_sync_failure(task.id, metadata, ["ERR_TASK_FILE_SYNC_FAILED"])
+            update_status(FAILED, INFRA_FAILURE, logs_list=logs)
+            return
 
         try:
-            hf_dir = _ensure_hf_data(task, metadata, app, logs)
+            hf_dir = _ensure_hf_data(task, metadata, logs)
         except HfCacheError as exc:
             _hf_failed(exc, task, submission_id, metadata, logs)
             update_status(FAILED, INFRA_FAILURE, logs_list=logs)
-            if metadata:
-                report_status_to_server(metadata, FAILED, INFRA_FAILURE, logs=logs)
             return
 
         # Docker and the image come before a GPU is taken, so a long pull holds no GPU
@@ -803,7 +543,6 @@ def run_notebook_submission(
                 "Error: Docker is not available on the worker node. Execution blocked for security."
             )
             update_status(FAILED, INFRA_FAILURE, logs_list=logs)
-            report_status_to_server(metadata, FAILED, INFRA_FAILURE, logs=logs)
             return
 
         # The environment nanoColab built, pinned by digest at dispatch
@@ -813,7 +552,6 @@ def run_notebook_submission(
             _note_problem("environment_image")
             logs.append(f"Error: The environment image is not available: {exc}")
             update_status(FAILED, INFRA_FAILURE, logs_list=logs)
-            report_status_to_server(metadata, FAILED, INFRA_FAILURE, logs=logs)
             return
         note_use(image_tag)
         logs.append(f"Environment image {image_tag} is ready.")
@@ -855,7 +593,7 @@ def run_notebook_submission(
         )
         sub_parquet_path = os.path.join(temp_dir, "submission.parquet")
         executed_path = os.path.join(temp_dir, EXECUTED_NOTEBOOK)
-        task_id = metadata.get("task_id") if metadata else None
+        task_id = metadata.get("task_id")
         if task_id:
             # Snapshot the asset cache into the per-run sandbox dir instead of
             # bind-mounting the live cache: the cache is shared and a rebuild
@@ -874,8 +612,6 @@ def run_notebook_submission(
         except HfCacheError as exc:
             _hf_failed(exc, task, submission_id, metadata, logs)
             update_status(FAILED, INFRA_FAILURE, logs_list=logs)
-            if metadata:
-                report_status_to_server(metadata, FAILED, INFRA_FAILURE, logs=logs)
             return
         try:
             mounts = [*worker_path_mounts(docker_client, layout.mounts()), *hf_mounts]
@@ -904,14 +640,12 @@ def run_notebook_submission(
             logger.error("Sandbox for submission %s did not start: %s", submission_id, exc)
             logs.append(SANDBOX_FAILED_LINE)
             update_status(FAILED, INFRA_FAILURE, logs_list=logs)
-            if metadata:
-                report_status_to_server(metadata, FAILED, INFRA_FAILURE, logs=logs)
             return
 
         end_wall_time = time.time()
 
         execution_time_ms = int((end_wall_time - start_wall_time) * 1000)
-        _keep_executed_notebook(submission_id, attempt_id, executed_path, metadata, app)
+        _keep_executed_notebook(submission_id, executed_path, metadata)
         failure: str | None = None
         if process_timeout:
             failure = "timeout"
@@ -921,8 +655,6 @@ def run_notebook_submission(
             _note_problem("kernel")
             logs.append(KERNEL_FAILED_LINE)
             update_status(FAILED, INFRA_FAILURE, logs_list=logs, time_ms=execution_time_ms)
-            if metadata:
-                report_status_to_server(metadata, FAILED, INFRA_FAILURE, logs=logs)
             return
         elif not os.path.exists(sub_parquet_path):
             failure = run_failure(retcode)
@@ -940,9 +672,7 @@ def run_notebook_submission(
             # The server checks and scores the Parquet; labels never reach this worker
             logs.append("The run produced submission.parquet; it is scored on the server.")
             status = EVALUATING
-            if not _hand_off_output(
-                submission_id, attempt_id, sub_parquet_path, logs, execution_time_ms, metadata, app
-            ):
+            if not _hand_off_output(sub_parquet_path, logs, execution_time_ms, metadata):
                 status = FAILED
                 logs.append(
                     "Error: The produced file could not be handed to the server for scoring. "

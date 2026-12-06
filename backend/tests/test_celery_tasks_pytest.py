@@ -18,19 +18,6 @@ class TestExecuteSubmissionDispatch:
         args = mock_run.call_args[0]
         assert args[1] == "sub_dispatch"
         assert args[2] == metadata
-        assert args[3] is None
-
-    def test_non_metadata_mode_passes_app_and_models(self, mocker):
-        mocker.patch.object(tasks, "app", "fake-app")
-        mocker.patch.object(tasks, "Submission", "fake-submission")
-        mock_run = mocker.patch.object(tasks, "run_notebook_submission", return_value="done")
-        result = tasks.execute_submission("sub_db")
-        assert result == "done"
-        args = mock_run.call_args[0]
-        assert args[1] == "sub_db"
-        assert args[2] is None
-        assert args[3] == "fake-app"
-        assert args[5:] == ("fake-submission",)
 
     def test_exception_logs_dead_letter_and_reraises(self, mocker):
         metadata = {"task_id": 7, "challenge_id": 3}

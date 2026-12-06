@@ -78,9 +78,6 @@ class TestRunEvalSubmissionMetadataMode:
             self_task=None,
             submission_id="sub_meta_1",
             metadata=metadata,
-            app=None,
-            db=None,
-            submission_cls=None,
         )
 
     @staticmethod
@@ -238,7 +235,6 @@ class TestRunEvalSubmissionMetadataMode:
         result = self._run(metadata)
         assert result == "Submission sub_meta_1 evaluated with status evaluating"
         mock_fetch.assert_called_once()
-        assert (metadata["cells"], metadata["folder"]) == (["print('fresh')"], "fresh-task")
         assert sr.run_sandbox.call_args.kwargs["working_dir"] == "/workspace/fresh-task"
         # Evaluators run only on the server, so a worker never fetches one
         assert "custom_eval_code" not in metadata
@@ -404,7 +400,7 @@ class TestFileModeRunner:
     def test_a_file_task_with_code_on_a_worker_is_a_platform_failure(self, mocker):
         report = self._setup(mocker)
         metadata = _base_metadata(evaluation_mode="file")
-        assert sr.run_notebook_submission(None, "sub_file_1", metadata, *[None] * 3) is None
+        assert sr.run_notebook_submission(None, "sub_file_1", metadata) is None
         self._assert_nothing_ran()
         final = report.call_args_list[-1].kwargs
         assert (final["status"], final["detailed_status"]) == ("failed", sr.INFRA_FAILURE)
@@ -414,7 +410,7 @@ class TestFileModeRunner:
         report = self._setup(mocker)
         # A file row has no notebook code, so its run content holds none
         metadata = _base_metadata(evaluation_mode="file", user_code=None)
-        result = sr.run_notebook_submission(None, "sub_file_2", metadata, *[None] * 3)
+        result = sr.run_notebook_submission(None, "sub_file_2", metadata)
         assert result == "Submission has no code cells to execute."
         self._assert_nothing_ran()
         report.assert_not_called()

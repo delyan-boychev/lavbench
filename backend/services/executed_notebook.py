@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import json
 import logging
 import os
@@ -73,10 +72,3 @@ def receive_executed_notebook(
         return True
     finally:
         shutil.rmtree(directory, ignore_errors=True)
-
-
-def keep_executed_notebook(submission_id: Any, attempt_id: str | None, path: str) -> bool:
-    """A worker-less run's executed notebook, from the run directory; True when kept."""
-    with contextlib.suppress(OSError), open(path, "rb") as source:
-        return bool(receive_executed_notebook(submission_id, attempt_id, source))
-    return False

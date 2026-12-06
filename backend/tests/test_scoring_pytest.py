@@ -358,9 +358,7 @@ def executing(db_session, make_task, sample_competitor):
 
 def _accept(executing, attempt_id="execute-attempt"):
     sub, path, sha256, size = executing
-    accepted = scoring.accept_executed_output(
-        sub.id, attempt_id, path, sha256, size, logs="run logs", execution_time_ms=1234
-    )
+    accepted = scoring.accept_executed_output(sub.id, attempt_id, path, sha256, size)
     db.session.expire_all()
     return accepted, db.session.get(Submission, sub.id)
 
@@ -377,7 +375,6 @@ def test_an_executed_output_is_kept_and_sent_to_the_score_queue(executing):
     assert sub.artifact_path == os.path.join(submission_files_dir(sub.id), "submission.parquet")
     assert os.path.isfile(sub.artifact_path) and not os.path.exists(path)
     assert (sub.artifact_sha256, sub.artifact_size) == executing[2:]
-    assert (sub.execution_time_ms, sub.logs) == (1234, "run logs")
     score_job.assert_called_once()
     kwargs = score_job.call_args.kwargs
     assert kwargs["args"] == [str(sub.id)]

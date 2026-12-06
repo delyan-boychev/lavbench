@@ -25,6 +25,7 @@ from services.submission_status import (
     select_final,
     transition,
 )
+from tests.helpers.worker_server import WorkerServer
 from utils.dates import utcnow
 
 # The whole table, written out: a run moves forward only, and never leaves a terminal status
@@ -253,14 +254,12 @@ def test_a_fallback_never_rewrites_a_run_killed_in_between(watchdog_app, make_ru
     assert r.get(submission_fallback_key(run.id)) is None
 
 
-def test_a_platform_failure_never_overwrites_a_completed_run(app, make_run):
-    run = make_run(status=COMPLETED, public_score=0.5)
-    with (
-        patch.object(tasks, "app", app),
-        patch.object(tasks, "HAS_APP", True),
-        patch("services.scoring.publish_submission_status") as published,
-    ):
-        tasks._fail_as_platform_failure(run.id, None, "[TIMEOUT] soft limit", None)
+def test_a_platform_failure_never_overwrites_a_completed_run(app, make_run, monkeypatch):
+    run = make_run(status=COMPLETED, public_score=0.5, celery_task_id="attempt-completed")
+    WorkerServer(app, monkeypatch)
+    metadata = WorkerServer.metadata(run)
+    with patch("services.scoring.publish_submission_status") as published:
+        tasks._fail_as_platform_failure(run.id, metadata, "[TIMEOUT] soft limit")
     row = _reload(run.id)
     assert (row.status, row.public_score) == (COMPLETED, 0.5)
     assert _counts_toward_quota(run.id)
