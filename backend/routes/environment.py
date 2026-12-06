@@ -12,7 +12,6 @@ from config import Config
 from models import Challenge, Environment, Task, db
 from routes.tasks import check_task_started
 from schemas.environment import (
-    WORKSPACE_DEFAULT_GIB,
     BulkWorkspaceSchema,
     EndStaffAccessSchema,
     ExtendEnvironmentSchema,
@@ -38,7 +37,6 @@ from services import environment_service as envs
 from services import workspace_service as ws
 from services.environment_package import solution_path
 from services.nanocolab_client import STAFF, STUDENT
-from services.nanocolab_limits import current_limits, workspace_gib_range
 from utils.access import ensure_registered
 from utils.auth_utils import jury_access_required, login_required, rate_limit, role_required
 from utils.cache import invalidate_entity_cache
@@ -80,13 +78,14 @@ def _environment(challenge_id: Any, environment_id: Any) -> tuple[Environment, e
     security=[{"cookieAuth": []}],
 )
 def list_workspace_images() -> dict[str, Any] | ErrorResult:
-    """List the Python versions nanoColab builds, its compute profiles and GPU types, its
-    published limits, the work space range and the publish lead."""
+    """List the Python versions nanoColab builds, its compute profiles and GPU types, the work
+    space range and the publish lead."""
     catalog: dict[str, Any] = {
         "available": False,
         "python_versions": [],
         "profiles": [],
         "gpu_types": [],
+        "workspace_gib": None,
     }
     if envs.nanocolab_enabled():
         end_db_transaction()
@@ -94,13 +93,7 @@ def list_workspace_images() -> dict[str, Any] | ErrorResult:
         if isinstance(listed, tuple):
             return listed
         catalog = {"available": True, **listed}
-    low, high = workspace_gib_range()
-    return {
-        **catalog,
-        "workspace_gib": {"min": low, "max": high, "default": WORKSPACE_DEFAULT_GIB},
-        "auto_publish_lead_hours": Config.NANOCOLAB_AUTO_PUBLISH_LEAD_HOURS,
-        "limits": current_limits(),
-    }
+    return {**catalog, "auto_publish_lead_hours": Config.NANOCOLAB_AUTO_PUBLISH_LEAD_HOURS}
 
 
 @environment_bp.route("/challenges/<uuid:challenge_id>/environments", methods=["GET"])
@@ -212,6 +205,7 @@ def extend_environment(
         HTTP_404=ErrorResponse,
         HTTP_409=ErrorResponse,
         HTTP_422=ErrorResponse,
+        HTTP_503=ErrorResponse,
     ),
     tags=["Environment"],
     security=[{"cookieAuth": []}],

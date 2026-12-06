@@ -23,7 +23,6 @@ from models import (
     db,
 )
 from services import baseline_service, environment_package, environment_service, hf_zip
-from services.nanocolab_limits import FALLBACK_LIMITS
 from services.submission_status import COMPLETED, RUNNING, transition
 from services.task_data import sweep_hf_store, sweep_task_dirs
 from tests.helpers.hf import CONFIG, hf_zip_bytes
@@ -53,7 +52,7 @@ BASELINE = parquet(pd.DataFrame({"id": IDS, "prediction": [0, 0, 1]}))
 
 
 @pytest.fixture(autouse=True)
-def _isolated(redis_flush, app, tmp_path, monkeypatch):
+def _isolated(redis_flush, nanocolab_limits, app, tmp_path, monkeypatch):
     monkeypatch.setitem(app.config, "UPLOAD_FOLDER", str(tmp_path))
     monkeypatch.setattr(Config, "UPLOAD_FOLDER", str(tmp_path))
     with patch("routes.task_data.schedule_baseline") as scheduled:
@@ -633,7 +632,7 @@ def test_runs_past_a_sync_step_clear_its_failure_without_a_rebuild(
 
 
 def test_refusals_send_the_fields_their_texts_use(
-    workspaces_on, client, admin, db_session, sample_challenge, monkeypatch
+    workspaces_on, client, admin, db_session, sample_challenge, nanocolab_limits
 ):
     task = _task(db_session, sample_challenge)
     invalid = _put_zip(client, admin, task, hf_zip_bytes({"weights/acme/tiny/a.bin": b"x"}))
@@ -642,7 +641,7 @@ def test_refusals_send_the_fields_their_texts_use(
     assert body["reason"] == "outside_folders"
 
     workspaces_on(sample_challenge)
-    monkeypatch.setitem(FALLBACK_LIMITS["assets"], "zip_max_bytes", 10)
+    nanocolab_limits(assets={"zip_max_bytes": 10})
     large = _put_zip(client, admin, task, hf_zip_bytes())
     body = large.get_json()
     assert body["code"] == "ERR_ENVIRONMENT_PACKAGE_TOO_LARGE"

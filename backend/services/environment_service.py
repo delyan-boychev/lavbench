@@ -32,6 +32,7 @@ from models import (
     WorkspaceSetting,
     db,
 )
+from schemas.environment import WORKSPACE_DEFAULT_GIB
 from services import environment_build as builds
 from services.audit_service import log_action
 from services.contest_rules import NOT_STARTED, window_state
@@ -42,6 +43,7 @@ from services.environment_package import (
     data_gib,
     export_paths,
     fingerprint,
+    package_contents,
     package_entries,
     package_plan,
     solution_path,
@@ -55,7 +57,14 @@ from services.nanocolab_client import (
     NanoColabError,
     NanoColabUnavailableError,
 )
-from services.nanocolab_limits import cpu_profiles, current_limits, gpu_types, refresh_limits
+from services.nanocolab_limits import (
+    LimitsUnavailableError,
+    cpu_profiles,
+    current_limits,
+    gpu_types,
+    refresh_limits,
+    workspace_gib_range,
+)
 from services.nanocolab_problems import (
     EXPORT_RETRY_SECONDS,
     file_too_large,
@@ -241,6 +250,14 @@ def attendance(owner: Owner) -> int:
         MIN_ATTENDANCE_HEADROOM,
     )
     return min(registered + headroom, int(current_limits()["events"]["max_attendance"]))
+
+
+def _attendance(owner: Owner) -> int | None:
+    """The attendance to show; unknown until nanoColab sends its limits."""
+    try:
+        return attendance(owner)
+    except LimitsUnavailableError:
+        return None
 
 
 def default_archive_until(owner: Owner) -> datetime:
@@ -630,7 +647,7 @@ def every_environment_frozen(rows: list[tuple[Environment | None, Owner]]) -> bo
 def environment_data_gib(owner: Owner) -> int:
     """The task data's size in GiB, measured from the files, which publishing freezes."""
     try:
-        return data_gib(package_plan(owner.tasks()))
+        return data_gib(package_contents(owner.tasks()))
     except PackageError:
         return 0
 
@@ -688,7 +705,7 @@ def environment_dict(
         "image_digest": env.image_digest if env else None,
         "build": build_dict(env, show_message),
         "archive_until": to_tz_iso(archive_until or default_archive_until(owner), timezone),
-        "max_attendance": env.max_attendance if env and env.is_published else attendance(owner),
+        "max_attendance": env.max_attendance if env and env.is_published else _attendance(owner),
         "starts_at": to_tz_iso(owner.start, timezone),
         "ends_at": to_tz_iso(owner.ends_at, timezone),
         "asset_version": env.asset_version if env else None,
@@ -717,11 +734,16 @@ def workspace_catalog() -> dict[str, Any] | ErrorResult:
         {key: base[key] for key in ("version", "python", "name", "default")}
         for base in builds.python_bases(catalog["images"])
     ]
-    return {
-        "python_versions": versions,
-        "profiles": cpu_profiles(),
-        "gpu_types": worker_gpu_types(gpu_types()),
-    }
+    try:
+        low, high = workspace_gib_range()
+        return {
+            "python_versions": versions,
+            "profiles": cpu_profiles(),
+            "gpu_types": worker_gpu_types(gpu_types()),
+            "workspace_gib": {"min": low, "max": high, "default": WORKSPACE_DEFAULT_GIB},
+        }
+    except LimitsUnavailableError as exc:
+        return nanocolab_error(exc)
 
 
 def worker_gpu_types(offered: list[str]) -> list[str]:
@@ -738,9 +760,11 @@ def worker_gpu_types(offered: list[str]) -> list[str]:
 def compute_choice(
     profile_id: str, gpu_type: str | None, field: str
 ) -> dict[str, Any] | ErrorResult:
-    """nanoColab's CPU profile (the first when none is named) and an offered GPU type."""
+    """nanoColab's CPU profile (its default when none is named) and an offered GPU type."""
     profiles = cpu_profiles()
-    profile = next((p for p in profiles if p["id"] == (profile_id or profiles[0]["id"])), None)
+    profile = next(
+        (p for p in profiles if p["id"] == profile_id or (not profile_id and p["default"])), None
+    )
     if profile is None:
         names = ", ".join(str(p["name"]) for p in profiles)
         return err(
@@ -819,7 +843,10 @@ def check_choice(
     end_db_transaction()
     if compute_changed:
         refresh_limits()
-        compute = compute_choice(profile_id, gpu_type, field)
+        try:
+            compute = compute_choice(profile_id, gpu_type, field)
+        except LimitsUnavailableError as exc:
+            return nanocolab_error(exc)
         if isinstance(compute, tuple):
             return compute
         choice.update(compute)
@@ -835,25 +862,45 @@ def _setting_values(setting: WorkspaceSetting) -> dict[str, Any]:
     return {key: getattr(setting, key) for key in SETTING_FIELDS}
 
 
+def workspace_limits_error(values: dict[str, Any], ends_at: datetime) -> ErrorResult | None:
+    """The storage and archive date against nanoColab's limits."""
+    low, high = workspace_gib_range()
+    if not low <= values["workspace_gib"] <= high:
+        return err(
+            "ERR_INVALID_WORKSPACE_SIZE",
+            422,
+            message=f"Storage per student must be between {low} and {high} GiB.",
+            field="workspace.workspace_gib",
+            min=low,
+            max=high,
+        )
+    archive_until = values["archive_until"]
+    latest = ends_at + timedelta(days=int(current_limits()["events"]["retention_days_max"]))
+    if archive_until is not None and not ends_at < archive_until <= latest:
+        return err("ERR_INVALID_ARCHIVE_DATE", 422, field="workspace.archive_until")
+    return None
+
+
 def check_workspace_setting(
     challenge: Challenge, values: dict[str, Any], ends_at: datetime, actor: str
 ) -> dict[str, Any] | ErrorResult:
     """Check a setting against the competition's end plus grace; adds the lock and resources."""
     stored = _setting_values(challenge.workspace_setting)
-    if values["enabled"]:
-        archive_until = values["archive_until"]
-        latest = ends_at + timedelta(days=int(current_limits()["events"]["retention_days_max"]))
-        if archive_until is not None and not ends_at < archive_until <= latest:
-            return err(
-                "ERR_INVALID_ARCHIVE_DATE",
-                422,
-                field="workspace.archive_until",
-            )
     rows = [(owner.environment(), owner) for owner in workspace_owners(challenge)]
     workspace_keys = ("enabled", "auto_publish", "workspace_gib", "archive_until")
     locked = setting_locked([env for env, _ in rows])
     if locked and any(values[key] != stored[key] for key in workspace_keys):
         return err("ERR_ENVIRONMENT_LOCKED", 409)
+    if values["enabled"]:
+        # Nothing is written yet, so no connection waits on nanoColab
+        end_db_transaction()
+        refresh_limits()
+        try:
+            refused = workspace_limits_error(values, ends_at)
+        except LimitsUnavailableError as exc:
+            return nanocolab_error(exc)
+        if refused:
+            return refused
     choice = check_choice(
         {key: stored[key] for key in CHOICE_FIELDS},
         values,
@@ -1324,6 +1371,8 @@ def sync_environment(environment_id: Any) -> str:
         ended = now >= owner.ends_at
         if ended and env.build_state not in builds.ACTIVE_STATES:
             return "ended"
+        # The package and the event are checked against the limits
+        refresh_limits(client)
         before = _problem_signature(env)
         unreachable: NanoColabUnavailableError | None = None
         built = False
@@ -1481,6 +1530,8 @@ def publish_environment(env: Environment, actor_id: Any) -> ErrorResult | None:
         current = fingerprint(package_plan(owner.tasks()))
     except PackageError as exc:
         return package_error(exc)
+    except LimitsUnavailableError as exc:
+        return nanocolab_error(exc)
     if env.package_state == FAILED and current == env.package_fingerprint:
         return err("ERR_ENVIRONMENT_PACKAGE_FAILED", 422, message=env.package_error)
     if current != env.package_fingerprint:
@@ -1580,6 +1631,25 @@ def set_idle_shutdown(env: Environment, seconds: int | None, actor_id: Any) -> E
     owner = owner_of(env)
     if owner.stage is None or not owner.stage.is_test:
         return err("ERR_IDLE_SHUTDOWN_TEST_STAGE_ONLY", 409)
+    if seconds is not None:
+        end_db_transaction()
+        refresh_limits()
+        try:
+            events = current_limits()["events"]
+        except LimitsUnavailableError as exc:
+            return nanocolab_error(exc)
+        low, high = events["idle_shutdown_seconds_min"], events["idle_shutdown_seconds_max"]
+        if not low <= seconds <= high:
+            return err(
+                "ERR_INVALID_IDLE_SHUTDOWN",
+                422,
+                message=(
+                    f"Idle shutdown must be between {low // 60} and {high // 60} minutes, or off."
+                ),
+                field="idle_shutdown_seconds",
+                min=low // 60,
+                max=high // 60,
+            )
     old = idle_shutdown_seconds(env, owner)
     env.idle_shutdown_seconds = seconds or 0
     log_action(

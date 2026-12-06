@@ -21,7 +21,7 @@ from referencing.jsonschema import DRAFT202012
 
 from config import Config
 from services import nanocolab_client
-from services.nanocolab_limits import FALLBACK_LIMITS
+from tests.helpers.environment import LIMITS
 from utils.cache_utils import get_coordination_client, get_redis_client
 
 SPEC_PATH = Path(__file__).resolve().parent.parent / "contracts" / "nanocolab-v1.openapi.json"
@@ -228,7 +228,7 @@ class FakeNanoColab(requests.adapters.BaseAdapter):
         self.raw_body: bytes | None = None
         # Every export request as (workspace_id, body), to check what LavBench asked for
         self.export_requests: list[tuple[str, dict[str, Any]]] = []
-        self.limits: dict[str, Any] = copy.deepcopy(FALLBACK_LIMITS)
+        self.limits: dict[str, Any] = copy.deepcopy(LIMITS)
         self.limits["client"] = {
             "client_id": "lavbench",
             "key_id": "testkey0",

@@ -12,33 +12,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from config import Config
 from schemas.common import _parse_datetime_strict
 from schemas.exceptions import SchemaError
-from services.nanocolab_limits import cpu_profiles, current_limits, workspace_gib_range
 
 PYTHON_VERSION_PATTERN = re.compile(r"^3\.[0-9]{1,2}$")
-PROFILE_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 GIB = 1024**3
 WORKSPACE_DEFAULT_GIB = 10
-
-
-def workspace_size_error() -> SchemaError:
-    low, high = workspace_gib_range()
-    return SchemaError(
-        "ERR_INVALID_WORKSPACE_SIZE",
-        f"Storage per student must be between {low} and {high} GiB.",
-        min=low,
-        max=high,
-    )
-
-
-def _check_profile_id(v: str) -> str:
-    if v and not PROFILE_ID_PATTERN.fullmatch(v):
-        names = ", ".join(str(profile["name"]) for profile in cpu_profiles())
-        raise SchemaError(
-            "ERR_INVALID_WORKSPACE_PROFILE",
-            f"Machine must be one of: {names}.",
-            allowed=names,
-        )
-    return v
 
 
 def _check_python_version(v: str) -> str:
@@ -56,7 +33,8 @@ class EnvironmentChoiceSchema(BaseModel):
 
     python_version: str = ""
     requirements: str = ""
-    profile_id: str = ""
+    # Checked against nanoColab's profiles when the choice is checked
+    profile_id: str = Field(default="", max_length=32)
     gpu_type: str | None = Field(default=None, max_length=100)
 
     @field_validator("python_version", mode="after")
@@ -64,29 +42,15 @@ class EnvironmentChoiceSchema(BaseModel):
     def _check_python(cls, v: str) -> str:
         return _check_python_version(v)
 
-    @field_validator("profile_id", mode="after")
-    @classmethod
-    def _check_profile(cls, v: str) -> str:
-        return _check_profile_id(v)
-
 
 class WorkspaceSettingSchema(EnvironmentChoiceSchema):
     """The competition's environment, compute and student workspaces; stages start from it."""
 
     enabled: bool = False
-    workspace_gib: int = WORKSPACE_DEFAULT_GIB
+    # Checked against nanoColab's range when the setting is checked
+    workspace_gib: int = Field(default=WORKSPACE_DEFAULT_GIB, strict=True)
     auto_publish: bool = False
     archive_until: datetime | None = None
-
-    @field_validator("workspace_gib", mode="before")
-    @classmethod
-    def _check_size(cls, v: Any) -> int:
-        if isinstance(v, bool) or not isinstance(v, int):
-            raise workspace_size_error()
-        low, high = workspace_gib_range()
-        if not low <= v <= high:
-            raise workspace_size_error()
-        return v
 
     @field_validator("archive_until", mode="before")
     @classmethod
@@ -126,23 +90,8 @@ class IdleShutdownSchema(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    idle_shutdown_seconds: int | None
-
-    @field_validator("idle_shutdown_seconds", mode="before")
-    @classmethod
-    def _check_seconds(cls, v: Any) -> int | None:
-        if v is None:
-            return None
-        events = current_limits()["events"]
-        low, high = events["idle_shutdown_seconds_min"], events["idle_shutdown_seconds_max"]
-        if isinstance(v, bool) or not isinstance(v, int) or not low <= v <= high:
-            raise SchemaError(
-                "ERR_INVALID_IDLE_SHUTDOWN",
-                f"Idle shutdown must be between {low // 60} and {high // 60} minutes, or off.",
-                min=low // 60,
-                max=high // 60,
-            )
-        return v
+    # Checked against nanoColab's range when it is stored
+    idle_shutdown_seconds: int | None = Field(strict=True)
 
 
 def _reason(v: Any, required: bool) -> str | None:

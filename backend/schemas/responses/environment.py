@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -85,7 +85,7 @@ class EnvironmentResponse(BaseModel):
     image_digest: str | None = None
     build: EnvironmentBuildResponse
     archive_until: str
-    max_attendance: int
+    max_attendance: int | None = Field(description="Unknown until nanoColab sends its limits")
     starts_at: str
     ends_at: str
     asset_version: str | None = None
@@ -117,6 +117,7 @@ class WorkspaceProfileResponse(BaseModel):
     name: str
     cpu_cores: int
     memory_gib: int
+    default: bool = Field(description="The profile an empty choice gets")
 
 
 class WorkspaceSizeResponse(BaseModel):
@@ -130,11 +131,10 @@ class WorkspaceImagesResponse(BaseModel):
     python_versions: list[PythonVersionResponse]
     profiles: list[WorkspaceProfileResponse]
     gpu_types: list[str]
-    workspace_gib: WorkspaceSizeResponse
-    auto_publish_lead_hours: int
-    limits: dict[str, Any] = Field(
-        description="nanoColab's GET /v1/limits as last cached, or its built-in defaults"
+    workspace_gib: WorkspaceSizeResponse | None = Field(
+        description="nanoColab's range; null when it is not set up"
     )
+    auto_publish_lead_hours: int
 
     model_config = RESPONSE_CONFIG
 

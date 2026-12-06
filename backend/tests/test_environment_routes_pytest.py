@@ -321,7 +321,6 @@ def test_field_errors_name_the_field_and_the_allowed_values(
         ({"gpu_type": "nvidia-h100"}, "ERR_INVALID_GPU_TYPE", "workspace.gpu_type"),
         ({"workspace_gib": 5}, "ERR_INVALID_WORKSPACE_SIZE", "workspace.workspace_gib"),
         ({"workspace_gib": 500}, "ERR_INVALID_WORKSPACE_SIZE", "workspace.workspace_gib"),
-        ({"workspace_gib": "ten"}, "ERR_INVALID_WORKSPACE_SIZE", "workspace.workspace_gib"),
         (
             {"archive_until": "2000-01-01T00:00"},
             "ERR_INVALID_ARCHIVE_DATE",
@@ -332,6 +331,9 @@ def test_field_errors_name_the_field_and_the_allowed_values(
     for changes, code, field in cases:
         body = _set_workspace(client, admin, sample_challenge, **changes).get_json()
         assert (body["code"], body["field"]) == (code, field), changes
+    # The range comes from nanoColab with the save; a number of another type is malformed
+    malformed = _set_workspace(client, admin, sample_challenge, workspace_gib="10").get_json()
+    assert malformed["code"] == "ERR_VALIDATION"
     profile = _set_workspace(client, admin, sample_challenge, profile_id="gpu-huge").get_json()
     assert profile["allowed"] == "CPU Compact, CPU Standard"
     assert profile["error"] == "Machine must be one of: CPU Compact, CPU Standard."
@@ -363,28 +365,50 @@ def test_each_task_reports_whether_its_stage_has_workspaces(
     assert body["tasks"][0]["submit_paths"] == ["workspace"]
 
 
-def test_profiles_come_from_nanocolab_with_a_built_in_fallback(
+def test_profiles_come_from_nanocolab_and_its_first_is_the_default(
     client, fake, queued, sample_challenge, stage, task, tokens, auth_headers
 ):
     admin = auth_headers(tokens.admin)
     listing = client.get("/api/environment/images", headers=admin).get_json()
     assert listing["available"] is True
-    assert [p["id"] for p in listing["profiles"]] == ["cpu-compact", "cpu-standard"]
+    assert [(p["id"], p["default"]) for p in listing["profiles"]] == [
+        ("cpu-compact", True),
+        ("cpu-standard", False),
+    ]
     assert listing["workspace_gib"] == {"min": 10, "max": 100, "default": 10}
+    assert "limits" not in listing
     fake.profiles = [
-        {"id": "cpu-large", "name": "CPU Large", "cpu_cores": 2, "memory_gib": 12, "per_node": 2},
         {"id": "broken", "name": "", "cpu_cores": 2, "memory_gib": 8, "per_node": 3},
+        {"id": "cpu-large", "name": "CPU Large", "cpu_cores": 2, "memory_gib": 12, "per_node": 2},
     ]
     # Five minutes later the cached limits are refreshed
     delete_cached(nanocolab_limits.LIMITS_KEY)
     listing = client.get("/api/environment/images", headers=admin).get_json()
-    assert [p["id"] for p in listing["profiles"]] == ["cpu-large"]
+    assert [(p["id"], p["default"]) for p in listing["profiles"]] == [("cpu-large", True)]
     refused = _set_workspace(client, admin, sample_challenge).get_json()
     assert refused["code"] == "ERR_INVALID_WORKSPACE_PROFILE"
     assert refused["allowed"] == "CPU Large"
-    saved = _set_workspace(client, admin, sample_challenge, profile_id="cpu-large")
-    assert saved.status_code == 200
-    assert Environment.query.filter_by(stage_id=stage.id).one().memory_gib == 12
+    saved = _set_workspace(client, admin, sample_challenge, profile_id="")
+    assert saved.status_code == 200, saved.get_json()
+    assert Environment.query.filter_by(stage_id=stage.id).one().profile_id == "cpu-large"
+
+
+def test_without_nanocolab_limits_the_catalog_is_unavailable(
+    client, fake, queued, sample_challenge, stage, task, tokens, auth_headers
+):
+    admin = auth_headers(tokens.admin)
+    fake.fail("GET", "/v1/limits", status=503)
+    listing = client.get("/api/environment/images", headers=admin)
+    assert listing.status_code == 503
+    assert listing.get_json()["code"] == "ERR_NANOCOLAB_UNAVAILABLE"
+    refused = _set_workspace(client, admin, sample_challenge)
+    assert refused.status_code == 503
+    assert refused.get_json()["code"] == "ERR_NANOCOLAB_UNAVAILABLE"
+    # An answer without a profile LavBench can show counts as no answer
+    fake.failures.clear()
+    fake.profiles = []
+    assert client.get("/api/environment/images", headers=admin).status_code == 503
+    assert get_cached(nanocolab_limits.LIMITS_KEY) is None
 
 
 def test_image_list_offers_one_python_version_per_minor_and_the_gpus(
@@ -1157,6 +1181,15 @@ def test_idle_shutdown_is_for_test_stages_only(
     assert fake.events[event]["idle_shutdown_seconds"] == 3600
     short = client.put(url, json={"idle_shutdown_seconds": 60}, headers=admin).get_json()
     assert (short["code"], short["min"], short["max"]) == ("ERR_INVALID_IDLE_SHUTDOWN", 15, 1440)
+    # Without nanoColab's limits the range is unknown, so nothing is stored
+    delete_cached(nanocolab_limits.LIMITS_KEY)
+    fake.fail("GET", "/v1/limits", status=503)
+    unknown = client.put(url, json={"idle_shutdown_seconds": 1800}, headers=admin)
+    assert (unknown.status_code, unknown.get_json()["code"]) == (503, "ERR_NANOCOLAB_UNAVAILABLE")
+    shown = client.get(f"/api/challenges/{sample_challenge.id}/environments", headers=admin)
+    assert shown.status_code == 200
+    assert [row["max_attendance"] for row in shown.get_json()["environments"]] == [None]
+    fake.failures.clear()
     saved = client.put(url, json={"idle_shutdown_seconds": 1800}, headers=admin)
     assert saved.get_json()["idle_shutdown_seconds"] == 1800
     assert environment_service.sync_environment(env_id) == "ok"
@@ -3133,13 +3166,15 @@ def test_a_competition_created_without_the_section_gets_the_default_environment(
 
 
 @pytest.mark.real_execution_environment
-@pytest.mark.parametrize("nanocolab", ["unreachable", "absent"])
+@pytest.mark.parametrize("nanocolab", ["unreachable", "no_limits", "absent"])
 def test_a_competition_keeps_an_unchecked_environment_until_nanocolab_checks_it(
     nanocolab, client, fake, queued, monkeypatch, tokens, auth_headers
 ):
     admin = auth_headers(tokens.admin)
     if nanocolab == "unreachable":
         fake.fail("GET", "/v1/images", status=503)
+    elif nanocolab == "no_limits":
+        fake.fail("GET", "/v1/limits", status=503)
     else:
         monkeypatch.setattr(Config, "NANOCOLAB_API_URL", "")
     created = _create(client, admin)
@@ -3154,9 +3189,7 @@ def test_a_competition_keeps_an_unchecked_environment_until_nanocolab_checks_it(
     db.session.commit()
     # Without nanoColab the platform's own problem is the one reported
     missing = (
-        "ERR_ENVIRONMENT_NOT_READY"
-        if nanocolab == "unreachable"
-        else "ERR_NOTEBOOK_MODE_UNAVAILABLE"
+        "ERR_NOTEBOOK_MODE_UNAVAILABLE" if nanocolab == "absent" else "ERR_ENVIRONMENT_NOT_READY"
     )
     assert task.to_dict("admin")["problem_codes"] == [missing]
     if nanocolab == "absent":

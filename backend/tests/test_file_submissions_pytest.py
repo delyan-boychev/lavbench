@@ -834,7 +834,7 @@ def test_jury_downloads_by_alias_while_double_blind(
 
 
 def test_hidden_files_never_ship_or_reach_competitors(
-    client, tokens, csrf_headers, file_task, db_session
+    client, tokens, csrf_headers, file_task, db_session, nanocolab_limits
 ):
     for mode in ("file", "notebook"):
         file_task.evaluation_mode = mode

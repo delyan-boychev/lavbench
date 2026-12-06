@@ -28,9 +28,8 @@ from services.nanocolab_client import (
     repr_digest_sha256,
     url_allowed,
 )
-from services.nanocolab_limits import FALLBACK_LIMITS
 from services.nanocolab_problems import PROBLEM_TO_ERR
-from tests.helpers.environment import fake_lock
+from tests.helpers.environment import LIMITS, fake_lock
 from tests.helpers.nanocolab_fake import (
     ROUTES,
     SPEC,
@@ -90,8 +89,8 @@ def test_the_key_needs_exactly_the_scopes_of_the_calls_it_makes():
     assert needed == REQUIRED_SCOPES
 
 
-def test_fallback_limits_match_the_schema():
-    schema_validator("/components/schemas/LimitsResponse").validate(FALLBACK_LIMITS)
+def test_the_fake_limits_match_the_schema():
+    schema_validator("/components/schemas/LimitsResponse").validate(LIMITS)
 
 
 def test_full_client_flow_matches_the_spec(fake, client, tmp_path):

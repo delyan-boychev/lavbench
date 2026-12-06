@@ -32,7 +32,11 @@ from werkzeug.security import generate_password_hash  # noqa: E402
 
 from app import create_app  # noqa: E402
 from models import Challenge, JuryChallenge, Stage, Submission, Task, User, db  # noqa: E402
-from tests.helpers.environment import TEST_ENVIRONMENT_IMAGE, fake_lock  # noqa: E402
+from tests.helpers.environment import (  # noqa: E402
+    TEST_ENVIRONMENT_IMAGE,
+    cache_limits,
+    fake_lock,
+)
 from utils.auth_utils import generate_token  # noqa: E402
 
 
@@ -81,6 +85,18 @@ def workspaces_on(db_session, monkeypatch):
         db_session.commit()
 
     return turn_on
+
+
+@pytest.fixture
+def nanocolab_limits():
+    """Cache nanoColab's limits, with overrides such as ``assets={"zip_max_bytes": 10}``;
+    nothing reads them before nanoColab sends them."""
+    from services.nanocolab_limits import LIMITS_KEY
+    from utils.cache_utils import delete_cached
+
+    cache_limits()
+    yield cache_limits
+    delete_cached(LIMITS_KEY)
 
 
 @pytest.fixture(autouse=True)
