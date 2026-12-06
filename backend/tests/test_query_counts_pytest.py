@@ -50,3 +50,25 @@ def test_submission_list_query_count_does_not_grow_with_runs(
     assert before <= 10
     _add_runs(sample_competitor, sample_task, 10)
     assert _queries(client, count_queries, url, tokens.competitor) == before
+
+
+def test_my_status_query_count_does_not_grow_with_tasks(
+    client, tokens, sample_task, sample_competitor, redis_flush, count_queries
+):
+    url = f"/api/challenges/{sample_task.challenge_id}/my-status"
+    sample_task.max_submissions_per_period = 3
+    sample_task.submission_period_hours = 1
+    db.session.commit()
+    before = _queries(client, count_queries, url, tokens.competitor)
+    for index in range(5):
+        db.session.add(
+            Task(
+                title=f"Limited {index}",
+                challenge_id=sample_task.challenge_id,
+                stage_id=sample_task.stage_id,
+                max_submissions_per_period=2,
+                submission_period_hours=index + 1,
+            )
+        )
+    db.session.commit()
+    assert _queries(client, count_queries, url, tokens.competitor) == before

@@ -206,7 +206,7 @@ def test_a_killed_run_holds_its_slot_until_its_sandbox_is_gone(
     sandbox_gone, sample_task, sample_competitor, db_session, redis_flush
 ):
     from models import Submission
-    from services.submission_service import _check_active_runs
+    from services.submission_service import active_runs
 
     for attempt in ("a1", "a2"):
         db_session.add(
@@ -225,5 +225,4 @@ def test_a_killed_run_holds_its_slot_until_its_sandbox_is_gone(
     if not sandbox_gone:
         r.set(sandbox_live_key("a1"), "1", ex=600)
         r.set(sandbox_live_key("a2"), "1", ex=600)
-    refused = _check_active_runs(sample_competitor.id, "competitor")
-    assert (refused is None) is sandbox_gone
+    assert active_runs(sample_competitor.id) == (0 if sandbox_gone else 2)

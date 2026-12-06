@@ -141,3 +141,53 @@ def test_query_count_does_not_grow_with_runs_or_tasks(
         _row(sample_competitor, task, "queued", queue_name="cpu_queue")
     assert queries() == before
     assert before <= 12
+
+
+def test_open_task_can_submit(client, tokens, sample_competitor, status_task):
+    (row,) = _status(client, status_task.challenge_id, tokens.competitor).get_json()["tasks"]
+    assert row["can_submit"] is True
+    assert row["blocked"] is None
+
+
+def test_full_daily_limit_blocks_until_midnight(client, tokens, sample_competitor, status_task):
+    for _ in range(5):
+        _row(sample_competitor, status_task)
+
+    (row,) = _status(client, status_task.challenge_id, tokens.competitor).get_json()["tasks"]
+
+    assert row["can_submit"] is False
+    assert row["blocked"] == {
+        "code": "ERR_DAILY_LIMIT_REACHED",
+        "limit": 5,
+        "resets_at": row["resets_at"],
+    }
+
+
+def test_full_rolling_quota_blocks_while_daily_runs_remain(
+    client, tokens, sample_competitor, status_task
+):
+    status_task.max_submissions_per_period = 2
+    status_task.submission_period_hours = 3
+    db.session.commit()
+    _row(sample_competitor, status_task)
+    _row(sample_competitor, status_task)
+
+    (row,) = _status(client, status_task.challenge_id, tokens.competitor).get_json()["tasks"]
+
+    assert row["runs_left_today"] == 3
+    assert row["can_submit"] is False
+    assert row["blocked"] == {
+        "code": "ERR_TASK_LIMIT_REACHED",
+        "limit": 2,
+        "resets_at": row["period_resets_at"],
+    }
+
+
+def test_active_runs_block_every_task(client, tokens, sample_competitor, status_task, monkeypatch):
+    monkeypatch.setattr("config.Config.MAX_ACTIVE_RUNS_PER_USER", 1)
+    _row(sample_competitor, status_task, "queued", queue_name="cpu_queue")
+
+    (row,) = _status(client, status_task.challenge_id, tokens.competitor).get_json()["tasks"]
+
+    assert row["can_submit"] is False
+    assert row["blocked"] == {"code": "ERR_TOO_MANY_ACTIVE_RUNS", "limit": 1, "resets_at": None}
