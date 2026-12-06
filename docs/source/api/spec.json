@@ -192,18 +192,6 @@
             "default": null,
             "title": "Start Time"
           },
-          "status": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Status"
-          },
           "tasks": {
             "description": "The staff-only task fields are null for competitors",
             "items": {
@@ -2404,18 +2392,6 @@
             ],
             "default": null,
             "title": "Start Time"
-          },
-          "status": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Status"
           },
           "tasks": {
             "description": "The staff-only task fields are null for competitors",
@@ -5236,18 +5212,6 @@
             ],
             "default": null,
             "title": "Start Time"
-          },
-          "status": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Status"
           },
           "tasks": {
             "description": "The staff-only task fields are null for competitors",
@@ -8924,18 +8888,6 @@
             "default": null,
             "title": "Start Time"
           },
-          "status": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Status"
-          },
           "tasks": {
             "description": "The staff-only task fields are null for competitors",
             "items": {
@@ -10822,18 +10774,6 @@
             ],
             "default": null,
             "title": "Start Time"
-          },
-          "status": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Status"
           },
           "tasks": {
             "description": "The staff-only task fields are null for competitors",

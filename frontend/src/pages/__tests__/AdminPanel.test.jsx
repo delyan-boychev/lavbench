@@ -439,18 +439,19 @@ describe('AdminPanel – challenge management', () => {
     });
   });
 
-  it('renders challenge badges for all status variants', async () => {
+  it('renders the window badge the server sends, and Archived for an archived competition', async () => {
     const variants = [
-      { is_archived: true, key: 'archived' },
-      { is_frozen: true, key: 'frozen' },
-      { scores_finalized: true, reveal_results: true, key: 'public' },
-      { scores_finalized: true, reveal_results: false, key: 'internal' },
-      { start_time: '2099-01-01T00:00:00Z', key: 'future' },
-      { end_time: '2024-01-01T00:00:00Z', key: 'grading' },
-      { key: 'active' },
+      { is_archived: true, window: { state: 'closed', results: 'pending' }, key: 'Archived' },
+      { window: { state: 'frozen', results: 'pending' }, key: 'Frozen' },
+      { window: { state: 'closed', results: 'published' }, key: 'Results published' },
+      { window: { state: 'closed', results: 'final' }, key: 'Results final' },
+      { window: { state: 'not_started', results: 'pending' }, key: 'Not started' },
+      // The end has passed by this clock, but the server still counts the grace period
+      { end_time: '2024-01-01T00:00:00Z', window: { state: 'grace' }, key: 'Grace period' },
+      { window: { state: 'open', results: 'pending' }, key: 'Open' },
     ];
     const challenges = variants.map((v, i) =>
-      setupChallenge({ ...v, id: i + 1, title: `Challenge ${v.key}` }),
+      setupChallenge({ ...v, id: i + 1, title: `Challenge ${v.key}`, stages: [] }),
     );
     api.get.mockImplementation((url) => {
       if (url.includes('/admin/metrics')) {
@@ -471,7 +472,8 @@ describe('AdminPanel – challenge management', () => {
     });
 
     for (const v of variants) {
-      expect(screen.getByText(`Challenge ${v.key}`)).toBeInTheDocument();
+      const title = screen.getByText(`Challenge ${v.key}`);
+      expect(within(title).getByText(v.key)).toBeInTheDocument();
     }
   });
 
@@ -940,6 +942,7 @@ describe('AdminPanel – finalization', () => {
     title: 'Past Challenge',
     start_time: '2026-01-01T00:00:00Z',
     end_time: '2026-01-15T00:00:00Z',
+    window: { state: 'closed', results: 'pending' },
     tasks: [],
     stages: [],
     is_archived: false,
@@ -992,6 +995,7 @@ describe('AdminPanel – finalization', () => {
           title: 'Stage 1',
           start_time: '2026-01-01T00:00:00Z',
           end_time: '2026-01-10T00:00:00Z',
+          window: { state: 'closed', results: 'pending' },
           is_finalized: true,
           reveal_results: false,
         },
@@ -1056,6 +1060,7 @@ describe('AdminPanel – edit modals', () => {
     title: 'Past Challenge',
     start_time: '2026-01-01T00:00:00Z',
     end_time: '2026-01-15T00:00:00Z',
+    window: { state: 'closed', results: 'pending' },
     tasks: [],
     stages: [],
     is_archived: false,
@@ -1763,6 +1768,7 @@ describe('AdminPanel – handler coverage', () => {
     const pastChallenge = {
       ...baseChallenge,
       end_time: '2024-01-01T00:00:00Z',
+      window: { state: 'closed', results: 'pending' },
       scores_finalized: false,
     };
     api.get.mockImplementation((url) => {

@@ -52,26 +52,6 @@ class Challenge(db.Model):  # type: ignore[misc, name-defined]
             return False
         return bool(utcnow() >= self.start_time)
 
-    @property
-    def is_ended(self) -> bool:
-        if not self.end_time:
-            return False
-        return bool(utcnow() > self.end_time)
-
-    @property
-    def computed_status(self) -> str:
-        if self.is_archived:
-            return "archived"
-        if self.scores_finalized:
-            return "finalized"
-        if not self.is_started:
-            return "not_started"
-        if self.is_frozen:
-            return "frozen"
-        if self.is_ended:
-            return "ended"
-        return "active"
-
     def task_dicts(self, view_role: str) -> list[dict[str, Any]]:
         from services.task_locks import task_locks
 
@@ -106,7 +86,6 @@ class Challenge(db.Model):  # type: ignore[misc, name-defined]
             "is_frozen": self.is_frozen,
             "double_blind": self.double_blind,
             "timezone": self.timezone,
-            "status": self.computed_status,
             "tasks": self.task_dicts(view_role),
             "stages": [s.to_dict(timezone=self.timezone or "UTC") for s in self.stages],  # type: ignore[attr-defined]
             "num_tasks": len(self.tasks),

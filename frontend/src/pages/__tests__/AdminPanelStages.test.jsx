@@ -33,6 +33,7 @@ describe('AdminPanel - Stages and Finalization Actions', () => {
     is_active: true,
     is_archived: false,
     end_time: '2026-06-13T12:00:00Z',
+    window: { state: 'closed', results: 'pending' },
     stages: [
       {
         id: 10,
@@ -41,10 +42,40 @@ describe('AdminPanel - Stages and Finalization Actions', () => {
         start_time: '2026-06-13T10:00:00Z',
         end_time: '2026-06-13T12:00:00Z',
         is_finalized: false,
+        window: { state: 'closed', results: 'pending' },
       },
     ],
     tasks: [],
   };
+
+  /** Render the panel with these challenges as the list API and the context send them. */
+  async function renderWith(challenge) {
+    useApp.mockReturnValue({
+      challenges: [challenge],
+      selectedChallenge: challenge,
+      setSelectedChallengeById: mockSetSelectedChallengeById,
+      fetchChallenges: mockFetchChallenges,
+      showToast: mockShowToast,
+      confirm: mockConfirm,
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((url) =>
+        Promise.resolve({
+          ok: true,
+          json: async () =>
+            url.includes('/challenges') ? { items: [challenge], total: 1, pages: 1 } : {},
+        }),
+      ),
+    );
+    renderWithProviders(<AdminPanel />);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    await vi.waitFor(() => {
+      expect(screen.getByText('Stages in this Competition (1)')).toBeInTheDocument();
+    });
+  }
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -252,21 +283,24 @@ describe('AdminPanel - Stages and Finalization Actions', () => {
     expect(mockShowToast).toHaveBeenCalledWith('Stage finalized successfully!');
   });
 
-  it('disables challenge finalization button if any stage is unfinalized', async () => {
-    renderWithProviders(<AdminPanel />);
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 20));
-    });
+  it('offers the competition Finalize once the server closes it, whatever its stages', async () => {
+    await renderWith(mockStagesChallenge);
 
-    await vi.waitFor(() => {
-      expect(screen.getByText('Stages in this Competition (1)')).toBeInTheDocument();
-    });
-
-    // Since mockStagesChallenge has an unfinalized stage (is_finalized: false),
-    // the "Finalize Challenge" button should be disabled
+    // The server skips test stages and needs no stage finalised; the dialog shows its reason
     const finalizeChallengeBtn = screen.getAllByRole('button', { name: /Finalize/i })[0];
-    expect(finalizeChallengeBtn).toBeDisabled();
-    expect(finalizeChallengeBtn).toHaveAttribute('title', 'All stages must be finalized first');
+    expect(finalizeChallengeBtn).not.toBeDisabled();
+  });
+
+  it('offers no Finalize and shows the grace badge while the server says grace', async () => {
+    const grace = { state: 'grace', results: 'pending' };
+    await renderWith({
+      ...mockStagesChallenge,
+      window: grace,
+      stages: [{ ...mockStagesChallenge.stages[0], window: grace }],
+    });
+
+    expect(screen.queryByRole('button', { name: /Finalize/i })).not.toBeInTheDocument();
+    expect(screen.getAllByText('Grace period')).toHaveLength(2);
   });
 
   it('allows challenge finalization when all stages are finalized', async () => {
@@ -410,10 +444,17 @@ describe('AdminPanel - Stages and Finalization Actions', () => {
     expect(deleteCalls).toHaveLength(0);
   });
 
-  it('renders public stage badge for finalized revealed stage', async () => {
+  it('renders the published-results badge of a finalized revealed stage', async () => {
     const revealedStageChallenge = {
       ...mockStagesChallenge,
-      stages: [{ ...mockStagesChallenge.stages[0], is_finalized: true, reveal_results: true }],
+      stages: [
+        {
+          ...mockStagesChallenge.stages[0],
+          is_finalized: true,
+          reveal_results: true,
+          window: { state: 'closed', results: 'published' },
+        },
+      ],
     };
     vi.stubGlobal(
       'fetch',
@@ -442,6 +483,6 @@ describe('AdminPanel - Stages and Finalization Actions', () => {
     });
 
     // The stage badge should show "public" when finalized and revealed
-    expect(screen.getByText('Public')).toBeInTheDocument();
+    expect(screen.getByText('Results published')).toBeInTheDocument();
   });
 });

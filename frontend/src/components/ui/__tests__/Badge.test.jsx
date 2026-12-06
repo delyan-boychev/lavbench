@@ -43,9 +43,6 @@ describe('Badge Component', () => {
     rerender(<Badge status="evaluating" />);
     expect(screen.getByText('Evaluating')).toBeInTheDocument();
 
-    rerender(<Badge status="active" />);
-    expect(screen.getByText('Active')).toBeInTheDocument();
-
     rerender(<Badge status="admin" />);
     expect(screen.getByText('Admin')).toBeInTheDocument();
   });
