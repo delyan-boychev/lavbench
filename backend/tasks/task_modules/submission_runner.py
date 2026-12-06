@@ -14,6 +14,7 @@ import threading
 import time
 from typing import Any
 
+import redis as redis_lib
 from celery.signals import worker_ready, worker_shutdown
 
 from config import Config
@@ -22,6 +23,7 @@ from services.submission_status import (
     BUILDING_ENV,
     EVALUATING,
     FAILED,
+    GPU_UNAVAILABLE,
     INFRA_FAILURE,
     QUEUED,
     RUNNING,
@@ -533,6 +535,7 @@ def run_notebook_submission(
 
     logs: StreamingLogList | None = None
     status: str = QUEUED
+    gpu_id: str | None = None
 
     # 3. Start evaluation execution
     try:
@@ -644,47 +647,23 @@ def run_notebook_submission(
 
         # Setup environment variables
         env = os.environ.copy()
-        gpu_id = Config.WORKER_GPU_ID or None
-
-        if gpu_required and gpu_id:
-            gpus = [g.strip() for g in gpu_id.split(",") if g.strip()]
-            acquired_gpu = None
-            if gpus:
-                r = get_coordination_client()
-                if r:
-                    gpu_wait_deadline = time.time() + Config.GPU_ACQUISITION_TIMEOUT
-                    logs.append("Waiting for an available GPU device...")
-                    while acquired_gpu is None:
-                        if time.time() > gpu_wait_deadline:
-                            break
-                        for g_id in gpus:
-                            lock_key = f"gpu:lock:{_WORKER_HOSTNAME}:{g_id}"
-                            result = r.set(lock_key, str(submission.id), nx=True, ex=GPU_LOCK_TTL)
-                            if result is not None:
-                                acquired_gpu = g_id
-                                break
-                        if acquired_gpu is None:
-                            time.sleep(1)
-                    if acquired_gpu is None:
-                        err_msg = (
-                            "No GPU device became available within "
-                            f"{Config.GPU_ACQUISITION_TIMEOUT}s — submission aborted."
-                        )
-                        logs.append(err_msg)
-                        update_status(FAILED, INFRA_FAILURE, logs_list=logs)
-                        report_status_to_server(metadata, FAILED, INFRA_FAILURE, logs=logs)
-                        return
-                else:
-                    logs.append("WARNING: Redis unavailable — falling back to count=-1 (all GPUs)")
-            if acquired_gpu:
-                logs.append(f"Acquired GPU device: {acquired_gpu}")
-                submission.gpu_node = f"gpu-worker-device-{acquired_gpu}"
-                gpu_id = acquired_gpu
-            else:
-                submission.gpu_node = env.get("HOSTNAME", "local-worker")
-        else:
-            submission.gpu_node = env.get("HOSTNAME", "local-worker")
-            gpu_id = None
+        submission.gpu_node = env.get("HOSTNAME", "local-worker")
+        if gpu_required:
+            logs.append("Waiting for an available GPU device...")
+            try:
+                gpu_id = _acquire_gpu(submission.id)
+            except GpuUnavailableError as exc:
+                _note_problem("gpu")
+                logger.error("No GPU for submission %s: %s", submission_id, exc)
+                # The cause goes to the worker log; competitors see a neutral line
+                logs.append(
+                    "Error: No GPU device could be allocated for this run. This is a platform "
+                    "problem and does not count toward your submission limit."
+                )
+                update_status(FAILED, INFRA_FAILURE, logs_list=logs, failure=GPU_UNAVAILABLE)
+                return
+            logs.append(f"Acquired GPU device: {gpu_id}")
+            submission.gpu_node = f"gpu-worker-device-{gpu_id}"
 
         # Generate secret results key and write competitor actual code
         import secrets
@@ -840,7 +819,6 @@ def run_notebook_submission(
                 cpu_count=cpu_limit,
                 working_dir="/app",
                 environment=environment,
-                gpu_required=gpu_required,
                 gpu_id=gpu_id,
                 mounts=hf_mounts,
                 attempt_id=attempt_id,
@@ -910,11 +888,8 @@ def run_notebook_submission(
             update_status(FAILED, INFRA_FAILURE, logs_list=logs_list)
         raise
     finally:
-        if "acquired_gpu" in locals() and acquired_gpu is not None:
-            with contextlib.suppress(Exception):
-                r = get_coordination_client()
-                if r:
-                    r.delete(f"gpu:lock:{_WORKER_HOSTNAME}:{acquired_gpu}")
+        if gpu_id is not None:
+            _release_gpu(gpu_id)
         if "temp_dir" in locals() and temp_dir:
             shutil.rmtree(temp_dir, ignore_errors=True)
 
@@ -1096,6 +1071,47 @@ def unregister_worker_spec(sender: Any = None, **kwargs: Any) -> None:
         r.delete(worker_spec_key(name))
     except Exception as e:
         logger.warning("Failed to remove the worker heartbeat: %s", e)
+
+
+class GpuUnavailableError(Exception):
+    """No GPU device of this worker could be locked for a run."""
+
+
+def _gpu_lock_key(device: str) -> str:
+    return f"gpu:lock:{_WORKER_HOSTNAME}:{device}"
+
+
+def _acquire_gpu(submission_id: Any) -> str:
+    """Lock one of this worker's GPU devices for a run, or raise; never hand out every GPU."""
+    devices = [d.strip() for d in Config.WORKER_GPU_ID.split(",") if d.strip()]
+    if not devices:
+        raise GpuUnavailableError("This worker has no GPU devices configured (WORKER_GPU_ID).")
+    r = get_coordination_client()
+    if r is None:
+        raise GpuUnavailableError("The GPU locks in Redis are unavailable.")
+    deadline = time.monotonic() + Config.GPU_ACQUISITION_TIMEOUT
+    try:
+        while True:
+            for device in devices:
+                if r.set(_gpu_lock_key(device), str(submission_id), nx=True, ex=GPU_LOCK_TTL):
+                    return device
+            if time.monotonic() > deadline:
+                raise GpuUnavailableError(
+                    f"No GPU device became available within {Config.GPU_ACQUISITION_TIMEOUT}s."
+                )
+            time.sleep(1)
+    except redis_lib.RedisError as exc:
+        raise GpuUnavailableError("The GPU locks in Redis are unavailable.") from exc
+
+
+def _release_gpu(device: str) -> None:
+    r = get_coordination_client()
+    try:
+        if r is not None:
+            r.delete(_gpu_lock_key(device))
+    except redis_lib.RedisError as exc:
+        # The lock's TTL frees the device later
+        logger.warning("Could not release GPU device %s: %s", device, exc)
 
 
 def _note_problem(code: str) -> None:

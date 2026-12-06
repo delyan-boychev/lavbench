@@ -202,6 +202,9 @@ class TestWatchdogStuckSubmissions:
             ("failed", "metric_missing", "failed", None),
             # A platform failure carries no verdict of the student's code
             ("failed_infra", "timeout", "failed_infra", None),
+            ("failed_infra", "gpu_unavailable", "failed_infra", "gpu_unavailable"),
+            # A platform code never ends a run that counts
+            ("failed", "gpu_unavailable", "failed", None),
         ],
     )
     def test_fallback_keeps_only_a_worker_failure_code(

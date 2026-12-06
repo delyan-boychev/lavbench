@@ -36,16 +36,26 @@ INFRA_FAILURE = "failed_infra"
 FAILURE_DETAILS: tuple[str, ...] = (KILLED, INFRA_FAILURE)
 
 # ── Failure codes ──
-# Why a failed run failed, for a one-line verdict: a worker reports WORKER_FAILURE_CODES, the
-# score step invalid_output, metric_missing, evaluator_error or scoring_error, and
-# failure_code() adds killed and platform
+# Why a failed run failed, for a one-line verdict: a worker reports WORKER_FAILURE_CODES or
+# gpu_unavailable, the score step invalid_output, metric_missing, evaluator_error or
+# scoring_error, and failure_code() adds killed and platform
 EVALUATOR_ERROR = "evaluator_error"
 SCORING_ERROR = "scoring_error"
-# Platform failures that keep their own verdict instead of "platform"
-_PLATFORM_VERDICTS = frozenset({EVALUATOR_ERROR, SCORING_ERROR})
+GPU_UNAVAILABLE = "gpu_unavailable"
 # What a worker may report: never a scoring verdict, which only the server reaches
 WORKER_FAILURE_CODES: tuple[str, ...] = ("timeout", "memory", "runtime_error", "missing_output")
+# What a worker may report with failed_infra: a platform failure, which uses no quota
+_WORKER_PLATFORM_CODES = frozenset({GPU_UNAVAILABLE})
+# Platform failures that keep their own verdict instead of "platform"
+_PLATFORM_VERDICTS = frozenset({EVALUATOR_ERROR, SCORING_ERROR, GPU_UNAVAILABLE})
 _DETAIL_FAILURE_CODES = {KILLED: "killed", INFRA_FAILURE: "platform"}
+
+
+def worker_may_report(code: Any, detailed_status: str | None) -> bool:
+    """Whether a worker may end a failed run with *code*: a platform code only as failed_infra."""
+    if detailed_status == INFRA_FAILURE:
+        return code in _WORKER_PLATFORM_CODES
+    return code in WORKER_FAILURE_CODES
 
 
 def failure_code(
@@ -53,8 +63,9 @@ def failure_code(
 ) -> str | None:
     """The verdict of a failed run: a kill or platform failure, else what was reported.
 
-    A failing evaluator or an unexpected scoring error ends a run as ``failed_infra`` (it
-    uses no quota) but keeps its own verdict, so students and staff see which step failed.
+    A failing evaluator, an unexpected scoring error or a GPU no worker could allocate ends a
+    run as ``failed_infra`` (it uses no quota) but keeps its own verdict, so students and
+    staff see which step failed.
     """
     if status != FAILED:
         return None
