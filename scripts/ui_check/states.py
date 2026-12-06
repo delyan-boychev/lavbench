@@ -10,7 +10,7 @@
     python scripts/ui_check/states.py --out DIR archive-empty  # archive the empty challenge
     python scripts/ui_check/states.py --out DIR finalize-stage # manual points for everyone, the
                                                                # stage final and revealed, and the
-                                                               # challenge ended
+                                                               # challenge ended and its grace over
     python scripts/ui_check/states.py --out DIR finalize       # challenge final and revealed
 
 Each command reads and updates DIR/seed.json, written by seed.py.
@@ -159,8 +159,9 @@ def main() -> None:
             {"reveal_results": True},
         )
         check(code, data, "finalize stage")
-        # The challenge Finalize button and route need the challenge to have ended
-        end = dt.datetime.now(dt.UTC) - dt.timedelta(seconds=30)
+        # The challenge Finalize button and route need the window closed: the end and its grace past
+        grace = challenge["window"]["grace_seconds"]
+        end = dt.datetime.now(dt.UTC) - dt.timedelta(seconds=grace + 30)
         code, data = admin.send(
             "PUT", f"/api/challenges/{cid}", {"end_time": end.strftime("%Y-%m-%dT%H:%M:%SZ")}
         )

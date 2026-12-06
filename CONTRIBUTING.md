@@ -70,7 +70,15 @@ The backend runs on `http://localhost:5001`, the frontend on `http://localhost:5
 - Schema validators go in `backend/schemas/` with Pydantic v2 `BaseModel` classes; use `@api.validate(json=..., resp=Response(...))` decorators on route handlers
 - Every `ERR_*` code must be defined in `DEFAULT_ERROR_MESSAGES` in `backend/utils/error_utils.py` and referenced by at least one `err()` or `SchemaError()` call
 - Tests in `backend/tests/`, one file per route module or service
-- Dev dependencies (pytest, pytest-mock, Faker, etc.) are in `dev-requirements.in` — compile with `pip-compile dev-requirements.in`
+- Dependencies are declared in `requirements.in` (production), `dev-requirements.in` (pytest, mypy, Faker, etc.; constrained by `requirements.txt`) and `evaluator-requirements.in` (the custom-evaluator environment). Their locks pin every package with its sha256 hashes, so pip refuses any download that differs from the lock. After editing an `.in` file, recompile from `backend/`, production first:
+
+  ```bash
+  pip-compile --allow-unsafe --generate-hashes --output-file=requirements.txt --strip-extras requirements.in
+  pip-compile --allow-unsafe --generate-hashes --output-file=dev-requirements.txt --strip-extras dev-requirements.in
+  pip-compile --allow-unsafe --generate-hashes --output-file=evaluator-requirements.txt --strip-extras evaluator-requirements.in
+  ```
+
+  A hashed lock turns on pip's hash-checking mode for its whole `pip install` call, so install it only together with other hashed locks.
 - Use pytest fixtures from `backend/config/conftest.py` for common setups
 - New routes go in `backend/routes/`, new schemas go in `backend/schemas/`, register blueprints in `backend/app.py`
 - Security-sensitive code must include rate limiting and auth checks
