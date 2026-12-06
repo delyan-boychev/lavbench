@@ -17,7 +17,7 @@ from sqlalchemy import and_, func, or_
 
 from config import Config
 from models import Challenge, Environment, Stage, Submission, Task, db
-from models.base import uuid7
+from models.base import new_id
 from models.submission import ORIGINS
 from services.contest_rules import CLOSED, FROZEN, NOT_STARTED, is_selectable, window_state
 from services.execution import notebook_runner
@@ -355,7 +355,7 @@ def _add_queued_submission(
     origin: str,
 ) -> Submission:
     submission = Submission(
-        id=uuid7(),
+        id=new_id(),
         origin=origin,
         user_id=user_id,
         challenge_id=challenge.id,

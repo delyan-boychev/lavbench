@@ -5,7 +5,7 @@ import json
 import logging
 from typing import Any
 
-from models.base import GUID, db, decrypt_field, encrypt_field, uuid7
+from models.base import GUID, db, decrypt_field, encrypt_field, new_id
 from models.naming import generate_pseudonym
 
 logger = logging.getLogger(__name__)
@@ -24,7 +24,7 @@ class User(db.Model):  # type: ignore[misc, name-defined]
         ),
     )
 
-    id = db.Column(GUID, primary_key=True, default=uuid7)
+    id = db.Column(GUID, primary_key=True, default=new_id)
     username = db.Column(db.String(100), unique=True, nullable=False)
     email = db.Column(db.String(255), unique=False, nullable=True)
     password_hash = db.Column(db.String(255), nullable=False)

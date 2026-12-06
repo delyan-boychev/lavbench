@@ -455,3 +455,22 @@ def test_a_task_without_a_folder_gets_the_first_free_one(db_session, sample_chal
     db_session.flush()
     assert (first.folder_name, second.folder_name) == ("spam-filter-2", "spam-filter-4")
     assert chosen.folder_name == "spam-filter-3"
+
+
+def test_a_new_row_keeps_its_identity_key_once_loaded_again(db_session, sample_challenge):
+    """A new id has the type GUID loads, so a later flush never sees a primary key switch."""
+    from sqlalchemy import inspect
+
+    stage = Stage(
+        title="Round 1",
+        challenge_id=sample_challenge.id,
+        stage_number=1,
+        start_time=utcnow(),
+        end_time=utcnow() + timedelta(hours=1),
+    )
+    db_session.add(stage)
+    db_session.commit()
+    key = inspect(stage).key
+    db_session.expire(stage)
+    assert isinstance(stage.id, str)
+    assert key == (Stage, (stage.id,), None)

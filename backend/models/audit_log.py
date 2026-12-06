@@ -2,14 +2,14 @@
 
 from typing import Any, ClassVar
 
-from models.base import GUID, db, uuid7
+from models.base import GUID, db, new_id
 from utils.dates import utcnow
 
 
 class AuditLog(db.Model):  # type: ignore[misc, name-defined]
     __tablename__ = "audit_logs"
 
-    id = db.Column(GUID, primary_key=True, default=uuid7)
+    id = db.Column(GUID, primary_key=True, default=new_id)
     admin_id = db.Column(
         GUID, db.ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )

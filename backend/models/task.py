@@ -7,7 +7,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from models.base import GUID, db, uuid7
+from models.base import GUID, db, new_id
 from utils.files import task_file_visibility
 from utils.text import task_folder_name
 
@@ -22,7 +22,7 @@ DEFAULT_PUBLIC_EVAL_PERCENTAGE = 30
 class Task(db.Model):  # type: ignore[misc, name-defined]
     __tablename__ = "tasks"
 
-    id = db.Column(GUID, primary_key=True, default=uuid7)
+    id = db.Column(GUID, primary_key=True, default=new_id)
     challenge_id = db.Column(
         GUID, db.ForeignKey("challenges.id", ondelete="CASCADE"), nullable=False, index=True
     )

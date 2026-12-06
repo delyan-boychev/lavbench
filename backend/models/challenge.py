@@ -2,14 +2,14 @@
 
 from typing import Any
 
-from models.base import GUID, db, uuid7
+from models.base import GUID, db, new_id
 from utils.dates import to_tz_iso, utcnow
 
 
 class Challenge(db.Model):  # type: ignore[misc, name-defined]
     __tablename__ = "challenges"
 
-    id = db.Column(GUID, primary_key=True, default=uuid7)
+    id = db.Column(GUID, primary_key=True, default=new_id)
     title = db.Column(db.String(255), nullable=False)
     description = db.Column(db.Text, nullable=True)
 

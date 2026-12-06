@@ -9,7 +9,7 @@ import uuid
 from typing import Any
 
 from config import Config
-from models.base import GUID, db, uuid7
+from models.base import GUID, db, new_id
 from services.submission_status import failure_code
 from utils.dates import utcnow
 from utils.score_visibility import can_view_private_scores
@@ -58,7 +58,7 @@ class Submission(db.Model):  # type: ignore[misc, name-defined]
         ),
     )
 
-    id = db.Column(GUID, primary_key=True, default=uuid7)
+    id = db.Column(GUID, primary_key=True, default=new_id)
     user_id = db.Column(GUID, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     challenge_id = db.Column(
         GUID, db.ForeignKey("challenges.id", ondelete="CASCADE"), nullable=False

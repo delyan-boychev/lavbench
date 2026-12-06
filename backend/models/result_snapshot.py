@@ -1,6 +1,6 @@
 """The official ranking stored when results are finalised or their points change."""
 
-from models.base import GUID, db, uuid7
+from models.base import GUID, db, new_id
 from utils.dates import utcnow
 
 
@@ -10,7 +10,7 @@ class ResultSnapshot(db.Model):  # type: ignore[misc, name-defined]
         db.UniqueConstraint("challenge_id", "stage_id", "created_at", name="uq_result_snapshot"),
     )
 
-    id = db.Column(GUID, primary_key=True, default=uuid7)
+    id = db.Column(GUID, primary_key=True, default=new_id)
     challenge_id = db.Column(
         GUID, db.ForeignKey("challenges.id", ondelete="CASCADE"), nullable=False, index=True
     )

@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from models.base import GUID, db, uuid7
+from models.base import GUID, db, new_id
 from utils.dates import utcnow
 
 # A new competition's setting: workspaces off and a choice nanoColab has not checked yet
@@ -68,7 +68,7 @@ class Environment(db.Model):  # type: ignore[misc, name-defined]
         ),
     )
 
-    id = db.Column(GUID, primary_key=True, default=uuid7)
+    id = db.Column(GUID, primary_key=True, default=new_id)
     stage_id = db.Column(
         GUID, db.ForeignKey("stages.id", ondelete="CASCADE"), nullable=True, unique=True
     )
@@ -150,7 +150,7 @@ class Workspace(db.Model):  # type: ignore[misc, name-defined]
         db.UniqueConstraint("environment_id", "user_id", name="uq_workspace_environment_user"),
     )
 
-    id = db.Column(GUID, primary_key=True, default=uuid7)
+    id = db.Column(GUID, primary_key=True, default=new_id)
     environment_id = db.Column(
         GUID, db.ForeignKey("environments.id", ondelete="CASCADE"), nullable=False, index=True
     )
