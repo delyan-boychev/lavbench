@@ -38,6 +38,8 @@ from services.contest_rules import (
     attach_windows,
     counted_run,
     counted_run_order,
+    points_editable,
+    points_reason_required,
     ranked_by_points,
     ranking_key,
     submission_deadline,
@@ -395,6 +397,9 @@ class Audience:
     jury_alias: bool
     show_alias: bool
     windows: str
+    # Staff only: the tasks whose points may still change, and whether a change needs a reason
+    editable_task_ids: tuple[str, ...]
+    points_reason_required: bool
 
     @property
     def key(self) -> str:
@@ -442,11 +447,12 @@ def leaderboard_audience(
 
     windows = {"": window_state(challenge, None, now).to_dict(role)}
     windows.update({str(t.id): task_window(t, challenge, now).to_dict(role) for t in tasks})
-    if role == "competitor":
+    staff = role != "competitor"
+    if staff:
+        points = tuple(str(t.id) for t in tasks)
+    else:
         windows[""] = attach_windows({}, challenge, role, now)["window"]
         points = tuple(str(t.id) for t in tasks if private_scores_revealed(challenge, stage_of(t)))
-    else:
-        points = tuple(str(t.id) for t in tasks)
     return Audience(
         role=role,
         task_ids=tuple(str(t.id) for t in tasks),
@@ -463,6 +469,10 @@ def leaderboard_audience(
         jury_alias=role == "jury" and jury_sees_alias(challenge, now),
         show_alias=shows_alias(role, challenge, now),
         windows=json.dumps(windows, sort_keys=True),
+        editable_task_ids=tuple(
+            str(t.id) for t in tasks if staff and points_editable(challenge, stage_of(t))
+        ),
+        points_reason_required=staff and points_reason_required(challenge),
     )
 
 
@@ -590,23 +600,38 @@ def _task_points(entry: dict[str, Any], tid: str) -> float:
     return float(manual_points.get(tid) or 0)
 
 
+def _view_sums(entry: dict[str, Any], tids: list[str]) -> dict[str, Any]:
+    """A row's summed public and private scores and points over a view's tasks."""
+    task_scores = entry.get("task_scores", {})
+    private = [
+        float(score)
+        for score in ((task_scores.get(tid) or {}).get("private_score") for tid in tids)
+        if score is not None
+    ]
+    public = [s for s in (_task_score(entry, tid) for tid in tids) if s is not None]
+    return {
+        "public_score": sum(public) if public else None,
+        "private_score": sum(private) if private else None,
+        "total_points": round(sum(_task_points(entry, tid) for tid in tids), 2),
+    }
+
+
 def _view_ranking(
     entries: list[dict[str, Any]], tids: list[str], by_points: bool
 ) -> list[dict[str, Any]]:
-    """The competitor rows of a stage or task view in ranking order, with their ranks: the one
-    ranking key on the view's summed public scores, else its points."""
+    """The competitor rows of a stage or task view in ranking order, with their ranks and sums:
+    the one ranking key on the view's summed public scores, else its points."""
     rows: list[dict[str, Any]] = []
     for index, entry in enumerate(entries):
         if entry.get("is_baseline_entry"):
             continue
-        scores = [s for s in (_task_score(entry, tid) for tid in tids) if s is not None]
+        sums = _view_sums(entry, tids)
         rows.append(
             {
+                **sums,
                 "index": index,
                 "user": entry.get("user"),
-                "public_score": sum(scores) if scores else None,
-                "total_points": round(sum(_task_points(entry, tid) for tid in tids), 2),
-                "has_submitted": bool(scores),
+                "has_submitted": sums["public_score"] is not None,
             }
         )
     rows.sort(key=lambda row: ranking_key(row, by_points, _shown_name(entries[row["index"]])))
@@ -659,7 +684,11 @@ def _compute_stage_ranks(
     for sid in stage_ids:
         ranking = _view_ranking(entries, stage_tasks.get(sid, []), sid in points_stage_ids)
         for row in ranking:
-            entries[row["index"]].setdefault("stage_ranks", {})[sid] = row["rank"]
+            entry = entries[row["index"]]
+            entry.setdefault("stage_ranks", {})[sid] = row["rank"]
+            entry.setdefault("stage_scores", {})[sid] = {
+                key: row[key] for key in ("public_score", "private_score", "total_points")
+            }
         for entry in entries:
             if entry.get("is_baseline_entry"):
                 entry.setdefault("stage_ranks", {})[sid] = None
@@ -764,17 +793,20 @@ def _ranked_rows(
 
 
 def _view_columns(rows: list[dict[str, Any]], view: str, audience: Audience) -> dict[str, bool]:
-    """Whether a view has private scores or points to show, across all its pages."""
+    """Whether a view shows private scores and points, across all its pages: a task view shows
+    the points its audience may see, a summed view the points someone holds."""
     if view in audience.task_ids:
-        private = any(
-            (row.get("task_scores", {}).get(view) or {}).get("private_score") is not None
-            for row in rows
-        )
-    else:
-        private = any(row.get("private_score") is not None for row in rows)
+        scores = [row.get("task_scores", {}).get(view) or {} for row in rows]
+        return {
+            "has_private_scores": any(s.get("private_score") is not None for s in scores),
+            "has_points": view in audience.points_task_ids,
+        }
+    sums = rows
+    if view != OVERALL_VIEW:
+        sums = [(row.get("stage_scores") or {}).get(view) or {} for row in rows]
     return {
-        "has_private_scores": private,
-        "has_points": any((row.get("total_points") or 0) > 0 for row in rows),
+        "has_private_scores": any(s.get("private_score") is not None for s in sums),
+        "has_points": any((s.get("total_points") or 0) > 0 for s in sums),
     }
 
 
@@ -805,6 +837,12 @@ def build_board(challenge: Challenge, version: int, audience: Audience) -> dict[
     )
     metric_name, is_normalized = _metric(all_tasks)
     windows = json.loads(audience.windows)
+    staff_fields: dict[str, Any] = {}
+    if audience.role != "competitor":
+        staff_fields = {
+            "editable_task_ids": list(audience.editable_task_ids),
+            "points_reason_required": audience.points_reason_required,
+        }
     header = LeaderboardHeader(
         challenge_id=challenge.id,
         challenge_title=challenge.title,
@@ -829,6 +867,7 @@ def build_board(challenge: Challenge, version: int, audience: Audience) -> dict[
             for t in tasks
         ],
         participants=sum(1 for row in rows if not row.get("is_baseline_entry")),
+        **staff_fields,
     )
     # Unset fields stay out, so a row carries only what its audience may see
     board = {"head": header.model_dump_json(exclude_unset=True).encode()}
