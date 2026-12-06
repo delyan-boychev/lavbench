@@ -219,12 +219,16 @@ class TestBuildWaitBudget:
         assert build_wait_budget(1200, 100, 1000) == 0
         assert build_wait_budget(5000, 0, 60) == 900
 
-    def test_the_runner_passes_the_budget_from_the_dispatched_soft_limit(self):
-        from tasks.task_modules.submission_runner import _soft_time_limit
+    def test_the_runner_reads_the_dispatched_limits(self):
+        from config import Config
+        from tasks.task_modules.submission_runner import _time_limits
 
-        request = type("R", (), {"timelimit": (1700, 1400)})()
-        assert _soft_time_limit(type("T", (), {"request": request})()) == 1400
-        assert _soft_time_limit(None) > 0
+        request = type("R", (), {"timelimit": [1700, 1400]})()
+        assert _time_limits(type("T", (), {"request": request})()) == (1700, 1400)
+        assert _time_limits(None) == (
+            Config.CELERY_TASK_TIME_LIMIT,
+            Config.CELERY_TASK_SOFT_TIME_LIMIT,
+        )
 
     def test_a_build_wait_longer_than_the_soft_limit_is_bounded(self, capsys):
         from config import _bounded_build_wait
