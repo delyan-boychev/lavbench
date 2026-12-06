@@ -9,10 +9,9 @@ from flask import Blueprint, request
 from flask import Response as FlaskResponse
 from spectree import Response
 
-from models import AuditLog, Challenge, Submission, Task, User, db
+from models import AuditLog, Challenge, Stage, Submission, Task, User, db
 from schemas.leaderboard import ManualPointsSchema
 from schemas.responses import ErrorResponse, LeaderboardResponse, ManualPointsResponse
-from services.contest_rules import points_editable, points_reason_required
 from services.leaderboard_service import (
     LEADERBOARD_MAX_PER_PAGE,
     LEADERBOARD_PER_PAGE,
@@ -126,7 +125,7 @@ def save_manual_points(
     """Save manual points for a user in a challenge (admin or jury); each change is audited."""
     challenge = db.get_or_404(Challenge, challenge_id)
 
-    if not points_editable(challenge, None):
+    if challenge.scores_finalized and challenge.reveal_results:
         return err("ERR_EDITING_BLOCKED", 400)
 
     points_dict = json.points
@@ -141,7 +140,7 @@ def save_manual_points(
         return err("ERR_USER_NOT_FOUND", 404)
     user_id = user.id
 
-    if points_reason_required(challenge) and not reason:
+    if challenge.scores_finalized and not reason:
         return err("ERR_REASON_REQUIRED", 400)
 
     validated_points = {}
@@ -158,13 +157,15 @@ def save_manual_points(
         pts = v
 
         task = db.session.get(Task, task_id)
-        if task and not points_editable(challenge, task.stage):
-            return err(
-                "ERR_EDITING_BLOCKED",
-                400,
-                message=f"Cannot modify manual points for task {task.title} "
-                f"because the stage is finalized and revealed.",
-            )
+        if task and task.stage_id:
+            stage = db.session.get(Stage, task.stage_id)
+            if stage and stage.is_finalized and stage.reveal_results:
+                return err(
+                    "ERR_EDITING_BLOCKED",
+                    400,
+                    message=f"Cannot modify manual points for task {task.title} "
+                    f"because the stage is finalized and revealed.",
+                )
 
         total_count = Submission.query.filter_by(user_id=user_id, task_id=task_id).count()
         if total_count == 0:

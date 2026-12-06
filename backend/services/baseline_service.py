@@ -15,8 +15,8 @@ from services.file_submission import SubmissionFiles, baseline_files
 from services.submission_service import create_submission, extract_code_from_notebook
 from services.submission_status import (
     COMPLETED,
-    EVALUATOR_ERROR,
     INFRA_FAILURE,
+    NON_RETRYABLE_PLATFORM_CODES,
     TERMINAL_STATUSES,
 )
 
@@ -214,8 +214,8 @@ def _needs_rerun(submission: Submission, task: Task) -> bool:
     """Whether a failed baseline run was a platform failure that a new run may avoid."""
     return (
         submission.detailed_status == INFRA_FAILURE
-        # A failing evaluator fails every run the same way until it is replaced
-        and submission.failure_code != EVALUATOR_ERROR
+        # A failing evaluator or scorer fails every run the same way until it is fixed
+        and submission.failure_code not in NON_RETRYABLE_PLATFORM_CODES
         and submission.infra_retry_count < MAX_BASELINE_INFRA_RETRIES
         # A refused enqueue sent nothing: the broker is down; saving the task queues it again
         and submission.celery_task_id is not None

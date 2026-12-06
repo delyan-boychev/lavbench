@@ -236,18 +236,6 @@ def ranked_by_points(view_role: str, challenge: Challenge, stage: Stage | None =
     return private_scores_revealed(challenge, stage)
 
 
-def points_editable(challenge: Challenge, stage: Stage | None) -> bool:
-    """Whether staff may still change a task's manual points: not once its results are public."""
-    if challenge.scores_finalized and challenge.reveal_results:
-        return False
-    return not (stage is not None and stage.is_finalized and stage.reveal_results)
-
-
-def points_reason_required(challenge: Challenge) -> bool:
-    """Whether a change of manual points needs a reason: after the competition is finalised."""
-    return bool(challenge.scores_finalized)
-
-
 def holds_rank(entry: dict[str, Any], has_score: bool, points: float = 0) -> bool:
     """Return whether a row takes a rank: a scored run, or points on a tab ranked by points."""
     return not entry.get("is_baseline_entry") and (has_score or points > 0)

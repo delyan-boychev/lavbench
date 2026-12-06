@@ -32,12 +32,15 @@ export default function LeaderboardTable({
   const isFinalized = challenge?.scores_finalized;
   const tasks = board?.tasks || [];
   const metric = board?.metric_name || challenge?.metric_name || 'Score';
+  const isAdmin = currentUser?.role === 'admin';
   const isJury = currentUser?.role === 'jury';
+  const isJuryOrAdmin = isAdmin || isJury;
 
   const isCompetitor = currentUser?.role === 'competitor';
 
   const challengeStages = challenge?.stages;
   const [expandedUserIds, setExpandedUserIds] = useState(new Set());
+  const revealResults = challenge?.reveal_results;
 
   const savePointsMutation = useSaveManualPoints();
 
@@ -68,10 +71,9 @@ export default function LeaderboardTable({
     setScoringModalOpen(true);
   };
 
-  const editableTaskIds = useMemo(
-    () => new Set((board?.editable_task_ids || []).map(String)),
-    [board?.editable_task_ids],
-  );
+  const isReasonMandatory = React.useMemo(() => {
+    return !!challenge?.scores_finalized;
+  }, [challenge]);
 
   const handleSavePointsSubmit = async (e) => {
     e.preventDefault();
@@ -79,7 +81,7 @@ export default function LeaderboardTable({
     const pts = parsePoints(scoringPoints);
     const errors = /** @type {Record<string, string>} */ ({});
     if (pts === null) errors.points = t('leaderboard.save_points_error');
-    if (board?.points_reason_required && !scoringReason.trim()) {
+    if (isReasonMandatory && !scoringReason.trim()) {
       errors.reason = t('leaderboard.reason_required_error', 'Justification reason is required.');
     }
     setScoringErrors(errors);
@@ -194,16 +196,42 @@ export default function LeaderboardTable({
   // Calculate Sub-column visibility rules
   const showPublicCols = true;
 
-  // The API says whether the whole view shows these columns; it nulls what this viewer may not see
-  const showPrivateCols = !!board?.has_private_scores;
-  const showPointsCols = !!board?.has_points;
+  // The API says whether the whole view, not only this page, has these columns to show
+  const hasPrivateData = !!board?.has_private_scores;
+  const hasPointsData = !!board?.has_points;
 
+  // Determine if current stage tab has its own reveal
   const activeStage = isStageTab ? visibleStages.find((st) => st.id === activeTab) : null;
+  const stageRevealed = activeStage && activeStage.is_finalized && activeStage.reveal_results;
+
+  // Any revealed stage makes private/points columns relevant in the general tab too
+  const anyStageRevealed = visibleStages.some((st) => st.is_finalized && st.reveal_results);
+
+  // The API nulls every private score this viewer may not see (one rule, on the
+  // server), so the private columns simply follow the data
+  const showPrivateCols = hasPrivateData;
+  const showPointsCols =
+    (isJuryOrAdmin ||
+      (isFinalized && revealResults) ||
+      (!isJuryOrAdmin &&
+        !isFinalized &&
+        (stageRevealed || (activeTab === 'general' && anyStageRevealed)))) &&
+    hasPointsData;
+
+  // Per-task tab visibility: check the specific task's stage reveal status
   const activeTaskForPerTab =
     !isStageTab && activeTab !== 'general' ? tasks.find((t) => t.id === activeTab) : null;
   const taskStage = activeTaskForPerTab?.stage_id
     ? challengeStages?.find((st) => st.id === activeTaskForPerTab.stage_id)
     : null;
+  const taskStageRevealed = taskStage?.is_finalized && taskStage?.reveal_results;
+
+  const perTaskShowPrivateCols = !!activeTaskForPerTab && hasPrivateData;
+
+  const perTaskShowPointsCols =
+    isJuryOrAdmin ||
+    (isFinalized && revealResults) ||
+    (!isJuryOrAdmin && !isFinalized && taskStageRevealed);
 
   const renderRow = (entry, key) => (
     <Row
@@ -227,9 +255,10 @@ export default function LeaderboardTable({
       showPublicCols={showPublicCols}
       showPrivateCols={showPrivateCols}
       showPointsCols={showPointsCols}
+      perTaskShowPrivateCols={perTaskShowPrivateCols}
+      perTaskShowPointsCols={perTaskShowPointsCols}
       activeTab={activeTab}
-      isStageTab={isStageTab}
-      editableTaskIds={editableTaskIds}
+      challenge={challenge}
       onEditPoints={handleEditPoints}
     />
   );
@@ -434,12 +463,12 @@ export default function LeaderboardTable({
                           {t('leaderboard.public_score')}
                         </th>
                       )}
-                      {showPrivateCols && (
+                      {perTaskShowPrivateCols && (
                         <th className="px-4 py-3 text-right text-emerald-400 text-[10px] font-bold whitespace-nowrap">
                           {t('leaderboard.private_score')}
                         </th>
                       )}
-                      {showPointsCols && (
+                      {perTaskShowPointsCols && (
                         <th className="px-4 py-3 text-right text-amber-400 text-[10px] font-bold whitespace-nowrap">
                           {t('leaderboard.manual_points')}
                         </th>
@@ -596,7 +625,7 @@ export default function LeaderboardTable({
           </div>
 
           {/* Reason Input (only shown when mandatory after finalization) */}
-          {board?.points_reason_required && (
+          {isReasonMandatory && (
             <div className="flex flex-col gap-1.5">
               <label
                 htmlFor={`${scoringFormId}-reason`}

@@ -4692,12 +4692,6 @@ export interface components {
              */
             challenge_title: string | null;
             /**
-             * Editable Task Ids
-             * @description Staff only: the tasks whose manual points may still change
-             * @default null
-             */
-            editable_task_ids: string[] | null;
-            /**
              * Has Points
              * @default false
              */
@@ -4741,12 +4735,6 @@ export interface components {
             participants: number;
             /** Per Page */
             per_page: number;
-            /**
-             * Points Reason Required
-             * @description Staff only: whether a change of manual points needs a reason
-             * @default null
-             */
-            points_reason_required: boolean | null;
             /**
              * Reveal Results
              * @default true
@@ -4806,14 +4794,6 @@ export interface components {
              */
             stage_ranks: {
                 [key: string]: number | null;
-            };
-            /**
-             * Stage Scores
-             * @description Per stage: the row's summed scores and points over the stage's tasks
-             * @default {}
-             */
-            stage_scores: {
-                [key: string]: components["schemas"]["LeaderboardResponse.cc8acb7.LeaderboardViewSums"];
             };
             /**
              * Task Ranks
@@ -4919,24 +4899,6 @@ export interface components {
              */
             surname: string | null;
         };
-        /** LeaderboardViewSums */
-        "LeaderboardResponse.cc8acb7.LeaderboardViewSums": {
-            /**
-             * Private Score
-             * @default null
-             */
-            private_score: number | null;
-            /**
-             * Public Score
-             * @default null
-             */
-            public_score: number | null;
-            /**
-             * Total Points
-             * @default 0
-             */
-            total_points: number;
-        };
         /**
          * OwnLeaderboardRow
          * @description The competitor's own row in this view, and the page that lists it.
@@ -4997,14 +4959,6 @@ export interface components {
              */
             stage_ranks: {
                 [key: string]: number | null;
-            };
-            /**
-             * Stage Scores
-             * @description Per stage: the row's summed scores and points over the stage's tasks
-             * @default {}
-             */
-            stage_scores: {
-                [key: string]: components["schemas"]["LeaderboardResponse.cc8acb7.LeaderboardViewSums"];
             };
             /**
              * Task Ranks

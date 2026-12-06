@@ -42,9 +42,6 @@ function Board({
   pages = 1,
   onPageChange = () => {},
   initialTab = 'general',
-  hasPoints = undefined,
-  editableTaskIds = tasks.map((task) => task.id),
-  pointsReasonRequired = false,
   ...props
 }) {
   const [tab, setTab] = React.useState(initialTab);
@@ -61,9 +58,7 @@ function Board({
         e.private_score != null ||
         Object.values(e.task_scores || {}).some((score) => score?.private_score != null),
     ),
-    has_points: hasPoints ?? data.some((e) => e.total_points > 0),
-    editable_task_ids: editableTaskIds,
-    points_reason_required: pointsReasonRequired,
+    has_points: data.some((e) => e.total_points > 0),
     total: data.length,
     page,
     pages,
@@ -709,7 +704,7 @@ describe('LeaderboardTable Component', () => {
       },
     ];
 
-    function openGrading(challengeOverrides = {}, boardProps = {}) {
+    function openGrading(challengeOverrides = {}) {
       useAuth.mockReturnValue({ currentUser: { id: 1, role: 'jury' } });
       const challenge = {
         id: 12,
@@ -720,7 +715,7 @@ describe('LeaderboardTable Component', () => {
         ...challengeOverrides,
       };
       renderWithProviders(
-        <Board data={data} tasks={tasks} challenge={challenge} loading={false} {...boardProps} />,
+        <Board data={data} tasks={tasks} challenge={challenge} loading={false} />,
       );
       fireEvent.click(screen.getByTitle('Toggle details'));
       fireEvent.click(screen.getByRole('button', { name: /0 pts/i }));
@@ -746,8 +741,8 @@ describe('LeaderboardTable Component', () => {
       expect(pointsInput).not.toHaveAttribute('aria-invalid');
     });
 
-    it('requires a reason under the field when the board says so', async () => {
-      openGrading({}, { pointsReasonRequired: true });
+    it('requires a reason under the field once the scores are final', async () => {
+      openGrading({ scores_finalized: true });
       fireEvent.change(screen.getByLabelText('Enter points (e.g. 10.5)'), {
         target: { value: '40' },
       });
@@ -760,22 +755,6 @@ describe('LeaderboardTable Component', () => {
       expect(reason).toHaveAttribute('aria-invalid', 'true');
       expect(mockShowToast).not.toHaveBeenCalled();
       expect(ChallengeService.saveManualPoints).not.toHaveBeenCalled();
-    });
-
-    it('offers no edit for a task whose points the board says are final', () => {
-      useAuth.mockReturnValue({ currentUser: { id: 1, role: 'jury' } });
-      renderWithProviders(
-        <Board
-          data={data}
-          tasks={tasks}
-          challenge={{ id: 12, scores_finalized: false, double_blind: false }}
-          loading={false}
-          editableTaskIds={[]}
-        />,
-      );
-      fireEvent.click(screen.getByTitle('Toggle details'));
-      expect(screen.queryByRole('button', { name: /0 pts/i })).not.toBeInTheDocument();
-      expect(screen.getByText('0 pts')).toBeInTheDocument();
     });
 
     it('saves when Enter is pressed in the points field', async () => {
@@ -848,55 +827,6 @@ describe('LeaderboardTable Component', () => {
       'bg-indigo-600/20',
     );
   });
-  it('shows the stage sums the API sends on a stage tab', () => {
-    useAuth.mockReturnValue({ currentUser: { id: 1, role: 'admin' } });
-    const challenge = {
-      id: 12,
-      scores_finalized: false,
-      stages: [{ id: 's1', stage_number: 1, title: 'Round', window: { state: 'open' } }],
-    };
-    const tasks = [
-      { id: 10, title: 'In stage', stage_id: 's1' },
-      { id: 20, title: 'Elsewhere', stage_id: null },
-    ];
-    const row = {
-      rank: 1,
-      public_score: 1.25,
-      total_points: 30,
-      user: { id: 1, username: 'user1', name: 'User', surname: 'One', manual_points: {} },
-      task_scores: { 10: { public_score: 0.5 }, 20: { public_score: 0.75 } },
-      stage_ranks: { s1: 1 },
-      stage_scores: { s1: { public_score: 0.4321, private_score: null, total_points: 12 } },
-    };
-    renderWithProviders(
-      <Board data={[row]} tasks={tasks} challenge={challenge} loading={false} initialTab="s1" />,
-    );
-    expect(screen.getByText('0.4321')).toBeInTheDocument();
-    expect(screen.getByText('12 pts')).toBeInTheDocument();
-  });
-
-  it('shows a points column on a task tab only when the board has one', () => {
-    useAuth.mockReturnValue({ currentUser: { id: 1, role: 'admin' } });
-    const tasks = [{ id: 10, title: 'Task 1' }];
-    const row = {
-      rank: 1,
-      public_score: 0.5,
-      user: { id: 1, username: 'user1', manual_points: {} },
-      task_scores: { 10: { public_score: 0.5 } },
-      task_ranks: { 10: 1 },
-    };
-    const challenge = { id: 12, scores_finalized: false };
-    const { unmount } = renderWithProviders(
-      <Board data={[row]} tasks={tasks} challenge={challenge} initialTab={10} hasPoints />,
-    );
-    expect(screen.getByRole('columnheader', { name: 'Points' })).toBeInTheDocument();
-    unmount();
-    renderWithProviders(
-      <Board data={[row]} tasks={tasks} challenge={challenge} initialTab={10} hasPoints={false} />,
-    );
-    expect(screen.queryByRole('columnheader', { name: 'Points' })).not.toBeInTheDocument();
-  });
-
   describe('pages', () => {
     const challenge = { id: 12, scores_finalized: false, double_blind: true };
     const tasks = [{ id: 10, title: 'Task 1' }];

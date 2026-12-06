@@ -46,8 +46,10 @@ GPU_UNAVAILABLE = "gpu_unavailable"
 WORKER_FAILURE_CODES: tuple[str, ...] = ("timeout", "memory", "runtime_error", "missing_output")
 # What a worker may report with failed_infra: a platform failure, which uses no quota
 _WORKER_PLATFORM_CODES = frozenset({GPU_UNAVAILABLE})
+# Platform failures of the server's scoring: a new run of the same output fails the same way
+NON_RETRYABLE_PLATFORM_CODES = frozenset({EVALUATOR_ERROR, SCORING_ERROR})
 # Platform failures that keep their own verdict instead of "platform"
-_PLATFORM_VERDICTS = frozenset({EVALUATOR_ERROR, SCORING_ERROR, GPU_UNAVAILABLE})
+_PLATFORM_VERDICTS = NON_RETRYABLE_PLATFORM_CODES | _WORKER_PLATFORM_CODES
 _DETAIL_FAILURE_CODES = {KILLED: "killed", INFRA_FAILURE: "platform"}
 
 

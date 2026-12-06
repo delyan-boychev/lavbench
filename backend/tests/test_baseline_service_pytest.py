@@ -142,17 +142,23 @@ class TestApplyBaselineOutcome(_BaselineFixture):
         assert ended.executed_at == old_created
         assert ended.logs == "worker log"
 
+    @pytest.mark.parametrize("code", ["evaluator_error", "scoring_error"])
     @patch("tasks.execute_submission.apply_async")
-    def test_a_failing_evaluator_is_not_rerun(self, mock_apply):
-        # The evaluator fails every run the same way until it is replaced
-        ended = self._baseline(
-            status="failed", detailed_status="failed_infra", failure_code="evaluator_error"
-        )
+    def test_a_failing_evaluator_or_scorer_is_not_rerun(self, mock_apply, code):
+        # The evaluator or the scorer fails every run the same way until it is fixed
+        ended = self._baseline(status="failed", detailed_status="failed_infra", failure_code=code)
         assert baseline_service._needs_rerun(ended, self.task) is False
         apply_baseline_outcome(ended)
         mock_apply.assert_not_called()
         assert len(self._baselines()) == 1
         assert self._codes() == [BASELINE_FAILED]
+
+    def test_a_gpu_that_could_not_be_allocated_is_rerun(self):
+        # Busy devices or a Redis blip pass, so a new run may get a GPU
+        ended = self._baseline(
+            status="failed", detailed_status="failed_infra", failure_code="gpu_unavailable"
+        )
+        assert baseline_service._needs_rerun(ended, self.task) is True
 
     @patch("tasks.execute_submission.apply_async")
     def test_no_notebook_baseline_without_a_notebook_runner(self, mock_apply, monkeypatch):
