@@ -222,6 +222,16 @@ describe('NotebookSubmit', () => {
     expect(screen.getByTestId('file-submit')).toBeInTheDocument();
   });
 
+  it('says a task that offers no way to submit, as How this stage works does', () => {
+    withPaths([]);
+    renderWithProviders(<NotebookSubmit task={task} challenge={challenge} />);
+    expect(screen.getByTestId('no-submit-path')).toHaveTextContent(
+      'This task offers no way to submit right now. Ask the organisers.',
+    );
+    expect(screen.queryByTestId('notebook-submit')).toBeNull();
+    expect(screen.queryByText('Upload Jupyter Notebook (.ipynb)')).toBeNull();
+  });
+
   describe('upload', () => {
     it('offers the upload without a workspace button', () => {
       renderWithProviders(<NotebookSubmit task={task} challenge={challenge} />);
