@@ -2217,6 +2217,24 @@ def test_reconciliation_cancels_the_draft_of_an_owner_that_ended_unpublished(
     assert environment_service.reconcile_events() == {"cancelled": 0, "failed": 0}
 
 
+def test_a_retired_competition_draft_is_cancelled_only_once_the_competition_ends(
+    fake, db_session, sample_challenge, stage
+):
+    # The first stage turned the competition's environment off and kept its draft event
+    external_id = f"challenge-{sample_challenge.id}"
+    db_session.add(Environment(challenge_id=sample_challenge.id, enabled=False, event_id="e-1"))
+    db_session.commit()
+    _event(fake, external_id)
+    stage.end_time = utcnow() - timedelta(seconds=Config.DEADLINE_GRACE_PERIOD_SECONDS + 60)
+    db_session.commit()
+    assert environment_service.reconcile_events() == {"cancelled": 0, "failed": 0}
+    assert not fake.events[external_id].get("cancelled_at")
+    sample_challenge.end_time = stage.end_time
+    db_session.commit()
+    assert environment_service.reconcile_events() == {"cancelled": 1, "failed": 0}
+    assert fake.events[external_id]["cancelled_at"]
+
+
 def test_reconciliation_leaves_a_published_ended_event_alone(
     client,
     fake,
