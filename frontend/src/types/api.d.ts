@@ -5520,6 +5520,13 @@ export interface components {
         };
         /** MyTaskStatus */
         "MyStatusResponse.7ed3705.MyTaskStatus": {
+            /** @default null */
+            blocked: components["schemas"]["MyStatusResponse.7ed3705.SubmitBlock"] | null;
+            /**
+             * Can Submit
+             * @description Whether the quotas allow a new run now
+             */
+            can_submit: boolean;
             /** Daily Limit */
             daily_limit: number;
             /**
@@ -5556,6 +5563,25 @@ export interface components {
              * Format: uuid
              */
             task_id: string;
+        };
+        /**
+         * SubmitBlock
+         * @description The quota a new run would exceed: the error code a submit would get, and its fields.
+         */
+        "MyStatusResponse.7ed3705.SubmitBlock": {
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "ERR_DAILY_LIMIT_REACHED" | "ERR_TASK_LIMIT_REACHED" | "ERR_TOO_MANY_ACTIVE_RUNS";
+            /** Limit */
+            limit: number;
+            /**
+             * Resets At
+             * @description When the quota frees; null for active runs
+             * @default null
+             */
+            resets_at: string | null;
         };
         /** PaginatedResponse[ChallengeResponse] */
         "PaginatedResponse[ChallengeResponse].3f28e93": {

@@ -104,8 +104,8 @@ Clicking a task displays full details (on a narrow screen such as a phone, the p
 The **Submit Solution** panel shows how many runs you have left, as the server counts them:
 
 - "2 of 5 runs left today on this task; new runs from 00:00." The daily limit is per task and resets at midnight in the competition's timezone.
-- When you have used them all, a notice says so and when new runs start.
-- If the task also has a limit over a period of hours, a second line shows how many of its runs you have used; when they are all used, it says when the next one frees up.
+- If the task also has a limit over a period of hours, a second line shows how many of its runs you have used.
+- When the server would refuse a new run, a notice takes the place of these lines and the submit buttons are disabled. It says which limit is used up: the daily limit and when new runs start, the period limit and when the next run frees up, or your runs waiting or running. The panel updates on its own at that time.
 
 What counts:
 

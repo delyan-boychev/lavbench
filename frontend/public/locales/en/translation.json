@@ -552,9 +552,7 @@
       "daily": "{{count}} of {{limit}} runs left today on this task; new runs from {{time}}.",
       "daily_one": "{{count}} of {{limit}} runs left today on this task; new runs from {{time}}.",
       "daily_other": "{{count}} of {{limit}} runs left today on this task; new runs from {{time}}.",
-      "none": "You have used all {{limit}} runs for this task today. New runs from {{time}}.",
-      "period": "Task limit: {{used}} of {{limit}} runs used in the current period.",
-      "period_full": "You have used all {{limit}} runs of this task's period. The next run frees at {{time}}."
+      "period": "Task limit: {{used}} of {{limit}} runs used in the current period."
     },
     "submit_closed": {
       "title": "You cannot submit now",

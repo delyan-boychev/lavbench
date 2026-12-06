@@ -26,11 +26,16 @@ describe('RunsLeft', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('warns when the daily runs are used up', () => {
-    render(<RunsLeft row={{ ...row, runs_left_today: 0 }} timeZone="UTC" />);
-    expect(screen.getByTestId('runs-left')).toHaveTextContent(
-      'You have used all 5 runs for this task today. New runs from 00:00.',
-    );
+  it("shows the server's reason when a new run would be refused", () => {
+    const blocked = {
+      code: 'ERR_DAILY_LIMIT_REACHED',
+      limit: 5,
+      resets_at: '2026-12-04T00:00:00Z',
+    };
+    render(<RunsLeft row={{ ...row, runs_left_today: 0, blocked }} timeZone="UTC" />);
+    const box = screen.getByTestId('runs-left');
+    expect(box).toHaveTextContent('You have used all 5 runs for this task today.');
+    expect(box).not.toHaveTextContent('runs left today');
   });
 
   it('shows the task period limit while it has room', () => {
@@ -40,20 +45,25 @@ describe('RunsLeft', () => {
     );
   });
 
-  it('says when the next run of a full period frees', () => {
+  it('warns of a full task period although runs are left today', () => {
+    const blocked = {
+      code: 'ERR_TASK_LIMIT_REACHED',
+      limit: 10,
+      resets_at: '2026-12-03T15:30:00Z',
+    };
     render(
-      <RunsLeft
-        row={{
-          ...row,
-          period_limit: 10,
-          period_used: 10,
-          period_resets_at: '2026-12-03T15:30:00Z',
-        }}
-        timeZone="UTC"
-      />,
+      <RunsLeft row={{ ...row, period_limit: 10, period_used: 10, blocked }} timeZone="UTC" />,
     );
     expect(screen.getByTestId('runs-left')).toHaveTextContent(
-      "You have used all 10 runs of this task's period. The next run frees at 15:30.",
+      "You have used all 10 runs of this task's period.",
+    );
+  });
+
+  it('warns of the active-run limit, which frees with no set time', () => {
+    const blocked = { code: 'ERR_TOO_MANY_ACTIVE_RUNS', limit: 3, resets_at: null };
+    render(<RunsLeft row={{ ...row, blocked }} timeZone="UTC" />);
+    expect(screen.getByTestId('runs-left')).toHaveTextContent(
+      'You already have 3 runs waiting or running.',
     );
   });
 });
