@@ -347,13 +347,18 @@ SMOKE_REQUIREMENTS = "pandas==2.3.3\npyarrow==22.0.0"
 ENVIRONMENT_BUILD_TIMEOUT = 1200
 
 
+def environment_setting(requirements: str = SMOKE_REQUIREMENTS) -> dict:
+    """A competition environment: nanoColab's default Python and machine, no workspaces."""
+    return {"enabled": False, "python_version": "", "requirements": requirements,
+            "profile_id": "", "gpu_type": None}
+
+
 def save_environment(client: Api, cid: str,
                      requirements: str = SMOKE_REQUIREMENTS) -> tuple[int, dict | str | None]:
-    """PUT the competition environment: nanoColab's default Python and machine, no workspaces."""
-    workspace = {"enabled": False, "python_version": "", "requirements": requirements,
-                 "profile_id": "", "gpu_type": None}
+    """PUT the competition environment, which freezes at the start."""
     # Saving resolves the pins against the package index
-    return client.send("PUT", f"/api/challenges/{cid}", {"workspace": workspace}, timeout=120.0)
+    return client.send("PUT", f"/api/challenges/{cid}", {"workspace": environment_setting(requirements)},
+                       timeout=120.0)
 
 
 def wait_for_environment(client: Api, cid: str) -> tuple[bool, str]:
@@ -378,7 +383,8 @@ def wait_for_environment(client: Api, cid: str) -> tuple[bool, str]:
 
 
 def ensure_environment(client: Api, cid: str, prefix: str = "") -> None:
-    """Save the competition environment, then wait until every environment image is READY."""
+    """Save the competition environment before its start, when it freezes, then wait until every
+    environment image is READY."""
     code, data = save_environment(client, cid)
     check(f"{prefix}save the competition environment 200", code == 200,
           f"got {code} {str(data)[:200]}")
@@ -555,7 +561,7 @@ def open_first_stage(api: Api, cid: str, sid: str, challenge_times: dict, stage_
 
 
 def create_challenge_and_competitor(api: Api, base: str, title: str,
-                                    now: str, future: str) -> tuple[str, str, str]:
+                                    start: str, future: str) -> tuple[str, str, str]:
     """Create a throwaway challenge + a fresh competitor in it.
 
     Returns (challenge_id, generated_username, generated_password). The
@@ -564,7 +570,7 @@ def create_challenge_and_competitor(api: Api, base: str, title: str,
     """
     code, data = api.send("POST", "/api/challenges",
                           {"title": title, "description": "created by api_smoke_test.py",
-                           "start_time": now, "end_time": future})
+                           "start_time": start, "end_time": future})
     cid2 = data.get("id", "") if code == 201 and isinstance(data, dict) else ""
     comp_user = comp_pass = ""
     if cid2:
@@ -660,8 +666,6 @@ def main() -> int:
     if code == 201 and isinstance(data, dict) and data.get("id"):
         stage_id = data["id"]
     check("POST stages 201", code == 201 and bool(stage_id))
-    check("competition and first stage open now",
-          open_first_stage(api, cid, stage_id, {"start_time": now}, {"start_time": now}))
     code, data = api.send("PUT", f"/api/challenges/{cid}/stages/{stage_id}", {"title": "Main stage v2"})
     check("PUT stage 200", code == 200 and isinstance(data, dict) and data.get("title") == "Main stage v2")
 
@@ -730,6 +734,10 @@ def main() -> int:
     else:
         check("environment off without nanoColab → 404 ERR_NANOCOLAB_DISABLED",
               code == 404 and expect_error(data, "ERR_NANOCOLAB_DISABLED"))
+    if notebook_mode:
+        ensure_environment(api, cid)
+    check("competition and first stage open now",
+          open_first_stage(api, cid, stage_id, {"start_time": now}, {"start_time": now}))
 
     # ── 6. Competitor lifecycle ────────────────────────────────────────
     section("6. Competitor")
@@ -772,7 +780,6 @@ def main() -> int:
                                     {"submission": ("submission.parquet", TINY_LABELS),
                                      "notebook": ("solution.ipynb", ipynb)})
     else:
-        ensure_environment(api, cid)
         code, data = submit_cells(comp, tid, {"selected_cells": cells})
     if code == 202 and isinstance(data, dict) and data.get("submission_id"):
         sid = data["submission_id"]
@@ -1460,7 +1467,7 @@ def main() -> int:
                 code, data = api.send("POST", "/api/challenges",
                                       {"title": "smoke-asset-pipeline",
                                        "description": "asset pipeline smoke",
-                                       "start_time": now, "end_time": future,
+                                       "start_time": later, "end_time": future,
                                        "max_eval_requests": 50})
                 pipe_cid = data.get("id", "") if code == 201 and isinstance(data, dict) else ""
                 check("15b: create pipeline challenge 201", code == 201 and bool(pipe_cid))
@@ -1479,6 +1486,8 @@ def main() -> int:
                 code, data = pipe.send("GET", "/api/auth/csrf-token")
                 pipe.csrf = data.get("csrf_token", "") if isinstance(data, dict) else ""
                 ensure_environment(api, pipe_cid, "15b: ")
+                code, _ = api.send("PUT", f"/api/challenges/{pipe_cid}", {"start_time": now})
+                check("15b: pipeline challenge opens now", code == 200, f"got {code}")
 
                 pipe_labels = pd.DataFrame({"id": [1], "value": [7]})
                 labels_buf = io.BytesIO()
@@ -1971,10 +1980,11 @@ def main() -> int:
             code, data = api.send("POST", f"/api/challenges/{wc_cid}/stages",
                                   {"title": "Contract stage", "start_time": later, "end_time": future})
             wc_sid = data.get("id", "") if code == 201 and isinstance(data, dict) else ""
-            check("worker-contract: create stage 201", code == 201 and bool(wc_sid)
-                  and open_first_stage(api, wc_cid, wc_sid, {"start_time": now}, {"start_time": now}))
+            check("worker-contract: create stage 201", code == 201 and bool(wc_sid))
         if wc_cid and wcomp.csrf and wc_sid:
             ensure_environment(api, wc_cid, "worker-contract: ")
+            check("worker-contract: competition and stage open now",
+                  open_first_stage(api, wc_cid, wc_sid, {"start_time": now}, {"start_time": now}))
             code, data = api.create_task(
                 wc_cid,
                 {"title": "smoke-contract-task", "stage_id": wc_sid, "time_limit_sec": "600",
@@ -2152,7 +2162,7 @@ def main() -> int:
             warn("15f oversized-archive", NOTEBOOK_SKIP)
         else:
             oc_cid, oc_user, oc_pass = create_challenge_and_competitor(
-                api, args.base, "smoke-oversize-guard", now, future)
+                api, args.base, "smoke-oversize-guard", later, future)
             check("15f: create challenge + competitor 201", bool(oc_cid) and bool(oc_user))
             ocomp = Api(args.base)
             code, data = ocomp.send("POST", "/api/auth/login",
@@ -2167,6 +2177,8 @@ def main() -> int:
                      "no CPU worker registered — oversized-collect E2E skipped (needs SMOKE_EVALUATE=1 topology)")
             else:
                 ensure_environment(api, oc_cid, "15f: ")
+                code, _ = api.send("PUT", f"/api/challenges/{oc_cid}", {"start_time": now})
+                check("15f: challenge opens now", code == 200, f"got {code}")
                 osv_labels = pd.DataFrame({"id": [1], "label": [0]})
                 osv_nb = {
                     "cells": [{"cell_type": "code", "execution_count": None, "metadata": {},

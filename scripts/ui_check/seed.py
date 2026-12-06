@@ -100,9 +100,12 @@ def iso(delta: dt.timedelta) -> str:
     return (dt.datetime.now(dt.UTC) + delta).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def create_staged(api: smoke.Api, challenge: dict, span: tuple, stage: tuple) -> tuple[dict, str]:
-    """Create a competition and its first stage a day later, then move both to their times."""
-    # The server takes a first stage only before the competition starts
+def create_competition(
+    api: smoke.Api, challenge: dict, span: tuple, setting: dict, stage: tuple | None = None
+) -> tuple[dict, str | None]:
+    """Create a competition (and its first stage) a day later, save its environment, then move
+    it to its times."""
+    # The server takes a first stage and an environment choice only before the start
     shift = dt.timedelta(days=1)
     start, end = span
     code, ch = api.send(
@@ -112,28 +115,35 @@ def create_staged(api: smoke.Api, challenge: dict, span: tuple, stage: tuple) ->
     )
     if code != 201:
         raise SystemExit(f"challenge create failed: HTTP {code} {ch}")
-    title, stage_start, stage_end = stage
-    code, st = api.send(
-        "POST",
-        f"/api/challenges/{ch['id']}/stages",
-        {
-            "title": title,
-            "start_time": iso(stage_start + shift),
-            "end_time": iso(stage_end + shift),
-        },
-    )
-    if code != 201:
-        raise SystemExit(f"stage create failed: HTTP {code} {st}")
-    moved = smoke.open_first_stage(
-        api,
-        ch["id"],
-        st["id"],
-        {"start_time": iso(start), "end_time": iso(end)},
-        {"start_time": iso(stage_start), "end_time": iso(stage_end)},
-    )
+    cid = ch["id"]
+    stage_id = None
+    if stage:
+        title, stage_start, stage_end = stage
+        code, st = api.send(
+            "POST",
+            f"/api/challenges/{cid}/stages",
+            {
+                "title": title,
+                "start_time": iso(stage_start + shift),
+                "end_time": iso(stage_end + shift),
+            },
+        )
+        if code != 201:
+            raise SystemExit(f"stage create failed: HTTP {code} {st}")
+        stage_id = st["id"]
+    # Saving resolves the pins against the package index
+    code, data = api.send("PUT", f"/api/challenges/{cid}", {"workspace": setting}, timeout=120.0)
+    if code != 200:
+        raise SystemExit(f"environment save failed: HTTP {code} {data}")
+    times = {"start_time": iso(start), "end_time": iso(end)}
+    if stage:
+        stage_times = {"start_time": iso(stage_start), "end_time": iso(stage_end)}
+        moved = smoke.open_first_stage(api, cid, stage_id, times, stage_times)
+    else:
+        moved = api.send("PUT", f"/api/challenges/{cid}", times)[0] == 200
     if not moved:
-        raise SystemExit(f"moving {challenge['title']} and its first stage failed")
-    return ch, st["id"]
+        raise SystemExit(f"moving {challenge['title']} to its times failed")
+    return ch, stage_id
 
 
 def notebook(cells: list[str]) -> bytes:
@@ -288,11 +298,8 @@ def create_file_task(
     return task["id"]
 
 
-def build_environment(api: smoke.Api, cid: str) -> None:
-    """Give the competition its environment (no workspaces) and wait for nanoColab's image."""
-    code, data = smoke.save_environment(api, cid)
-    if code != 200:
-        raise SystemExit(f"environment save failed: HTTP {code} {data}")
+def wait_for_environment(api: smoke.Api, cid: str) -> None:
+    """Wait for nanoColab's image of the competition's environment."""
     ready, detail = smoke.wait_for_environment(api, cid)
     if not ready:
         raise SystemExit(f"environment image not built: {detail}")
@@ -341,33 +348,17 @@ def seed_workspaces(api: smoke.Api, base: str, task_files: dict) -> dict:
         "archive_until": None,
     }
 
-    def create(title: str, hours_before: int, hours_after: int) -> str:
-        code, ch = api.send(
-            "POST",
-            "/api/challenges",
-            {
-                "title": title,
-                "description": "Students work in nanoColab workspaces.",
-                "start_time": iso(-dt.timedelta(hours=hours_before)),
-                "end_time": iso(dt.timedelta(hours=hours_after)),
-                "timezone": "Europe/Sofia",
-                "max_eval_requests": 20,
-            },
-        )
-        if code != 201:
-            raise SystemExit(f"workspace challenge create failed: HTTP {code} {ch}")
-        return ch["id"]
-
     (first_key, (first_title, first_start, first_end)), *later_stages = WORKSPACE_STAGES.items()
-    ch, first_id = create_staged(
+    workspace_challenge = {
+        "description": "Students work in nanoColab workspaces.",
+        "timezone": "Europe/Sofia",
+        "max_eval_requests": 20,
+    }
+    ch, first_id = create_competition(
         api,
-        {
-            "title": WORKSPACE_TITLE,
-            "description": "Students work in nanoColab workspaces.",
-            "timezone": "Europe/Sofia",
-            "max_eval_requests": 20,
-        },
+        {**workspace_challenge, "title": WORKSPACE_TITLE},
         (-dt.timedelta(hours=4), dt.timedelta(hours=73)),
+        smoke.environment_setting(),
         (first_title, dt.timedelta(minutes=first_start), dt.timedelta(minutes=first_end)),
     )
     wid = ch["id"]
@@ -400,7 +391,13 @@ def seed_workspaces(api: smoke.Api, base: str, task_files: dict) -> dict:
     )
     # Published with the environment below, so its task form shows the HF data locked
     hf_live = upload_hf_zip(api, tasks["live"], hf_zip())
-    bid = create(WORKSPACE_PRACTICE_TITLE, 1, 48)
+    practice, _ = create_competition(
+        api,
+        {**workspace_challenge, "title": WORKSPACE_PRACTICE_TITLE},
+        (-dt.timedelta(hours=1), dt.timedelta(hours=48)),
+        smoke.environment_setting(),
+    )
+    bid = practice["id"]
     create_task(api, bid, None, WORKSPACE_PRACTICE_TASK, "Practice only.", 60, task_files)
 
     student = register(api, wid, "Nikol", "Hristova", "Sofia High School of Mathematics")
@@ -419,6 +416,7 @@ def seed_workspaces(api: smoke.Api, base: str, task_files: dict) -> dict:
         raise SystemExit(f"workspace jury create failed: HTTP {code} {data}")
     jury = {"user": data["generated_username"], "password": data["generated_password"]}
 
+    # Workspaces go on once the tasks have their data, so each stage packages it once
     for key, challenge_id in (("trial", wid), ("practice", bid)):
         code, data = api.send("PUT", f"/api/challenges/{challenge_id}", {"workspace": setting})
         if code != 200:
@@ -475,21 +473,18 @@ def seed_workspaces(api: smoke.Api, base: str, task_files: dict) -> dict:
 
 def seed_limits(api: smoke.Api, base: str, task_files: dict, source: str) -> dict:
     """Two runs a day: one competitor uses both, a second ties with her best score."""
-    code, ch = api.send(
-        "POST",
-        "/api/challenges",
+    ch, _ = create_competition(
+        api,
         {
             "title": LIMIT_TITLE,
             "description": "Every task allows two runs a day.",
-            "start_time": iso(-dt.timedelta(hours=1)),
-            "end_time": iso(dt.timedelta(days=2)),
             "timezone": "Europe/Sofia",
             "max_eval_requests": LIMIT_RUNS_PER_DAY,
         },
+        (-dt.timedelta(hours=1), dt.timedelta(days=2)),
+        smoke.environment_setting(),
     )
-    if code != 201:
-        raise SystemExit(f"limits challenge create failed: HTTP {code} {ch}")
-    build_environment(api, ch["id"])
+    wait_for_environment(api, ch["id"])
     tid = create_task(api, ch["id"], None, LIMIT_TASK_TITLE, "Two runs a day.", 60, task_files)
     used = register(api, ch["id"], "Daria", "Angelova", "Sofia High School of Mathematics")
     tied = register(api, ch["id"], "Boyan", "Marinov", "Plovdiv English Language School")
@@ -570,7 +565,8 @@ def main() -> None:
     admin_user, admin_pass = smoke.read_admin_credentials(args.admin_credentials)
     api = login(args.base, admin_user, admin_pass)
 
-    ch, stage_id = create_staged(
+    # Saved with workspaces off, so its Workspaces view shows Off
+    ch, stage_id = create_competition(
         api,
         {
             "title": CHALLENGE_TITLE,
@@ -579,6 +575,7 @@ def main() -> None:
             "max_eval_requests": 20,
         },
         (-dt.timedelta(hours=2), dt.timedelta(days=2)),
+        smoke.environment_setting(),
         (STAGE_TITLE, -dt.timedelta(hours=1), dt.timedelta(days=1)),
     )
     if not ch.get("notebook_runs_available"):
@@ -588,8 +585,7 @@ def main() -> None:
             " the seed creates notebook tasks and runs, see scripts/ui_check/README.md"
         )
     cid = ch["id"]
-    # Saved with workspaces off, so its Workspaces view shows Off
-    build_environment(api, cid)
+    wait_for_environment(api, cid)
 
     labels = pd.DataFrame({"id": list(range(1, 11)), "label": [0, 1, 0, 1, 0, 1, 1, 0, 0, 1]})
     labels_buf = io.BytesIO()
