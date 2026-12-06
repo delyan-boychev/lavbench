@@ -1422,21 +1422,27 @@ def _note_contact(unreachable: NanoColabUnavailableError | None) -> None:
         logger.warning("Failed to record the nanoColab contact: %s", e)
 
 
-def enabled_environment_ids() -> list[str]:
-    """Environments with an image to build, or with workspaces whose owner has not yet ended."""
-    cutoff = utcnow() - timedelta(seconds=Config.DEADLINE_GRACE_PERIOD_SECONDS)
-    query = (
-        db.session.query(Environment.id)
+def _with_owner(*columns: Any) -> Any:
+    """A query of environment columns joined to the stage or competition that owns them."""
+    return (
+        db.session.query(*columns)
         .outerjoin(Stage, Environment.stage_id == Stage.id)
         .outerjoin(Challenge, Environment.challenge_id == Challenge.id)
-        .filter(
-            db.or_(
-                Environment.build_state.in_(sorted(builds.ACTIVE_STATES)),
-                db.and_(
-                    Environment.enabled.is_(True),
-                    db.func.coalesce(Stage.end_time, Challenge.end_time) > cutoff,
-                ),
-            )
+    )
+
+
+def _owner_ended() -> Any:
+    """The owner's end plus the grace has passed, as a condition on ``_with_owner``."""
+    cutoff = utcnow() - timedelta(seconds=Config.DEADLINE_GRACE_PERIOD_SECONDS)
+    return db.func.coalesce(Stage.end_time, Challenge.end_time) <= cutoff
+
+
+def enabled_environment_ids() -> list[str]:
+    """Environments with an image to build, or with workspaces whose owner has not yet ended."""
+    query = _with_owner(Environment.id).filter(
+        db.or_(
+            Environment.build_state.in_(sorted(builds.ACTIVE_STATES)),
+            db.and_(Environment.enabled.is_(True), db.not_(_owner_ended())),
         )
     )
     return [str(env_id) for (env_id,) in query.all()]
@@ -1898,6 +1904,49 @@ def synced_external_ids(envs: list[Environment | None]) -> list[str]:
     ]
 
 
+def _audit_cancel(external_id: str, env_id: Any = None) -> None:
+    log_action(
+        admin_id=None,
+        action_type="cancel",
+        target_type="environment",
+        target_id=env_id,
+        details={"external_id": external_id},
+    )
+
+
+def _cancel_ended_drafts(client: NanoColabClient) -> tuple[int, int]:
+    """Cancel the draft events of owners that ended unpublished; returns (cancelled, failed).
+
+    A cancel cannot be undone and nanoColab refuses later writes to the event, so a draft is
+    kept while its workspaces could still be turned on and published.
+    """
+    rows = (
+        _with_owner(Environment.id, Environment.stage_id, Environment.challenge_id)
+        .filter(
+            Environment.event_id.isnot(None),
+            Environment.published_at.is_(None),
+            _owner_ended(),
+        )
+        .limit(MAX_CANCELS_PER_RUN)
+        .all()
+    )
+    # No connection waits on nanoColab
+    db.session.commit()
+    cancelled = failed = 0
+    for env_id, stage_id, challenge_id in rows:
+        external_id = event_external_id(stage_id, challenge_id)
+        if not _cancel(client, external_id, "It ended without being published"):
+            failed += 1
+            continue
+        cancelled += 1
+        Environment.query.filter_by(id=env_id, published_at=None).update(
+            {"event_id": None, "event_digest": None}
+        )
+        _audit_cancel(external_id, env_id)
+        db.session.commit()
+    return cancelled, failed
+
+
 def known_external_ids() -> set[str]:
     rows = db.session.query(Environment.stage_id, Environment.challenge_id).all()
     return {event_external_id(stage_id, challenge_id) for stage_id, challenge_id in rows}
@@ -1909,7 +1958,8 @@ def _never_published(event: dict[str, Any]) -> bool:
 
 
 def reconcile_events() -> dict[str, int]:
-    """Cancel never-published events of this client whose owner LavBench deleted.
+    """Cancel never-published events of this client whose owner LavBench deleted or that
+    ended unpublished.
 
     A cancel cannot be undone and LavBench deletes only unpublished owners, so an unknown
     published event is only logged, and nothing is cancelled while LavBench knows no event.
@@ -1923,11 +1973,12 @@ def reconcile_events() -> dict[str, int]:
         if Environment.query.filter(Environment.event_id.isnot(None)).first() is None:
             logger.warning("LavBench knows no nanoColab event, so the reconciliation cancels none")
             return {"cancelled": 0, "failed": 0}
+        cancelled, failed = _cancel_ended_drafts(client)
         try:
             events = client.list_events()
         except NanoColabError as exc:
             logger.warning("Could not list nanoColab events: %s", exc.message)
-            return {"cancelled": 0, "failed": 0}
+            return {"cancelled": cancelled, "failed": failed}
         # Read after the list, so an event created meanwhile is never taken for an orphan
         known = known_external_ids()
         orphans = []
@@ -1946,17 +1997,10 @@ def reconcile_events() -> dict[str, int]:
                 )
                 continue
             orphans.append(external_id)
-        cancelled = failed = 0
         for external_id in orphans[:MAX_CANCELS_PER_RUN]:
             if _cancel(client, external_id, "LavBench no longer has this environment"):
                 cancelled += 1
-                log_action(
-                    admin_id=None,
-                    action_type="cancel",
-                    target_type="environment",
-                    target_id=None,
-                    details={"external_id": external_id},
-                )
+                _audit_cancel(external_id)
             else:
                 failed += 1
         db.session.commit()

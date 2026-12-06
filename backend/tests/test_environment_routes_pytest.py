@@ -938,8 +938,9 @@ def test_a_draft_whose_image_nanocolab_lost_or_changed_builds_again(
 
 
 def test_publishing_a_draft_whose_image_nanocolab_lost_builds_it_again(
-    client, fake, queued, sample_challenge, stage, task, tokens, auth_headers
+    client, fake, queued, monkeypatch, sample_challenge, stage, task, tokens, auth_headers
 ):
+    monkeypatch.setattr("services.baseline_service.schedule_baseline", lambda *a: None)
     admin = auth_headers(tokens.admin)
     env_id = _ready_environment(client, admin, sample_challenge, stage)
     fake.images.remove(fake.image(db.session.get(Environment, env_id).image_id))
@@ -986,8 +987,9 @@ def test_a_published_digest_mismatch_is_a_problem_that_stops_runs_until_it_match
 
 
 def test_a_published_environment_whose_image_nanocolab_lost_is_not_rebuilt(
-    client, fake, queued, sample_challenge, stage, task, tokens, auth_headers
+    client, fake, queued, monkeypatch, sample_challenge, stage, task, tokens, auth_headers
 ):
+    monkeypatch.setattr("services.baseline_service.schedule_baseline", lambda *a: None)
     admin = auth_headers(tokens.admin)
     env_id = _ready_environment(client, admin, sample_challenge, stage)
     assert _publish(client, admin, sample_challenge, env_id).status_code == 200
@@ -2153,6 +2155,88 @@ def test_reconciliation_is_capped_and_skips_foreign_ids(
     assert not fake.events["stage-../../v1/assets"].get("cancelled_at")
     assert environment_service.reconcile_events() == {"cancelled": 1, "failed": 0}
     assert environment_service.reconcile_events() == {"cancelled": 0, "failed": 0}
+
+
+def test_turning_workspaces_off_keeps_the_draft_so_they_can_be_turned_on_again(
+    client,
+    fake,
+    queued,
+    monkeypatch,
+    db_session,
+    sample_challenge,
+    stage,
+    task,
+    tokens,
+    auth_headers,
+):
+    monkeypatch.setattr("services.baseline_service.schedule_baseline", lambda *a: None)
+    admin = auth_headers(tokens.admin)
+    env_id = _ready_environment(client, admin, sample_challenge, stage)
+    assert _set_workspace(client, admin, sample_challenge, enabled=False).status_code == 200
+    environment_service.reconcile_events()
+    # A cancel cannot be undone and nanoColab refuses every later write to the event
+    assert not fake.events[f"stage-{stage.id}"].get("cancelled_at")
+    assert _set_workspace(client, admin, sample_challenge).status_code == 200
+    assert environment_service.sync_environment(env_id) == "ok"
+    assert _publish(client, admin, sample_challenge, env_id).status_code == 200
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_reconciliation_cancels_the_draft_of_an_owner_that_ended_unpublished(
+    enabled,
+    client,
+    fake,
+    queued,
+    monkeypatch,
+    db_session,
+    sample_challenge,
+    stage,
+    task,
+    tokens,
+    auth_headers,
+):
+    monkeypatch.setattr("services.baseline_service.schedule_baseline", lambda *a: None)
+    admin = auth_headers(tokens.admin)
+    env_id = _ready_environment(client, admin, sample_challenge, stage)
+    if not enabled:
+        assert _set_workspace(client, admin, sample_challenge, enabled=False).status_code == 200
+    external_id = f"stage-{stage.id}"
+    stage.end_time = utcnow() - timedelta(seconds=Config.DEADLINE_GRACE_PERIOD_SECONDS + 60)
+    db_session.commit()
+    # nanoColab is down at first: the next run cancels it
+    fake.fail("POST", "/v1/events/{external_id}/cancel", status=503)
+    assert environment_service.reconcile_events() == {"cancelled": 0, "failed": 1}
+    assert db.session.get(Environment, env_id).event_id
+    fake.failures.clear()
+    assert environment_service.reconcile_events() == {"cancelled": 1, "failed": 0}
+    assert fake.events[external_id]["cancelled_at"]
+    env = db.session.get(Environment, env_id)
+    assert (env.event_id, env.event_digest) == (None, None)
+    audit = AuditLog.query.filter_by(action_type="cancel").one()
+    assert (audit.target_id, audit.details) == (str(env_id), {"external_id": external_id})
+    assert environment_service.reconcile_events() == {"cancelled": 0, "failed": 0}
+
+
+def test_reconciliation_leaves_a_published_ended_event_alone(
+    client,
+    fake,
+    queued,
+    monkeypatch,
+    db_session,
+    sample_challenge,
+    stage,
+    task,
+    tokens,
+    auth_headers,
+):
+    monkeypatch.setattr("services.baseline_service.schedule_baseline", lambda *a: None)
+    admin = auth_headers(tokens.admin)
+    env_id = _ready_environment(client, admin, sample_challenge, stage)
+    assert _publish(client, admin, sample_challenge, env_id).status_code == 200
+    stage.end_time = utcnow() - timedelta(seconds=Config.DEADLINE_GRACE_PERIOD_SECONDS + 60)
+    db_session.commit()
+    assert environment_service.reconcile_events() == {"cancelled": 0, "failed": 0}
+    assert not fake.events[f"stage-{stage.id}"].get("cancelled_at")
 
 
 def test_reconciliation_has_its_own_beat_entry():
