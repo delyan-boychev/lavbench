@@ -119,6 +119,7 @@ const challenge = {
   scores_finalized: true,
   reveal_results: false,
   is_archived: false,
+  window: { state: 'closed', results: 'final' },
   tasks: [{ id: 't1', title: 'Task 1', public_eval_percentage: 30 }],
   stages: [
     {
@@ -129,6 +130,7 @@ const challenge = {
       end_time: '2026-01-15T00:00:00Z',
       is_finalized: true,
       reveal_results: false,
+      window: { state: 'closed', results: 'final' },
     },
   ],
 };
@@ -245,10 +247,12 @@ describe('ChallengeList role-based actions', () => {
 
   describe('finalize buttons (jury-only routes)', () => {
     // Ended, with an ended stage, nothing finalised yet: Finalize is due for both
+    const closed = { state: 'closed', results: 'pending' };
     const pending = {
       ...challenge,
       scores_finalized: false,
-      stages: [{ ...challenge.stages[0], is_finalized: false }],
+      window: closed,
+      stages: [{ ...challenge.stages[0], is_finalized: false, window: closed }],
     };
 
     beforeEach(() => {

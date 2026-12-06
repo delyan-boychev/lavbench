@@ -257,54 +257,21 @@ class TestUserDemographicsAndFields:
 
 
 class TestChallengeStatusAndTiming:
-    def test_challenge_timing_properties(self, db_session):
+    def test_challenge_is_started(self, db_session):
+        now = utcnow()
         challenge = Challenge(
             title="Timing Challenge",
             timezone="UTC",
-            start_time=utcnow(),
-            end_time=utcnow() + timedelta(hours=5),
+            start_time=now + timedelta(hours=2),
+            end_time=now + timedelta(hours=4),
         )
         db.session.add(challenge)
         db.session.commit()
-
-        now_local = utcnow()
-
-        # Not started
-        challenge.start_time = now_local + timedelta(hours=2)
-        challenge.end_time = now_local + timedelta(hours=4)
-        db.session.commit()
         assert challenge.is_started is False
-        assert challenge.is_ended is False
-        assert challenge.computed_status == "not_started"
 
-        # Started/Active
-        challenge.start_time = now_local - timedelta(hours=1)
+        challenge.start_time = now - timedelta(hours=1)
         db.session.commit()
         assert challenge.is_started is True
-        assert challenge.is_ended is False
-        assert challenge.computed_status == "active"
-
-        # Frozen
-        challenge.is_frozen = True
-        db.session.commit()
-        assert challenge.computed_status == "frozen"
-
-        # Ended
-        challenge.is_frozen = False
-        challenge.end_time = now_local - timedelta(minutes=10)
-        db.session.commit()
-        assert challenge.is_ended is True
-        assert challenge.computed_status == "ended"
-
-        # Finalized
-        challenge.scores_finalized = True
-        db.session.commit()
-        assert challenge.computed_status == "finalized"
-
-        # Archived
-        challenge.is_archived = True
-        db.session.commit()
-        assert challenge.computed_status == "archived"
 
 
 class TestStageConstraints:

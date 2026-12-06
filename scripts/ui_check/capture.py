@@ -1040,6 +1040,8 @@ def scenarios(phase: str) -> list[tuple]:
                 [],
                 {"variants": QUICK},
             ),
+            # The staff list shows the grace badge and offers no Finalize until grace ends
+            ("jury", "competition-mgmt-grace", "/admin", [MGMT], {"variants": QUICK}),
         ]
     if phase == "after-grace":
         return [
@@ -1058,8 +1060,7 @@ def scenarios(phase: str) -> list[tuple]:
             ("admin", "panel-competition-mgmt-no-finalize", "/admin", [MGMT], {}),
         ]
     if phase == "ended":
-        # Challenge Finalize appears once the challenge has ended and every stage is final,
-        # for the jury only
+        # Challenge Finalize appears once the challenge window has closed, for the jury only
         return [
             (
                 "jury",
@@ -1118,6 +1119,9 @@ def scenarios(phase: str) -> list[tuple]:
                 [EXPAND_ROW],
                 {},
             ),
+            # The staff list shows the published results, not a status of its own
+            ("jury", "competition-mgmt-final", "/admin", [MGMT], {}),
+            ("admin", "competition-mgmt-final", "/admin", [MGMT], {}),
         ]
     out: list[tuple] = [
         ("anonymous", "login", "/login", [], {}),
@@ -1754,6 +1758,7 @@ def selected(phase: str) -> list[tuple]:
                 "live",
                 "actions",
                 "frozen",
+                "grace",
                 "after-grace",
                 "archived",
                 "ended",
