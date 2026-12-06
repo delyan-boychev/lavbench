@@ -251,6 +251,9 @@ class TestWorkerEndpoints:
             {"status": "failed", "failure_code": "invalid_output"},
             {"status": "failed", "failure_code": "evaluator_error"},
             {"status": "running", "failure_code": "timeout"},
+            # A platform code goes only with failed_infra, a verdict of the code never
+            {"status": "failed", "detailed_status": "failed", "failure_code": "gpu_unavailable"},
+            {"status": "failed", "detailed_status": "failed_infra", "failure_code": "timeout"},
         ):
             bad = self.client.post(
                 f"/api/worker/report/{self.submission.id}",
@@ -267,6 +270,24 @@ class TestWorkerEndpoints:
         db.session.refresh(self.submission)
         assert self.submission.failure_code == "timeout"
         assert self.submission.to_dict()["failure_code"] == "timeout"
+
+    def test_a_gpu_no_worker_could_allocate_is_a_platform_failure(self):
+        resp = self.client.post(
+            f"/api/worker/report/{self.submission.id}",
+            json={
+                "status": "failed",
+                "detailed_status": "failed_infra",
+                "failure_code": "gpu_unavailable",
+            },
+            headers=self._worker_headers(),
+        )
+        assert resp.status_code == 200
+        db.session.refresh(self.submission)
+        assert (self.submission.detailed_status, self.submission.failure_code) == (
+            "failed_infra",
+            "gpu_unavailable",
+        )
+        assert self.submission.to_dict()["failure_code"] == "gpu_unavailable"
 
     def test_report_progress_rejects_non_numeric_execution_time(self):
         resp = self.client.post(
