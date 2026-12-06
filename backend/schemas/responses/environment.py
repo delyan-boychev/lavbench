@@ -87,7 +87,7 @@ class EnvironmentResponse(BaseModel):
     archive_until: str
     max_attendance: int | None = Field(description="Unknown until nanoColab sends its limits")
     starts_at: str
-    ends_at: str
+    closes_at: str = Field(description="When the workspaces close: the end plus the grace")
     asset_version: str | None = None
     folders: list[str | None]
     status: EnvironmentStatusResponse
@@ -256,7 +256,7 @@ class TaskEnvironmentResponse(BaseModel):
     folder_name: str
     open_path: str
     starts_at: str
-    ends_at: str
+    closes_at: str = Field(description="When the workspace closes: the end plus the grace")
     workspace: StudentWorkspaceResponse | None = Field(
         None, description="The live workspace, inside the window only"
     )

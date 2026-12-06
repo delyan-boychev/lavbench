@@ -1508,6 +1508,27 @@ def test_student_launch_creates_the_workspace_once(
     assert [row["username"] for row in opened] == [sample_competitor.username]
 
 
+def test_a_freeze_keeps_the_workspace_open_and_final_scores_close_it(
+    client, fake, queued, db_session, sample_challenge, stage, task, tokens, auth_headers
+):
+    _open_environment(client, auth_headers(tokens.admin), sample_challenge, stage)
+    student = auth_headers(tokens.competitor)
+    url = f"/api/tasks/{task.id}/environment"
+    sample_challenge.is_frozen = True
+    db_session.commit()
+    card = client.get(url, headers=student).get_json()
+    assert card["status"] == "ready"
+    closes = stage.end_time + timedelta(seconds=Config.DEADLINE_GRACE_PERIOD_SECONDS)
+    assert (_naive_utc(card["closes_at"]), "ends_at" in card) == (closes, False)
+    assert client.post(f"{url}/launch", headers=student).status_code == 200
+    sample_challenge.is_frozen = False
+    stage.is_finalized = True
+    db_session.commit()
+    assert client.get(url, headers=student).get_json()["status"] == "closed"
+    refused = client.post(f"{url}/launch", headers=student)
+    assert (refused.status_code, refused.get_json()["code"]) == (409, "ERR_ENVIRONMENT_NOT_OPEN")
+
+
 def test_student_cannot_reach_the_environment_of_a_stage_not_started(
     client,
     fake,

@@ -19,7 +19,7 @@ from config import Config
 from models import Environment, Submission, User, Workspace, db
 from models.base import decrypt_field
 from services.audit_service import log_action
-from services.environment_service import Owner, closes_at, user_actor
+from services.environment_service import Owner, closes_at, student_window, user_actor
 from services.nanocolab_client import (
     STAFF,
     STUDENT,
@@ -883,7 +883,7 @@ def bulk(
 
 def student_workspace(env: Environment, owner: Owner, user_id: Any) -> dict[str, Any] | None:
     """The student's own live state and actions inside the window, and any open staff access."""
-    if not env.is_published or not owner.start <= utcnow() < closes_at(env, owner):
+    if student_window(env, owner) != "open":
         return None
     opened = Workspace.query.filter_by(environment_id=env.id, user_id=user_id).first() is not None
     external_id = owner.external_id

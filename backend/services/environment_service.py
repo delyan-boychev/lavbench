@@ -35,7 +35,7 @@ from models import (
 from schemas.environment import WORKSPACE_DEFAULT_GIB
 from services import environment_build as builds
 from services.audit_service import log_action
-from services.contest_rules import grace_period
+from services.contest_rules import CLOSED, grace_period, window_state
 from services.environment_package import (
     PackageError,
     build,
@@ -601,13 +601,23 @@ def environment_status(env: Environment | None, timezone: str = "UTC") -> dict[s
     }
 
 
-def student_status(env: Environment, owner: Owner) -> str:
-    """One word for the task card: not_open, preparing, ready, unknown or closed."""
+def student_window(env: Environment, owner: Owner) -> str:
+    """not_open, open or closed for students: the window rule plus publish; an emergency
+    freeze pauses submissions only, so the workspaces stay open through it."""
     now = utcnow()
-    if now >= closes_at(env, owner):
+    state = window_state(owner.challenge, owner.stage, now).state
+    if state == CLOSED or now >= closes_at(env, owner):
         return "closed"
     if not env.is_published or now < owner.start:
         return "not_open"
+    return "open"
+
+
+def student_status(env: Environment, owner: Owner) -> str:
+    """One word for the task card: not_open, preparing, ready, unknown or closed."""
+    window = student_window(env, owner)
+    if window != "open":
+        return window
     state = environment_status(env)["state"]
     return state if state in ("ready", "unknown") else "preparing"
 
@@ -748,7 +758,7 @@ def environment_dict(
         "archive_until": to_tz_iso(archive_until or default_archive_until(env, owner), timezone),
         "max_attendance": env.max_attendance if env and env.is_published else _attendance(owner),
         "starts_at": to_tz_iso(owner.start, timezone),
-        "ends_at": to_tz_iso(closes_at(env, owner), timezone),
+        "closes_at": to_tz_iso(closes_at(env, owner), timezone),
         "asset_version": env.asset_version if env else None,
         "folders": [task.folder_name for task in owner.tasks()],
         "status": status,
@@ -1745,7 +1755,7 @@ def launch_workspace(task: Task, user_id: Any) -> dict[str, Any] | ErrorResult:
     if env is None or not workspaces_on(env):
         return err("ERR_ENVIRONMENT_NOT_ENABLED", 409)
     now = utcnow()
-    if not env.is_published or not owner.start <= now < closes_at(env, owner):
+    if student_window(env, owner) != "open":
         return err("ERR_ENVIRONMENT_NOT_OPEN", 409)
     readiness = cached_readiness(env)
     if readiness and readiness.get("status") == "PREPARING":
