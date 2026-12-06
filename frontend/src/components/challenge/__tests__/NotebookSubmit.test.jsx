@@ -94,7 +94,7 @@ const cells = [
 
 describe('NotebookSubmit', () => {
   const task = { id: 1, title: 'Task A', folder_name: 'task-a', window: OPEN };
-  const challenge = { id: 10, timezone: 'UTC', window: OPEN };
+  const challenge = { id: 10, timezone: 'UTC', window: OPEN, notebook_runs_available: true };
 
   beforeEach(() => {
     vi.clearAllMocks();

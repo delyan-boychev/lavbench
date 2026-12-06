@@ -86,7 +86,10 @@ describe('EnvironmentBuild', () => {
   it.each([
     ['QUEUED', 'Build queued'],
     ['BUILDING', 'Building'],
-    [undefined, 'Not built yet'],
+    ['NONE', 'Not built yet'],
+    // A state this version does not know is never shown as not built
+    [undefined, 'Unknown build state'],
+    ['PAUSED', 'Unknown build state'],
   ])('shows the build state %s', (state, label) => {
     renderWithProviders(
       <EnvironmentBuild env={{ ...ENV, build: state ? { state } : null }} showSetup={false} />,

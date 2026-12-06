@@ -1,6 +1,7 @@
 import React, { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import Notice from '../ui/Notice';
+import QueryErrorState from '../ui/QueryErrorState';
 import ToggleField from '../ui/ToggleField';
 import CatalogError from './CatalogError';
 import EnvironmentBuild from './EnvironmentBuild';
@@ -14,6 +15,8 @@ import { workspacesOffered } from '../../hooks/useEnvironmentQuery';
  *   onChange: (draft: import('../../utils/workspaceSetting').StageEnvironmentDraft) => void,
  *   row?: any,
  *   catalog: { data?: any, isError: boolean, refetch?: () => void },
+ *   listFailed?: boolean,
+ *   onRetryList?: () => void,
  *   errors?: Record<string, string>,
  *   onFieldEdit?: (field: string) => void,
  * }} props
@@ -23,6 +26,8 @@ export default function StageEnvironmentSection({
   onChange,
   row = undefined,
   catalog,
+  listFailed = false,
+  onRetryList = undefined,
   errors = /** @type {Record<string, string>} */ ({}),
   onFieldEdit = undefined,
 }) {
@@ -49,6 +54,13 @@ export default function StageEnvironmentSection({
         <h3 className="text-sm font-bold text-white">{t('admin.stages.environment.title')}</h3>
         <p className="text-xs text-slate-400">{t('admin.stages.environment.hint')}</p>
       </div>
+      {listFailed && (
+        <QueryErrorState
+          message={t('environment.list_failed')}
+          onRetry={onRetryList}
+          minHeight={0}
+        />
+      )}
       {locked && <Notice tone="warning">{t('admin.stages.environment.locked')}</Notice>}
       <ToggleField
         id={`${fieldId}-default`}

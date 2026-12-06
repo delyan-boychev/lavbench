@@ -62,6 +62,7 @@ const ICON = {
   build_testing: Loader2,
   build_ready: CircleCheck,
   build_failed: CircleX,
+  build_unknown: CircleHelp,
   origin_cells: Code,
   origin_workspace: Laptop,
   origin_emergency_upload: Upload,
@@ -209,6 +210,11 @@ const CONFIG = {
     style: 'border-rose-500/30 bg-rose-500/10 text-rose-400',
     key: 'badge.build_failed',
   },
+  // A state this version does not know, never shown as "not built"
+  build_unknown: {
+    style: 'border-amber-500/30 bg-amber-500/10 text-amber-400',
+    key: 'badge.build_unknown',
+  },
   // How a submission arrived; the emergency path stands out for the jury
   origin_cells: {
     style: 'border-slate-500/40 bg-slate-800/60 text-slate-400',
@@ -332,6 +338,16 @@ const CONFIG = {
     key: 'admin.actions.finalize',
   },
 };
+
+/**
+ * How a submission arrived, for staff; a baseline has its own badge and a row without an
+ * origin none.
+ * @param {{ origin?: string | null }} props
+ */
+export function OriginBadge({ origin }) {
+  const status = `origin_${origin}`;
+  return CONFIG[status] ? <Badge status={status} /> : null;
+}
 
 /**
  * @param {{ status: string, label?: string, title?: string }} props `label` replaces the default text, e.g. with a percentage

@@ -15,7 +15,10 @@ const CATALOG = {
     { version: '3.11', python: '3.11.13', name: 'Python 3.11', default: false },
     { version: '3.12', python: '3.12.16', name: 'Python 3.12', default: true },
   ],
-  profiles: [{ id: 'cpu-compact', name: 'CPU Compact', cpu_cores: 2, memory_gib: 8 }],
+  profiles: [
+    { id: 'cpu-compact', name: 'CPU Compact', cpu_cores: 2, memory_gib: 8, default: false },
+    { id: 'cpu-standard', name: 'CPU Standard', cpu_cores: 2, memory_gib: 12, default: true },
+  ],
   gpu_types: ['nvidia-l4'],
   workspace_gib: { min: 10, max: 98, default: 10 },
 };
@@ -40,9 +43,10 @@ describe('workspace setting drafts', () => {
       archive_until: '',
     });
     expect(withCatalogDefaults(draft, CATALOG)).toEqual({ ...draft, workspace_gib: 10 });
+    // The server marks the defaults; the first entry is not one
     expect(catalogDefaults(CATALOG)).toEqual({
       python_version: '3.12',
-      profile_id: 'cpu-compact',
+      profile_id: 'cpu-standard',
     });
     expect(catalogDefaults(undefined)).toEqual({ python_version: '', profile_id: '' });
   });

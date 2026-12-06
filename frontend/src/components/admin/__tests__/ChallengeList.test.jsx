@@ -80,14 +80,19 @@ const listState = vi.hoisted(() => ({
   setting_locked: false,
   environment_locked: false,
 }));
+const listQuery = vi.hoisted(() => ({ failed: false, refetch: () => {} }));
 const resetCatalog = () => {
   Object.assign(catalogState, { isError: false, error: null, data: { available: true } });
   Object.assign(listState, { environments: [], setting_locked: false, environment_locked: false });
+  listQuery.failed = false;
 };
 vi.mock('../../../hooks/useEnvironmentQuery', async (importOriginal) => ({
   ...(await importOriginal()),
   useWorkspaceCatalogQuery: () => catalogState,
-  useEnvironmentListQuery: () => ({ data: listState }),
+  useEnvironmentListQuery: () =>
+    listQuery.failed
+      ? { data: undefined, isError: true, refetch: listQuery.refetch }
+      : { data: listState, isError: false },
 }));
 
 vi.mock('../WorkspaceSettingsSection', () => ({
@@ -99,6 +104,7 @@ vi.mock('../WorkspaceSettingsSection', () => ({
     hasStages,
     settingLocked,
     environmentLocked,
+    listFailed,
     differences,
   }) => (
     <div
@@ -110,6 +116,7 @@ vi.mock('../WorkspaceSettingsSection', () => ({
       data-has-stages={String(hasStages)}
       data-locked={String(settingLocked)}
       data-environment-locked={String(environmentLocked)}
+      data-list-failed={String(listFailed)}
     >
       <button type="button" onClick={() => onChange({ ...draft, workspace_gib: 30 })}>
         resize work space
@@ -396,6 +403,16 @@ describe('ChallengeList role-based actions', () => {
       const section = screen.getByTestId('workspace-settings');
       expect(section).toHaveAttribute('data-environment-locked', 'true');
       expect(section).toHaveAttribute('data-locked', 'false');
+    });
+
+    it('keeps the setting locked and says so when the environment list fails', () => {
+      listQuery.failed = true;
+      const { header } = renderWith('admin');
+      fireEvent.click(within(header).getByRole('button', { name: 'Edit' }));
+      const section = screen.getByTestId('workspace-settings');
+      expect(section).toHaveAttribute('data-locked', 'null');
+      expect(section).toHaveAttribute('data-environment-locked', 'null');
+      expect(section).toHaveAttribute('data-list-failed', 'true');
     });
 
     it('opens the plain Edit form at its first field', () => {

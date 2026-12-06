@@ -11,6 +11,7 @@ import { useApp } from '../../context/AppContext';
 import { useApiErrorText } from '../../hooks/useApiError';
 import { useRetryAfter } from '../../hooks/useRetryAfter';
 import { useSubmitted } from '../../hooks/useSubmitted';
+import { submitPaths } from '../../utils/submitPaths';
 import RunsLeft from './RunsLeft';
 
 const SUBMISSION_FILE = 'submission.parquet';
@@ -97,7 +98,7 @@ export default function FileSubmit({ task, challenge, taskRow = null }) {
   const busy = fromWorkspace.isPending || upload.isPending;
   // The Notice in RunsLeft says why; any send now would be refused
   const blocked = taskRow?.can_submit === false;
-  const paths = taskRow?.submit_paths ?? task.submit_paths ?? [];
+  const paths = submitPaths(task, taskRow);
   // Without workspaces there is nothing to read from; the emergency upload still works
   const noWorkspaces = !paths.includes('workspace');
   const folder = task.folder_name;

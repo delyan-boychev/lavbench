@@ -97,14 +97,14 @@ export function stageEnvironmentPayload(draft) {
 }
 
 /**
- * The Python version and machine an empty choice gets: the catalog's default and first.
+ * The Python version and machine an empty choice gets: the ones the catalog marks default.
  * @param {any} catalog
  * @returns {{ python_version: string, profile_id: string }}
  */
 export function catalogDefaults(catalog) {
-  const versions = catalog?.python_versions || [];
-  const python = versions.find((version) => version.default) || versions[0];
-  return { python_version: python?.version || '', profile_id: catalog?.profiles?.[0]?.id || '' };
+  const python = (catalog?.python_versions || []).find((version) => version.default);
+  const profile = (catalog?.profiles || []).find((item) => item.default);
+  return { python_version: python?.version || '', profile_id: profile?.id || '' };
 }
 
 /**

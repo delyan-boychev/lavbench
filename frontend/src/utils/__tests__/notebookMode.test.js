@@ -7,8 +7,8 @@ describe('notebookModeOn', () => {
     expect(notebookModeOn({ notebook_runs_available: false })).toBe(false);
   });
 
-  it('takes an unknown competition to run notebooks', () => {
-    expect(notebookModeOn(null)).toBe(true);
-    expect(notebookModeOn({})).toBe(true);
+  it('never takes a missing value for notebook runs', () => {
+    expect(notebookModeOn(null)).toBe(false);
+    expect(notebookModeOn({})).toBe(false);
   });
 });

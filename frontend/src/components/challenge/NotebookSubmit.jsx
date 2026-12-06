@@ -19,6 +19,7 @@ import { useMyStatusQuery, taskStatus } from '../../hooks/useMyStatusQuery';
 import { requireOk } from '../../services/apiResult';
 import { formatDateTime } from '../../utils/formatDate';
 import { notebookModeOn } from '../../utils/notebookMode';
+import { submitPaths } from '../../utils/submitPaths';
 
 // Large notebooks start collapsed so uploading does not syntax-highlight every cell at once
 const COLLAPSE_THRESHOLD = 20;
@@ -169,7 +170,7 @@ export default function NotebookSubmit({ task, challenge }) {
     return <FileSubmit task={task} challenge={challenge} taskRow={taskRow} />;
   }
 
-  const paths = taskRow?.submit_paths ?? task?.submit_paths ?? [];
+  const paths = submitPaths(task, taskRow);
   const fromWorkspace = paths.includes('workspace');
   const canUpload = paths.includes('upload');
   const busy = parseMutation.isPending || workspaceMutation.isPending || submitMutation.isPending;

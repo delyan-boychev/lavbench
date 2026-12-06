@@ -1,7 +1,7 @@
 import React from 'react';
 import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import Badge from '../Badge';
+import Badge, { OriginBadge } from '../Badge';
 
 describe('Badge Component', () => {
   it('renders completed status correctly', () => {
@@ -118,5 +118,14 @@ describe('Badge Component', () => {
     rerender(<Badge status="build_building" />);
     expect(screen.getByText('Building')).toBeInTheDocument();
     expect(container.querySelector('svg')).toHaveClass('animate-spin');
+  });
+
+  it('owns which origins have a badge: none for a baseline or an old row', () => {
+    const { container, rerender } = render(<OriginBadge origin="emergency_upload" />);
+    expect(screen.getByText('Emergency upload')).toBeInTheDocument();
+    rerender(<OriginBadge origin="baseline" />);
+    expect(container).toBeEmptyDOMElement();
+    rerender(<OriginBadge origin={null} />);
+    expect(container).toBeEmptyDOMElement();
   });
 });

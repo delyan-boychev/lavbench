@@ -20,6 +20,7 @@ import {
   uploadVisibility,
 } from '../../utils/taskFiles';
 import { notebookModeOn } from '../../utils/notebookMode';
+import { submitPaths } from '../../utils/submitPaths';
 import { Pencil, BarChart3, Lock, Box, Folder, Plus, FileText, X, Trash2 } from 'lucide-react';
 import CodeHighlight from '../ui/CodeHighlight';
 
@@ -190,7 +191,7 @@ export default function TaskForm({
   // The server reports when competitor runs lock the scoring of this task
   const scoringLocked = Boolean(editingTask?.scoring_locked);
   // The server decides per task whether its stage has workspaces
-  const workspacesOn = (editingTask?.submit_paths ?? []).includes('workspace');
+  const workspacesOn = submitPaths(editingTask).includes('workspace');
   const stages = taskChallenge?.stages ?? [];
   const notebookModeAvailable = notebookModeOn(taskChallenge);
   const visibleTabs = MODE_TABS[fileMode ? 'file' : 'notebook'];

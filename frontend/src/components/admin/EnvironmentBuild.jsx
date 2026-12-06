@@ -33,7 +33,7 @@ export default function EnvironmentBuild({
   const formatApiError = useApiErrorText();
   const retry = useRetryEnvironmentBuild(env.challenge_id);
   const build = env.build || {};
-  const state = STATES.has(build.state) ? build.state : 'NONE';
+  const state = STATES.has(build.state) ? build.state : 'UNKNOWN';
   const failed = state === 'FAILED';
   const canRetry = failed && !readOnly && Boolean(env.id);
 

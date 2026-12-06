@@ -38,7 +38,7 @@ const defaultProps = {
   setIsCreatingTask: vi.fn(),
   handleSaveCreateTask: vi.fn((e) => e.preventDefault()),
   handleSaveUpdateTask: vi.fn((e) => e.preventDefault()),
-  taskChallenge: null,
+  taskChallenge: { notebook_runs_available: true },
   availableMetrics: {},
   formatMetricName: mockFormatMetricName,
   taskFiles: [],

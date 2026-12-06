@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
-import Badge from '../ui/Badge';
+import Badge, { OriginBadge } from '../ui/Badge';
 import CodePreview from '../ui/CodePreview';
 import EmptyState from '../ui/EmptyState';
 import { Download } from 'lucide-react';
@@ -19,8 +19,6 @@ import { useApiError } from '../../hooks/useApiError';
 import Button from '../ui/Button';
 import QueuePosition from './QueuePosition';
 
-// How a competitor's submission arrived; a baseline already carries its own label
-const ORIGIN_BADGES = new Set(['cells', 'workspace', 'emergency_upload']);
 // Live log lines are batched so a chatty submission does not re-render once per line
 const LOG_FLUSH_MS = 250;
 
@@ -199,9 +197,7 @@ function SubmissionViewer({
               {submission.detailed_status && submission.detailed_status !== submission.status && (
                 <Badge status={submission.detailed_status} />
               )}
-              {isAdminOrJury && ORIGIN_BADGES.has(submission.origin) && (
-                <Badge status={`origin_${submission.origin}`} />
-              )}
+              {isAdminOrJury && <OriginBadge origin={submission.origin} />}
               {submission.is_baseline && <Badge status="baseline" />}
               {submission.is_final_selection && <Badge status="final_selection" />}
               {(submission.status === 'queued' || submission.status === 'running') &&

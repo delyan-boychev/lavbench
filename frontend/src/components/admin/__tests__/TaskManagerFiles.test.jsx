@@ -82,7 +82,7 @@ const renderEditor = (initialTask = task, isAdmin = false) =>
       mode="edit"
       isAdmin={isAdmin}
       initialTask={initialTask}
-      challenges={[{ id: 1, title: 'C', stages: STAGES }]}
+      challenges={[{ id: 1, title: 'C', stages: STAGES, notebook_runs_available: true }]}
       selectedChallenge={{ id: 1, title: 'C' }}
       availableMetrics={{}}
       onClose={vi.fn()}

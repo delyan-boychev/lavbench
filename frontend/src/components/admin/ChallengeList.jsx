@@ -142,9 +142,11 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
     editingChallenge?.id ?? (editingStage ? stageChallengeId : null),
     { enabled: isAdmin && workspacesOffered(workspaceCatalog) },
   );
-  // Null while the list loads keeps the fields disabled; a failed list leaves them to the save
+  // Null while the list loads or after it failed keeps the fields disabled: unknown is not unlocked
   const listedLock = (/** @type {string} */ key) =>
-    workspaceList.data ? workspaceList.data[key] : workspaceList.isError ? false : null;
+    workspaceList.data ? workspaceList.data[key] : null;
+  const listFailed = workspaceList.isError && !workspaceList.data;
+  const retryList = () => workspaceList.refetch();
   const workspaceLocked = listedLock('setting_locked');
   const environmentLocked = listedLock('environment_locked');
 
@@ -637,6 +639,8 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
             environments={workspaceList.data?.environments}
             settingLocked={workspaceLocked}
             environmentLocked={environmentLocked}
+            listFailed={listFailed}
+            onRetryList={retryList}
             hasStages={(editingChallenge.stages?.length ?? 0) > 0}
             differences={editedChallenge?.workspace?.test_stage_differences}
             reveal={revealWorkspace}
@@ -713,6 +717,8 @@ export default function ChallengeList({ onAddTask, onEditTask }) {
               onChange={setStageEnv}
               row={stageEnvRow}
               catalog={workspaceCatalog}
+              listFailed={listFailed}
+              onRetryList={retryList}
               errors={stageEnvErrors.errors}
               onFieldEdit={stageEnvErrors.clear}
             />

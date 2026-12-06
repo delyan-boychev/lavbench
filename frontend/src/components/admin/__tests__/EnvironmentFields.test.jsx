@@ -12,7 +12,7 @@ const CATALOG = {
     { version: '3.11', python: '3.11.13', name: 'Python 3.11', default: false },
   ],
   profiles: [
-    { id: 'cpu-compact', name: 'CPU Compact', cpu_cores: 2, memory_gib: 8 },
+    { id: 'cpu-compact', name: 'CPU Compact', cpu_cores: 2, memory_gib: 8, default: true },
     { id: 'cpu-standard', name: 'CPU Standard', cpu_cores: 2, memory_gib: 12 },
   ],
   gpu_types: ['nvidia-l4'],

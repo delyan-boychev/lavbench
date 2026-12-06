@@ -4,6 +4,7 @@ import Button from '../ui/Button';
 import Disclosure from '../ui/Disclosure';
 import InputField from '../ui/InputField';
 import Notice from '../ui/Notice';
+import QueryErrorState from '../ui/QueryErrorState';
 import ToggleField from '../ui/ToggleField';
 import CatalogError from './CatalogError';
 import EnvironmentBuild from './EnvironmentBuild';
@@ -19,7 +20,8 @@ const GUIDE_SECTION = '10';
 /**
  * The environment, compute and student workspaces of the competition forms, saved with them.
  * `settingLocked` (every stage published) and `environmentLocked` (every stage's environment
- * frozen) come from the environment list, null while it loads keeps the fields disabled;
+ * frozen) come from the environment list, null while it loads or after it failed
+ * (`listFailed`) keeps the fields disabled;
  * `reveal` scrolls to the section and focuses its heading when the form opens.
  * @param {{
  *   draft: import('../../utils/workspaceSetting').WorkspaceDraft,
@@ -29,6 +31,8 @@ const GUIDE_SECTION = '10';
  *   environments?: any[],
  *   settingLocked?: boolean | null,
  *   environmentLocked?: boolean | null,
+ *   listFailed?: boolean,
+ *   onRetryList?: () => void,
  *   hasStages?: boolean,
  *   differences?: { stage_title: string, differs: string[] }[],
  *   reveal?: boolean,
@@ -44,6 +48,8 @@ export default function WorkspaceSettingsSection({
   environments = [],
   settingLocked = false,
   environmentLocked = false,
+  listFailed = false,
+  onRetryList = undefined,
   hasStages = false,
   differences = [],
   reveal = false,
@@ -109,6 +115,13 @@ export default function WorkspaceSettingsSection({
             : t('environment.setting.environment_hint')}
         </p>
       </div>
+      {listFailed && (
+        <QueryErrorState
+          message={t('environment.list_failed')}
+          onRetry={onRetryList}
+          minHeight={0}
+        />
+      )}
       {locked ? (
         <Notice tone="warning">
           {hasStages

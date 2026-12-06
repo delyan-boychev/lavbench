@@ -16,7 +16,7 @@ const CATALOG = {
   ],
   gpu_types: [],
   profiles: [
-    { id: 'cpu-compact', name: 'CPU Compact', cpu_cores: 2, memory_gib: 8 },
+    { id: 'cpu-compact', name: 'CPU Compact', cpu_cores: 2, memory_gib: 8, default: true },
     { id: 'cpu-standard', name: 'CPU Standard', cpu_cores: 2, memory_gib: 12 },
   ],
   workspace_gib: { min: 10, max: 98, default: 10 },
@@ -281,6 +281,24 @@ describe('WorkspaceSettingsSection', () => {
     expect(screen.getByLabelText('Give students a workspace')).toBeDisabled();
     expect(screen.getByLabelText(/Storage per student/)).toBeDisabled();
     expect(screen.queryByText(/these settings are locked/)).not.toBeInTheDocument();
+  });
+
+  it('keeps the fields disabled and offers a retry when the environment list fails', () => {
+    const retry = vi.fn();
+    renderWithProviders(
+      <Harness
+        initial={{ ...workspaceDraft(null), enabled: true }}
+        settingLocked={null}
+        environmentLocked={null}
+        listFailed
+        onRetryList={retry}
+      />,
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent(/environments could not be loaded/);
+    expect(screen.getByLabelText('Give students a workspace')).toBeDisabled();
+    expect(screen.getByLabelText(/Requirements/)).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(retry).toHaveBeenCalled();
   });
 
   it('speaks of the whole competition when it has no stages', () => {
