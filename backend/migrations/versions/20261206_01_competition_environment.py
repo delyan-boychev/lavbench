@@ -21,7 +21,8 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    """Add the Python version, requirements, lock, compute and build; drop task images."""
+    """Add the Python version, requirements, lock, compute and build; drop task images;
+    every task has a folder."""
     with op.batch_alter_table("workspace_settings") as batch_op:
         batch_op.add_column(
             sa.Column("python_version", sa.String(16), nullable=False, server_default="")
@@ -56,6 +57,7 @@ def upgrade() -> None:
             ondelete="SET NULL",
         )
     with op.batch_alter_table("tasks") as batch_op:
+        batch_op.alter_column("folder_name", existing_type=sa.String(40), nullable=False)
         batch_op.drop_column("base_docker_image")
         batch_op.drop_column("apt_packages")
         batch_op.drop_column("pip_requirements")
@@ -81,6 +83,7 @@ def downgrade() -> None:
         batch_op.add_column(sa.Column("pip_requirements", sa.Text(), nullable=True))
         batch_op.add_column(sa.Column("apt_packages", sa.Text(), nullable=True))
         batch_op.add_column(sa.Column("base_docker_image", sa.String(255), nullable=True))
+        batch_op.alter_column("folder_name", existing_type=sa.String(40), nullable=True)
     with op.batch_alter_table("environments") as batch_op:
         batch_op.drop_constraint("fk_environments_requested_by_users", type_="foreignkey")
         batch_op.drop_column("requested_by")

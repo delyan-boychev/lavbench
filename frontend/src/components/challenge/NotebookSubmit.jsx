@@ -206,7 +206,7 @@ export default function NotebookSubmit({ task, challenge }) {
               : t('challenge.notebook.load_workspace')}
           </Button>
           <span className="text-xs text-slate-400">
-            {t('challenge.load_from_workspace_hint', { folder: task.folder_name || '' })}
+            {t('challenge.load_from_workspace_hint', { folder: task.folder_name })}
           </span>
         </div>
       )}

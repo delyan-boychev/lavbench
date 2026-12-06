@@ -39,7 +39,7 @@ function formOfTask(task) {
   return {
     title: task.title || '',
     evaluation_mode: task.evaluation_mode || 'notebook',
-    folder_name: task.folder_name || '',
+    folder_name: task.folder_name,
     reason: '',
     description: task.description || '',
     time_limit_sec: task.time_limit_sec != null ? task.time_limit_sec : '',
@@ -259,9 +259,7 @@ export default function TaskManager({
     formData.append('title', taskForm.title);
     formData.append('evaluation_mode', taskForm.evaluation_mode);
     // An unchanged folder keeps following the title; an emptied one goes back to it
-    if (
-      editingTask ? taskForm.folder_name !== (editingTask.folder_name || '') : taskForm.folder_name
-    )
+    if (editingTask ? taskForm.folder_name !== editingTask.folder_name : taskForm.folder_name)
       formData.append('folder_name', taskForm.folder_name.trim());
     if (needsReason && taskForm.reason.trim()) formData.append('reason', taskForm.reason.trim());
     formData.append('description', taskForm.description);

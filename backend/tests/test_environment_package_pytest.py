@@ -124,6 +124,8 @@ def test_unsafe_public_name_is_refused(db_session, sample_challenge, uploads):
 def test_duplicate_folders_are_refused(db_session, sample_challenge, uploads):
     first = make_task(db_session, sample_challenge, uploads, "Same")
     second = make_task(db_session, sample_challenge, uploads, "Same")
+    # Writers number clashes, so only a race leaves two tasks on one folder
+    second.folder_name = first.folder_name
     with pytest.raises(PackageError) as raised:
         package_plan([first, second])
     assert raised.value.code == "ERR_TASK_FOLDER_TAKEN"

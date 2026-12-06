@@ -20,7 +20,7 @@ from services.nanocolab_limits import current_limits
 from utils.error_utils import format_size
 from utils.files import file_sha256, task_file_visibility
 from utils.json_utils import safe_json_loads
-from utils.text import is_safe_path, is_valid_folder_name
+from utils.text import is_safe_path
 
 BUILDER_VERSION = 1
 SOLUTION_NOTEBOOK = "solution.ipynb"
@@ -90,10 +90,6 @@ def check_folders(tasks: list[Task]) -> None:
     folders: set[str] = set()
     for task in tasks:
         folder = task.folder_name
-        if not folder or not is_valid_folder_name(folder):
-            raise PackageError(
-                "ERR_TASK_FOLDER_INVALID", f"The task {task.title} has no valid folder name."
-            )
         if folder in folders:
             raise PackageError("ERR_TASK_FOLDER_TAKEN", f"Two tasks use the folder {folder}.")
         folders.add(folder)

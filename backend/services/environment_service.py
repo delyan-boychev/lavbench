@@ -11,6 +11,7 @@ import re
 import time
 import uuid
 from collections import Counter
+from collections.abc import Collection
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -440,10 +441,15 @@ def folder_name_taken(
 
 
 def unique_folder_name(
-    challenge_id: Any, stage_id: Any, folder_name: str, exclude_task_id: Any = None
+    challenge_id: Any,
+    stage_id: Any,
+    folder_name: str,
+    reserved: Collection[str] = (),
+    exclude_task_id: Any = None,
 ) -> str:
-    """The name, or the first free ``name-2``, ``name-3``... in the stage."""
-    taken = _stage_folders(challenge_id, stage_id, exclude_task_id)
+    """The name, or the first free ``name-2``, ``name-3``... in the stage; ``reserved`` names
+    are taken by tasks not stored yet."""
+    taken = _stage_folders(challenge_id, stage_id, exclude_task_id) | set(reserved)
     candidate, number = folder_name, 2
     while candidate in taken:
         candidate = numbered_folder_name(folder_name, number)
@@ -1692,7 +1698,7 @@ def workspace_source(task: Task, user_id: Any) -> WorkspaceSource | ErrorResult:
         env_id=env.id,
         workspace_id=row.workspace_id,
         subject=str(user_id).lower(),
-        folder=str(task.folder_name),
+        folder=task.folder_name,
         task_id=str(task.id),
         user_id=user_id,
     )

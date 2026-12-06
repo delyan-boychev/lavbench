@@ -441,3 +441,17 @@ class TestUuid7:
         value = base.uuid7()
         assert self._timestamp_ms(value) == now_ns // 1_000_000 + 1
         assert value.version == 7
+
+
+def test_a_task_without_a_folder_gets_the_first_free_one(db_session, sample_challenge):
+    """Tasks stored without a folder never share one, also when flushed together."""
+    stored = Task(challenge_id=sample_challenge.id, title="Spam Filter", folder_name="spam-filter")
+    db_session.add(stored)
+    db_session.flush()
+    first = Task(challenge_id=sample_challenge.id, title="Spam Filter")
+    second = Task(challenge_id=sample_challenge.id, title="Spam filter")
+    chosen = Task(challenge_id=sample_challenge.id, title="Other", folder_name="spam-filter-3")
+    db_session.add_all([first, second, chosen])
+    db_session.flush()
+    assert (first.folder_name, second.folder_name) == ("spam-filter-2", "spam-filter-4")
+    assert chosen.folder_name == "spam-filter-3"

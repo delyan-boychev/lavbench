@@ -100,7 +100,7 @@ export default function FileSubmit({ task, challenge, taskRow = null }) {
   const paths = taskRow?.submit_paths ?? task.submit_paths ?? [];
   // Without workspaces there is nothing to read from; the emergency upload still works
   const noWorkspaces = !paths.includes('workspace');
-  const folder = task.folder_name || '';
+  const folder = task.folder_name;
 
   return (
     <div

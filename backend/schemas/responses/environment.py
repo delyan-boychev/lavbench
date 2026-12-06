@@ -253,7 +253,7 @@ class StudentWorkspaceResponse(BaseModel):
 class TaskEnvironmentResponse(BaseModel):
     status: str
     overdue: bool = False
-    folder_name: str | None = None
+    folder_name: str
     open_path: str
     starts_at: str
     ends_at: str

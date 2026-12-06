@@ -558,7 +558,7 @@ def download_submission_file(
         if submission.is_baseline or submission.user is None
         else _owner_label(submission.user, submission.challenge, request.user["role"])
     )
-    task_part = submission.task.folder_name or submission.task.title
+    task_part = submission.task.folder_name
     filename = f"{owner}_{task_part}_sub_{submission.id}.{extension}"
     return stream_file_response(path, mimetype, filename, sha256=getattr(submission, sha_attr))
 

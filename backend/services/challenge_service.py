@@ -22,7 +22,7 @@ from services.environment_service import unique_folder_name
 from services.file_validation import check_dangerous_extension
 from utils.dates import is_valid_timezone, utcnow
 from utils.files import copy_with_digest
-from utils.text import is_valid_folder_name, task_folder_name
+from utils.text import is_valid_folder_name
 
 logger = logging.getLogger(__name__)
 
@@ -146,6 +146,11 @@ def import_challenge_from_dict(
             raise ValueError("Imported stage dates must be within the challenge timeframe.")
         parsed_stages.append((s_data, stage_start, stage_end))
 
+    for t_data in data.get("tasks", []):
+        folder = t_data.get("folder_name")
+        if t_data.get("title") and not (isinstance(folder, str) and is_valid_folder_name(folder)):
+            raise ValueError(f"Invalid folder_name in import: {folder!r}")
+
     challenge = Challenge(
         title=title,
         description=data.get("description"),
@@ -239,17 +244,14 @@ def import_challenge_from_dict(
             files_str = json.dumps([])
 
         stage_id = old_to_new_stage.get(t_data.get("stage_id"))
-        folder_name = t_data.get("folder_name")
-        folder_name_custom = bool(t_data.get("folder_name_custom"))
-        if not isinstance(folder_name, str) or not is_valid_folder_name(folder_name):
-            folder_name, folder_name_custom = task_folder_name(t_data["title"]), False
+        folder_name = t_data["folder_name"]
         task = Task(
             challenge_id=challenge.id,
             stage_id=stage_id,
             title=t_data["title"],
             evaluation_mode=imported_mode(t_data),
             folder_name=unique_folder_name(challenge.id, stage_id, folder_name),
-            folder_name_custom=folder_name_custom,
+            folder_name_custom=bool(t_data.get("folder_name_custom")),
             description=t_data.get("description"),
             files=files_str,
             time_limit_sec=t_data.get("time_limit_sec"),

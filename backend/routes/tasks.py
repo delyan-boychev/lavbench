@@ -378,21 +378,18 @@ def create_task(
     locked = environment_service.task_files_locked(challenge, [stage_id])
     if locked:
         return locked
-    if form.folder_name:
-        if environment_service.folder_name_taken(challenge_id, stage_id, form.folder_name):
-            return err("ERR_TASK_FOLDER_TAKEN", 409)
-        folder_name = form.folder_name
-    else:
-        folder_name = environment_service.unique_folder_name(
-            challenge_id, stage_id, task_folder_name(title)
-        )
+    if form.folder_name and environment_service.folder_name_taken(
+        challenge_id, stage_id, form.folder_name
+    ):
+        return err("ERR_TASK_FOLDER_TAKEN", 409)
 
     task = Task(
         challenge_id=challenge_id,
         stage_id=stage_id,
         title=title,
         evaluation_mode=form.evaluation_mode,
-        folder_name=folder_name,
+        # Without a chosen folder, the first free one from the title (Task._assign_folders)
+        folder_name=form.folder_name,
         folder_name_custom=bool(form.folder_name),
         description=description,
         time_limit_sec=time_limit_sec,

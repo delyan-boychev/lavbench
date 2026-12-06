@@ -5,6 +5,8 @@ import logging
 import os
 from typing import Any
 
+from sqlalchemy.orm import Session
+
 from models.base import GUID, db, uuid7
 from utils.files import task_file_visibility
 from utils.text import task_folder_name
@@ -15,10 +17,6 @@ STAFF_ROLES = frozenset({"admin", "jury"})
 EVALUATION_MODES = ("notebook", "file")
 # Share of the labels scored publicly when a task is created or imported without one
 DEFAULT_PUBLIC_EVAL_PERCENTAGE = 30
-
-
-def _default_folder_name(context: Any) -> str:
-    return task_folder_name(context.get_current_parameters().get("title") or "")
 
 
 class Task(db.Model):  # type: ignore[misc, name-defined]
@@ -32,7 +30,8 @@ class Task(db.Model):  # type: ignore[misc, name-defined]
         GUID, db.ForeignKey("stages.id", ondelete="SET NULL"), nullable=True, index=True
     )
     title = db.Column(db.String(255), nullable=False)
-    folder_name = db.Column(db.String(40), nullable=True, default=_default_folder_name)
+    # Every task has a valid folder, unique in its stage; see _assign_folders
+    folder_name = db.Column(db.String(40), nullable=False)
     folder_name_custom = db.Column(db.Boolean, nullable=False, default=False)
     description = db.Column(db.Text, nullable=True)
     # "notebook" runs the selected cells in the sandbox; "file" scores a submitted Parquet
@@ -228,3 +227,30 @@ class Task(db.Model):  # type: ignore[misc, name-defined]
             "window": window,
             "submit_paths": self._submit_paths(view_role),
         }
+
+
+@db.event.listens_for(Session, "before_flush")  # type: ignore[untyped-decorator]
+def _assign_folders(session: Session, _context: Any, _instances: Any) -> None:
+    """A new task without a chosen folder gets the first free one from its title, so the
+    tasks created in one flush never share a folder either."""
+    new = [obj for obj in session.new if isinstance(obj, Task)]
+    unnamed = [task for task in new if not task.folder_name]
+    if not unnamed:
+        return
+    from services.environment_service import unique_folder_name
+
+    claimed: dict[tuple[str, str], set[str]] = {}
+    for task in new:
+        if task.folder_name:
+            claimed.setdefault(_owner_key(task), set()).add(task.folder_name)
+    with session.no_autoflush:
+        for task in unnamed:
+            reserved = claimed.setdefault(_owner_key(task), set())
+            task.folder_name = unique_folder_name(
+                task.challenge_id, task.stage_id, task_folder_name(task.title or ""), reserved
+            )
+            reserved.add(task.folder_name)
+
+
+def _owner_key(task: Task) -> tuple[str, str]:
+    return str(task.challenge_id), str(task.stage_id or "")

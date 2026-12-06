@@ -17,7 +17,7 @@ class TaskResponse(BaseModel):
     id: UUID
     challenge_id: UUID
     title: str
-    folder_name: str | None = None
+    folder_name: str
     evaluation_mode: str = "notebook"
     emergency_upload_enabled: bool = False
     mode_locked: bool = False

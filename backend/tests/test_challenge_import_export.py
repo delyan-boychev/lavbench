@@ -210,8 +210,7 @@ class TestExportChallenge:
         folders = {(t["folder_name"], t["folder_name_custom"]) for t in data["tasks"]}
         assert folders == {("my-folder", True), ("spam-filter", False)}
 
-        # A task from an export without folder names, and a hand-set name that clashes
-        data["tasks"].append({"title": "Spam Filter", "stage_id": str(stage.id)})
+        # A hand-set name that clashes is numbered
         data["tasks"].append(
             {
                 "title": "Other",
@@ -233,9 +232,24 @@ class TestExportChallenge:
         assert {(t.folder_name, t.folder_name_custom) for t in copy.tasks} == {
             ("my-folder", True),
             ("spam-filter", False),
-            ("spam-filter-2", False),
             ("my-folder-2", True),
         }
+
+        # Every export carries the folders, so a task without a valid one is refused
+        for folder in (None, "Not Valid"):
+            data["tasks"][-1]["folder_name"] = folder
+            archive_bytes = io.BytesIO()
+            with zipfile.ZipFile(archive_bytes, "w") as archive:
+                archive.writestr("challenge.json", json.dumps(data))
+            refused = client.post(
+                "/api/challenges/import",
+                data={"file": (io.BytesIO(archive_bytes.getvalue()), "challenge.zip")},
+                headers=headers,
+            )
+            assert (refused.status_code, refused.get_json()["code"]) == (
+                400,
+                "ERR_INVALID_IMPORT_DATA",
+            )
 
 
 # ── Import challenge (POST /api/challenges/import) ──
@@ -247,7 +261,7 @@ class TestImportChallenge:
     def test_import_rejects_unexpected_nested_file_area(self, client, tokens):
         task_id = "019efa69-ec26-718d-9fbc-d05408b246f3"
         payload = dict(self.EXPORT_PAYLOAD)
-        payload["tasks"] = [{"id": task_id, "title": "Task"}]
+        payload["tasks"] = [{"id": task_id, "title": "Task", "folder_name": "task"}]
         archive_bytes = io.BytesIO()
         with zipfile.ZipFile(archive_bytes, "w") as archive:
             archive.writestr("challenge.json", json.dumps(payload))
@@ -269,6 +283,7 @@ class TestImportChallenge:
             {
                 "id": task_id,
                 "title": "Task",
+                "folder_name": "task",
                 "baseline_notebook_path": solution_path,
                 "solution_notebook_path": solution_path,
             }
@@ -316,6 +331,7 @@ class TestImportChallenge:
             {
                 "stage_id": 100,
                 "title": "Task 1",
+                "folder_name": "task-1",
                 "description": "First task",
                 "base_docker_image": "python:3.10-slim",
                 "time_limit_sec": 300,
@@ -577,6 +593,7 @@ class TestImportChallenge:
                 {
                     "id": old_task_uuid,
                     "title": "ZIP Task 1",
+                    "folder_name": "zip-task-1",
                     "description": "ZIP Task 1 description",
                     "files": [
                         {
