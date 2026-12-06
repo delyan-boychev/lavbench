@@ -536,6 +536,8 @@ def environment_status(env: Environment | None, timezone: str = "UTC") -> dict[s
             "code": "ERR_ENVIRONMENT_BUILD_FAILED",
             "message": env.build_error,
         }
+    if digest_mismatch(env):
+        return {**status, "state": "problem", "code": "ERR_ENVIRONMENT_DIGEST_MISMATCH"}
     if env.sync_error:
         return {
             **status,
@@ -886,9 +888,7 @@ def _take_choice(env: Environment, choice: dict[str, Any], actor_id: Any) -> Non
     if env.lock == choice["lock"] and env.build_state != builds.NONE:
         return
     env.lock = choice["lock"]
-    env.image_id, env.image_digest = "", None
-    env.build_state = builds.WAITING if env.lock else builds.NONE
-    env.build_error_code = env.build_error = None
+    builds.reset_build(env)
     env.requested_by = actor_id
 
 
@@ -1076,8 +1076,9 @@ def enqueue_sync(environment_id: Any) -> None:
 # ── Sync loop ──
 
 
-def _problem_signature(env: Environment) -> tuple[str | None, str | None]:
-    return env.package_error_code, env.sync_error
+def _problem_signature(env: Environment) -> tuple[str | None, str | None, str | None]:
+    drift = "ERR_ENVIRONMENT_DIGEST_MISMATCH" if digest_mismatch(env) else None
+    return env.package_error_code, drift, env.sync_error
 
 
 def _package_failed(
@@ -1204,6 +1205,17 @@ def _apply_event(
     env.retention_days = payload["retention_days"]
     env.synced_at = utcnow()
     env.sync_error = None
+    env.event_digest = str(event.get("environment_digest") or "")[:500] or None
+    if digest_mismatch(env) and not payload["published"]:
+        # A draft runs nothing yet, so its image is asked for again to take nanoColab's digest
+        builds.rebuild_lost_image(
+            env, f"nanoColab runs {env.event_digest} for this event, not {env.image_digest}."
+        )
+
+
+def digest_mismatch(env: Environment) -> bool:
+    """nanoColab's last event answer names another image digest than the runs use."""
+    return env.event_digest is not None and env.event_digest != env.image_digest
 
 
 def _audit_growth(env: Environment, payload: dict[str, Any], actor_id: Any) -> None:
@@ -1317,7 +1329,11 @@ def sync_environment(environment_id: Any) -> str:
             if env.enabled and not ended:
                 _sync_event(env, owner, client, now)
         except NanoColabError as exc:
-            env.sync_error = (exc.message or f"nanoColab returned {exc.status}")[:500]
+            message = exc.message or f"nanoColab returned {exc.status}"
+            if exc.code in builds.IMAGE_LOST and not env.is_published:
+                builds.rebuild_lost_image(env, message)
+            else:
+                env.sync_error = message[:500]
             if isinstance(exc, NanoColabUnavailableError):
                 unreachable = exc
         _note_contact(unreachable)
@@ -1328,7 +1344,7 @@ def sync_environment(environment_id: Any) -> str:
                 action_type="sync",
                 target_type="environment",
                 target_id=env.id,
-                details={"code": after[0], "message": after[1] or env.package_error},
+                details={"code": after[0] or after[1], "message": after[2] or env.package_error},
             )
         db.session.commit()
         if built:
@@ -1475,6 +1491,10 @@ def publish_environment(env: Environment, actor_id: Any) -> ErrorResult | None:
         try:
             event = client.put_event(external_id, payload)
         except NanoColabError as exc:
+            if exc.code in builds.IMAGE_LOST:
+                builds.rebuild_lost_image(env, exc.message or "nanoColab no longer has the image.")
+                db.session.commit()
+                enqueue_sync(env.id)
             return nanocolab_error(exc, fallback=sync_failed)
         _apply_event(env, payload, event)
         env.published_at = utcnow()

@@ -307,6 +307,8 @@ class _Client:
 
     def get_image(self, image_id):
         self.followed.append(image_id)
+        if self.error:
+            raise self.error
         return self.image
 
 
@@ -341,6 +343,17 @@ def test_ensure_image_waits_on_busy_builds_and_fails_on_refusals(stored, error, 
     env = stored()
     assert builds.ensure_image(env, _Client(error=error), "Round 1", "a") is False
     assert env.build_state == state
+
+
+def test_a_build_nanocolab_lost_is_requested_again_and_recorded(stored):
+    env = stored(build_state="BUILDING", image_id="env-1")
+    client = _Client(error=NanoColabError(404, "Image not found", code="IMAGE_NOT_FOUND"))
+    assert builds.ensure_image(env, client, "Round 1", "a") is False
+    assert client.followed == ["env-1"]
+    assert (env.build_state, env.image_id, env.sync_error) == ("WAITING", "", "Image not found")
+    client.error, client.image = None, {"image_id": "env-2", "build_state": "QUEUED"}
+    builds.ensure_image(env, client, "Round 1", "a")
+    assert (client.requested, env.image_id) == (["python-3.12"], "env-2")
 
 
 def test_a_python_base_nanocolab_dropped_fails_the_build(stored):

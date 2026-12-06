@@ -910,6 +910,97 @@ def test_an_ended_stage_still_builds_its_image_but_sends_no_event(
     assert environment_service.sync_environment(env_id) == "ended"
 
 
+# ── Image drift ──
+
+OTHER_DIGEST = "registry.test/nanocolab/environments@sha256:" + "f" * 64
+
+
+@pytest.mark.parametrize("lost", ["image", "digest"])
+def test_a_draft_whose_image_nanocolab_lost_or_changed_builds_again(
+    lost, client, fake, queued, monkeypatch, sample_challenge, stage, task, tokens, auth_headers
+):
+    monkeypatch.setattr("services.baseline_service.schedule_baseline", lambda *a: None)
+    env_id = _ready_environment(client, auth_headers(tokens.admin), sample_challenge, stage)
+    image_id = db.session.get(Environment, env_id).image_id
+    if lost == "image":
+        fake.images.remove(fake.image(image_id))
+    else:
+        fake.image(image_id)["digest"] = OTHER_DIGEST
+    assert environment_service.sync_environment(env_id) == "problem"
+    env = db.session.get(Environment, env_id)
+    assert (env.build_state, env.image_id, env.image_digest) == ("WAITING", "", None)
+    assert env.sync_error
+    assert AuditLog.query.filter_by(action_type="sync").one().details["message"] == env.sync_error
+    assert environment_service.sync_environment(env_id) == "ok"
+    env = db.session.get(Environment, env_id)
+    assert (env.build_state, env.image_id) == ("READY", image_id)
+    assert env.event_digest == env.image_digest == fake.image(image_id)["digest"]
+
+
+def test_publishing_a_draft_whose_image_nanocolab_lost_builds_it_again(
+    client, fake, queued, sample_challenge, stage, task, tokens, auth_headers
+):
+    admin = auth_headers(tokens.admin)
+    env_id = _ready_environment(client, admin, sample_challenge, stage)
+    fake.images.remove(fake.image(db.session.get(Environment, env_id).image_id))
+    response = _publish(client, admin, sample_challenge, env_id)
+    assert (response.status_code, response.get_json()["code"]) == (
+        409,
+        "ERR_ENVIRONMENT_NOT_READY",
+    )
+    env = db.session.get(Environment, env_id)
+    assert (env.published_at, env.build_state, env.image_id) == (None, "WAITING", "")
+    assert queued[-1] == env.id
+
+
+@pytest.mark.real_execution_environment
+def test_a_published_digest_mismatch_is_a_problem_that_stops_runs_until_it_matches(
+    client, fake, queued, monkeypatch, sample_challenge, stage, task, tokens, auth_headers
+):
+    from services.notebook_mode import execution_environment
+    from services.task_data import readiness_problems
+
+    monkeypatch.setattr("services.notebook_mode.notebook_runs_available", lambda: True)
+    admin = auth_headers(tokens.admin)
+    env_id = _ready_environment(client, admin, sample_challenge, stage)
+    assert _publish(client, admin, sample_challenge, env_id).status_code == 200
+    image = fake.image(db.session.get(Environment, env_id).image_id)
+    built = image["digest"]
+    image["digest"] = OTHER_DIGEST
+    assert environment_service.sync_environment(env_id) == "problem"
+    env = db.session.get(Environment, env_id)
+    # A published environment keeps its image; nothing builds behind the workspaces
+    assert (env.build_state, env.image_digest, env.event_digest) == ("READY", built, OTHER_DIGEST)
+    status = _get(client, admin, sample_challenge, stage).get_json()["status"]
+    assert (status["state"], status["code"]) == ("problem", "ERR_ENVIRONMENT_DIGEST_MISMATCH")
+    assert readiness_problems(task) == ["ERR_ENVIRONMENT_NOT_READY"]
+    refused = execution_environment(task)
+    assert refused[0].get_json()["code"] == "ERR_ENVIRONMENT_NOT_READY"
+    audit = AuditLog.query.filter_by(action_type="sync").one()
+    assert audit.details["code"] == "ERR_ENVIRONMENT_DIGEST_MISMATCH"
+    image["digest"] = built
+    assert environment_service.sync_environment(env_id) == "ok"
+    assert readiness_problems(task) == []
+    status = _get(client, admin, sample_challenge, stage).get_json()["status"]
+    assert status["state"] == "ready"
+
+
+def test_a_published_environment_whose_image_nanocolab_lost_is_not_rebuilt(
+    client, fake, queued, sample_challenge, stage, task, tokens, auth_headers
+):
+    admin = auth_headers(tokens.admin)
+    env_id = _ready_environment(client, admin, sample_challenge, stage)
+    assert _publish(client, admin, sample_challenge, env_id).status_code == 200
+    built = db.session.get(Environment, env_id).image_digest
+    fake.images.remove(fake.image(db.session.get(Environment, env_id).image_id))
+    assert environment_service.sync_environment(env_id) == "problem"
+    env = db.session.get(Environment, env_id)
+    assert (env.build_state, env.image_digest) == ("READY", built)
+    assert env.sync_error == "Unknown workspace image"
+    status = _get(client, admin, sample_challenge, stage).get_json()["status"]
+    assert status["code"] == "ERR_ENVIRONMENT_SYNC_FAILED"
+
+
 # ── Publish ──
 
 
@@ -2932,18 +3023,21 @@ def test_a_competition_keeps_an_unchecked_environment_until_nanocolab_checks_it(
 
 @pytest.mark.real_execution_environment
 @pytest.mark.parametrize(
-    ("state", "ready"),
+    ("state", "event_digest", "ready"),
     [
-        (None, False),
-        ("NONE", False),
-        ("WAITING", False),
-        ("BUILDING", False),
-        ("FAILED", False),
-        ("READY", True),
+        (None, None, False),
+        ("NONE", None, False),
+        ("WAITING", None, False),
+        ("BUILDING", None, False),
+        ("FAILED", None, False),
+        ("READY", None, True),
+        ("READY", "built", True),
+        ("READY", "registry.test/nanocolab/environments@sha256:" + "f" * 64, False),
     ],
 )
 def test_a_notebook_task_is_ready_only_with_a_built_environment(
     state,
+    event_digest,
     ready,
     client,
     db_session,
@@ -2966,6 +3060,7 @@ def test_a_notebook_task_is_ready_only_with_a_built_environment(
         )
         env.build_state, env.image_id = state, "env-1"
         env.image_digest = "registry.test/nanocolab/environments@sha256:" + "e" * 64
+        env.event_digest = env.image_digest if event_digest == "built" else event_digest
     db_session.commit()
     codes = [] if ready else ["ERR_ENVIRONMENT_NOT_READY"]
     assert readiness_problems(task) == codes

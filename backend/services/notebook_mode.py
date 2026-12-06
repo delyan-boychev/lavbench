@@ -8,7 +8,12 @@ from typing import Any
 from flask import Response
 
 from models import Environment, Task
-from services.environment_service import environment_for_task, image_ready, nanocolab_enabled
+from services.environment_service import (
+    digest_mismatch,
+    environment_for_task,
+    image_ready,
+    nanocolab_enabled,
+)
 from services.execution import notebook_runs_available
 from utils.error_utils import err
 
@@ -55,8 +60,9 @@ class ExecutionEnvironment:
 
 
 def environment_ready(env: Environment | None) -> bool:
-    """The single rule for readiness, baselines and dispatch: the image is built and pinned."""
-    return env is not None and image_ready(env)
+    """The single rule for readiness, baselines and dispatch: the image is built and pinned,
+    and the workspaces run the same digest."""
+    return env is not None and image_ready(env) and not digest_mismatch(env)
 
 
 def execution_environment(task: Task) -> ExecutionEnvironment | ErrorResult:

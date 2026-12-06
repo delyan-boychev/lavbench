@@ -182,6 +182,7 @@ DEFAULT_ERROR_MESSAGES = {
     "ERR_ENVIRONMENT_RESOLVE_UNAVAILABLE": "The package index could not be reached to check the requirements. Please try again shortly.",
     "ERR_ENVIRONMENT_NOT_READY": "The Python environment for this task is not built yet. Please try again once it is ready.",
     "ERR_ENVIRONMENT_BUILD_FAILED": "The Python environment could not be built. Change the requirements or build it again.",
+    "ERR_ENVIRONMENT_DIGEST_MISMATCH": "nanoColab runs a different image in these workspaces than notebook runs use, so runs wait until both match again.",
     "ERR_NOTEBOOK_MODE_UNAVAILABLE": "Notebook tasks need nanoColab, which this platform does not use. Use file tasks.",
     "ERR_INVALID_WORKSPACE_SIZE": "The storage per student is outside the allowed range.",
     "ERR_INVALID_ARCHIVE_DATE": "Keep archives until a date after the competition ends, at most 365 days later.",

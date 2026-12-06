@@ -30,6 +30,8 @@ FAILED = "FAILED"
 # nanoColab's states on the way to READY or FAILED
 BUILDING_STATES = frozenset({"QUEUED", "BUILDING", "TESTING"})
 ACTIVE_STATES = BUILDING_STATES | {WAITING}
+# nanoColab no longer has the image: its GET answers IMAGE_NOT_FOUND, an event PUT IMAGE_UNKNOWN
+IMAGE_LOST = frozenset({"IMAGE_NOT_FOUND", "IMAGE_UNKNOWN"})
 # nanoColab's lock refusals with their own reason; the rest share lock_refused
 LOCK_REASONS = {"LOCK_TOO_LARGE": "lock_too_large", "LOCK_TORCH_INDEX": "torch_index"}
 RESOLVE_RETRY_SECONDS = 30
@@ -170,6 +172,21 @@ def _build_error(state: str, image: dict[str, Any]) -> dict[str, Any] | None:
     return None
 
 
+def reset_build(env: Environment) -> None:
+    """Forget the image, so the next sync asks nanoColab to build the stored lock."""
+    env.image_id, env.image_digest, env.event_digest = "", None, None
+    env.build_state = WAITING if env.lock else NONE
+    env.build_error_code = env.build_error = None
+
+
+def rebuild_lost_image(env: Environment, reason: str) -> None:
+    """An unpublished environment whose image nanoColab no longer has, or runs under another
+    digest, builds again; ``reason`` is the sync problem that records it."""
+    logger.warning("Environment %s builds its image again: %s", env.id, reason)
+    reset_build(env)
+    env.sync_error = reason[:500]
+
+
 def apply_image(env: Environment, image: dict[str, Any]) -> bool:
     """Take nanoColab's answer for the environment's build; True when it just became READY."""
     state = str(image.get("build_state") or "")
@@ -193,9 +210,11 @@ def apply_image(env: Environment, image: dict[str, Any]) -> bool:
 
 def _apply_refusal(env: Environment, exc: NanoColabError) -> None:
     """A refused build request: ask again later, fail the build, or raise to the sync."""
-    if exc.code in ("IMAGE_BUILDS_BUSY", "IMAGE_NOT_FOUND"):
-        # Busy, or nanoColab no longer knows the image: the next sync asks again
+    if exc.code == "IMAGE_BUILDS_BUSY":
         env.build_state = WAITING
+        return
+    if exc.code in IMAGE_LOST:
+        rebuild_lost_image(env, exc.message or "nanoColab no longer has the image.")
         return
     if exc.status == 422 or exc.code == "PYTHON_BASE_UNKNOWN":
         env.build_state = FAILED

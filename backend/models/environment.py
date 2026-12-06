@@ -115,6 +115,8 @@ class Environment(db.Model):  # type: ignore[misc, name-defined]
     package_error_fields = db.Column(db.JSON, nullable=True)
 
     event_id = db.Column(db.String(64), nullable=True)
+    # The digest nanoColab's last event answer says workspaces run; it must match image_digest
+    event_digest = db.Column(db.String(500), nullable=True)
     sync_error = db.Column(db.String(500), nullable=True)
     synced_at = db.Column(db.DateTime, nullable=True)
     created_at = db.Column(db.DateTime, nullable=False, default=lambda: utcnow())

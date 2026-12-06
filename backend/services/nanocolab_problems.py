@@ -59,7 +59,7 @@ def _profile(_exc: NanoColabError) -> ErrorResult:
 
 
 def _image(_exc: NanoColabError) -> ErrorResult:
-    # The environment's own image is missing at nanoColab; the sync builds it again
+    # A lost image of an unpublished environment builds again; a published one shows a sync problem
     return err("ERR_ENVIRONMENT_NOT_READY", 409)
 
 
