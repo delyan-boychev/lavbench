@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 from config import Config
 from models import Challenge, Environment, Submission, Task, User, db
 from services.evaluation import EvaluationError, evaluate_predictions, validate_parquet_schema
+from services.notebook_mode import ExecutionEnvironment
 from utils.auth_utils import generate_token
 
 
@@ -149,7 +150,11 @@ class TestUnifiedParquetEvaluation:
     def _dispatch(self, sub):
         from tasks import execute_submission
 
-        metadata = WorkerServer.metadata(sub)
+        # The compute of the seeded environment, as dispatch sends it
+        execution = ExecutionEnvironment(
+            TEST_ENVIRONMENT_IMAGE, cpu_cores=1, memory_gib=4, gpu_type=None
+        )
+        metadata = WorkerServer.metadata(sub, execution)
         return execute_submission.apply(args=[sub.id, metadata], task_id=sub.celery_task_id).get()
 
     def _execute(self, sub, frame):
