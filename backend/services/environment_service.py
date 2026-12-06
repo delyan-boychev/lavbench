@@ -354,7 +354,8 @@ def _overlap_with(owner_title: str, other: Environment) -> ErrorResult:
 
 def stages_overlap(challenge: Challenge) -> ErrorResult | None:
     """The first two of the competition's stage workspace windows that overlap, as an error."""
-    windows = [(s.title, s.start_time, s.end_time + grace_period()) for s in challenge.stages]
+    stage_list: list[Stage] = list(challenge.stages)
+    windows = [(s.title, s.start_time, s.end_time + grace_period()) for s in stage_list]
     for index, (title, start, ends_at) in enumerate(windows):
         for other_title, other_start, other_ends_at in windows[index + 1 :]:
             if start < other_ends_at and other_start < ends_at:
