@@ -10,18 +10,26 @@ import os
 import pathlib
 import re
 import shutil
+import socket
 import subprocess
 import sys
+import threading
+import time
 from unittest.mock import MagicMock, patch
 
 import pytest
 import redis
 import yaml
+from celery import Celery
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from flask import Flask, jsonify
+from kombu.exceptions import OperationalError as BrokerError
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from config import Config
 from routes import admin as admin_routes
+from services import submission_fetch
 from utils import cache_utils
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -329,6 +337,28 @@ def _compose_env(service):
     return yaml.safe_load(_read("docker-compose.yml"))["services"][service]["environment"]
 
 
+@contextlib.contextmanager
+def _hung_server():
+    """A TCP server that accepts connections and never answers: a hung Redis or broker."""
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(16)
+    accepted = []
+
+    def accept():
+        with contextlib.suppress(OSError):
+            while True:
+                accepted.append(server.accept()[0])
+
+    threading.Thread(target=accept, daemon=True).start()
+    try:
+        yield f"redis://127.0.0.1:{server.getsockname()[1]}/0", accepted
+    finally:
+        server.close()
+        for connection in accepted:
+            connection.close()
+
+
 def _upload_caps(site):
     caps = {}
     for name, marker in _UPLOAD_LOCATIONS.items():
@@ -364,6 +394,16 @@ class TestRedisPools:
         finally:
             pool.release(held)
             pool.disconnect()
+
+    def test_a_hung_redis_costs_one_socket_timeout_per_command(self, monkeypatch):
+        monkeypatch.setattr(Config, "REDIS_SOCKET_TIMEOUT", 0.2)
+        with _hung_server() as (url, accepted):
+            pool = cache_utils._blocking_pool(url, max_connections=2)
+            with pytest.raises(redis.TimeoutError):
+                redis.Redis(connection_pool=pool).ping()
+            pool.disconnect()
+            # A retry after the timeout would have opened a second connection
+            assert len(accepted) == 1
 
     def test_a_strict_lock_tells_an_error_from_a_held_lock(self, monkeypatch, redis_flush):
         broken = MagicMock()
@@ -421,6 +461,81 @@ class TestFailClosedChecks:
         assert response.get_json()["code"] == "ERR_SERVICE_BUSY"
         assert response.headers["Retry-After"] == "5"
         assert calls == []
+
+
+class _PostgresError(Exception):
+    """A driver error carrying a PostgreSQL SQLSTATE, as psycopg2 raises it."""
+
+    def __init__(self, pgcode):
+        super().__init__(pgcode)
+        self.pgcode = pgcode
+
+
+class TestDatabaseWaits:
+    """A pool, lock or statement wait that runs out answers 503 with Retry-After, never 500."""
+
+    @staticmethod
+    def _submit(client, csrf_headers, tokens, sample_task, monkeypatch, error):
+        def raise_error(*_args, **_kwargs):
+            raise error
+
+        monkeypatch.setattr("services.workspace_submit.submit_from_workspace", raise_error)
+        return client.post(
+            f"/api/tasks/{sample_task.id}/submit-workspace",
+            headers=csrf_headers(tokens.competitor),
+            json={},
+        )
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            PoolTimeoutError("QueuePool limit of size 10 overflow 10 reached"),
+            OperationalError("SELECT", {}, _PostgresError("55P03")),
+            OperationalError("SELECT", {}, _PostgresError("57014")),
+        ],
+        ids=["pool_timeout", "lock_timeout", "statement_timeout"],
+    )
+    def test_a_database_wait_that_runs_out_asks_to_retry(
+        self, client, csrf_headers, tokens, sample_task, monkeypatch, caplog, error
+    ):
+        response = self._submit(client, csrf_headers, tokens, sample_task, monkeypatch, error)
+        assert response.status_code == 503
+        assert response.get_json()["code"] == "ERR_SERVICE_BUSY"
+        assert response.headers["Retry-After"] == "5"
+        assert "Database busy on POST" in caplog.text
+
+    def test_another_database_error_is_not_called_busy(
+        self, client, csrf_headers, tokens, sample_task, monkeypatch
+    ):
+        down = OperationalError("SELECT", {}, _PostgresError("57P01"))
+        with pytest.raises(OperationalError):
+            self._submit(client, csrf_headers, tokens, sample_task, monkeypatch, down)
+
+
+class TestBoundedBrokerPublish:
+    def test_a_hung_broker_holds_the_fetch_publish_about_three_seconds(self, monkeypatch):
+        monkeypatch.setattr(Config, "SQLALCHEMY_ENGINE_OPTIONS", {})
+        monkeypatch.setattr(
+            Config, "CELERY_BROKER_TRANSPORT_OPTIONS", dict(Config.CELERY_BROKER_TRANSPORT_OPTIONS)
+        )
+        Config.use_web_process_options()
+        options = Config.CELERY_BROKER_TRANSPORT_OPTIONS
+        # Celery prefers this variable to the broker it is given
+        monkeypatch.delenv("CELERY_BROKER_URL", raising=False)
+        with _hung_server() as (url, accepted):
+            web = Celery(broker=url, broker_transport_options=options)
+            assert web.conf.broker_url == url
+            started = time.monotonic()
+            with pytest.raises(BrokerError):
+                web.send_task(
+                    "tasks.fetch_submission",
+                    queue="fetch",
+                    retry_policy=submission_fetch._PUBLISH_RETRY_POLICY,
+                )
+            elapsed = time.monotonic() - started
+        # One retry: two connections, each given up after a second
+        assert len(accepted) == 2
+        assert elapsed < 4
 
 
 class TestWorkerRateLimitKey:

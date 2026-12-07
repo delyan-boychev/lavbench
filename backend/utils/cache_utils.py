@@ -13,6 +13,8 @@ from contextlib import contextmanager, suppress
 from typing import Any
 
 import redis as redis_lib
+from redis.backoff import NoBackoff
+from redis.retry import Retry
 
 from config import Config
 from utils.dates import utcnow
@@ -251,7 +253,9 @@ def _blocking_pool(url: str, max_connections: int) -> redis_lib.BlockingConnecti
         timeout=Config.REDIS_POOL_TIMEOUT_SECONDS,
         socket_connect_timeout=Config.REDIS_SOCKET_CONNECT_TIMEOUT,
         socket_timeout=Config.REDIS_SOCKET_TIMEOUT,
-        retry_on_timeout=True,
+        # One retry on a dropped connection (a Redis restart), none on a timeout, so a hung
+        # Redis costs a request one socket timeout per command, not two
+        retry=Retry(NoBackoff(), 1, supported_errors=(redis_lib.ConnectionError,)),
         **_build_ssl_kwargs(url),
     )
 

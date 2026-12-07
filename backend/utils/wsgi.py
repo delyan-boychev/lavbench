@@ -16,8 +16,8 @@ psycogreen.gevent.patch_psycopg()
 
 from config import Config  # noqa: E402
 
-# Only the web process gets the idle-in-transaction timeout (see Config)
-Config.use_web_process_engine_options()
+# Only the web process gets the short database and broker waits (see Config)
+Config.use_web_process_options()
 
 from app import app as app  # noqa: E402  (gunicorn target `utils.wsgi:app`)
 from utils.limited_process import make_non_dumpable  # noqa: E402

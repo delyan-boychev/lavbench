@@ -5,7 +5,7 @@ from __future__ import annotations
 import shutil
 import uuid
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from pydantic import ValidationError
@@ -40,6 +40,11 @@ from utils.cache_utils import LockUnavailableError, renewing_lock
 from utils.dates import iso_z, utcnow
 from utils.error_utils import ErrorResult, err, service_busy
 from utils.ipynb import notebook_cells
+
+
+def _deadline(received_at: datetime) -> datetime:
+    """When a workspace submit gives up: nanoColab stops waiting for LavBench after 10 s."""
+    return received_at + timedelta(seconds=Config.WORKSPACE_SUBMIT_BUDGET_SECONDS)
 
 
 @dataclass(frozen=True)
@@ -115,6 +120,7 @@ def _submit_notebook_task(
                 origin=ORIGIN_WORKSPACE,
                 run_id=run_id,
                 received_at=received_at,
+                deadline=_deadline(received_at),
             )
     except LockUnavailableError:
         return service_busy()
@@ -155,6 +161,7 @@ def _submit_file_task(
         origin=ORIGIN_WORKSPACE,
         run_id=run_id if commitment is not None else None,
         received_at=received_at,
+        deadline=_deadline(received_at),
     )
 
 

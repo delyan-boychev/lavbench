@@ -254,7 +254,7 @@ Track your submission progress on the **Submissions** tab:
 | **Completed** | Pipeline finished successfully; public score calculated and displayed. |
 | **Failed** | The run failed. The viewer shows a one-line verdict above the log (see below). |
 | **Stopped** | You or an organiser stopped the run with **Stop run**. It counts toward your limits, unless it was still **Received**: a submission stopped before its files were collected does not count. |
-| **Refused** | Your file could not be scored, for example wrong ids or columns, or a notebook without code. The verdict says why. It is shown as failed but does not count toward your submission limits; fix the file and submit again. |
+| **Refused** | Your file could not be scored, for example wrong ids or columns, or a notebook without code. The verdict says why. It shows only the **Refused** badge, not **Failed**, and does not count toward your submission limits; fix the file and submit again. |
 | **Platform error** | The platform could not run or score the submission (for example, no worker took it, the environment could not be prepared, the task's scoring script failed, or the platform could not score it). It is shown as failed but does not count toward your submission limits; submit again. |
 
 ### Why a Run Failed
@@ -274,7 +274,8 @@ A failed run shows one line that says why:
 | Refused: the files Run and submit prepared were removed before LavBench collected them | Press **Run and submit** again, then submit. Leave the `.submission` folder alone until the submission is **Queued**. |
 | Refused: the files Run and submit prepared changed after they were submitted | As above. |
 | Refused: a file Run and submit prepared is larger than the limit | Write a smaller file, for example without extra columns. |
-| Refused: this run or this exact file was already submitted for the task | Your earlier submission of this run is in the list. Change your solution and press **Run and submit** again to send a new one. |
+| Already submitted: this run is your submission #... | You pressed **Submit from workspace** for a run LavBench had already received, for example from JupyterLab. Nothing more is needed: the earlier submission it names is the one that is scored, and this entry does not count. |
+| Refused: this run or this exact file was already submitted for the task | Your earlier submission of this run, or of the same file, is in the list. Change your solution and press **Run and submit** again to send a new one. |
 
 When the task's scoring script finds a problem in your file, the log below gives its message. A platform failure has its own notice and does not count. If the task's own scoring script failed, the notice says so: "The task's scoring script failed on this submission. This is not a problem with your submission, and it does not count toward your submission limits." Tell an organiser. If the platform itself could not score the file, the notice says "The platform could not score this submission." and the run does not count either. If the worker that took the run cannot give it the stage's machine, the notice says "The worker that took this submission cannot give it the stage's memory, CPU cores or GPU. This is not a problem with your submission, and it does not count toward your submission limits." Submit again later, and tell an organiser if it repeats.
 

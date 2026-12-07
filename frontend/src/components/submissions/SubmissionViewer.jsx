@@ -11,9 +11,11 @@ import { appendCappedLog } from '../../utils/logBuffer';
 import { formatScore } from '../../utils/formatScore';
 import Notice from '../ui/Notice';
 import {
-  detailBadgeStatus,
   isPlatformFailure,
+  isRefused,
   platformFailureNoteKey,
+  statusBadge,
+  verdictTone,
 } from '../../utils/submissionStatus';
 import { formatBytes, formatDuration } from '../../utils/formatUnits';
 import { formatLocalizedDate } from '../../utils/formatDate';
@@ -199,10 +201,10 @@ function SubmissionViewer({
               <span data-reveal-heading className="font-mono text-xs text-slate-500">
                 {t('submissions.submission_id', { id: submission.id })}
               </span>
-              <Badge status={submission.status} />
-              {submission.detailed_status && submission.detailed_status !== submission.status && (
-                <Badge status={detailBadgeStatus(submission)} />
-              )}
+              <Badge status={statusBadge(submission)} />
+              {submission.detailed_status &&
+                submission.detailed_status !== submission.status &&
+                !isRefused(submission) && <Badge status={submission.detailed_status} />}
               {isAdminOrJury && <OriginBadge origin={submission.origin} />}
               {submission.is_baseline && <Badge status="baseline" />}
               {submission.is_final_selection && <Badge status="final_selection" />}
@@ -279,10 +281,11 @@ function SubmissionViewer({
         )}
 
         {submission.failure_code && !isPlatformFailure(submission) && (
-          <Notice tone="error" className="mb-4">
+          <Notice tone={verdictTone(submission)} className="mb-4">
             <span data-testid="failure-verdict">
               {t(`submissions.verdict.${submission.failure_code}`, {
                 defaultValue: t('submissions.verdict.unknown'),
+                submission_id: submission.refusal?.submission_id,
                 reason: reasonText(t, submission.refusal ?? {}),
               })}
             </span>
@@ -446,7 +449,7 @@ function SubmissionViewer({
               className={`code-panel text-xs font-mono ${
                 submission.status === 'completed'
                   ? 'text-slate-200'
-                  : submission.status === 'failed'
+                  : submission.status === 'failed' && !isRefused(submission)
                     ? 'text-rose-400'
                     : 'text-indigo-300'
               }`}

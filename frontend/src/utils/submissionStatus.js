@@ -18,12 +18,28 @@ export function isRefused(submission) {
 }
 
 /**
- * The badge of a detailed status. A received submission its student stopped is refused, so
- * it uses no run, but it reads Stopped.
- * @param {{ detailed_status?: string | null, failure_code?: string | null } | null | undefined} submission
+ * The status badge of a submission. A refused one shows only Refused (or Stopped), never
+ * Failed next to it: it was not scored and uses no run.
+ * @param {{ status?: string | null, detailed_status?: string | null, failure_code?: string | null } | null | undefined} submission
  */
-export function detailBadgeStatus(submission) {
-  return submission?.failure_code === 'withdrawn' ? 'killed' : submission?.detailed_status;
+export function statusBadge(submission) {
+  if (!isRefused(submission)) {
+    return submission?.status;
+  }
+  // A received submission its student stopped uses no run either, but it reads Stopped
+  return submission.failure_code === 'withdrawn' ? 'killed' : 'refused';
+}
+
+// Refusals that ask nothing of the student: the run was already accepted
+const SETTLED_VERDICTS = new Set(['already_submitted']);
+
+/**
+ * The tone of a failed or refused submission's verdict: information when nothing is left to
+ * do, an error otherwise.
+ * @param {{ failure_code?: string | null } | null | undefined} submission
+ */
+export function verdictTone(submission) {
+  return SETTLED_VERDICTS.has(submission?.failure_code) ? 'info' : 'error';
 }
 
 // Platform failures whose verdict has its own note

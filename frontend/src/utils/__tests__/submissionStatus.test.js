@@ -1,14 +1,24 @@
 import { describe, it, expect } from 'vitest';
-import { detailBadgeStatus, isPlatformFailure, platformFailureNoteKey } from '../submissionStatus';
+import {
+  isPlatformFailure,
+  platformFailureNoteKey,
+  statusBadge,
+  verdictTone,
+} from '../submissionStatus';
 
 describe('submissionStatus', () => {
-  it('labels a received submission its student stopped as stopped, not refused', () => {
-    expect(detailBadgeStatus({ detailed_status: 'refused', failure_code: 'withdrawn' })).toBe(
-      'killed',
-    );
-    expect(detailBadgeStatus({ detailed_status: 'refused', failure_code: 'invalid_file' })).toBe(
-      'refused',
-    );
+  it('labels a refused submission refused, or stopped when its student stopped it', () => {
+    const refused = { status: 'failed', detailed_status: 'refused' };
+    expect(statusBadge({ ...refused, failure_code: 'withdrawn' })).toBe('killed');
+    expect(statusBadge({ ...refused, failure_code: 'invalid_file' })).toBe('refused');
+    expect(statusBadge({ status: 'failed', detailed_status: 'failed_infra' })).toBe('failed');
+    expect(statusBadge({ status: 'completed', detailed_status: 'completed' })).toBe('completed');
+  });
+
+  it('tells a run already accepted as information, other verdicts as errors', () => {
+    expect(verdictTone({ failure_code: 'already_submitted' })).toBe('info');
+    expect(verdictTone({ failure_code: 'duplicate' })).toBe('error');
+    expect(verdictTone(null)).toBe('error');
   });
 
   it('treats only failed_infra as a platform failure', () => {

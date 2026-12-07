@@ -259,6 +259,26 @@ describe('SubmissionViewer Component', () => {
           'A refused file does not count toward your limits.',
       );
       expect(screen.getByText('Refused')).toBeInTheDocument();
+      // A refused file was never scored, so it is not called failed
+      expect(screen.queryByText('Failed')).toBeNull();
+    });
+
+    it('names the earlier submission of a run sent again, as information', () => {
+      render(
+        <SubmissionViewer
+          submission={{
+            ...failed,
+            detailed_status: 'refused',
+            failure_code: 'already_submitted',
+            refusal: { submission_id: 'abc-123' },
+          }}
+          currentUser={{ role: 'competitor' }}
+        />,
+      );
+      const verdict = screen.getByTestId('failure-verdict');
+      expect(verdict).toHaveTextContent('submission #abc-123');
+      expect(verdict).toHaveTextContent('Nothing more is needed');
+      expect(verdict.parentElement.className).not.toMatch(/rose|red/);
     });
 
     it('shows nothing for a run without a failure code', () => {

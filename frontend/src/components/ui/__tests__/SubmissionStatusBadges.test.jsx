@@ -19,12 +19,12 @@ describe('SubmissionStatusBadges', () => {
     expect(screen.getByText('Platform error')).toBeInTheDocument();
   });
 
-  it('adds the refused badge when the files were refused before scoring', () => {
+  it('shows only the refused badge when the files were refused before scoring', () => {
     render(
       <SubmissionStatusBadges submission={{ status: 'failed', detailed_status: 'refused' }} />,
     );
-    expect(screen.getByText('Failed')).toBeInTheDocument();
     expect(screen.getByText('Refused')).toBeInTheDocument();
+    expect(screen.queryByText('Failed')).not.toBeInTheDocument();
     expect(screen.queryByText('Platform error')).not.toBeInTheDocument();
   });
 

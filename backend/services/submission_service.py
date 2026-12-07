@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from flask import Response
-from sqlalchemy import and_, case, func, or_
+from sqlalchemy import and_, case, func, or_, text
 from sqlalchemy.exc import IntegrityError
 
 from config import Config
@@ -36,6 +36,7 @@ from services.notebook_mode import (
 from services.scoring import new_attempt_id, send_score_job
 from services.submission_status import (
     ACTIVE_STATUSES,
+    ALREADY_SUBMITTED,
     DUPLICATE,
     FAILED,
     INFRA_FAILURE,
@@ -55,6 +56,7 @@ from utils.error_utils import (
     DEFAULT_ERROR_MESSAGES,
     SERVICE_BUSY_RETRY_SECONDS,
     err,
+    service_busy,
     with_retry_after,
 )
 from utils.json_utils import compact_json, safe_json_loads
@@ -197,7 +199,7 @@ class SentToday:
 
 
 def sent_today(user_id: Any, challenge: Challenge, task_id: Any, now: datetime) -> SentToday:
-    """Count a task's runs sent today in one query; duplicates and withdrawn runs age nothing."""
+    """Count a task's runs sent today in one query; a run sent again or withdrawn ages nothing."""
     counted = or_(
         Submission.detailed_status.is_(None),
         Submission.detailed_status.not_in(UNCOUNTED_DETAILS),
@@ -206,7 +208,7 @@ def sent_today(user_id: Any, challenge: Challenge, task_id: Any, now: datetime) 
         Submission.detailed_status == REFUSED,
         or_(
             Submission.failure_code.is_(None),
-            Submission.failure_code.not_in((DUPLICATE, WITHDRAWN)),
+            Submission.failure_code.not_in((DUPLICATE, ALREADY_SUBMITTED, WITHDRAWN)),
         ),
     )
     row = (
@@ -445,6 +447,30 @@ def lock_user(user_id: Any) -> None:
     db.session.query(User.id).filter(User.id == user_id).with_for_update(key_share=True).first()
 
 
+# Each statement of an accept with a deadline; the web's lock_timeout (2 s) stays below it
+_BOUND_ACCEPT_STATEMENTS = text("SET LOCAL statement_timeout = 5000")
+
+
+def _bound_statements() -> None:
+    """Bound every statement of this transaction; SQLite, used by the tests, has no timeouts."""
+    if db.session.get_bind().dialect.name == "postgresql":
+        db.session.execute(_BOUND_ACCEPT_STATEMENTS)
+
+
+def _past_deadline(deadline: datetime | None, received_at: datetime, step: str) -> bool:
+    """Whether an accept ran out of time; then it rolls back and creates no row."""
+    if deadline is None or utcnow() < deadline:
+        return False
+    db.session.rollback()
+    logger.warning(
+        "Submit received at %s gave up %s: past its deadline %s",
+        iso_z(received_at),
+        step,
+        iso_z(deadline),
+    )
+    return True
+
+
 def run_submission(user_id: Any, task: Task, run_id: str) -> Submission | None:
     """The submission a run made, unless the platform failed it."""
     row: Submission | None = Submission.query.filter(
@@ -503,6 +529,7 @@ def accept_submission(
     files: SubmissionFiles | Pending | None = None,
     run_id: str | None = None,
     received_at: datetime | None = None,
+    deadline: datetime | None = None,
 ) -> Accepted | tuple[Response, int]:
     """Create and dispatch a submission; the single creation path for every route.
 
@@ -522,6 +549,10 @@ def accept_submission(
     submit staging a workspace submission came from. After the commit the job is sent; a
     failed send of a score or notebook job ends the row as ``failed_infra`` (503), while a
     received row waits for the watchdog to send its fetch again.
+
+    With a ``deadline`` (a caller that stops waiting) each statement is bounded, and an
+    accept still short of the user's row lock or of its commit at the deadline answers
+    ``ERR_SERVICE_BUSY`` and stores nothing.
     """
     if origin not in ORIGINS:
         raise ValueError(f"Unknown submission origin {origin!r}")
@@ -532,6 +563,8 @@ def accept_submission(
     from utils.sse_utils import publish_queue_update
 
     received_at = received_at or utcnow()
+    if deadline is not None:
+        _bound_statements()
     if task.is_file_mode != (files is not None):
         return err("ERR_TASK_MODE_MISMATCH", 409)
     # A notebook run executes only its cells; a file task's cells come from its notebook,
@@ -571,6 +604,8 @@ def accept_submission(
     locks_mode = False
     counted: int | None = None
     if not is_baseline:
+        if _past_deadline(deadline, received_at, "before the row lock"):
+            return service_busy()
         lock_user(user_id)
         sent = sent_today(user_id, challenge, task.id, received_at)
         used_today = sent.counted
@@ -612,6 +647,8 @@ def accept_submission(
         queue_name=queue_name,
         queue_priority=priority,
     )
+    if _past_deadline(deadline, received_at, "before the commit"):
+        return service_busy()
     try:
         if files is not None:
             if isinstance(files, Pending):
