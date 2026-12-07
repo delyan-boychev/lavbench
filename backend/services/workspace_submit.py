@@ -126,14 +126,17 @@ def _submit_file_task(
     run_id: str | None,
     commitment: Commitment | None,
     received_at: datetime,
+    source: environment_service.WorkspaceSource | None,
 ) -> Accepted | ErrorResult:
     # Refused now rather than accepted and then refused by the fetch
     if commitment is not None and commitment.too_large():
         return file_too_large()
-    # No nanoColab call here: the fetch collects the files after the accept
-    source = environment_service.workspace_source(task, user_id)
-    if not isinstance(source, environment_service.WorkspaceSource):
-        return source
+    # No nanoColab call here: the fetch collects the files after the accept. The student must
+    # have a workspace for the task; JupyterLab's call already found it
+    if source is None:
+        found = environment_service.workspace_source(task, user_id)
+        if not isinstance(found, environment_service.WorkspaceSource):
+            return found
     return accept_submission(
         task,
         task.challenge,
@@ -153,27 +156,35 @@ def stored_run(task: Task, user_id: Any, run_id: str | None) -> Accepted | None:
     return Accepted(stored, replayed=True) if stored is not None else None
 
 
-def submit_from_workspace(
+def submit_new_run(
     task: Task,
     user_id: Any,
     role: str,
     run_id: str | None,
     *,
-    commitment: Commitment | None = None,
     received_at: datetime,
+    commitment: Commitment | None = None,
+    source: environment_service.WorkspaceSource | None = None,
 ) -> Accepted | ErrorResult:
-    """Submit what Run and submit prepared once per run: a repeated run is replayed.
+    """Submit a run that is not stored yet; the caller answered a stored one first.
 
-    A file task's ``commitment`` comes with JupyterLab's call; LavBench's button has none,
-    and the fetch reads the newest run from latest.json.
+    JupyterLab's call brings a file task's ``commitment`` and the ``source`` it resolved;
+    LavBench's button has neither, and the fetch reads the newest run from latest.json.
     """
+    if task.is_file_mode:
+        return _submit_file_task(task, user_id, role, run_id, commitment, received_at, source)
+    return _submit_notebook_task(task, user_id, role, run_id, received_at)
+
+
+def submit_from_workspace(
+    task: Task, user_id: Any, role: str, run_id: str | None, *, received_at: datetime
+) -> Accepted | ErrorResult:
+    """LavBench's button: submit what Run and submit prepared, once per run."""
     # A resend of an accepted run gets its answer even after the window closed
     stored = stored_run(task, user_id, run_id)
     if stored is not None:
         return stored
-    if task.is_file_mode:
-        return _submit_file_task(task, user_id, role, run_id, commitment, received_at)
-    return _submit_notebook_task(task, user_id, role, run_id, received_at)
+    return submit_new_run(task, user_id, role, run_id, received_at=received_at)
 
 
 def answer(
@@ -186,7 +197,9 @@ def answer(
         message = "Submission received; LavBench collects your files and scores them."
     else:
         message = "Submission received and queued for execution."
-    left = runs_left(user_id, task, task.challenge, utcnow()) if role == "competitor" else None
+    left = None
+    if role == "competitor":
+        left = runs_left(user_id, task, task.challenge, utcnow(), accepted.used_today)
     body = {
         "message": message,
         "submission_id": accepted.submission.id,
@@ -206,6 +219,7 @@ class Student:
 
     task: Task
     user: User
+    source: environment_service.WorkspaceSource
 
 
 def resolve(
@@ -232,4 +246,4 @@ def resolve(
         return source
     if source.workspace_id != workspace_id:
         return err("ERR_WORKSPACE_TASK_UNKNOWN", 404)
-    return Student(task, user)
+    return Student(task, user, source)

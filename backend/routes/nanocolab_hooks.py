@@ -89,8 +89,14 @@ def workspace_submission(
         commitment = Commitment(
             json.parquet_sha256, json.parquet_size, json.notebook_sha256, json.notebook_size
         )
-        result = workspace_submit.submit_from_workspace(
-            task, user.id, user.role, json.run_id, commitment=commitment, received_at=received_at
+        result = workspace_submit.submit_new_run(
+            task,
+            user.id,
+            user.role,
+            json.run_id,
+            received_at=received_at,
+            commitment=commitment,
+            source=student.source,
         )
         if isinstance(result, tuple):
             return result

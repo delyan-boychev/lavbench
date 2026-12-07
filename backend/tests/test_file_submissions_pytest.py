@@ -37,7 +37,7 @@ from services.environment_service import environment_for_task
 from services.notebook_mode import ExecutionEnvironment
 from services.submission_service import (
     quota_counted,
-    refused_today,
+    sent_today,
     submit_paths,
     upload_origin,
 )
@@ -644,7 +644,7 @@ def test_a_refused_run_submitted_again_is_answered_with_its_refusal(
         assert again.get_json()["submission_id"] == refused.id
         assert Submission.query.count() == 1
     assert enqueued.call_count == 1
-    assert refused_today(sample_competitor.id, sample_challenge, file_task.id) == 1
+    assert sent_today(sample_competitor.id, sample_challenge, file_task.id, utcnow()).refused == 1
 
 
 def test_a_new_run_of_a_refused_parquet_is_checked_again(
@@ -2313,19 +2313,31 @@ def test_a_run_inserted_concurrently_is_answered_as_a_replay(
     real = submission_service.run_submission
     calls = []
 
-    def looked_up_before_the_insert(*args):
+    def looked_up(*args):
         calls.append(args)
-        return None if len(calls) == 1 else real(*args)
+        return real(*args)
 
     monkeypatch.setattr("services.workspace_submit.stored_run", lambda *_args: None)
     monkeypatch.setattr(submission_service, "_quota_refusal", lambda *_args, **_kw: None)
-    monkeypatch.setattr(submission_service, "run_submission", looked_up_before_the_insert)
+    monkeypatch.setattr(submission_service, "run_submission", looked_up)
     again = _call(client, _body(file_task, sample_competitor))
     assert (again.status_code, again.headers["Idempotent-Replayed"]) == (200, "true")
     assert again.get_json()["submission_id"] == first["submission_id"]
     assert Submission.query.count() == 1
-    # The second lookup is the one after the unique index refused the insert
-    assert len(calls) == 2
+    # The only lookup is the one after the unique index refused the insert
+    assert len(calls) == 1
+
+
+def test_a_resend_waiting_on_the_lock_is_answered_as_a_replay_not_refused(
+    client, file_task, workspace, enqueued, secret_file, sample_competitor, monkeypatch
+):
+    first = _call(client, _body(file_task, sample_competitor)).get_json()
+    # The resend passed the lookup before the first committed; its files are now a duplicate
+    monkeypatch.setattr("services.workspace_submit.stored_run", lambda *_args: None)
+    again = _call(client, _body(file_task, sample_competitor))
+    assert (again.status_code, again.headers["Idempotent-Replayed"]) == (200, "true")
+    assert again.get_json()["submission_id"] == first["submission_id"]
+    assert Submission.query.count() == 1
 
 
 def test_a_burst_over_the_limit_is_asked_to_resend_within_ten_seconds(
@@ -2359,6 +2371,54 @@ def test_a_repeated_run_is_replayed_without_a_second_run(
     assert again.get_json()["submission_id"] == first["submission_id"]
     assert Submission.query.count() == 1
     assert fetch_jobs.call_count == 1
+
+
+# The accept's whole database cost, so it cannot creep back up
+ACCEPT_STATEMENTS = {"jupyterlab": 12, "button": 10}
+
+
+class _Statements:
+    """Counts the SQL statements the engine runs, with their text for a failing assert."""
+
+    def __init__(self):
+        self.seen = []
+
+    def __call__(self, _conn, _cursor, statement, *_args):
+        self.seen.append(" ".join(statement.split())[:120])
+
+
+@pytest.fixture
+def statements(app):
+    from sqlalchemy import event
+
+    counter = _Statements()
+    engine = db.engine
+    event.listen(engine, "before_cursor_execute", counter)
+    yield counter
+    event.remove(engine, "before_cursor_execute", counter)
+
+
+@pytest.mark.parametrize("way", ["jupyterlab", "button"])
+def test_the_accept_runs_a_fixed_small_number_of_statements(
+    client,
+    tokens,
+    csrf_headers,
+    file_task,
+    workspace,
+    enqueued,
+    fetch_jobs,
+    secret_file,
+    sample_competitor,
+    statements,
+    way,
+):
+    body, headers = _body(file_task, sample_competitor), _student(tokens, csrf_headers)
+    button = f"/api/tasks/{file_task.id}/submit-workspace"
+    db.session.expire_all()
+    statements.seen.clear()
+    response = _call(client, body) if way == "jupyterlab" else client.post(button, headers=headers)
+    assert response.status_code == 202, response.get_json()
+    assert len(statements.seen) == ACCEPT_STATEMENTS[way], statements.seen
 
 
 def test_the_tighter_rolling_quota_sets_the_runs_left(

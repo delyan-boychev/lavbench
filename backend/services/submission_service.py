@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from flask import Response
-from sqlalchemy import and_, func, or_
+from sqlalchemy import and_, case, func, or_
 from sqlalchemy.exc import IntegrityError
 
 from config import Config
@@ -188,30 +188,42 @@ def runs_today(
     return {str(task_id): counts.get(str(task_id), 0) for task_id in task_ids}
 
 
-def refused_today(
-    user_id: Any, challenge: Challenge, task_id: Any, now: datetime | None = None
-) -> int:
-    """Refused files sent to a task today: they use no run, but age the sender's priority.
+@dataclass(frozen=True)
+class SentToday:
+    """A sender's runs to one task today: those that count, and refused ones that age priority."""
 
-    A run sent again (a duplicate) or stopped before its files arrived ages nothing.
-    """
-    count: int = (
-        db.session.query(func.count(Submission.id))
+    counted: int
+    refused: int
+
+
+def sent_today(user_id: Any, challenge: Challenge, task_id: Any, now: datetime) -> SentToday:
+    """Count a task's runs sent today in one query; duplicates and withdrawn runs age nothing."""
+    counted = or_(
+        Submission.detailed_status.is_(None),
+        Submission.detailed_status.not_in(UNCOUNTED_DETAILS),
+    )
+    aging_refusal = and_(
+        Submission.detailed_status == REFUSED,
+        or_(
+            Submission.failure_code.is_(None),
+            Submission.failure_code.not_in((DUPLICATE, WITHDRAWN)),
+        ),
+    )
+    row = (
+        db.session.query(
+            func.coalesce(func.sum(case((counted, 1), else_=0)), 0),
+            func.coalesce(func.sum(case((aging_refusal, 1), else_=0)), 0),
+        )
         .filter(
             Submission.user_id == user_id,
             Submission.challenge_id == challenge.id,
             Submission.task_id == task_id,
             Submission.is_baseline.is_(False),
-            Submission.detailed_status == REFUSED,
-            or_(
-                Submission.failure_code.is_(None),
-                Submission.failure_code.not_in((DUPLICATE, WITHDRAWN)),
-            ),
             Submission.created_at >= local_day_start_utc(challenge.timezone, now),
         )
-        .scalar()
-    ) or 0
-    return count
+        .one()
+    )
+    return SentToday(counted=int(row[0]), refused=int(row[1]))
 
 
 @dataclass(frozen=True)
@@ -305,9 +317,15 @@ class RunsLeft:
     resets_at: datetime | None
 
 
-def runs_left(user_id: Any, task: Task, challenge: Challenge, now: datetime) -> RunsLeft:
-    """The daily limit's runs left, or the task's rolling quota's when fewer remain."""
-    used = runs_today(user_id, challenge, [task.id], now)[str(task.id)]
+def runs_left(
+    user_id: Any, task: Task, challenge: Challenge, now: datetime, used: int | None = None
+) -> RunsLeft:
+    """The daily limit's runs left, or the task's rolling quota's when fewer remain.
+
+    ``used`` is today's count when the caller already has it.
+    """
+    if used is None:
+        used = runs_today(user_id, challenge, [task.id], now)[str(task.id)]
     limit = challenge.max_eval_requests
     left = RunsLeft(max(0, limit - used), limit, next_local_midnight_utc(challenge.timezone, now))
     period = period_uses(user_id, [task], now).get(str(task.id))
@@ -406,6 +424,18 @@ class Accepted:
 
     submission: Submission
     replayed: bool = False
+    # A competitor's runs counted today, this one included, so the answer need not count again
+    used_today: int | None = None
+
+
+def _commit_keeping_loaded() -> None:
+    """Commit without expiring what the request loaded, so its answer reads no row again."""
+    session = db.session()
+    session.expire_on_commit = False
+    try:
+        session.commit()
+    finally:
+        session.expire_on_commit = True
 
 
 def lock_user(user_id: Any) -> None:
@@ -539,29 +569,29 @@ def accept_submission(
         queue_name = runner.queue_for(execution.gpu_type is not None)
     priority = STAFF_PRIORITY
     locks_mode = False
+    counted: int | None = None
     if not is_baseline:
         lock_user(user_id)
-        if run_id is not None:
-            stored = run_submission(user_id, task, run_id)
-            if stored is not None:
-                db.session.commit()
-                return Accepted(stored, replayed=True)
-        used_today = runs_today(user_id, challenge, [task.id], received_at)[str(task.id)]
+        sent = sent_today(user_id, challenge, task.id, received_at)
+        used_today = sent.counted
         refused = _quota_refusal(
             task, challenge, user_id, user_role, _committed_sha256(files), queue_name, used_today
         )
         if refused:
+            # A resend that waited on the lock finds its run stored: a replay, not a refusal
+            stored = run_submission(user_id, task, run_id) if run_id is not None else None
             db.session.rollback()
-            return refused
+            return Accepted(stored, replayed=True) if stored is not None else refused
+        counted = used_today + 1
         # A student sending bad files all day does not keep the first place in the queue
-        sent_today = used_today
-        if user_role == "competitor":
-            sent_today += refused_today(user_id, challenge, task.id, received_at)
-        priority = submission_priority(user_role, sent_today)
+        priority = submission_priority(user_role, used_today + sent.refused)
         from services.task_locks import mode_locked
 
-        # The first competitor submission locks the mode, so cached task views go stale
-        locks_mode = user_role == "competitor" and not mode_locked(task)
+        # The first competitor submission locks the mode, so cached task views go stale;
+        # a run already sent today means the mode is locked
+        locks_mode = (
+            user_role == "competitor" and used_today + sent.refused == 0 and not mode_locked(task)
+        )
 
     status = RECEIVED if pending else QUEUED
     submission_id = new_id()
@@ -591,7 +621,7 @@ def accept_submission(
         if cells:
             submission.code_cells = compact_json(cells)
         db.session.add(submission)
-        db.session.commit()
+        _commit_keeping_loaded()
     except IntegrityError:
         db.session.rollback()
         remove_stored_files(submission)
@@ -617,7 +647,7 @@ def accept_submission(
     if pending:
         # A failed send leaves the row received; the watchdog sends its fetch again
         send_fetch_job(submission)
-        return Accepted(submission)
+        return Accepted(submission, used_today=counted)
     try:
         if runner is None:
             problem = send_score_job(submission)
@@ -648,7 +678,7 @@ def accept_submission(
         db.session.commit()
         publish_queue_update()
         return err("ERR_QUEUE_UNAVAILABLE", 503, submission_id=submission.id)
-    return Accepted(submission)
+    return Accepted(submission, used_today=counted)
 
 
 def create_submission(
