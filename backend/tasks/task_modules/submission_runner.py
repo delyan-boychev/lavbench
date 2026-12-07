@@ -13,9 +13,11 @@ import subprocess
 import tempfile
 import threading
 import time
+import uuid
 from typing import Any
 
 import redis as redis_lib
+from celery import bootsteps
 from celery.signals import worker_ready, worker_shutdown
 
 from config import Config
@@ -104,6 +106,9 @@ WORKER_PROBLEM_TTL_SECONDS = 3600
 _pending_problem: str | None = None
 
 _WORKER_HOSTNAME = socket.gethostname()
+# This worker's current broker connection, new on every connect: a worker that Docker restarts,
+# or whose consumer reconnects, keeps its name but drops the messages the old one held
+_connection_id: str | None = None
 # Competitors see this line only; the cause goes to the worker log
 HF_FAILED_LINE = (
     "Error: The task's Hugging Face data could not be prepared. This is a platform problem, "
@@ -832,6 +837,7 @@ def register_worker_specs(sender: Any, **kwargs: Any) -> None:
             "priority_steps": list(EVALUATION_PRIORITY_STEPS),
             "version": BUILD_VERSION,
             "disk_free_bytes": _disk_free_bytes(),
+            "connection_id": _connection_id,
         }
         global _cached_worker_spec, _cached_worker_name
         # Cache the spec and start the heartbeat before the first write, so a write that
@@ -879,7 +885,31 @@ def _refresh_worker_spec() -> None:
         if queues:
             spec["queues"] = queues
     spec["disk_free_bytes"] = _disk_free_bytes()
+    spec["connection_id"] = _connection_id
     _cached_worker_spec = _write_worker_spec(r, _cached_worker_name, spec)
+
+
+def connection_id() -> str | None:
+    """The id of this worker's current broker connection, read by the main process."""
+    return _connection_id
+
+
+class BrokerConnectionId(bootsteps.StartStopStep):  # type: ignore[misc]
+    """Consumer step: a new connection id on every (re)connect, published in the heartbeat.
+
+    Celery restarts the consumer's steps after a lost connection and drops the messages it
+    held; kombu puts them back only if the broker answers while the old channel closes.
+    """
+
+    requires = ("celery.worker.consumer.connection:Connection",)
+
+    def start(self, parent: Any) -> None:
+        global _connection_id
+        _connection_id = uuid.uuid4().hex
+        try:
+            _refresh_worker_spec()
+        except Exception as e:
+            logger.warning("Could not publish the new broker connection: %s", e)
 
 
 def _disk_free_bytes() -> int | None:

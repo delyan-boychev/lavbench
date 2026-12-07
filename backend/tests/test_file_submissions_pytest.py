@@ -9,7 +9,7 @@ import time
 import uuid
 from datetime import timedelta
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pandas as pd
 import pytest
@@ -2983,8 +2983,70 @@ def test_an_invalid_latest_json_is_not_prepared(
     _assert_refused(row, "not_prepared")
 
 
-@pytest.mark.parametrize("claimed", ["never", "now", "by_a_dead_worker"])
-def test_the_watchdog_sends_a_stalled_fetch_again(
+FETCH_WORKER = "fetch@host"
+CONNECTION = "connection-now"
+
+
+def _sent_ago(row, minutes):
+    """Give the row's fetch an attempt id sent *minutes* ago and return it."""
+    sent = int((utcnow() - timedelta(minutes=minutes)).timestamp() * 1000)
+    row.celery_task_id = f"fetch_{sent:016d}_{row.id}"
+    db.session.commit()
+    return row.celery_task_id
+
+
+def _heartbeat(r, age_seconds=5, connection=CONNECTION):
+    from utils.cache_utils import redis_time, worker_spec_key
+
+    spec = {
+        "name": FETCH_WORKER,
+        "last_seen": redis_time(r) - age_seconds,
+        "connection_id": connection,
+    }
+    r.set(worker_spec_key(FETCH_WORKER), json.dumps(spec))
+
+
+def _taken(r, attempt, connection=CONNECTION, minutes_ago=0):
+    """The worker took the attempt's message on *connection* and holds it unacknowledged."""
+    from utils.cache_utils import fetch_holder_key, record_fetch_holder, redis_time
+
+    record_fetch_holder(attempt, FETCH_WORKER, connection)
+    r.hset(fetch_holder_key(attempt), "at", redis_time(r) - minutes_ago * 60)
+    _unacked(r, attempt)
+
+
+def _unacked(r, attempt):
+    r.hset("unacked", "tag", json.dumps([{"headers": {"id": attempt}}, "", "fetch"]))
+
+
+@pytest.fixture
+def broker(fetch_worker):
+    from utils.cache_utils import FETCH_QUEUE, get_coordination_client
+
+    r = get_coordination_client()
+    _heartbeat(r)
+    yield r
+    r.delete("unacked", FETCH_QUEUE)
+
+
+@pytest.mark.parametrize(
+    ("case", "resent"),
+    [
+        # Docker restarted the worker, or its consumer reconnected: the old connection's
+        # messages stay unacknowledged for the visibility timeout
+        ("taken_on_a_connection_that_ended", True),
+        ("worker_heartbeat_stale", True),
+        # Kombu put the old connection's message back on the queue
+        ("put_back_on_the_queue", False),
+        ("waiting_in_the_queue", False),
+        ("running_on_a_live_worker", False),
+        # Its live worker ended it without moving the row (out of retries): ten minutes apart
+        ("ended_on_a_live_worker", False),
+        # Lost before any worker took it: found by the ten-minute rule
+        ("never_taken", False),
+    ],
+)
+def test_the_fetch_watchdog_sends_a_fetch_whose_connection_ended_again_within_minutes(
     client,
     tokens,
     csrf_headers,
@@ -2994,46 +3056,232 @@ def test_the_watchdog_sends_a_stalled_fetch_again(
     enqueued,
     fetch_jobs,
     fetch_worker,
-    db_session,
-    claimed,
+    broker,
+    case,
+    resent,
 ):
-    from utils.cache_utils import (
-        attempt_claimed_key,
-        get_coordination_client,
-        record_attempt_claimed,
-        redis_time,
-    )
+    from utils.cache_utils import FETCH_QUEUE
 
     row = _received(client, tokens, csrf_headers, file_task)
-    sent = int((utcnow() - timedelta(minutes=20)).timestamp() * 1000)
-    old_attempt = f"fetch_{sent:016d}_{row.id}"
-    row.celery_task_id = old_attempt
-    db_session.commit()
-    r = get_coordination_client()
-    if claimed == "now":
-        # A fetch delivered moments ago is working, not lost
-        record_attempt_claimed(old_attempt)
-    if claimed == "by_a_dead_worker":
-        # A hard-killed worker leaves its message unacknowledged for the visibility timeout
-        r.set(attempt_claimed_key(old_attempt), str(redis_time(r) - 15 * 60))
-        message = [{"headers": {"id": old_attempt}}, "", "fetch"]
-        r.hset("unacked", "dead-worker-tag", json.dumps(message))
+    # Three minutes after the send, well within the ten-minute rule
+    old_attempt = _sent_ago(row, 3)
+    if case == "worker_heartbeat_stale":
+        _heartbeat(broker, age_seconds=120)
+    if case in ("waiting_in_the_queue", "put_back_on_the_queue"):
+        broker.lpush(FETCH_QUEUE, json.dumps({"headers": {"id": old_attempt}}))
+    if case in ("running_on_a_live_worker", "worker_heartbeat_stale"):
+        _taken(broker, old_attempt)
+    if case in ("taken_on_a_connection_that_ended", "put_back_on_the_queue"):
+        _taken(broker, old_attempt, connection="connection-before")
+    if case == "ended_on_a_live_worker":
+        _taken(broker, old_attempt, minutes_ago=2)
+        broker.delete("unacked")
     fetch_jobs.reset_mock()
-    try:
-        result = fetch_worker.watchdog_stuck_submissions()
-    finally:
-        r.hdel("unacked", "dead-worker-tag")
-    if claimed == "now":
+    result = fetch_worker.watchdog_stalled_fetches()
+    if not resent:
         assert result["refetched"] == 0
         fetch_jobs.assert_not_called()
+        assert _reloaded(row).celery_task_id == old_attempt
         return
     assert result["refetched"] == 1
-    resent = _reloaded(row)
-    assert resent.status == "received"
-    assert fetch_jobs.call_args.kwargs["task_id"] == resent.celery_task_id != old_attempt
-    # The lost attempt, should it still run, finds itself replaced
+    again = _reloaded(row)
+    assert again.status == "received"
+    assert fetch_jobs.call_args.kwargs["task_id"] == again.celery_task_id != old_attempt
+
+
+@pytest.mark.parametrize(
+    "taken",
+    [
+        "never",
+        # Taken, but the broker went away before its holder was written and the worker died
+        "without_a_holder_record",
+        # Its live worker ended it without moving the row (out of retries, or an operator)
+        "by_a_live_worker_that_ended_it",
+    ],
+)
+def test_a_fetch_nothing_happened_to_for_ten_minutes_is_sent_again(
+    client,
+    tokens,
+    csrf_headers,
+    file_task,
+    workspace,
+    fake,
+    enqueued,
+    fetch_jobs,
+    fetch_worker,
+    broker,
+    taken,
+):
+    row = _received(client, tokens, csrf_headers, file_task)
+    old_attempt = _sent_ago(row, 20)
+    if taken == "without_a_holder_record":
+        _unacked(broker, old_attempt)
+    if taken == "by_a_live_worker_that_ended_it":
+        _taken(broker, old_attempt, minutes_ago=11)
+        broker.delete("unacked")
+    fetch_jobs.reset_mock()
+    assert fetch_worker.watchdog_stalled_fetches()["refetched"] == 1
+    assert _reloaded(row).celery_task_id != old_attempt
+
+
+def test_a_delivery_that_starts_long_after_it_was_taken_is_not_sent_again(
+    client,
+    tokens,
+    csrf_headers,
+    file_task,
+    workspace,
+    fake,
+    enqueued,
+    fetch_jobs,
+    fetch_worker,
+    broker,
+):
+    row = _received(client, tokens, csrf_headers, file_task)
+    attempt = _sent_ago(row, 20)
+    # Taken 15 minutes ago, it waited for a free slot and starts now
+    _taken(broker, attempt, minutes_ago=15)
+    fake.fail("POST", RAW_EXPORT, "WORKSPACE_PURGED")
+    fetch_worker.fetch_submission.apply(args=[str(row.id)], task_id=attempt)
+    _unacked(broker, attempt)
+    fetch_jobs.reset_mock()
+    assert fetch_worker.watchdog_stalled_fetches()["refetched"] == 0
+    fetch_jobs.assert_not_called()
+
+
+def test_a_fetch_taken_between_the_two_looks_is_not_sent_again(
+    client,
+    tokens,
+    csrf_headers,
+    file_task,
+    workspace,
+    fake,
+    enqueued,
+    fetch_jobs,
+    fetch_worker,
+    broker,
+    monkeypatch,
+):
+    from utils import cache_utils
+
+    row = _received(client, tokens, csrf_headers, file_task)
+    attempt = _sent_ago(row, 20)
+    reads = []
+
+    def taken_meanwhile(queue_names):
+        # The worker popped the message before this read and records its holder after it
+        reads.append(queue_names)
+        if len(reads) == 1:
+            _taken(broker, attempt)
+        return set()
+
+    monkeypatch.setattr(cache_utils, "broker_waiting_ids", taken_meanwhile)
+    fetch_jobs.reset_mock()
+    assert fetch_worker.watchdog_stalled_fetches()["refetched"] == 0
+    assert len(reads) == 1
+
+
+def test_the_fetch_watchdog_reads_no_queue_while_live_workers_hold_every_fetch(
+    client,
+    tokens,
+    csrf_headers,
+    file_task,
+    workspace,
+    fake,
+    enqueued,
+    fetch_jobs,
+    fetch_worker,
+    broker,
+    monkeypatch,
+):
+    from utils import cache_utils
+
+    row = _received(client, tokens, csrf_headers, file_task)
+    _taken(broker, _sent_ago(row, 20), minutes_ago=1)
+    queue_reads = MagicMock(return_value=set())
+    monkeypatch.setattr(cache_utils, "broker_waiting_ids", queue_reads)
+    assert fetch_worker.watchdog_stalled_fetches()["refetched"] == 0
+    queue_reads.assert_not_called()
+
+
+def test_a_fetch_worker_records_which_connection_took_a_fetch(fetch_worker, monkeypatch):
+    from celery.signals import task_received
+
+    from tasks.task_modules import submission_runner
+    from utils.cache_utils import fetch_holder_key, get_coordination_client
+
+    monkeypatch.setattr(submission_runner, "_connection_id", CONNECTION)
+    r = get_coordination_client()
+    for name in ("tasks.fetch_submission", "tasks.score_submission"):
+        request = SimpleNamespace(name=name, id=f"attempt-{name}", hostname=FETCH_WORKER)
+        task_received.send(sender=None, request=request)
+    holder = r.hgetall(fetch_holder_key("attempt-tasks.fetch_submission"))
+    assert (holder[b"worker"], holder[b"connection"]) == (
+        FETCH_WORKER.encode(),
+        CONNECTION.encode(),
+    )
+    assert not r.exists(fetch_holder_key("attempt-tasks.score_submission"))
+
+
+def test_every_broker_connection_gets_a_new_id_before_any_message_and_in_the_heartbeat(
+    fetch_worker, monkeypatch
+):
+    from celery.worker.consumer import Consumer
+
+    from tasks.task_modules import submission_runner
+    from utils.cache_utils import get_coordination_client, worker_spec_key
+
+    monkeypatch.setattr(submission_runner, "_cached_worker_name", FETCH_WORKER)
+    monkeypatch.setattr(submission_runner, "_cached_worker_spec", {"name": FETCH_WORKER})
+    step = submission_runner.BrokerConnectionId(None)
+    ids = []
+    for _connect in range(2):
+        step.start(None)
+        spec = json.loads(get_coordination_client().get(worker_spec_key(FETCH_WORKER)))
+        assert spec["connection_id"] == submission_runner.connection_id()
+        ids.append(spec["connection_id"])
+    assert ids[0] != ids[1]
+    # The consumer runs it on every (re)connect, before its event loop takes any message
+    blueprint = Consumer.Blueprint(steps=fetch_worker.celery.steps["consumer"])
+    # As Blueprint.apply orders them, which puts the event loop last
+    blueprint.steps = blueprint.claim_steps()
+    order = [step.name for step in blueprint._finalize_steps(blueprint.steps)]
+    assert order.index(submission_runner.BrokerConnectionId.name) < order.index(
+        "celery.worker.consumer.consumer.Evloop"
+    )
+
+
+def test_the_fetch_watchdog_runs_every_minute(fetch_worker):
+    entry = fetch_worker.celery.conf.beat_schedule["fetch-watchdog-every-1m"]
+    assert entry["task"] == "tasks.watchdog_stalled_fetches"
+    assert (entry["schedule"], entry["options"]["queue"]) == (60.0, "internal")
+
+
+def test_a_fetch_sent_again_mid_transfer_is_stored_and_scored_once(
+    client, tokens, csrf_headers, file_task, workspace, fake, enqueued, monkeypatch
+):
+    row = _received(client, tokens, csrf_headers, file_task)
+    old_attempt = row.celery_task_id
+    audit = environment_service.audit_exports
+
+    def sent_again_meanwhile(source, files):
+        # The watchdog took the running fetch for a lost one
+        monkeypatch.setattr(environment_service, "audit_exports", audit)
+        assert submission_fetch.resend_fetch(row.id, old_attempt)
+        audit(source, files)
+
+    monkeypatch.setattr(environment_service, "audit_exports", sent_again_meanwhile)
+    with patch("tasks.fetch_submission.apply_async"):
+        assert submission_fetch.run_fetch_step(str(row.id), old_attempt) == "stale"
+    new_attempt = _reloaded(row).celery_task_id
+    assert submission_fetch.run_fetch_step(str(row.id), new_attempt) == "queued"
+    # The first message, redelivered once kombu restores it, ends before calling nanoColab
+    fake.calls.clear()
     assert submission_fetch.run_fetch_step(str(row.id), old_attempt) == "stale"
-    assert submission_fetch.run_fetch_step(str(row.id), resent.celery_task_id) == "queued"
+    assert fake.calls == []
+    fetched = _reloaded(row)
+    assert (fetched.status, enqueued.call_count) == ("queued", 1)
+    assert os.path.exists(fetched.artifact_path)
+    assert Submission.query.filter_by(user_id=row.user_id, task_id=row.task_id).count() == 1
 
 
 def test_the_watchdog_looks_at_a_bounded_number_of_received_rows_oldest_first(
@@ -3057,6 +3305,6 @@ def test_the_watchdog_looks_at_a_bounded_number_of_received_rows_oldest_first(
         row.celery_task_id = f"fetch_{int(sent.timestamp() * 1000):016d}_{row.id}"
     db_session.commit()
     fetch_jobs.reset_mock()
-    assert fetch_worker.watchdog_stuck_submissions()["refetched"] == 1
+    assert fetch_worker.watchdog_stalled_fetches()["refetched"] == 1
     # The one waiting longest goes first
     assert _reloaded(rows[1]).celery_task_id == fetch_jobs.call_args.kwargs["task_id"]

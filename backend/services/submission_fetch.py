@@ -397,8 +397,6 @@ def run_fetch_step(submission_id: Any, attempt_id: str) -> str:
     Raises ``FetchRetryError`` for a transient failure and ``FetchPlatformError`` for one an
     operator must fix; both leave the row received.
     """
-    from utils.cache_utils import record_attempt_claimed
-
     submission = db.session.get(Submission, submission_id)
     if submission is None or (submission.status, submission.celery_task_id) != (
         RECEIVED,
@@ -406,8 +404,6 @@ def run_fetch_step(submission_id: Any, attempt_id: str) -> str:
     ):
         db.session.rollback()
         return "stale"
-    # Each delivery, a retry included, restarts the claim the watchdog reads
-    record_attempt_claimed(attempt_id)
     task = submission.task
     source = environment_service.workspace_source(task, submission.user_id)
     if not isinstance(source, environment_service.WorkspaceSource):

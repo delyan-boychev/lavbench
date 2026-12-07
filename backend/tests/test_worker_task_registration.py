@@ -14,6 +14,7 @@ INTERNAL_TASKS = {
     "tasks.run_due_baseline",
     "tasks.sweep_upload_store",
     "tasks.watchdog_stuck_submissions",
+    "tasks.watchdog_stalled_fetches",
 }
 EVALUATION_TASKS = {
     "tasks.execute_submission",
@@ -197,7 +198,11 @@ def test_long_system_jobs_have_their_own_queue():
     ):
         assert routes[name] == {"queue": tasks.INTERNAL_LONG_QUEUE}
     assert tasks.celery.amqp.router.route({}, "tasks.run_backup")["queue"].name == "internal_long"
-    for short in ("tasks.recalculate_dirty_leaderboards", "tasks.watchdog_stuck_submissions"):
+    for short in (
+        "tasks.recalculate_dirty_leaderboards",
+        "tasks.watchdog_stuck_submissions",
+        "tasks.watchdog_stalled_fetches",
+    ):
         assert short not in routes
     schedule = tasks.celery.conf.beat_schedule
     assert schedule["nanocolab-reconcile"]["options"]["queue"] == "internal_long"

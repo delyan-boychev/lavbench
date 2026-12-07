@@ -59,6 +59,7 @@ from utils.cache_utils import (
     get_coordination_client,
     get_queue_depths,
     get_redis_client,
+    heartbeat_is_fresh,
     redis_time,
     set_cached,
     worker_problem_key,
@@ -225,7 +226,7 @@ def _worker_entry(
     key_name: str, spec: dict[str, Any], now_epoch: float, problem: dict[str, Any] | None
 ) -> dict[str, Any]:
     last_seen = _number(spec.get("last_seen"), float)
-    online = last_seen is not None and now_epoch - last_seen < Config.WORKER_HEARTBEAT_STALE_SECONDS
+    online = heartbeat_is_fresh(last_seen, now_epoch)
     version = spec.get("version") if isinstance(spec.get("version"), str) else None
     return {
         "name": str(spec.get("name") or key_name),
