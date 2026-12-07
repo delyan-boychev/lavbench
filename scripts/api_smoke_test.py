@@ -1035,9 +1035,10 @@ def main() -> int:
     check("competitor login after unarchive 200", code == 200)
     code, data = comp.send("GET", "/api/auth/csrf-token")
     comp.csrf = data.get("csrf_token", "") if isinstance(data, dict) else ""
-    for i in range(6):
+    # The 10th failure locks the username, so the 11th attempt is refused before the password check
+    for i in range(11):
         code, data = anon.send("POST", "/api/auth/login", {"username": "rate_limit_probe", "password": "x"})
-    check("6th bad login same user → 429 ERR_RATE_LIMIT_EXCEEDED",
+    check("11th bad login same user → 429 ERR_RATE_LIMIT_EXCEEDED",
           code == 429 and expect_error(data, "ERR_RATE_LIMIT_EXCEEDED"))
     payload = anon.sse_first_data(f"/api/challenges/{cid}/leaderboard/live", timeout=10)
     check("anonymous SSE → 401", "__error__" in payload and "401" in str(payload.get("__error__")))
