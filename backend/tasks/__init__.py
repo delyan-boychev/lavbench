@@ -916,6 +916,8 @@ def _apply_fallback(submission_id: Any, fb: dict[str, Any]) -> bool:
 
 # A queued run is checked against the broker only after this long, never before
 LOST_MESSAGE_CHECK_SECONDS = 600
+# Received rows the watchdog looks at per cycle, oldest first; the rest wait for the next cycle
+STALLED_FETCH_SCAN_LIMIT = 1000
 # A claimed run that has not started its container after its hard limit was lost with its worker
 CLAIM_OVERRUN_SECONDS = 300
 # Without a recorded claim time (claimed before this check existed) a run is given a day
@@ -991,6 +993,8 @@ def _stalled_fetches() -> list[tuple[Any, str | None]]:
     rows = (
         db.session.query(Submission.id, Submission.celery_task_id, Submission.created_at)
         .filter(Submission.status == RECEIVED)
+        .order_by(Submission.created_at)
+        .limit(STALLED_FETCH_SCAN_LIMIT)
         .all()
     )
     sent = [

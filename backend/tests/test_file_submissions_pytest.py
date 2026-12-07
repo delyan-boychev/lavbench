@@ -2687,3 +2687,29 @@ def test_the_watchdog_sends_a_stalled_fetch_again(
     # The lost attempt, should it still run, finds itself replaced
     assert submission_fetch.run_fetch_step(str(row.id), old_attempt) == "stale"
     assert submission_fetch.run_fetch_step(str(row.id), resent.celery_task_id) == "queued"
+
+
+def test_the_watchdog_looks_at_a_bounded_number_of_received_rows_oldest_first(
+    client,
+    tokens,
+    csrf_headers,
+    file_task,
+    workspace,
+    fake,
+    enqueued,
+    fetch_jobs,
+    fetch_worker,
+    db_session,
+    monkeypatch,
+):
+    monkeypatch.setattr(fetch_worker, "STALLED_FETCH_SCAN_LIMIT", 1)
+    rows = [_received(client, tokens, csrf_headers, file_task) for _ in range(2)]
+    for minutes, row in zip((20, 30), rows, strict=True):
+        sent = utcnow() - timedelta(minutes=minutes)
+        row.created_at = sent
+        row.celery_task_id = f"fetch_{int(sent.timestamp() * 1000):016d}_{row.id}"
+    db_session.commit()
+    fetch_jobs.reset_mock()
+    assert fetch_worker.watchdog_stuck_submissions()["refetched"] == 1
+    # The one waiting longest goes first
+    assert _reloaded(rows[1]).celery_task_id == fetch_jobs.call_args.kwargs["task_id"]
