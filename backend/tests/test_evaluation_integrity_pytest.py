@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -62,6 +63,142 @@ def test_invalid_prediction_identifiers_fail_evaluation(
         evaluate_predictions(submission, labels, {"accuracy": {"weight": 1.0}})
 
     assert exc_info.value.code == expected_code
+
+
+@pytest.mark.parametrize(
+    ("submission", "labels", "code", "message"),
+    [
+        (
+            pd.DataFrame({"key": [1], "prediction": [0]}),
+            pd.DataFrame({"id": [1], "label": [0]}),
+            "EVALUATION_MISSING_ID_COLUMN",
+            "Submission parquet is missing required identifier column 'id'.",
+        ),
+        (
+            pd.DataFrame({"id": [1], "prediction": [0]}),
+            pd.DataFrame({"id": [None], "label": [0]}),
+            "EVALUATION_NULL_ID",
+            "Labels parquet contains null values in 'id'.",
+        ),
+        (
+            pd.DataFrame({"id": [[1], [2]], "prediction": [0, 1]}),
+            pd.DataFrame({"id": [1, 2], "label": [0, 1]}),
+            "EVALUATION_INVALID_ID",
+            "Submission parquet contains a non-scalar value in 'id'.",
+        ),
+        (
+            pd.DataFrame({"id": [1, 2], "prediction": [0, 1]}),
+            pd.DataFrame({"id": ["a", {"b": 1}], "label": [0, 1]}),
+            "EVALUATION_INVALID_ID",
+            "Labels parquet contains a non-scalar value in 'id'.",
+        ),
+        (
+            pd.DataFrame({"id": [1, 2], "prediction": [0, 1]}),
+            pd.DataFrame({"id": [7, 7], "label": [0, 1]}),
+            "EVALUATION_DUPLICATE_ID",
+            "Labels parquet contains duplicate identifier values for id.",
+        ),
+        (
+            pd.DataFrame({"id": pd.Series([], dtype="int64"), "prediction": []}),
+            pd.DataFrame({"id": [1], "label": [0]}),
+            "EVALUATION_ID_SET_MISMATCH",
+            "Submission IDs must exactly match the ground-truth IDs.",
+        ),
+        (
+            pd.DataFrame({"query_id": [1], "score": [0.5]}),
+            pd.DataFrame({"query_id": [1], "doc_id": ["a"]}),
+            "EVALUATION_MISSING_ID_COLUMN",
+            "Submission parquet is missing required identifier column 'doc_id'.",
+        ),
+        (
+            pd.DataFrame({"query_id": [None], "doc_id": ["a"], "score": [0.5]}),
+            pd.DataFrame({"query_id": [1], "doc_id": ["a"]}),
+            "EVALUATION_NULL_ID",
+            "Submission parquet contains null values in 'query_id'.",
+        ),
+        (
+            pd.DataFrame({"query_id": [1], "doc_id": ["a"], "score": [0.5]}),
+            pd.DataFrame({"query_id": [1], "doc_id": [("a", ["b"])]}),
+            "EVALUATION_INVALID_ID",
+            "Labels parquet contains a non-scalar value in 'doc_id'.",
+        ),
+        (
+            pd.DataFrame({"query_id": ["1"], "doc_id": ["a"], "score": [0.5]}),
+            pd.DataFrame({"query_id": [1], "doc_id": ["a"]}),
+            "EVALUATION_ID_TYPE_MISMATCH",
+            "Submission and labels use incompatible types for 'query_id'.",
+        ),
+        (
+            pd.DataFrame({"query_id": [1], "doc_id": [1], "score": [0.5]}),
+            pd.DataFrame({"query_id": [1], "doc_id": ["a"]}),
+            "EVALUATION_ID_TYPE_MISMATCH",
+            "Submission and labels use incompatible types for 'doc_id'.",
+        ),
+        (
+            pd.DataFrame({"query_id": [], "doc_id": [], "score": []}),
+            pd.DataFrame({"query_id": [1], "doc_id": ["a"]}),
+            "EVALUATION_QUERY_SET_MISMATCH",
+            "Submission query IDs must exactly match the ground-truth query IDs.",
+        ),
+    ],
+)
+def test_each_identifier_rejection_keeps_its_code_and_message(
+    submission: pd.DataFrame, labels: pd.DataFrame, code: str, message: str
+) -> None:
+    with pytest.raises(EvaluationError) as exc_info:
+        evaluate_predictions(submission, labels, {"accuracy": {"weight": 1.0}})
+
+    assert (exc_info.value.code, str(exc_info.value)) == (code, message)
+
+
+@pytest.mark.parametrize(
+    ("percentage", "split_key", "code"),
+    [
+        (101, derive_task_split_key("test-secret", "task-1"), "EVALUATION_INVALID_SPLIT"),
+        (50, "not-hex", "EVALUATION_INVALID_SPLIT_KEY"),
+        (50, "ab" * 8, "EVALUATION_INVALID_SPLIT_KEY"),
+    ],
+)
+def test_invalid_split_settings_fail_evaluation(percentage: int, split_key: str, code: str) -> None:
+    submission, labels = _classification_frames()
+
+    with pytest.raises(EvaluationError) as exc_info:
+        split_evaluation_frames(submission, labels, percentage, split_key)
+
+    assert exc_info.value.code == code
+
+
+def test_split_membership_is_unchanged() -> None:
+    # Pinned from the set-based split this mask-based one replaced
+    rng = np.random.default_rng(8)
+    ids = [f"row-{i}" for i in rng.permutation(1000)]
+    labels = pd.DataFrame({"id": ids, "label": rng.integers(0, 3, 1000)})
+    submission = labels.sample(frac=1, random_state=3).rename(columns={"label": "prediction"})
+    key = derive_task_split_key("golden-secret", "golden-task")
+
+    sub_public, labels_public, sub_private, labels_private = split_evaluation_frames(
+        submission, labels, 30, key
+    )
+
+    assert len(labels_public) == 300
+    assert labels_public["id"].tolist()[:5] == [
+        "row-584",
+        "row-63",
+        "row-262",
+        "row-847",
+        "row-424",
+    ]
+    assert labels_private["id"].tolist()[:3] == ["row-328", "row-99", "row-266"]
+    assert sub_public["id"].tolist() == labels_public["id"].tolist()
+    assert sub_private["id"].tolist() == labels_private["id"].tolist()
+
+    queries = pd.DataFrame({"query_id": np.repeat(np.arange(50), 3), "doc_id": [1, 2, 3] * 50})
+    ranked = queries.assign(score=rng.random(150)).sample(frac=1, random_state=4)
+    sub_public, labels_public, sub_private, _ = split_evaluation_frames(ranked, queries, 40, key)
+    public = [0, 1, 2, 5, 6, 9, 11, 13, 15, 16, 18, 21, 22, 23, 26, 28, 29, 31, 34, 38]
+    assert sorted(set(labels_public["query_id"])) == public
+    assert sorted(set(sub_public["query_id"])) == public
+    assert (len(sub_public), len(sub_private)) == (60, 90)
 
 
 def test_retrieval_duplicate_pairs_fail_evaluation() -> None:
@@ -209,11 +346,11 @@ def test_map_50_95_includes_point_95() -> None:
     submission = pd.DataFrame({"id": [1], "prediction": [[{"label": "x"}]]})
     thresholds: list[float] = []
 
-    def _capture_threshold(_true, _pred, iou_threshold=0.5):
-        thresholds.append(iou_threshold)
+    def _capture_thresholds(_true, _pred, iou_thresholds):
+        thresholds.extend(iou_thresholds)
         return 1.0
 
-    with patch("services.evaluation.engine.compute_map_detection", side_effect=_capture_threshold):
+    with patch("services.evaluation.engine.compute_map_detection", side_effect=_capture_thresholds):
         evaluate_predictions(submission, labels, {"map_50_95": {"weight": 1.0}})
 
     assert thresholds[-1] == pytest.approx(0.95)

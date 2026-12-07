@@ -80,7 +80,7 @@ _ATTEMPT_RE = re.compile(r"^[a-z]+_(\d{16})_")
 # Re-sends of a lost score job before the run fails as a platform failure
 MAX_SCORE_RESENDS = 2
 # Labels kept per scoring process, keyed by their sha256, so a burst re-reads none
-_LABELS_CACHE_SIZE = 4
+_LABELS_CACHE_SIZE = 8
 
 # Evaluator failures that are the evaluator's fault, never the student's
 _EVALUATOR_FAULTS = frozenset(

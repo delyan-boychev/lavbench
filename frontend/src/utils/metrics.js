@@ -17,7 +17,7 @@ const specialWords = {
   bleu: 'BLEU',
   rouge: 'ROUGE',
   meteor: 'METEOR',
-  ter: 'TER',
+  wer: 'WER',
   auc: 'AUC',
   roc: 'ROC',
   mape: 'MAPE',

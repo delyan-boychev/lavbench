@@ -37,7 +37,8 @@ def _identifier_bytes(value: Any) -> bytes:
     return f"{type(value).__name__}:{serialized}".encode()
 
 
-def _public_identifiers(values: list[Any], percentage: int, task_split_key: str) -> set[Any]:
+def _public_mask(values: list[Any], percentage: int, task_split_key: str) -> np.ndarray[Any, Any]:
+    """Which identifiers are public: the first *percentage* of them in HMAC order."""
     if not 0 <= percentage <= 100:
         raise EvaluationError(
             "EVALUATION_INVALID_SPLIT",
@@ -56,21 +57,22 @@ def _public_identifiers(values: list[Any], percentage: int, task_split_key: str)
             "Task evaluation split key is invalid.",
         )
 
-    ordered = sorted(
-        values,
-        key=lambda value: hmac.new(key, _identifier_bytes(value), hashlib.sha256).digest(),
-    )
+    digests = [hmac.new(key, _identifier_bytes(value), hashlib.sha256).digest() for value in values]
+    ordered = sorted(range(len(values)), key=digests.__getitem__)
     count = int(len(ordered) * (percentage / 100.0))
     count = max(0, min(count, len(ordered)))
     if count == 0 and ordered and percentage > 0:
         count = 1
-    return set(ordered[:count])
+    public = np.zeros(len(values), dtype=bool)
+    public[ordered[:count]] = True
+    return public
 
 
 # The split depends only on the label ids, the key and the percentage, so each task's
-# HMAC ordering (most of the scoring time) is computed once per scoring process
-_PUBLIC_IDS_CACHE: OrderedDict[tuple[str, int, str], set[Any]] = OrderedDict()
-_PUBLIC_IDS_CACHE_SIZE = 4
+# HMAC ordering (most of the scoring time) is computed once per scoring process; a mask
+# takes a byte per identifier, so every task of a contest fits
+_PUBLIC_MASK_CACHE: OrderedDict[tuple[str, int, str], np.ndarray[Any, Any]] = OrderedDict()
+_PUBLIC_MASK_CACHE_SIZE = 32
 
 
 def _ids_digest(identifiers: pd.Series) -> str:
@@ -79,18 +81,18 @@ def _ids_digest(identifiers: pd.Series) -> str:
     return hashlib.sha256(kind.encode() + hashed).hexdigest()
 
 
-def _cached_public_identifiers(
+def _cached_public_mask(
     identifiers: pd.Series, percentage: int, task_split_key: str
-) -> set[Any]:
+) -> np.ndarray[Any, Any]:
     cache_key = (task_split_key, percentage, _ids_digest(identifiers))
-    cached = _PUBLIC_IDS_CACHE.get(cache_key)
+    cached = _PUBLIC_MASK_CACHE.get(cache_key)
     if cached is not None:
-        _PUBLIC_IDS_CACHE.move_to_end(cache_key)
+        _PUBLIC_MASK_CACHE.move_to_end(cache_key)
         return cached
-    public = _public_identifiers(identifiers.tolist(), percentage, task_split_key)
-    _PUBLIC_IDS_CACHE[cache_key] = public
-    while len(_PUBLIC_IDS_CACHE) > _PUBLIC_IDS_CACHE_SIZE:
-        _PUBLIC_IDS_CACHE.popitem(last=False)
+    public = _public_mask(identifiers.tolist(), percentage, task_split_key)
+    _PUBLIC_MASK_CACHE[cache_key] = public
+    while len(_PUBLIC_MASK_CACHE) > _PUBLIC_MASK_CACHE_SIZE:
+        _PUBLIC_MASK_CACHE.popitem(last=False)
     return public
 
 
@@ -100,14 +102,22 @@ def split_evaluation_frames(
     public_percentage: int,
     task_split_key: str,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    """Validate inputs and split them using an unpredictable stable ordering."""
+    """Validate and align inputs once, and split them using an unpredictable stable ordering."""
     df_sub, df_labels = validate_evaluation_frames(df_sub, df_labels)
     retrieval = "query_id" in df_labels.columns
     split_column = "query_id" if retrieval else "id"
     identifiers = df_labels[split_column].drop_duplicates()
-    public_ids = _cached_public_identifiers(identifiers, public_percentage, task_split_key)
-    labels_public = df_labels[df_labels[split_column].isin(public_ids)].copy()
-    labels_private = df_labels[~df_labels[split_column].isin(public_ids)].copy()
-    sub_public = df_sub[df_sub[split_column].isin(public_ids)].copy()
-    sub_private = df_sub[~df_sub[split_column].isin(public_ids)].copy()
-    return sub_public, labels_public, sub_private, labels_private
+    public = _cached_public_mask(identifiers, public_percentage, task_split_key)
+    if retrieval:
+        public_ids = set(identifiers[public].tolist())
+        labels_public = df_labels[split_column].isin(public_ids).to_numpy()
+        sub_public = df_sub[split_column].isin(public_ids).to_numpy()
+    else:
+        # Validation aligned the frames row for row, on unique ids in the labels' order
+        labels_public = sub_public = public
+    return (
+        df_sub[sub_public],
+        df_labels[labels_public],
+        df_sub[~sub_public],
+        df_labels[~labels_public],
+    )

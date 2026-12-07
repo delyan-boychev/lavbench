@@ -35,6 +35,7 @@ from sklearn.metrics import (
 from services.evaluation.custom_evaluator import run_custom_evaluator_splits
 from services.evaluation.exceptions import EvaluationError
 from services.evaluation.metrics import (
+    CHRF_BETA,
     calculate_box_iou,
     compute_audio_snr,
     compute_bleu,
@@ -51,10 +52,10 @@ from services.evaluation.metrics import (
     compute_segmentation_iou,
     compute_si_sdr,
     compute_ssim,
-    compute_ter,
+    compute_wer,
     decode_mask_bytes,
 )
-from services.evaluation.validation import validate_evaluation_frames
+from services.evaluation.validation import holds_only_scalars, validate_evaluation_frames
 
 logger = logging.getLogger(__name__)
 
@@ -81,12 +82,12 @@ def evaluate_splits(
     metrics_cfg: dict[str, Any] | None,
     custom_eval_code: str | None = None,
 ) -> tuple[list[dict[str, Any]], bool]:
-    """Score each split, running a custom evaluator once; also say whether it ran."""
-    aligned = [validate_evaluation_frames(df_sub, df_labels) for df_sub, df_labels in splits]
-    runs = _CustomRuns(custom_eval_code, aligned) if custom_eval_code else None
+    """Score each split of ``split_evaluation_frames``, which validated and aligned them,
+    running a custom evaluator once; also say whether it ran."""
+    runs = _CustomRuns(custom_eval_code, splits) if custom_eval_code else None
     results = [
-        evaluate_predictions(df_sub, df_labels, metrics_cfg, custom_runs=runs, split=index)
-        for index, (df_sub, df_labels) in enumerate(aligned)
+        _evaluate_aligned(df_sub, df_labels, metrics_cfg, runs, index)
+        for index, (df_sub, df_labels) in enumerate(splits)
     ]
     return results, bool(runs and runs.results)
 
@@ -96,21 +97,45 @@ def evaluate_predictions(
     df_labels: pd.DataFrame,
     metrics_cfg: dict[str, Any] | None,
     custom_eval_code: str | None = None,
-    *,
-    custom_runs: _CustomRuns | None = None,
-    split: int = 0,
 ) -> dict[str, Any]:
     """
     Computes all requested metrics between df_sub (submission) and df_labels (ground truth).
     metrics_cfg: dict of {metric_name: {weight: float, higher_is_better: bool}}
     custom_eval_code: optional Python code defining a custom evaluator, run as a limited subprocess
     """
+    df_sub, df_labels = validate_evaluation_frames(df_sub, df_labels)
+    runs = _CustomRuns(custom_eval_code, [(df_sub, df_labels)]) if custom_eval_code else None
+    return _evaluate_aligned(df_sub, df_labels, metrics_cfg, runs, 0)
+
+
+def _column_values(column: pd.Series) -> Any:
+    """The column for the metric functions: a NumPy array for the dtypes whose ``tolist`` would
+    convert back to the same array, so sklearn skips the conversion, else a list."""
+    if column.dtype in (np.int64, np.float64, np.bool_):
+        return column.to_numpy()
+    return column.tolist()
+
+
+def _container_mismatch(y_true: Any, y_pred: Any) -> bool:
+    """Whether a row pairs a sequence with a scalar, or any value is a dict."""
+    sequence_types = (list, tuple, np.ndarray, dict)
+    true_shapes = [isinstance(value, sequence_types) for value in y_true]
+    prediction_shapes = [isinstance(value, sequence_types) for value in y_pred]
+    return true_shapes != prediction_shapes or any(
+        isinstance(value, dict) for value in [*y_true, *y_pred]
+    )
+
+
+def _evaluate_aligned(
+    df_sub: pd.DataFrame,
+    df_labels: pd.DataFrame,
+    metrics_cfg: dict[str, Any] | None,
+    custom_runs: _CustomRuns | None,
+    split: int,
+) -> dict[str, Any]:
+    """The metrics of frames that validation has aligned row for row."""
     if not metrics_cfg:
         metrics_cfg = {"accuracy": {"weight": 1.0, "higher_is_better": True}}
-
-    df_sub, df_labels = validate_evaluation_frames(df_sub, df_labels)
-    if custom_runs is None and custom_eval_code:
-        custom_runs = _CustomRuns(custom_eval_code, [(df_sub, df_labels)])
 
     if len(df_labels) == 0:
         return {}
@@ -118,6 +143,7 @@ def evaluate_predictions(
     # Retrieval metrics use query groups instead of row-wise label alignment
     if "query_id" in df_labels.columns:
         payload = {}
+        by_k: dict[int, dict[str, float]] = {}
         for m_name in metrics_cfg:
             m_name_clean = m_name.lower().strip()
             cfg = metrics_cfg[m_name]
@@ -131,7 +157,9 @@ def evaluate_predictions(
                 if len(parts) > 1 and parts[1].isdigit():
                     k_val = int(parts[1])
 
-            retrieval_results = compute_retrieval_metrics(df_labels, df_sub, k=k_val)
+            if k_val not in by_k:
+                by_k[k_val] = compute_retrieval_metrics(df_labels, df_sub, k=k_val)
+            retrieval_results = by_k[k_val]
             if m_name_clean == "ndcg_k":
                 result_key = f"ndcg_{k_val}"
             elif m_name_clean == "recall_k":
@@ -163,8 +191,7 @@ def evaluate_predictions(
                     "EVALUATION_MISSING_METRIC_COLUMN",
                     f"Configured column {custom_col!r} is missing from predictions or labels.",
                 )
-            y_true = df_labels[custom_col].tolist()
-            y_pred = df_sub[custom_col].tolist()
+            true_column, pred_column = df_labels[custom_col], df_sub[custom_col]
         else:
             non_id_cols_sub = [c for c in df_sub.columns if c not in ["id", "query_id", "doc_id"]]
             non_id_cols_label = [
@@ -186,16 +213,13 @@ def evaluate_predictions(
             label_col = next((c for c in non_id_cols_label if c.lower() == "label"), None) or (
                 non_id_cols_label[0] if non_id_cols_label else df_labels.columns[-1]
             )
-            y_true = df_labels[label_col].tolist()
-            y_pred = df_sub[pred_col].tolist()
+            true_column, pred_column = df_labels[label_col], df_sub[pred_col]
+        y_true = _column_values(true_column)
+        y_pred = _column_values(pred_column)
         if m_name_clean == "accuracy":
             try:
-                sequence_types = (list, tuple, np.ndarray, dict)
-                true_shapes = [isinstance(value, sequence_types) for value in y_true]
-                prediction_shapes = [isinstance(value, sequence_types) for value in y_pred]
-                if true_shapes != prediction_shapes or any(
-                    isinstance(value, dict) for value in [*y_true, *y_pred]
-                ):
+                scalars = holds_only_scalars(true_column) and holds_only_scalars(pred_column)
+                if not scalars and _container_mismatch(y_true, y_pred):
                     failed = True
                 elif str(m_opts.get("balanced", "false")).lower() == "true":
                     val = balanced_accuracy_score(y_true, y_pred)
@@ -443,12 +467,13 @@ def evaluate_predictions(
         elif m_name_clean == "meteor":
             val = np.mean([compute_meteor(t, p) for t, p in zip(y_true, y_pred, strict=False)])
         elif m_name_clean == "chrf":
-            beta = m_opts.get("beta", 3)
+            beta = m_opts.get("beta", CHRF_BETA)
             val = np.mean(
                 [compute_chrf(t, p, beta=beta) for t, p in zip(y_true, y_pred, strict=False)]
             )
-        elif m_name_clean == "ter":
-            val = np.mean([compute_ter(t, p) for t, p in zip(y_true, y_pred, strict=False)])
+        elif m_name_clean == "wer":
+            # The mean of the rows' rates, as the other text metrics average their rows
+            val = np.mean([compute_wer(t, p) for t, p in zip(y_true, y_pred, strict=False)])
 
         # 6. QA Extractive
         elif m_name_clean == "exact_match":
@@ -459,15 +484,12 @@ def evaluate_predictions(
             val = np.mean(em_list)
         # 7. CV Object Detection
         elif m_name_clean == "map_50":
-            val = compute_map_detection(y_true, y_pred, iou_threshold=0.5)
+            val = compute_map_detection(y_true, y_pred, [0.5])
         elif m_name_clean == "map_75":
-            val = compute_map_detection(y_true, y_pred, iou_threshold=0.75)
+            val = compute_map_detection(y_true, y_pred, [0.75])
         elif m_name_clean == "map_50_95":
-            thresholds = np.arange(0.5, 0.951, 0.05)
-            vals = [
-                compute_map_detection(y_true, y_pred, iou_threshold=float(th)) for th in thresholds
-            ]
-            val = np.mean(vals)
+            thresholds = [float(th) for th in np.arange(0.5, 0.951, 0.05)]
+            val = compute_map_detection(y_true, y_pred, thresholds)
 
         # 8. CV Segmentation
         elif m_name_clean == "mean_iou":
@@ -484,7 +506,11 @@ def evaluate_predictions(
                 arr_p = decode_mask_bytes(p)
                 if len(arr_p) < len(arr_t):
                     arr_t = arr_t[: len(arr_p)]
-                accs.append(accuracy_score(arr_t, arr_p))
+                if arr_t.ndim == arr_p.ndim == 1 and len(arr_t) == len(arr_p) > 0:
+                    # What accuracy_score computes for flat masks, without its checks per mask
+                    accs.append(float(np.mean(arr_t == arr_p)))
+                else:
+                    accs.append(accuracy_score(arr_t, arr_p))
             val = np.mean(accs)
 
         # 9. Keypoints

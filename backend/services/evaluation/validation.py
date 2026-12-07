@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 
+import numpy as np
 import pandas as pd
 from pandas.api.types import (
     infer_dtype,
@@ -156,6 +157,35 @@ def _compatible_identifier_types(left: pd.Series, right: pd.Series) -> bool:
     return left_kind == right_kind and is_string_dtype(left_dtype) == is_string_dtype(right_dtype)
 
 
+# Inferred column types whose values are all plain hashable scalars: no lists, tuples,
+# arrays or dicts
+_SCALAR_KINDS = frozenset(
+    {
+        "string",
+        "bytes",
+        "integer",
+        "floating",
+        "mixed-integer-float",
+        "complex",
+        "boolean",
+        "datetime64",
+        "datetime",
+        "date",
+        "timedelta64",
+        "timedelta",
+        "time",
+        "period",
+    }
+)
+
+
+def holds_only_scalars(column: pd.Series) -> bool:
+    """Whether every value is a plain scalar, told by the dtype or one scan in C."""
+    if isinstance(column.dtype, np.dtype) and column.dtype.kind in "biufcmM":
+        return True
+    return infer_dtype(column, skipna=True) in _SCALAR_KINDS
+
+
 def _validate_identifier_column(df: pd.DataFrame, column: str, role: str) -> None:
     if column not in df.columns:
         raise EvaluationError(
@@ -167,6 +197,8 @@ def _validate_identifier_column(df: pd.DataFrame, column: str, role: str) -> Non
             "EVALUATION_NULL_ID",
             f"{role} parquet contains null values in '{column}'.",
         )
+    if holds_only_scalars(df[column]):
+        return
     try:
         for value in df[column]:
             hash(value)

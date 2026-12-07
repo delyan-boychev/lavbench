@@ -294,7 +294,7 @@ function formatMetricName(name) {
     bleu: 'BLEU',
     rouge: 'ROUGE',
     meteor: 'METEOR',
-    ter: 'TER',
+    wer: 'WER',
     mrr: 'MRR',
     ndcg: 'NDCG',
     map: 'mAP',
