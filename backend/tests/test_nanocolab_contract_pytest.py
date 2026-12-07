@@ -42,8 +42,8 @@ from tests.helpers.nanocolab_fake import (
 from utils import cache_utils
 
 # docs/api/nanocolab-v1.openapi.json of nano-colab PR #29 (one-click Run and submit)
-PINNED_COMMIT = "6383a54b97ae764cc670e893dda6b0387a80c08f"
-PINNED_SHA256 = "960dd62d9117906c6c319123465da8ab009fde69a31690ccc0f8a74e8f9d77c2"
+PINNED_COMMIT = "64886e436f8b58789115c9def58d3862ddd9bd9d"
+PINNED_SHA256 = "67bd8cd6a4e685aeb99b5c7743670fba9a8a00cbe4459186a0701509c0b782b9"
 USER = "0192aaaa-bbbb-7ccc-8ddd-eeeeffff0000"
 READINESS = "/v1/events/{external_id}/readiness"
 LAUNCH = "/v1/workspaces/{workspace_id}/launch"
