@@ -129,13 +129,21 @@ deploy_docker() {
   # macOS: `stat -f %g`).
   DOCKER_SOCK_GID=$(stat -c %g /var/run/docker.sock 2>/dev/null || stat -f %g /var/run/docker.sock 2>/dev/null || true)
 
-  # Pull credentials for the environment registry, when it needs any: the
-  # password file is mounted read-only and only its in-container path is passed
-  REGISTRY_SECRET="/run/secrets/lavbench/environment_registry_password"
-  REGISTRY_PASSWORD_ARGS=""
-  if [ -n "${ENVIRONMENT_REGISTRY_PASSWORD_FILE:-}" ]; then
-    REGISTRY_PASSWORD_ARGS="-v ${ENVIRONMENT_REGISTRY_PASSWORD_FILE}:${REGISTRY_SECRET}:ro -e ENVIRONMENT_REGISTRY_PASSWORD_FILE=${REGISTRY_SECRET}"
-  fi
+  # Docker config for pulling environment images: an Artifact Registry host gets
+  # docker-credential-gcr (in the image), which takes short-lived tokens for the VM's
+  # service account from the metadata server; any other registry (a local one) none
+  REGISTRY_HOST="${ENVIRONMENT_REGISTRY:-}"
+  REGISTRY_HOST="${REGISTRY_HOST%%/*}"
+  case "$REGISTRY_HOST" in
+    *.pkg.dev|gcr.io|*.gcr.io) CRED_HELPERS="{\"$REGISTRY_HOST\": \"gcr\"}" ;;
+    *) CRED_HELPERS="{}" ;;
+  esac
+  # Holds no secret, and the worker's own user (uid 10001) must read it
+  DOCKER_CONFIG_DIR="$(pwd)/worker-docker-config"
+  mkdir -p "$DOCKER_CONFIG_DIR"
+  printf '{"credHelpers": %s}\n' "$CRED_HELPERS" > "$DOCKER_CONFIG_DIR/config.json"
+  chmod 755 "$DOCKER_CONFIG_DIR"
+  chmod 644 "$DOCKER_CONFIG_DIR/config.json"
 
   # ── Run container ──────────────────────────────────────────────
   echo "  → Starting container..."
@@ -154,9 +162,8 @@ deploy_docker() {
     -e CELERY_TASK_SOFT_TIME_LIMIT \
     -e CELERY_TASK_TIME_LIMIT \
     -e ENVIRONMENT_REGISTRY \
-    -e ENVIRONMENT_REGISTRY_USERNAME \
     -e ENVIRONMENT_IMAGE_KEEP_DAYS \
-    $REGISTRY_PASSWORD_ARGS \
+    -e DOCKER_CONFIG=/etc/lavbench/docker \
     -e EVALUATION_MAX_DELIVERIES \
     -e MAX_WORKER_LOG_BYTES \
     -e MAX_COLLECT_BUFFER_BYTES \
@@ -181,6 +188,7 @@ deploy_docker() {
     -e PYTHONPATH=/app \
     $( [ -n "$DOCKER_SOCK_GID" ] && echo "--group-add $DOCKER_SOCK_GID" || true ) \
     -v /var/run/docker.sock:/var/run/docker.sock \
+    -v "$DOCKER_CONFIG_DIR":/etc/lavbench/docker:ro \
     -v lavbench_task_cache:/var/lib/lavbench/task_cache \
     -v lavbench_hf_cache:/var/lib/lavbench/hf_cache \
     -v lavbench_workspace:/var/lib/lavbench/workspace \

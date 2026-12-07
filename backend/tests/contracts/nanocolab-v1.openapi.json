@@ -158,7 +158,7 @@
         "properties": {
           "compute_kind": {
             "$ref": "#/components/schemas/ComputeKind",
-            "description": "CPU or GPU. GPU events need gpu_type; CPU events must not set it."
+            "description": "CPU. GPU events are refused with PROFILE_NOT_ALLOWED until GPU machine profiles exist; CPU events must not set gpu_type."
           },
           "cpu_cores": {
             "description": "vCPUs per workspace. A CPU event must use one of /v1/limits compute.cpu_profiles.",
@@ -184,7 +184,7 @@
                 "type": "null"
               }
             ],
-            "description": "Accelerator type from /v1/limits compute.gpu_types; GPU events only.",
+            "description": "Accelerator type; GPU events only, which are refused since 2.1.",
             "title": "Gpu Type"
           },
           "memory_gib": {
@@ -408,7 +408,7 @@
         "properties": {
           "compute_kind": {
             "$ref": "#/components/schemas/ComputeKind",
-            "description": "CPU or GPU. GPU events need gpu_type; CPU events must not set it."
+            "description": "CPU. GPU events are refused with PROFILE_NOT_ALLOWED until GPU machine profiles exist; CPU events must not set gpu_type."
           },
           "cpu_cores": {
             "description": "vCPUs per workspace. A CPU event must use one of /v1/limits compute.cpu_profiles.",
@@ -434,7 +434,7 @@
                 "type": "null"
               }
             ],
-            "description": "Accelerator type from /v1/limits compute.gpu_types; GPU events only.",
+            "description": "Accelerator type; GPU events only, which are refused since 2.1.",
             "title": "Gpu Type"
           },
           "memory_gib": {
@@ -650,7 +650,7 @@
             "type": "string"
           },
           "export_paths": {
-            "description": "Workspace-relative files that POST /v1/workspaces/{workspace_id}/export may read, for example task1/submission.csv.",
+            "description": "Workspace-relative files that POST /v1/workspaces/{workspace_id}/export may read, for example task1/submission.csv. Since 2.0, paths in the .tmp and .cache folders are refused.",
             "items": {
               "type": "string"
             },
@@ -686,7 +686,7 @@
             "title": "Idle Shutdown Seconds"
           },
           "image_id": {
-            "description": "Workspace image from GET /v1/images. Resolved to an immutable digest.",
+            "description": "A READY kind=custom environment from GET /v1/images, built with POST /v1/images. Resolved to an immutable digest.",
             "pattern": "^[a-z0-9][a-z0-9.-]{0,62}$",
             "title": "Image Id",
             "type": "string"
@@ -1237,7 +1237,7 @@
             "type": "array"
           },
           "gpu_types": {
-            "description": "Accepted profile.gpu_type values; empty means no GPU events.",
+            "description": "Accepted profile.gpu_type values. Always empty since 2.1: GPU events are refused until GPU machine profiles exist.",
             "items": {
               "type": "string"
             },
@@ -1406,6 +1406,11 @@
             "title": "Active Builds Max",
             "type": "integer"
           },
+          "environment_registry": {
+            "description": "Since 1.2. Every digest a READY environment reports starts with this registry and a slash, <environment_registry>/...@sha256:...; pull environments only from it.",
+            "title": "Environment Registry",
+            "type": "string"
+          },
           "installed_packages_max": {
             "title": "Installed Packages Max",
             "type": "integer"
@@ -1429,7 +1434,8 @@
           "lock_max_packages",
           "lock_max_hashes",
           "installed_packages_max",
-          "active_builds_max"
+          "active_builds_max",
+          "environment_registry"
         ],
         "title": "LimitsImages",
         "type": "object"
@@ -1872,7 +1878,7 @@
               }
             ],
             "deprecated": true,
-            "description": "Deprecated in 1.1 and removed in 2.0; always null.",
+            "description": "Deprecated in 1.1 and removed in 3.0; always null.",
             "title": "Capacity"
           },
           "message": {
@@ -2637,6 +2643,7 @@
       "WorkspaceImageResponse": {
         "properties": {
           "accelerator": {
+            "description": "Always cpu, since GPU events are refused; the same environments will also run on GPU machine profiles.",
             "enum": [
               "cpu",
               "gpu"
@@ -2657,7 +2664,7 @@
             "title": "Base Image Id"
           },
           "build_state": {
-            "description": "Bases are always READY. Custom images move QUEUED, BUILDING, TESTING, then READY or FAILED.",
+            "description": "Python bases are always READY. Custom images move QUEUED, BUILDING, TESTING, then READY or FAILED.",
             "enum": [
               "QUEUED",
               "BUILDING",
@@ -2669,7 +2676,8 @@
             "type": "string"
           },
           "default": {
-            "description": "The catalogue's default workspace image (kind=base only). Python bases are listed with the default Python version first.",
+            "deprecated": true,
+            "description": "Deprecated in 2.1 and removed in 3.0: always false; it marked the catalogue's default image. Python bases are listed with the default Python version first.",
             "title": "Default",
             "type": "boolean"
           },
@@ -2717,7 +2725,7 @@
             "type": "string"
           },
           "kind": {
-            "description": "base: a workspace image from the catalogue. python: an official Python image to build a custom environment from with POST /v1/images; events cannot use it directly. custom: built for this client.",
+            "description": "python: an official Python image to build a custom environment from with POST /v1/images; events cannot use it directly. custom: built for this client. base: deprecated, a catalogue image; never returned since 2.1, removed in 3.0.",
             "enum": [
               "base",
               "python",
@@ -2804,7 +2812,7 @@
           },
           "profiles": {
             "deprecated": true,
-            "description": "Deprecated in 1.1 and removed in 2.0: read compute.cpu_profiles from GET /v1/limits. CPU profiles that automatic capacity accepts.",
+            "description": "Deprecated in 1.1 and removed in 3.0: read compute.cpu_profiles from GET /v1/limits. CPU profiles that automatic capacity accepts.",
             "items": {
               "$ref": "#/components/schemas/CpuProfileResponse"
             },
@@ -3201,7 +3209,7 @@
                 "type": "null"
               }
             ],
-            "description": "Who stops the server, for the audit log. Optional in 1.1 (default client:<client_id>), required in 2.0.",
+            "description": "Who stops the server, for the audit log. Optional in 1.1 (default client:<client_id>), required in 3.0.",
             "title": "Actor"
           },
           "actor_role": {
@@ -3305,9 +3313,9 @@
     }
   },
   "info": {
-    "description": "Server-to-server API that LavBench uses to run competition workspaces on nano-colab.\n\n## Authentication\nEvery call except the signed storage links sends `Authorization: Bearer <api key>`. Keys look like\n`ncak_<key id>_<secret>`, are issued per client and live only in the LavBench backend. nano-colab stores\nonly their SHA-256. Each operation lists the scope it needs in `x-required-scope`. A missing or unknown key\ngets 401 `UNAUTHENTICATED`; a key without the scope gets 403 `INSUFFICIENT_SCOPE`. Both send the RFC 6750\n`WWW-Authenticate: Bearer` challenge. Browsers never call this API.\n\n## Typical flow\n0. `GET /v1/limits` for the bounds every later call is checked against; cache it by its `ETag`.\n1. `GET /v1/images` to choose an `image_id`. For a competition's own environment, take a `kind=python` base,\n   resolve the requirements plus its `required_packages` into a hashed lock, `POST /v1/images` with the base\n   and the lock, then poll `GET /v1/images/{image_id}` until `READY`.\n2. Upload the task package: `POST /v1/assets/{version}/uploads`, PUT the ZIP to the returned URL,\n   `POST /v1/assets/{version}/complete`, then poll `GET /v1/assets/{version}` until `READY`.\n3. `PUT /v1/events/{external_id}` with the stage's schedule and profile. Repeat it with `published: true` to\n   publish, and repeat it again whenever LavBench changes the stage. LavBench timing is the source of truth.\n4. Poll `GET /v1/events/{external_id}/readiness` until `READY`.\n5. Before the start, `POST /v1/events/{external_id}/workspaces` creates the registered competitors'\n   workspace records in batches of up to `limits.roster.users_per_request_max`; repeat it for late\n   registrations. When a competitor opens their environment: `PUT /v1/events/{external_id}/workspaces/{external_user_id}`,\n   then `POST /v1/workspaces/{workspace_id}/launch`, and hand the token to that competitor's browser.\n6. To collect submissions: `POST /v1/workspaces/{workspace_id}/export/describe` gives the declared files'\n   sizes and SHA-256 in one call, and `POST /v1/workspaces/{workspace_id}/export/raw` streams one of them.\n7. `GET /v1/events/{external_id}/workspaces` lists every workspace with its server state, last exit,\n   problem, usage, disk, block and staff sessions; poll it, its sources are at most seconds old.\n8. `POST /v1/workspaces/{workspace_id}/stop` stops a competitor's notebook server and keeps the disk; with\n   `block` (scope `workspaces:manage`) it also keeps the workspace closed until\n   `POST /v1/workspaces/{workspace_id}/release`. `POST /v1/workspaces/{workspace_id}/restart` restarts a\n   running server as an operation and needs an `Idempotency-Key`.\n9. `POST /v1/workspaces/{workspace_id}/staff-sessions` gives staff a time-limited launch into a running\n   workspace (scope `workspaces:staff-access`); `.../staff-sessions/{session_id}/end` ends it early.\n10. `POST /v1/events/{external_id}/cancel` stops every server of an event and blocks new launches;\n   `GET /v1/events` lists the client's own events, for finding events to cancel.\n\n## Conventions\n- IDs are deterministic. Every PUT and the roster call are idempotent, so a timed-out request can be\n  repeated as-is. Other actions that are not naturally idempotent take an `Idempotency-Key` header (an\n  RFC 9651 sf-string); the first final response is replayed with `Idempotent-Replayed: true`.\n- Operations that accept several scopes list them in `x-accepted-scopes`.\n- Times are ISO 8601 and must include a timezone.\n- Every refusal is an RFC 9457 problem (`application/problem+json`) with a stable `code`; switch on `code`,\n  never on `detail`, which is English for people. Each operation lists its codes in `x-problem-codes` per\n  status, and `ProblemCode` lists them all. Retryable problems send `Retry-After` and `retry_after_seconds`;\n  wait at least that long. Other refusals will not succeed if repeated unchanged. Any operation can answer\n  503 `SERVICE_UNAVAILABLE` while nano-colab's database is unreachable, and a request body above the\n  deployment's limit gets 413 `REQUEST_TOO_LARGE` before it is read.\n- Launch tokens, upload URLs and exported file contents are secrets or student data: do not log them.\n\n## Versioning\n`info.version` follows semantic versioning: a minor release only adds paths, optional request fields,\nresponse members, enum values and problem codes, so ignore members you do not know. Operations and fields\nthat 2.0 removes are marked `deprecated`; deprecated operations also send `Deprecation` and `Sunset` headers.\nIn 1.1 these are the base64 JSON export, `.../export/metadata` (use `.../export/describe`),\n`GET /v1/workspaces/{workspace_id}`, `profiles` in `GET /v1/images` (use `GET /v1/limits`) and\n`capacity` in readiness (always null).\n",
+    "description": "Server-to-server API that LavBench uses to run competition workspaces on nano-colab.\n\n## Authentication\nEvery call except the signed storage links sends `Authorization: Bearer <api key>`. Keys look like\n`ncak_<key id>_<secret>`, are issued per client and live only in the LavBench backend. nano-colab stores\nonly their SHA-256. Each operation lists the scope it needs in `x-required-scope`. A missing or unknown key\ngets 401 `UNAUTHENTICATED`; a key without the scope gets 403 `INSUFFICIENT_SCOPE`. Both send the RFC 6750\n`WWW-Authenticate: Bearer` challenge. Browsers never call this API.\n\n## Typical flow\n0. `GET /v1/limits` for the bounds every later call is checked against; cache it by its `ETag`.\n1. `GET /v1/images` to choose an `image_id`. For a competition's own environment, take a `kind=python` base,\n   resolve the requirements plus its `required_packages` into a hashed lock, `POST /v1/images` with the base\n   and the lock, then poll `GET /v1/images/{image_id}` until `READY`.\n2. Upload the task package: `POST /v1/assets/{version}/uploads`, PUT the ZIP to the returned URL,\n   `POST /v1/assets/{version}/complete`, then poll `GET /v1/assets/{version}` until `READY`.\n3. `PUT /v1/events/{external_id}` with the stage's schedule and profile. Repeat it with `published: true` to\n   publish, and repeat it again whenever LavBench changes the stage. LavBench timing is the source of truth.\n4. Poll `GET /v1/events/{external_id}/readiness` until `READY`.\n5. Before the start, `POST /v1/events/{external_id}/workspaces` creates the registered competitors'\n   workspace records in batches of up to `limits.roster.users_per_request_max`; repeat it for late\n   registrations. When a competitor opens their environment: `PUT /v1/events/{external_id}/workspaces/{external_user_id}`,\n   then `POST /v1/workspaces/{workspace_id}/launch`, and hand the token to that competitor's browser.\n6. To collect submissions: `POST /v1/workspaces/{workspace_id}/export/describe` gives the declared files'\n   sizes and SHA-256 in one call, and `POST /v1/workspaces/{workspace_id}/export/raw` streams one of them.\n7. `GET /v1/events/{external_id}/workspaces` lists every workspace with its server state, last exit,\n   problem, usage, disk, block and staff sessions; poll it, its sources are at most seconds old.\n8. `POST /v1/workspaces/{workspace_id}/stop` stops a competitor's notebook server and keeps the disk; with\n   `block` (scope `workspaces:manage`) it also keeps the workspace closed until\n   `POST /v1/workspaces/{workspace_id}/release`. `POST /v1/workspaces/{workspace_id}/restart` restarts a\n   running server as an operation and needs an `Idempotency-Key`.\n9. `POST /v1/workspaces/{workspace_id}/staff-sessions` gives staff a time-limited launch into a running\n   workspace (scope `workspaces:staff-access`); `.../staff-sessions/{session_id}/end` ends it early.\n10. `POST /v1/events/{external_id}/cancel` stops every server of an event and blocks new launches;\n   `GET /v1/events` lists the client's own events, for finding events to cancel.\n\n## Conventions\n- IDs are deterministic. Every PUT and the roster call are idempotent, so a timed-out request can be\n  repeated as-is. Other actions that are not naturally idempotent take an `Idempotency-Key` header (an\n  RFC 9651 sf-string); the first final response is replayed with `Idempotent-Replayed: true`.\n- Operations that accept several scopes list them in `x-accepted-scopes`.\n- Times are ISO 8601 and must include a timezone.\n- Every refusal is an RFC 9457 problem (`application/problem+json`) with a stable `code`; switch on `code`,\n  never on `detail`, which is English for people. Each operation lists its codes in `x-problem-codes` per\n  status, and `ProblemCode` lists them all. Retryable problems send `Retry-After` and `retry_after_seconds`;\n  wait at least that long. Other refusals will not succeed if repeated unchanged. Any operation can answer\n  503 `SERVICE_UNAVAILABLE` while nano-colab's database is unreachable, and a request body above the\n  deployment's limit gets 413 `REQUEST_TOO_LARGE` before it is read.\n- Launch tokens, upload URLs and exported file contents are secrets or student data: do not log them.\n\n## Versioning\n`info.version` follows semantic versioning: a minor release only adds paths, optional request fields,\nresponse members, enum values and problem codes, so ignore members you do not know. Operations and fields\nthat 3.0 removes are marked `deprecated`; deprecated operations also send `Deprecation` and `Sunset` headers.\nIn 1.1 these are the base64 JSON export, `.../export/metadata` (use `.../export/describe`),\n`GET /v1/workspaces/{workspace_id}`, `profiles` in `GET /v1/images` (use `GET /v1/limits`) and\n`capacity` in readiness (always null).\n",
     "title": "nano-colab compute API (v1)",
-    "version": "1.1.1"
+    "version": "2.1.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -4778,7 +4786,7 @@
     },
     "/v1/images": {
       "get": {
-        "description": "Catalogue bases (kind=base), the Python bases custom environments are built from (kind=python), then the client's own environments (kind=custom) with their build state, and the CPU profiles an event may request. Use a READY base or custom image_id and a profile's cpu_cores and memory_gib in PUT /v1/events. Request new environments with POST /v1/images.",
+        "description": "The Python bases custom environments are built from (kind=python), then the client's own environments (kind=custom) with their build state, and the CPU profiles an event may request. Use a READY custom image_id and a profile's cpu_cores and memory_gib in PUT /v1/events. Request new environments with POST /v1/images.",
         "operationId": "list_images_v1_images_get",
         "responses": {
           "200": {
@@ -5029,7 +5037,7 @@
     },
     "/v1/images/{image_id}": {
       "get": {
-        "description": "A catalogue base, a Python base or one of the client's own environments, with its build state.",
+        "description": "A Python base or one of the client's own environments, with its build state.",
         "operationId": "get_image_v1_images__image_id__get",
         "parameters": [
           {
@@ -5207,7 +5215,7 @@
     "/v1/workspaces/{workspace_id}": {
       "get": {
         "deprecated": true,
-        "description": "Deprecated in 1.1 and removed in 2.0; PUT .../workspaces/{external_user_id} returns the same body.",
+        "description": "Deprecated in 1.1 and removed in 3.0; PUT .../workspaces/{external_user_id} returns the same body.",
         "operationId": "get_workspace_v1_workspaces__workspace_id__get",
         "parameters": [
           {
@@ -5240,7 +5248,7 @@
                 }
               },
               "Sunset": {
-                "description": "The earliest date the operation may be removed, in 2.0.",
+                "description": "The earliest date the operation may be removed, in 3.0.",
                 "schema": {
                   "example": "Wed, 30 Jun 2027 00:00:00 GMT",
                   "type": "string"
@@ -5337,7 +5345,7 @@
     "/v1/workspaces/{workspace_id}/export": {
       "post": {
         "deprecated": true,
-        "description": "Deprecated in 1.1 and removed in 2.0: use POST .../export/raw. Returns the requested files from the running workspace (LIVE) or, after the event, from the verified archive (ARCHIVE). A LIVE read happens only while the account's notebook server runs this workspace, never from another event's workspace. Only paths declared in the event's export_paths can be read. Each file has its SHA-256 and every export is audited. Files over the size limit come back as TOO_LARGE without content.",
+        "description": "Deprecated in 1.1 and removed in 3.0: use POST .../export/raw. Returns the requested files from the running workspace (LIVE) or, after the event, from the verified archive (ARCHIVE). A LIVE read happens only while the account's notebook server runs this workspace, never from another event's workspace. Only paths declared in the event's export_paths can be read. Each file has its SHA-256 and every export is audited. Files over the size limit come back as TOO_LARGE without content.",
         "operationId": "export_workspace_files_v1_workspaces__workspace_id__export_post",
         "parameters": [
           {
@@ -5380,7 +5388,7 @@
                 }
               },
               "Sunset": {
-                "description": "The earliest date the operation may be removed, in 2.0.",
+                "description": "The earliest date the operation may be removed, in 3.0.",
                 "schema": {
                   "example": "Wed, 30 Jun 2027 00:00:00 GMT",
                   "type": "string"
@@ -5736,7 +5744,7 @@
     "/v1/workspaces/{workspace_id}/export/metadata": {
       "post": {
         "deprecated": true,
-        "description": "Deprecated in 1.1 and removed in 2.0: use POST .../export/describe. Size, SHA-256 and (LIVE only) last save time of one declared file, without its content. Same rules as POST .../export/raw; not audited because no content leaves the workspace.",
+        "description": "Deprecated in 1.1 and removed in 3.0: use POST .../export/describe. Size, SHA-256 and (LIVE only) last save time of one declared file, without its content. Same rules as POST .../export/raw; not audited because no content leaves the workspace.",
         "operationId": "export_file_metadata_v1_workspaces__workspace_id__export_metadata_post",
         "parameters": [
           {
@@ -5779,7 +5787,7 @@
                 }
               },
               "Sunset": {
-                "description": "The earliest date the operation may be removed, in 2.0.",
+                "description": "The earliest date the operation may be removed, in 3.0.",
                 "schema": {
                   "example": "Wed, 30 Jun 2027 00:00:00 GMT",
                   "type": "string"

@@ -437,8 +437,7 @@ def test_image_list_offers_one_python_version_per_minor_and_the_gpus(
 ):
     gpu_workers.add("nvidia-l4")
     fake.images += [
-        {**IMAGES[2], "image_id": "python-3.12-old", "python": "3.12.3"},
-        {**IMAGES[2], "image_id": "env-custom", "kind": "custom", "build_state": "READY"},
+        {**IMAGES[0], "image_id": "python-3.12-old", "python": "3.12.3"},
     ]
     fake.limits["compute"]["gpu_types"] = ["nvidia-l4"]
     listing = client.get("/api/environment/images", headers=auth_headers(tokens.admin))
@@ -2104,7 +2103,7 @@ def _event(fake, external_id):
         "planned_ends_at": "2099-11-16T12:00:00+00:00",
         "ends_at": "2099-11-16T12:00:00+00:00",
         "max_attendance": 3,
-        "image_id": "python-ml",
+        "image_id": "env-ready",
         "profile": {"compute_kind": "CPU", "cpu_cores": 2, "memory_gib": 8, "disk_gib": 10},
     }
 

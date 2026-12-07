@@ -363,7 +363,7 @@ def published(db_session, sample_challenge):
     env = Environment(
         challenge_id=sample_challenge.id,
         enabled=True,
-        image_id="python-ml",
+        image_id="env-ready",
         event_id="event-1",
         published_at=utcnow() - timedelta(minutes=5),
     )
@@ -501,7 +501,7 @@ def test_files_locked_flag_matches_the_refusals(
     admin = csrf_headers(tokens.admin)
     assert _task_view(client, admin, task)["files_locked"] is False
     env = Environment(
-        challenge_id=sample_challenge.id, enabled=True, image_id="python-ml", event_id="e"
+        challenge_id=sample_challenge.id, enabled=True, image_id="env-ready", event_id="e"
     )
     db_session.add(env)
     db_session.commit()

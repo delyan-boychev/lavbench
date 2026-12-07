@@ -81,12 +81,14 @@ celery -A tasks.celery beat --loglevel=info
 
 Open LavBench at `http://localhost:5173`, not `127.0.0.1`: the Hub accepts launches only from that origin. `make e2e-nanocolab` runs the admin, student and jury paths against the stack; if nanoColab's Hub was started with another `LAVBENCH_ORIGIN`, set the same variable for it.
 
-`up.sh` writes three settings into the cluster; set them when you start the stack, for example `LAVBENCH_ORIGIN=https://lavbench.example NANOCOLAB_JUPYTERHUB_PUBLIC_URL=https://hub.example make dev-nanocolab` when both are served under other names. The script keeps the last values in `.local-nanocolab/nanocolab-settings` and runs `up.sh` again when they change, so a later start, after a reboot for example, keeps them.
+`up.sh` writes these settings into the cluster; set them when you start the stack, for example `LAVBENCH_ORIGIN=https://lavbench.example NANOCOLAB_JUPYTERHUB_PUBLIC_URL=https://hub.example make dev-nanocolab` when both are served under other names. The script keeps the last values in `.local-nanocolab/nanocolab-settings` and runs `up.sh` again when they change, so a later start, after a reboot for example, keeps them.
 
 | Variable | Default | Purpose |
 | :--- | :--- | :--- |
 | `LAVBENCH_ORIGIN` | `http://localhost:5173` | The only origin the Hub accepts launches from |
 | `NANOCOLAB_JUPYTERHUB_PUBLIC_URL` | `http://localhost:8000` | The Hub address nanoColab gives LavBench for launches |
+| `NANOCOLAB_PUBLIC_HOST_IP` | none | The host's address for the Hub's public name when only the host resolves it (a VPN name in front of a reverse proxy); `up.sh` adds a CoreDNS entry for it, so nanoColab's readiness check reaches the Hub. See nanoColab's `docs/local-development.md`, "A public Hub name on a private network" |
+| `NANOCOLAB_PUBLIC_CA_FILE` | none | The PEM file of the private CA that signs that name's certificate; the script saves its absolute path. Leave it unset for a certificate from a public CA |
 | `NANOCOLAB_WORKSPACE_RESOURCE_SCALE` | 1 | The share of the event profile's CPU and memory each workspace gets (above 0, at most 1); lower it only on a machine too small for one workspace |
 
 `make dev-nanocolab-down` stops LavBench and keeps its data. nanoColab's cluster keeps running, because nanoColab's `down.sh` deletes the cluster together with its data. `make dev-nanocolab-down PURGE=1` deletes LavBench's local data and runs nanoColab's `deploy/local/down.sh --purge`, which deletes the cluster, its data and its keys.

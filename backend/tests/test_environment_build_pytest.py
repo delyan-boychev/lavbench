@@ -224,10 +224,10 @@ def test_a_slow_index_is_unavailable_not_invalid(monkeypatch, uv):
 
 def test_python_bases_offer_one_version_per_minor_with_the_first_as_default():
     images = [
-        IMAGES[0],
-        {**IMAGES[3], "python": "3.13.18"},
-        {**IMAGES[2], "python": "3.12.16"},
-        {**IMAGES[2], "image_id": "python-3.12-old", "python": "3.12.3"},
+        IMAGES[2],
+        {**IMAGES[1], "python": "3.13.18"},
+        {**IMAGES[0], "python": "3.12.16"},
+        {**IMAGES[0], "image_id": "python-3.12-old", "python": "3.12.3"},
     ]
     bases = builds.python_bases(images)
     assert [(b["version"], b["image_id"], b["default"]) for b in bases] == [

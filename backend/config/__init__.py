@@ -379,9 +379,6 @@ class Config:
 
     # Environment images: nanoColab builds them into this registry, workers pull them by digest
     ENVIRONMENT_REGISTRY = os.environ.get("ENVIRONMENT_REGISTRY", "").strip().rstrip("/")
-    # Optional read-only pull credentials; the password is read from a file
-    ENVIRONMENT_REGISTRY_USERNAME = os.environ.get("ENVIRONMENT_REGISTRY_USERNAME", "")
-    ENVIRONMENT_REGISTRY_PASSWORD_FILE = os.environ.get("ENVIRONMENT_REGISTRY_PASSWORD_FILE", "")
     # The weekly prune removes environment images a worker has not used for this long
     ENVIRONMENT_IMAGE_KEEP_DAYS = int(os.environ.get("ENVIRONMENT_IMAGE_KEEP_DAYS", 14))
     # Resolving the pinned requirements into a hashed lock, on the server, with uv

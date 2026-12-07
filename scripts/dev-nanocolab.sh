@@ -33,10 +33,18 @@ chmod 700 "$state"
 # up.sh bakes these into the cluster; the last values given are kept for later runs of up.sh
 settings="$state/nanocolab-settings"
 wanted=()
-for name in LAVBENCH_ORIGIN NANOCOLAB_JUPYTERHUB_PUBLIC_URL NANOCOLAB_WORKSPACE_RESOURCE_SCALE; do
+for name in LAVBENCH_ORIGIN NANOCOLAB_JUPYTERHUB_PUBLIC_URL NANOCOLAB_PUBLIC_HOST_IP \
+  NANOCOLAB_PUBLIC_CA_FILE NANOCOLAB_WORKSPACE_RESOURCE_SCALE; do
   saved="$(sed -n "s/^$name=//p" "$settings" 2>/dev/null || true)"
   if [[ -z "${!name:-}" && -n "$saved" ]]; then export "$name=$saved"; fi
-  if [[ -n "${!name:-}" ]]; then wanted+=("$name=${!name}"); fi
+  [[ -n "${!name:-}" ]] || continue
+  # Saved as an absolute path, so a later start from another folder finds the CA
+  if [[ "$name" == NANOCOLAB_PUBLIC_CA_FILE ]]; then
+    [[ -f "${!name}" ]] || fail "no CA file at ${!name}"
+    export "$name=$(realpath "${!name}")"
+  fi
+  export "$name"
+  wanted+=("$name=${!name}")
 done
 wanted_text="$(printf '%s\n' "${wanted[@]}")"
 # nanoColab prints the API URL and key for LavBench once up.sh has generated them

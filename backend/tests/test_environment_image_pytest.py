@@ -5,7 +5,7 @@ import time
 from unittest.mock import MagicMock
 
 import pytest
-from docker.errors import APIError, ImageNotFound
+from docker.errors import APIError, DockerException, ImageNotFound
 
 from config import Config
 from tasks.task_modules import environment_image as images
@@ -17,8 +17,6 @@ IMAGE = f"{REGISTRY}/environments@sha256:" + "a" * 64
 @pytest.fixture(autouse=True)
 def _registry(monkeypatch, tmp_path):
     monkeypatch.setattr(Config, "ENVIRONMENT_REGISTRY", REGISTRY)
-    monkeypatch.setattr(Config, "ENVIRONMENT_REGISTRY_USERNAME", "")
-    monkeypatch.setattr(Config, "ENVIRONMENT_REGISTRY_PASSWORD_FILE", "")
     monkeypatch.setattr(Config, "TASK_CACHE_DIR", str(tmp_path))
 
 
@@ -50,25 +48,28 @@ def test_an_image_already_on_the_worker_is_not_pulled():
     client.images.pull.assert_not_called()
 
 
-def test_a_missing_image_is_pulled_by_its_digest(monkeypatch, tmp_path):
-    secret = tmp_path / "registry-password"
-    secret.write_text("s3cret\n")
-    monkeypatch.setattr(Config, "ENVIRONMENT_REGISTRY_USERNAME", "puller")
-    monkeypatch.setattr(Config, "ENVIRONMENT_REGISTRY_PASSWORD_FILE", str(secret))
+def test_a_missing_image_is_pulled_by_its_digest_through_dockers_credential_helper():
     client = MagicMock()
     client.images.get.side_effect = ImageNotFound("missing")
     assert images.ensure_environment_image(client, IMAGE) == IMAGE
     client.images.pull.assert_called_once_with(
         f"{REGISTRY}/environments",
         tag="sha256:" + "a" * 64,
-        auth_config={"username": "puller", "password": "s3cret"},
+        auth_config=None,
     )
 
 
-def test_a_failed_pull_is_the_platforms_problem():
+@pytest.mark.parametrize(
+    "error",
+    [
+        APIError("unauthorized"),
+        DockerException("Credentials store error: docker-credential-gcr exited"),
+    ],
+)
+def test_a_failed_pull_is_the_platforms_problem(error):
     client = MagicMock()
     client.images.get.side_effect = ImageNotFound("missing")
-    client.images.pull.side_effect = APIError("unauthorized")
+    client.images.pull.side_effect = error
     with pytest.raises(images.EnvironmentImageError, match="could not be pulled"):
         images.ensure_environment_image(client, IMAGE)
 

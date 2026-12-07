@@ -34,29 +34,9 @@ API_KEY = "ncak_testkey0_" + "s" * 40
 PROBLEM_BASE = "tag:noai-bg.com,2026:nanocolab/problems/"
 FROZEN_AFTER_PUBLISH = ("starts_at", "profile", "image_id", "asset_version")
 GROW_ONLY = ("max_attendance", "retention_days")
+ENVIRONMENT_REGISTRY = LIMITS["images"]["environment_registry"]
+# nanoColab lists the Python bases, the default version first, then the client's own environments
 IMAGES = [
-    {
-        "image_id": "python-ml",
-        "name": "Python ML (CPU)",
-        "description": "pandas, scikit-learn and pyarrow",
-        "digest": "registry.test/workspace-python-ml@sha256:" + "a" * 64,
-        "packages": [{"name": "pandas", "version": "2.2.3"}],
-        "default": True,
-        "kind": "base",
-        "accelerator": "cpu",
-        "build_state": "READY",
-    },
-    {
-        "image_id": "python-base",
-        "name": "Python",
-        "description": "",
-        "digest": "registry.test/workspace-python-base@sha256:" + "b" * 64,
-        "packages": [],
-        "default": False,
-        "kind": "base",
-        "accelerator": "cpu",
-        "build_state": "READY",
-    },
     *(
         {
             "image_id": f"python-{version}",
@@ -78,8 +58,21 @@ IMAGES = [
         }
         for version, patch, digit in (("3.12", 16, "c"), ("3.13", 18, "d"))
     ),
+    {
+        "image_id": "env-ready",
+        "name": "Olympiad",
+        "description": "",
+        "digest": f"{ENVIRONMENT_REGISTRY}/environments@sha256:" + "a" * 64,
+        "packages": [{"name": "pandas", "version": "2.2.3"}],
+        "default": False,
+        "kind": "custom",
+        "accelerator": "cpu",
+        "build_state": "READY",
+        "python": "3.12.16",
+        "base_image_id": "python-3.12",
+        "lock_sha256": "e" * 64,
+    },
 ]
-ENVIRONMENT_REGISTRY = "registry.test/nanocolab"
 
 
 def schema_validator(pointer: str) -> Draft202012Validator:
@@ -620,6 +613,12 @@ class FakeNanoColab(requests.adapters.BaseAdapter):
             raise ProblemError("IMAGE_UNKNOWN", "Unknown workspace image")
         if image["kind"] == "python":
             raise ProblemError("IMAGE_IS_PYTHON_BASE", "A Python base cannot run an event")
+        if image["build_state"] != "READY":
+            raise ProblemError("IMAGE_NOT_READY", "This environment is not ready yet")
+        # Since 2.1 gpu_types is always empty, so every GPU event is refused
+        gpu = body["profile"].get("gpu_type")
+        if gpu is not None and gpu not in self.limits["compute"]["gpu_types"]:
+            raise ProblemError("PROFILE_NOT_ALLOWED", "GPU events are not supported", allowed=[])
         disk = self.limits["disk"]
         if not disk["work_gib_min"] <= body["profile"]["disk_gib"] <= disk["work_gib_max"]:
             raise ProblemError("VALUE_OUT_OF_LIMITS", "disk_gib is out of limits")
