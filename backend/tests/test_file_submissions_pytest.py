@@ -776,7 +776,8 @@ def test_the_detail_names_the_status_the_submitted_run_has_now(
     headers = _student(tokens, csrf_headers)
     first = _submitted(client, headers, file_task).get_json()["submission_id"]
     second = _submitted(client, headers, file_task).get_json()["submission_id"]
-    assert db_session.get(Submission, second).workspace_meta["refusal"]["status"] == "queued"
+    # Only the detail reads the status, so a list never shows one gone stale
+    assert db_session.get(Submission, second).workspace_meta["refusal"] == {"submission_id": first}
     # Scoring then fails the run the press named
     db_session.get(Submission, first).status = "failed"
     db_session.commit()
@@ -2493,7 +2494,7 @@ def test_a_submit_out_of_time_after_the_lock_wait_stores_nothing(
     assert _call(client, _body(file_task, sample_competitor)).status_code == 202
 
 
-def test_a_workspace_accept_bounds_each_statement_by_the_time_left(
+def test_a_workspace_submit_bounds_its_statements_by_the_time_left_at_each_checkpoint(
     client,
     tokens,
     csrf_headers,
@@ -2526,9 +2527,13 @@ def test_a_workspace_accept_bounds_each_statement_by_the_time_left(
     stamped = utcnow() - timedelta(seconds=Config.WORKSPACE_SUBMIT_BUDGET_SECONDS - 2)
     monkeypatch.setattr("routes.nanocolab_hooks.utcnow", lambda: stamped)
     assert _call(client, _body(file_task, sample_competitor)).status_code == 202
-    bound, locked = steps
-    assert (bound.rsplit(" = ")[0], locked) == ("SET LOCAL statement_timeout", "lock")
-    assert 1000 < int(bound.rsplit(" = ")[1]) <= 2000
+    # Bounded before the route's reads, again before the row lock and before the insert
+    kinds = [step.rsplit(" = ")[0] for step in steps]
+    bound = "SET LOCAL statement_timeout"
+    assert kinds == [bound, bound, "lock", bound], steps
+    left = [int(step.rsplit(" = ")[1]) for step in steps if step != "lock"]
+    assert all(1000 < ms <= 2000 for ms in left), left
+    assert left == sorted(left, reverse=True)
     # The button's browser keeps waiting, so its statements keep the usual timeout
     steps.clear()
     db.session.query(Submission).delete()
@@ -2654,7 +2659,7 @@ def test_lavbench_button_after_jupyterlab_names_the_submission_and_does_not_coun
     assert button.status_code == 202, button.get_json()
     fetched = _fetched(button.get_json()["submission_id"])
     _assert_refused(fetched, "already_submitted")
-    assert fetched.workspace_meta["refusal"] == {"submission_id": earlier, "status": "received"}
+    assert fetched.workspace_meta["refusal"] == {"submission_id": earlier}
     assert f"already submitted as submission {earlier}." in fetched.logs
     assert not fetched.logs.startswith("Error")
     assert quota_counted(Submission.query).one().id == earlier

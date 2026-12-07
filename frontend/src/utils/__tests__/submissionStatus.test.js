@@ -31,6 +31,10 @@ describe('submissionStatus', () => {
     expect(verdictTone(again)).toBe('warning');
     expect(verdictCode(again)).toBe('already_submitted_failed');
     expect(verdictCode({ ...again, refusal: { status: 'queued' } })).toBe('already_submitted');
+    // A list row has no status yet, so it claims nothing about the earlier submission
+    expect(verdictCode({ ...again, refusal: { submission_id: 'x' } })).toBe(
+      'already_submitted_status_unknown',
+    );
     expect(verdictCode({ failure_code: 'duplicate', refusal: { status: 'failed' } })).toBe(
       'duplicate',
     );

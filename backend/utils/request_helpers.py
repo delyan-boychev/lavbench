@@ -39,8 +39,12 @@ def after_response(work: Callable[[], object]) -> None:
     app = current_app._get_current_object()  # type: ignore[attr-defined]
 
     def run() -> None:
-        with app.app_context():
-            work()
+        # Werkzeug runs the close callbacks in turn, so one that raised would skip the rest
+        try:
+            with app.app_context():
+                work()
+        except Exception:
+            logger.exception("Work after the response failed")
 
     @after_this_request
     def register(response: Response) -> Response:

@@ -452,9 +452,9 @@ def lock_user(user_id: Any) -> None:
     db.session.query(User.id).filter(User.id == user_id).with_for_update(key_share=True).first()
 
 
-def _bound_statements(deadline: datetime) -> None:
-    """Bound each statement of this transaction by the time left; SQLite, used by the tests,
-    has no timeouts."""
+def bound_statements(deadline: datetime) -> None:
+    """Bound each later statement of this transaction by the time left; SQLite, used by the
+    tests, has no timeouts."""
     if db.session.get_bind().dialect.name != "postgresql":
         return
     left_ms = max(1, int((deadline - utcnow()).total_seconds() * 1000))
@@ -564,9 +564,10 @@ def accept_submission(
     failed send of a score or notebook job ends the row as ``failed_infra`` (503). A received
     row's fetch is sent after the answer, and the watchdog sends it again when that fails.
 
-    With a ``deadline`` (nanoColab's call, which stops waiting) each statement is bounded by
-    the time left, and an accept still short of the user's row lock or of its commit at the
-    deadline answers ``ERR_SERVICE_BUSY`` and stores nothing.
+    With a ``deadline`` (nanoColab's call, which stops waiting) the statements after the row
+    lock's and the insert's checkpoints are bounded by the time left there, and an accept still
+    short of the user's row lock or of its commit at the deadline answers ``ERR_SERVICE_BUSY``
+    and stores nothing.
     """
     if origin not in ORIGINS:
         raise ValueError(f"Unknown submission origin {origin!r}")
@@ -577,8 +578,6 @@ def accept_submission(
     from utils.sse_utils import publish_queue_update
 
     received_at = received_at or utcnow()
-    if deadline is not None:
-        _bound_statements(deadline)
     if task.is_file_mode != (files is not None):
         return err("ERR_TASK_MODE_MISMATCH", 409)
     # A notebook run executes only its cells; a file task's cells come from its notebook,
@@ -620,6 +619,8 @@ def accept_submission(
     if not is_baseline:
         if _past_deadline(deadline, received_at, "before the row lock"):
             return service_busy()
+        if deadline is not None:
+            bound_statements(deadline)
         lock_user(user_id)
         sent = sent_today(user_id, challenge, task.id, received_at)
         used_today = sent.counted
@@ -680,6 +681,8 @@ def accept_submission(
         if cells:
             submission.code_cells = compact_json(cells)
         db.session.add(submission)
+        if deadline is not None:
+            bound_statements(deadline)
         db.session.flush()
         if _past_deadline(deadline, received_at, "before the commit"):
             remove_stored_files(submission)

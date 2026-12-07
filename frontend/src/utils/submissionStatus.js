@@ -49,6 +49,13 @@ function namesFailedRun(submission) {
  */
 export function verdictCode(submission) {
   const code = submission.failure_code;
+  if (code !== 'already_submitted') {
+    return code;
+  }
+  // Only the detail reads the earlier submission's status; a list row says nothing of it
+  if (!submission.refusal?.status) {
+    return `${code}_status_unknown`;
+  }
   return namesFailedRun(submission) ? `${code}_failed` : code;
 }
 

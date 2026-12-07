@@ -116,12 +116,13 @@ def _already_submitted(earlier: Submission) -> _RefusedError:
         ALREADY_SUBMITTED,
         f"This run was already submitted as submission {earlier.id}."
         " This entry does not count toward your submission limit.",
-        {"submission_id": str(earlier.id), "status": earlier.status},
+        {"submission_id": str(earlier.id)},
     )
 
 
 def current_refusal(submission: Submission) -> dict[str, Any] | None:
-    """A refusal as shown now: an already-submitted run names its submission's status today."""
+    """A refusal as shown now: an already-submitted run names its submission's status today,
+    which only the detail reads, so a list never shows a stale one."""
     refusal: dict[str, Any] | None = (submission.workspace_meta or {}).get("refusal")
     if submission.failure_code != ALREADY_SUBMITTED or not refusal:
         return refusal
@@ -130,7 +131,7 @@ def current_refusal(submission: Submission) -> dict[str, Any] | None:
         .filter(Submission.id == refusal["submission_id"])
         .scalar()
     )
-    return {**refusal, "status": status or refusal.get("status")}
+    return {**refusal, "status": status}
 
 
 def send_fetch_job(submission: Submission) -> bool:

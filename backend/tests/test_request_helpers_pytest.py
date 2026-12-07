@@ -1,13 +1,14 @@
-"""Tests for request helpers: large-upload routes end their DB transaction before the body."""
+"""Tests for request helpers: transactions before large bodies and work after the response."""
 
 from __future__ import annotations
 
+import logging
 from unittest.mock import patch
 
 import pytest
 
 from models import db
-from utils.request_helpers import release_db_before_body
+from utils.request_helpers import after_response, release_db_before_body
 
 
 def test_release_db_before_body_commits_before_the_view(app_ctx):
@@ -52,3 +53,20 @@ def test_parse_notebook_ends_the_transaction_before_reading_the_upload(
         )
     assert res.get_json()["code"] == "ERR_NO_FILE_UPLOADED"
     end.assert_called_once_with()
+
+
+def test_work_after_the_response_runs_each_callback_even_when_one_fails(app, caplog):
+    done: list[str] = []
+
+    def fails() -> None:
+        raise RuntimeError("broker down")
+
+    with app.test_request_context("/"):
+        after_response(fails)
+        after_response(lambda: done.append("signal"))
+        response = app.process_response(app.response_class("ok"))
+        assert done == []
+    with caplog.at_level(logging.ERROR, logger="utils.request_helpers"):
+        response.close()
+    assert done == ["signal"]
+    assert "Work after the response failed" in caplog.text

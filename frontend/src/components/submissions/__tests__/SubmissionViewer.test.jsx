@@ -287,6 +287,16 @@ describe('SubmissionViewer Component', () => {
       expect(screen.queryByText('Failed')).toBeNull();
     });
 
+    it('claims nothing about the earlier submission until its status is known', () => {
+      render(
+        <SubmissionViewer submission={sentAgain(undefined)} currentUser={{ role: 'competitor' }} />,
+      );
+      const verdict = screen.getByTestId('failure-verdict');
+      expect(verdict).toHaveTextContent('submission #abc-123.');
+      expect(verdict).not.toHaveTextContent('Nothing more is needed');
+      expect(verdict).not.toHaveTextContent('failed');
+    });
+
     it('asks for a new run when the earlier submission of the run failed', () => {
       render(
         <SubmissionViewer submission={sentAgain('failed')} currentUser={{ role: 'competitor' }} />,
