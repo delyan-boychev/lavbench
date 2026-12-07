@@ -16,6 +16,7 @@ import os
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -36,17 +37,30 @@ ROWS = 1000
 PREPARED_AT = "2026-12-07T10:00:00+00:00"
 
 
-def run_dir() -> Path:
-    """The folder of one run's results, shared by the load generator and the collector."""
-    path = CACHE_DIR / "runs" / os.environ.get("LOADTEST_RUN", "default")
-    path.mkdir(parents=True, exist_ok=True)
+def private_dir(path: Path) -> Path:
+    """A folder only its owner can open, also when it already existed."""
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path.chmod(0o700)
     return path
 
 
+def run_dir() -> Path:
+    """The folder of one run's results, shared by the load generator and the collector."""
+    private_dir(CACHE_DIR)
+    private_dir(CACHE_DIR / "runs")
+    return private_dir(CACHE_DIR / "runs" / os.environ.get("LOADTEST_RUN", "default"))
+
+
+def anchor(seed: dict[str, Any]) -> float:
+    """The moment the seeded phase is about: the contest start or the deadline."""
+    return float(seed["start_epoch"] if seed["phase"] == "start" else seed["deadline_epoch"])
+
+
 def write_private(path: Path, text: str) -> None:
-    """Write a file only its owner can read."""
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    """Write a file only its owner can read, in a folder only its owner can open."""
+    private_dir(path.parent)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(fd, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
         handle.write(text)
 

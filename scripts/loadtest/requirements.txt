@@ -1,4 +1,4 @@
 # The load generator, installed into the lavbench_backend environment on top of its own pins
-# (pyarrow, pandas, requests and gevent come from backend/requirements.txt); a dry run shows it
-# only adds packages and changes none of the backend's
+# (pyarrow, pandas, requests, gevent, psycopg2 and redis come from backend/requirements.txt);
+# a dry run shows it only adds packages and changes none of the backend's
 locust==2.48.0

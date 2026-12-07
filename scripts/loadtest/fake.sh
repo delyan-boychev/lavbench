@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start or remove the fake nanoColab export server next to a throwaway LavBench stack.
+# Start or remove the fake nanoColab API next to a throwaway LavBench stack.
 #
 #   scripts/loadtest/fake.sh up      # after stack.sh up; the stack calls http://127.0.0.1:8099
 #   scripts/loadtest/fake.sh down
@@ -50,7 +50,7 @@ case "${1:-}" in
       -v "$CACHE/nanocolab_api_key:/run/loadtest/nanocolab_api_key:ro" \
       lavbench-backend /work/scripts/loadtest/fake_nanocolab.py \
       --api-key-file /run/loadtest/nanocolab_api_key --latency-ms "${FAKE_LATENCY_MS:-20,80}" \
-      --export-slots "${FAKE_EXPORT_SLOTS:-32}" \
+      --export-slots "${FAKE_EXPORT_SLOTS:-32}" --busy-rate "${FAKE_BUSY_RATE:-0}" \
       >/dev/null
     for _ in $(seq 1 30); do
       curl -fsS "http://127.0.0.1:${FAKE_PORT:-8099}/_control" >/dev/null 2>&1 && break
