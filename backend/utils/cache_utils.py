@@ -8,7 +8,7 @@ import os
 import threading
 import time
 import uuid
-from collections.abc import Generator, Iterable
+from collections.abc import Generator, Iterable, Mapping
 from contextlib import contextmanager, suppress
 from typing import Any
 
@@ -156,6 +156,36 @@ def record_attempt_claimed(attempt_id: Any) -> None:
         return
     with suppress(Exception):
         r.set(attempt_claimed_key(attempt_id), str(redis_time(r)), ex=ATTEMPT_CLAIMED_TTL_SECONDS)
+
+
+def fetch_holder_key(attempt_id: Any) -> str:
+    return f"fetch:holder:{attempt_id}"
+
+
+def record_fetch_holder(attempt_id: Any, worker: str, connection_id: str | None) -> None:
+    """A fetch worker took the attempt's message: which worker, on which connection, and when."""
+    _write_fetch_holder(attempt_id, {"worker": worker, "connection": connection_id or ""})
+
+
+def record_fetch_started(attempt_id: Any) -> None:
+    """A delivery of the attempt starts: its holder's time moves on to now."""
+    _write_fetch_holder(attempt_id, {})
+
+
+def _write_fetch_holder(attempt_id: Any, fields: Mapping[str | bytes, str]) -> None:
+    r = get_coordination_client()
+    if r is None or not attempt_id:
+        return
+    with suppress(Exception):
+        pipe = r.pipeline(transaction=False)
+        pipe.hset(fetch_holder_key(attempt_id), "at", redis_time(r), mapping=fields)
+        pipe.expire(fetch_holder_key(attempt_id), ATTEMPT_CLAIMED_TTL_SECONDS)
+        pipe.execute()
+
+
+def heartbeat_is_fresh(last_seen: float | None, now: float) -> bool:
+    """Whether a worker whose heartbeat says ``last_seen`` (broker clock) counts as online."""
+    return last_seen is not None and now - last_seen < Config.WORKER_HEARTBEAT_STALE_SECONDS
 
 
 def _score_resends_key(submission_id: Any) -> str:

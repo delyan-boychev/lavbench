@@ -183,6 +183,7 @@ _WORKER_ENTRIES = {
     f"{_TASKS}:_dispose_inherited_db_connections": (_EVERY_WORKER, ()),
     f"{_TASKS}:_reset_inherited_docker_client": (_EVERY_WORKER, ()),
     f"{_TASKS}:_configure_worker_logging": (_EVERY_WORKER, ()),
+    f"{_TASKS}:_record_fetch_holder": (_EVERY_WORKER, ()),
     # The score worker has no workspace or Hugging Face cache, so both sweeps end at once there
     f"{_TASKS}:_stale_dir_sweep_on_start": (
         (_SHORT, _LONG, _FETCH, _EVAL),
@@ -223,7 +224,11 @@ _WORKER_ENTRIES = {
     f"{_TASKS}:check_and_backup": ((_SHORT,), (_SYSTEM,)),
     f"{_TASKS}:watchdog_stuck_submissions": (
         (_SHORT,),
-        (*_DISPATCH, _SYSTEM, "services/submission_status.py", "services/submission_fetch.py"),
+        (*_DISPATCH, _SYSTEM, "services/submission_status.py"),
+    ),
+    f"{_TASKS}:watchdog_stalled_fetches": (
+        (_SHORT,),
+        ("services/scoring.py", "services/submission_status.py", "services/submission_fetch.py"),
     ),
     f"{_TASKS}:recalculate_dirty_leaderboards": (
         (_SHORT,),
