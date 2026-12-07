@@ -14,26 +14,45 @@ x-backend-build: &backend-build
   args:
     LAVBENCH_BUILD: "${LAVBENCH_BUILD:-}"
 
-# Settings both internal workers receive (an explicit allowlist, see the top)
-x-internal-env: &internal-env
+# Settings every worker that boots the app reads: the database, Redis, Celery and the
+# submission rows they write (an explicit allowlist, see the top)
+x-app-worker-env: &app-worker-env
   # In-network URLs only — .env's localhost URLs are for `make dev` and
   # must never be interpolated into the compose network.
   DATABASE_URL: "postgresql://${POSTGRES_USER:-lavbench_user}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-lavbench_db}"
   CELERY_BROKER_URL: "redis://:${REDIS_PASSWORD}@redis:6379/0"
   CACHE_REDIS_URL: "redis://:${REDIS_PASSWORD}@redis-cache:6379/1"
   WORKER_ENCRYPTION_KEY: "${WORKER_ENCRYPTION_KEY:-${ENCRYPTION_KEY}}"
-  HF_CACHE_DIR: "/var/lib/lavbench/hf_cache"
-  TASK_CACHE_DIR: "/var/lib/lavbench/task_cache"
-  LAVBENCH_WORKSPACE_DIR: "/var/lib/lavbench/workspace"
   UPLOAD_FOLDER: "/app/uploads"
   REDIS_SSL_CA_CERTS: "${REDIS_SSL_CA_CERTS:-}"
   REDIS_SSL_CERTFILE: "${REDIS_SSL_CERTFILE:-}"
   REDIS_SSL_KEYFILE: "${REDIS_SSL_KEYFILE:-}"
   REDIS_SSL_CERT_REQS: "${REDIS_SSL_CERT_REQS:-required}"
+  DB_POOL_SIZE: "${DB_POOL_SIZE:-10}"
+  DB_MAX_OVERFLOW: "${DB_MAX_OVERFLOW:-10}"
+  PG_STATEMENT_TIMEOUT_MS:
+  REDIS_POOL_MAX_CONNECTIONS:
+  REDIS_POOL_TIMEOUT_SECONDS:
+  REDIS_SOCKET_CONNECT_TIMEOUT:
+  REDIS_SOCKET_TIMEOUT:
+  CELERY_BROKER_SOCKET_TIMEOUT:
+  CELERY_BROKER_SOCKET_CONNECT_TIMEOUT:
+  CELERY_VISIBILITY_TIMEOUT:
+  MAX_LOG_CHARS:
+  SSE_LOG_TTL:
+
+# Settings both internal workers receive
+x-internal-env: &internal-env
+  <<: *app-worker-env
+  HF_CACHE_DIR: "/var/lib/lavbench/hf_cache"
+  TASK_CACHE_DIR: "/var/lib/lavbench/task_cache"
+  LAVBENCH_WORKSPACE_DIR: "/var/lib/lavbench/workspace"
   BACKUPS_DIR: "/backups"
   WORKER_ROLE: "internal"
   CELERY_WORKER_CONCURRENCY: "${CELERY_WORKER_CONCURRENCY:-2}"
   MAIN_SERVER_URL: "${MAIN_SERVER_URL:-http://frontend:80}"
+  # The worker start sweeps the Hugging Face caches of the shared volume
+  HF_CACHE_UNUSED_DAYS:
   # Allowlisted settings for the system tasks this worker runs (backups,
   # leaderboard recalculation, watchdog); everything else keeps its default
   BACKUP_RETENTION_COUNT: "${BACKUP_RETENTION_COUNT:-3}"
@@ -42,9 +61,7 @@ x-internal-env: &internal-env
   MIN_BACKUP_DISK_GB: "${MIN_BACKUP_DISK_GB:-1}"
   BACKUP_TIMEOUT: "${BACKUP_TIMEOUT:-600}"
   BACKUP_UPLOADS_TIMEOUT: "${BACKUP_UPLOADS_TIMEOUT:-3600}"
-  DB_POOL_SIZE: "${DB_POOL_SIZE:-10}"
-  DB_MAX_OVERFLOW: "${DB_MAX_OVERFLOW:-10}"
-  # The nanoColab sync runs here
+  # The nanoColab sync and its client run here
   DEADLINE_GRACE_PERIOD_SECONDS: "${DEADLINE_GRACE_PERIOD_SECONDS:-180}"
   NANOCOLAB_API_URL: "${NANOCOLAB_API_URL:-}"
   NANOCOLAB_API_KEY_FILE: "${NANOCOLAB_API_KEY_FILE:-}"
@@ -54,6 +71,14 @@ x-internal-env: &internal-env
   NANOCOLAB_AUTO_PUBLISH_LEAD_HOURS: "${NANOCOLAB_AUTO_PUBLISH_LEAD_HOURS:-24}"
   NANOCOLAB_ROSTER_LEAD_HOURS: "${NANOCOLAB_ROSTER_LEAD_HOURS:-24}"
   NANOCOLAB_ATTENDANCE_HEADROOM_PERCENT: "${NANOCOLAB_ATTENDANCE_HEADROOM_PERCENT:-5}"
+  NANOCOLAB_MAX_ATTEMPTS:
+  NANOCOLAB_RETRY_BASE_SECONDS:
+  NANOCOLAB_MAX_CONCURRENT_CALLS:
+  NANOCOLAB_BUSY_RETRY_SECONDS:
+  NANOCOLAB_BREAKER_FAILURES:
+  NANOCOLAB_BREAKER_WINDOW_SECONDS:
+  NANOCOLAB_BREAKER_COOLDOWN_SECONDS:
+  ENVIRONMENT_RESOLVE_TIMEOUT_SECONDS:
 
 # Only the short-job worker dispatches runs, so only it gets the dispatch settings
 x-dispatch-env: &dispatch-env
@@ -65,24 +90,15 @@ x-dispatch-env: &dispatch-env
   SCORE_SOFT_TIME_LIMIT:
   SCORE_TIME_LIMIT:
 
-# The score worker's allowlist: the database, the broker, the upload volume and the
+# The score worker's allowlist: the shared worker settings, the split secret and the
 # scoring settings. Only it and the web server hold the split secret; no worker does
 x-score-env: &score-env
-  DATABASE_URL: "postgresql://${POSTGRES_USER:-lavbench_user}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-lavbench_db}"
-  CELERY_BROKER_URL: "redis://:${REDIS_PASSWORD}@redis:6379/0"
-  CACHE_REDIS_URL: "redis://:${REDIS_PASSWORD}@redis-cache:6379/1"
-  WORKER_ENCRYPTION_KEY: "${WORKER_ENCRYPTION_KEY:-${ENCRYPTION_KEY}}"
+  <<: *app-worker-env
   EVALUATION_SPLIT_SECRET: "${EVALUATION_SPLIT_SECRET:?EVALUATION_SPLIT_SECRET must be set in .env}"
-  UPLOAD_FOLDER: "/app/uploads"
-  REDIS_SSL_CA_CERTS: "${REDIS_SSL_CA_CERTS:-}"
-  REDIS_SSL_CERTFILE: "${REDIS_SSL_CERTFILE:-}"
-  REDIS_SSL_KEYFILE: "${REDIS_SSL_KEYFILE:-}"
-  REDIS_SSL_CERT_REQS: "${REDIS_SSL_CERT_REQS:-required}"
   WORKER_ROLE: "score"
   # One CPU per slot: scoring and its Parquet reads stay single-threaded
   OMP_NUM_THREADS: "1"
-  DB_POOL_SIZE: "${DB_POOL_SIZE:-10}"
-  DB_MAX_OVERFLOW: "${DB_MAX_OVERFLOW:-10}"
+  EVALUATION_MAX_DELIVERIES:
   CUSTOM_EVALUATOR_TIME_LIMIT_SECONDS:
   CUSTOM_EVALUATOR_MEMORY_MB:
   CUSTOM_EVALUATOR_OUTPUT_BYTES:
@@ -490,6 +506,16 @@ services:
     environment:
       # One nginx worker per CPU of the quota; "auto" would count the host's CPUs
       NGINX_WORKER_PROCESSES: "${FRONTEND_CPUS:-1}"
+      # The backend size settings nginx's upload caps follow (docker-entrypoint.sh)
+      MAX_NOTEBOOK_BYTES:
+      NANOCOLAB_EXPORT_MAX_BYTES:
+      CHALLENGE_ARCHIVE_MAX_COMPRESSED_BYTES:
+      TASK_FILE_MAX_BYTES:
+      HF_ZIP_MAX_BYTES:
+      EXECUTED_NOTEBOOK_MAX_BYTES:
+      MAX_WORKER_REPORT_BYTES:
+      MAX_WORKER_LOG_SHIP_BYTES:
+      MAX_WORKER_AUTH_BODY_BYTES:
     cpu_period: 100000
     cpu_quota: ${FRONTEND_CPUS:-1}00000
     # Each proxied SSE stream holds two descriptors; nginx.main.conf raises its limit to match

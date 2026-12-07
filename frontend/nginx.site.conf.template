@@ -1,5 +1,6 @@
 # The server body shared by the port 80 server (nginx.conf) and the TLS server
-# (ssl.conf.disabled), so the two cannot drift apart
+# (ssl.conf.disabled), so the two cannot drift apart. docker-entrypoint.sh fills in the
+# BODY_MAX_* upload caps from the backend size settings
 server_name localhost;
 
 # Default request body cap. Only the upload, notebook parse and worker locations
@@ -71,18 +72,18 @@ location /api {
     proxy_send_timeout 3600s;
 
     # Admin multipart uploads: task create and update (notebooks and the
-    # evaluator, 16 MiB each), challenge ZIP import and competitor CSV
+    # evaluator, each within MAX_NOTEBOOK_BYTES), challenge ZIP import and competitor CSV
     # import. This nested location inherits every proxy setting above.
     # proxy_pass is repeated without a URI part because nginx forbids one
     # in regex locations; the request URI then passes through unchanged
     location ~ "^/api/(challenges/[0-9a-fA-F-]{36}/tasks|tasks/[0-9a-fA-F-]{36}|challenges/import|admin/import-competitors-csv)$" {
-        client_max_body_size 256m;
+        client_max_body_size ${BODY_MAX_ADMIN_UPLOAD};
         proxy_pass http://backend_api;
     }
 
-    # Data files and the HF ZIP stream as one raw body each, up to 10 GiB, unbuffered
+    # Data files and the HF ZIP stream as one raw body each, unbuffered
     location ~ "^/api/tasks/[0-9a-fA-F-]{36}/(files/[^/]+|hf-zip)$" {
-        client_max_body_size 11g;
+        client_max_body_size ${BODY_MAX_TASK_DATA};
         proxy_request_buffering off;
         proxy_send_timeout 3600s;
         proxy_read_timeout 3600s;
@@ -94,16 +95,16 @@ location /api {
     # it, so a slow client never holds the backend, and caps above the backend's bound
     # (twice NANOCOLAB_EXPORT_MAX_BYTES plus 1 MiB), which answers with the precise limit
     location ~ "^/api/tasks/[0-9a-fA-F-]{36}/submit-file$" {
-        client_max_body_size 48m;
+        client_max_body_size ${BODY_MAX_SUBMIT_FILE};
         proxy_pass http://backend_api;
     }
 
     # Competitors upload their notebook to pick cells from it; saved outputs
     # (plots, images) easily push an .ipynb past the 10 MB default. The backend
-    # allows MAX_NOTEBOOK_BYTES (16 MiB); nginx caps above it, so a notebook just over
+    # allows MAX_NOTEBOOK_BYTES; nginx caps above it, so a notebook just over
     # the limit still reaches the backend and gets the precise error with the limit
     location ~ "^/api/challenges/[0-9a-fA-F-]{36}/parse-notebook$" {
-        client_max_body_size 20m;
+        client_max_body_size ${BODY_MAX_PARSE_NOTEBOOK};
         proxy_pass http://backend_api;
     }
 
@@ -118,10 +119,10 @@ location /api {
         proxy_pass http://backend_api;
     }
 
-    # Evaluation workers post results and logs here. The backend truncates
-    # logs on receipt, but a verbose run's report can exceed the default cap
+    # Evaluation workers post results, logs and the executed notebook here, each
+    # within its backend limit
     location ~ "^/api/(worker/|workers/logs$)" {
-        client_max_body_size 100m;
+        client_max_body_size ${BODY_MAX_WORKER};
         proxy_pass http://backend_api;
     }
 }
