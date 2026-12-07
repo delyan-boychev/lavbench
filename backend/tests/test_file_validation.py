@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from services.file_validation import (
     check_dangerous_extension,
     validate_csv_content,
@@ -95,6 +97,13 @@ class TestValidateNotebookContent:
         valid, error, _notebook = validate_notebook_content(content)
         assert valid is False
         assert "invalid cell_type" in error
+
+    @pytest.mark.parametrize("source", [["x = 1", 5], 5, None, {"text": "x"}])
+    def test_cell_source_must_be_text(self, source):
+        content = json.dumps({"cells": [{"cell_type": "code", "source": source}]}).encode()
+        valid, error, _notebook = validate_notebook_content(content)
+        assert valid is False
+        assert "string or a list of strings" in error
 
     def test_cell_not_an_object(self):
         content = json.dumps({"cells": ["string_cell"]}).encode()

@@ -447,6 +447,30 @@ def test_an_invalid_notebook_is_refused(
     assert Submission.query.count() == 0
 
 
+# A cell source must be text: joining a list with a number in it used to answer 500
+NOT_TEXT = json.dumps(
+    prepared(GOOD, [{"cell_type": "code", "source": ["x = 1", 5], "metadata": {}, "outputs": []}])
+).encode()
+
+
+def test_a_cell_source_that_is_not_text_is_refused_from_the_workspace(
+    client, tokens, csrf_headers, file_task, workspace, fake, enqueued
+):
+    fake.put_file(workspace, f"{SUBMITTED}/solution.ipynb", NOT_TEXT)
+    response = _submit(client, _student(tokens, csrf_headers), file_task)
+    assert (response.status_code, response.get_json()["code"]) == (400, "ERR_PARSING_FAILED")
+    assert Submission.query.count() == 0
+
+
+def test_a_cell_source_that_is_not_text_is_refused_on_upload(
+    client, tokens, csrf_headers, file_task, enqueued
+):
+    response = _upload(client, _student(tokens, csrf_headers), file_task, notebook=NOT_TEXT)
+    assert (response.status_code, response.get_json()["code"]) == (400, "ERR_PARSING_FAILED")
+    assert "list of strings" in response.get_json()["error"]
+    assert Submission.query.count() == 0
+
+
 def _nested() -> bytes:
     return parquet(pd.DataFrame({"id": [[1], [2], [3], [4]], "prediction": [0, 1, 0, 1]}))
 
@@ -689,13 +713,13 @@ def test_file_tasks_still_run_without_a_notebook_runner(
 # ── Upload ──
 
 
-def _upload(client, headers, task, data=GOOD):
+def _upload(client, headers, task, data=GOOD, notebook=NOTEBOOK):
     return client.post(
         f"/api/tasks/{task.id}/submit-file",
         headers=headers,
         data={
             "submission": (io.BytesIO(data), "submission.parquet"),
-            "notebook": (io.BytesIO(NOTEBOOK), "solution.ipynb"),
+            "notebook": (io.BytesIO(notebook), "solution.ipynb"),
         },
         content_type="multipart/form-data",
     )

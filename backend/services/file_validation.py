@@ -71,6 +71,12 @@ def validate_notebook_content(
                 f"Cell at index {i} has invalid cell_type '{cell.get('cell_type')}'",
                 None,
             )
+        source = cell["source"]
+        # nbformat allows a string or a list of strings; the cell readers join the list
+        if not isinstance(source, str) and not (
+            isinstance(source, list) and all(isinstance(line, str) for line in source)
+        ):
+            return False, f"Cell at index {i} source must be a string or a list of strings.", None
     return True, None, notebook
 
 
