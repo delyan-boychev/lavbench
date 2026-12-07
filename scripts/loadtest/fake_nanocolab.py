@@ -287,7 +287,8 @@ class Handler(BaseHTTPRequestHandler):
         listing = {
             "event_id": event,
             "generated_at": _now(),
-            "sources": {},
+            # LavBench marks the rows stale without the moment their states were read
+            "sources": {"status_observed_at": _now()},
             "next_cursor": str(end) if end < total else None,
             "workspaces": [_running(user, created_at) for user, created_at in rows],
         }

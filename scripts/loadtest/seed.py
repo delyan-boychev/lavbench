@@ -250,9 +250,6 @@ def seed(args: argparse.Namespace) -> None:
         "students": len(students),
         "emergency_upload": upload,
         "artifact_version": shared.artifact_version(),
-        # For collect.py in another shell; the environment's own values win there
-        "database_url": os.environ.get("LOADTEST_DATABASE_URL"),
-        "broker_url": os.environ.get("LOADTEST_BROKER_URL"),
         "seeded_at": time.time(),
     }
     shared.write_private(shared.SEED_FILE, json.dumps(record, indent=2))
