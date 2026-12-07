@@ -1,19 +1,25 @@
-"""Locust load test of LavBench's student submit path at a contest deadline (design section 10).
+"""Locust load test of LavBench's student paths at a contest deadline or start (design section 10).
 
-Each submitting Locust user is one seeded student with one planned submit:
+The seed's phase (LOADTEST_PHASE when seeding) chooses the users. At the deadline, each submitting
+Locust user is one seeded student with one planned submit:
   60%  one-click: the signed webhook nanoColab's API sends (Standard Webhooks v1), with the
        API's 10 s limit, its one resend and the fallback to LavBench's button; 10% of all
        students resend the same run after a lost answer, 5% submit a second run whose Parquet
        duplicates the first
   25%  LavBench's button, as FileSubmit.jsx sends it
   15%  the emergency upload, when the seed turned it on (otherwise these students skip)
+A student pressing the button or uploading presses again after a busy or failed answer.
 Task pages (one per student) keep the competition's live stream open and refetch on each
 update, as useSSEInvalidation does; every fifth one is a leaderboard page instead.
 
 Submit times follow the deadline shape: LOADTEST_SCALE x 2,000 submits, 10% spread over the four
 minutes before the last minute, 80% in the last minute with rising density and 10% in its last
-second (200 at full scale), all ending 10 s before the deadline. Every submit, refetch and
-stream event is written to requests-<pid>.jsonl in the run folder for collect.py.
+second (200 at full scale), all ending 10 s before the deadline.
+
+At the start, LOADTEST_SCALE x 2,000 students log in over the first minute, land on the
+competition, open the task and press "Open workspace" (POST .../environment/launch), then keep
+the task page open. Every login, launch, submit, refetch and stream event is written to
+requests-<pid>.jsonl in the run folder for collect.py.
 
   LOADTEST_RUN=<name> locust -f scripts/loadtest/locustfile.py --headless --host <base>
 """
@@ -43,6 +49,7 @@ from utils.webhook_signature import signature
 SEED: dict[str, Any] = json.loads(shared.SEED_FILE.read_text(encoding="utf-8"))
 STUDENTS: list[dict[str, str]] = json.loads(shared.STUDENTS_FILE.read_text(encoding="utf-8"))
 SECRET = shared.WEBHOOK_SECRET_FILE.read_text(encoding="utf-8").strip()
+PHASE = SEED["phase"]
 
 SCALE = float(os.environ.get("LOADTEST_SCALE", "0.2"))
 # Several Locust processes each take every n-th student
@@ -56,14 +63,23 @@ DEADLINE = float(SEED["deadline_epoch"])
 WINDOW_END = DEADLINE - 10
 WINDOW_START = WINDOW_END - 60
 LEAD_SECONDS = 240
-STOP_AT = DEADLINE + TAIL_SECONDS
+STOP_AT = shared.anchor(SEED) + TAIL_SECONDS
 SUBMITTERS = min(len(STUDENTS), round(2000 * SCALE))
 PAGES = len(STUDENTS)
+# The start phase: every student logs in over the first minute
+STARTERS = SUBMITTERS
+LOGIN_SECONDS = 60
 
 # The nanoColab side of the one-click call (contract 2.3.1, sections 4 and 6)
 API_TIMEOUT = 10.0
 MAX_RESEND_PAUSE = 10.0
+RESEND_PAUSE = 5.0
 FALLBACK_DELAY = (5.0, 15.0)
+# A student presses again after a busy or failed answer, once the page allows it
+PRESS_TRIES = 3
+REACTION = (2.0, 6.0)
+# Seconds from landing on the task to pressing "Open workspace"
+READ_TASK = (2.0, 20.0)
 # A page refetches about 2 s after a signal; a leaderboard spreads it over 10 s
 PAGE_REFETCH = (1.4, 2.6)
 BOARD_REFETCH = (0.0, 10.0)
@@ -95,6 +111,13 @@ def submit_times(count: int) -> list[float]:
     return times
 
 
+def starts() -> list[tuple[dict[str, str], float]]:
+    """The start shape: each student's login, spread evenly over the first minute."""
+    rng = random.Random(20261207)  # noqa: S311
+    at = shared.anchor(SEED)
+    return [(student, at + LOGIN_SECONDS * rng.random()) for student in STUDENTS[:STARTERS]]
+
+
 def plans() -> list[Plan]:
     """One plan per submitting student: 12 in 20 one-click, 5 button and 3 upload."""
     out = []
@@ -118,10 +141,12 @@ class _Pool:
     def __init__(self) -> None:
         self.plans: Iterator[Plan] = iter(())
         self.pages: Iterator[tuple[int, dict[str, str]]] = iter(())
+        self.starts: Iterator[tuple[dict[str, str], float]] = iter(())
 
     def start(self, process: int) -> None:
         self.plans = iter(plans()[process::PROCESSES])
         self.pages = iter(list(enumerate(STUDENTS))[process::PROCESSES])
+        self.starts = iter(starts()[process::PROCESSES])
 
 
 POOL = _Pool()
@@ -145,16 +170,73 @@ def _answer(response: requests.Response) -> dict[str, Any]:
     return body if isinstance(body, dict) else {}
 
 
-def login(client: Any, student: dict[str, str]) -> str:
-    """Log a student in as the frontend does and return the CSRF token for their posts."""
+def retryable(status: int) -> bool:
+    """A busy or failed answer, which a student meets by pressing again."""
+    return status in (0, 429) or status >= 500
+
+
+def send(
+    client: HttpSession,
+    event: str,
+    kind: str,
+    user: str,
+    path: str,
+    run_id: str | None = None,
+    **kwargs: Any,
+) -> tuple[int, int | None]:
+    """POST, log the answer, and return its status (0 for no answer) and Retry-After."""
+    sent = time.time()
+    with client.post(path, name=kind, catch_response=True, **kwargs) as response:
+        body = _answer(response)
+        status = response.status_code or 0
+        retry = response.headers.get("Retry-After", "")
+        retry_after = int(retry) if retry.isdigit() else None
+        record(
+            event,
+            path=kind,
+            user=user,
+            run_id=run_id,
+            t=sent,
+            ms=round((time.time() - sent) * 1000),
+            status=status,
+            code=body.get("code"),
+            retry_after=retry_after,
+            submission_id=body.get("submission_id"),
+            sub_status=body.get("status"),
+            runs_left=body.get("runs_left"),
+        )
+        if status in (200, 202):
+            response.success()
+        else:
+            response.failure(f"{status} {body.get('code')}")
+    return status, retry_after
+
+
+def press(client: HttpSession, event: str, kind: str, user: str, path: str, **kwargs: Any) -> int:
+    """A student's press of a button, pressed again after a busy or failed answer."""
+    name = kind
+    for _ in range(PRESS_TRIES - 1):
+        status, retry_after = send(client, event, name, user, path, **kwargs)
+        if not retryable(status):
+            return status
+        # The page keeps the button off until Retry-After; then the student notices
+        gevent.sleep((retry_after or 0) + random.uniform(*REACTION))  # noqa: S311
+        name = f"{kind}_retry"
+    return send(client, event, name, user, path, **kwargs)[0]
+
+
+def get(client: HttpSession, url: str, name: str) -> None:
+    sent = time.time()
+    response = client.get(url, name=name, timeout=30)
+    record(name, t=sent, ms=round((time.time() - sent) * 1000), status=response.status_code)
+
+
+def login(client: HttpSession, student: dict[str, str]) -> str:
+    """Log a student in as the frontend does; the CSRF token for their posts, "" on failure."""
     client.get("/api/auth/csrf-token", name="csrf")
-    response = client.post(
-        "/api/auth/login",
-        json={"username": student["user"], "password": student["password"]},
-        name="login",
-    )
-    if response.status_code != 200:
-        record("login_failed", user=student["id"], status=response.status_code)
+    credentials = {"username": student["user"], "password": student["password"]}
+    if press(client, "login", "login", student["id"], "/api/auth/login", json=credentials) != 200:
+        return ""
     return str(_answer(client.get("/api/auth/csrf-token", name="csrf")).get("csrf_token", ""))
 
 
@@ -174,6 +256,7 @@ def _init(environment: Any, **_: Any) -> None:
 class Student(HttpUser):
     """A student with one planned submit at their time in the deadline shape."""
 
+    abstract = PHASE != "deadline"
     host = SEED["base"]
     # Totals across every Locust process; Locust splits them between its workers
     fixed_count = SUBMITTERS
@@ -228,8 +311,9 @@ class Student(HttpUser):
         status, retry_after = self.webhook(student, run, kind)
         resend = status in (0, 401) or status >= 500 or status == 429
         if resend and (retry_after or 0) <= MAX_RESEND_PAUSE:
-            pause = min(max(retry_after or 0, 5) + random.uniform(0, 5), MAX_RESEND_PAUSE)  # noqa: S311
-            gevent.sleep(pause)
+            # The add-on's pause: random from Retry-After (at least 5 s) to 10 s
+            low = max(retry_after or 0, RESEND_PAUSE)
+            gevent.sleep(random.uniform(low, MAX_RESEND_PAUSE))  # noqa: S311
             status, _ = self.webhook(student, run, f"{kind}_retry")
         accepted = status in (200, 202)
         record(
@@ -269,12 +353,13 @@ class Student(HttpUser):
             "webhook-timestamp": stamp,
             "webhook-signature": signature(SECRET, msg_id, stamp, body),
         }
-        return self._send(
+        return send(
+            self.nanocolab,
+            "submit",
             kind,
-            student,
-            run.run_id,
+            student["id"],
             "/api/nanocolab/workspace-submissions",
-            session=self.nanocolab,
+            run_id=run.run_id,
             data=body,
             headers=headers,
             timeout=API_TIMEOUT,
@@ -283,10 +368,11 @@ class Student(HttpUser):
     # ── LavBench's own pages ──
 
     def button(self, student: dict[str, str], kind: str) -> bool:
-        status, _ = self._send(
+        status = press(
+            self.client,
+            "submit",
             kind,
-            student,
-            None,
+            student["id"],
             f"/api/tasks/{SEED['task_id']}/submit-workspace",
             json={},
             headers={"X-CSRF-Token": self.csrf},
@@ -297,10 +383,11 @@ class Student(HttpUser):
     def upload(self, student: dict[str, str]) -> None:
         user, folder = student["id"], SEED["folder"]
         run = shared.run(user, folder, shared.latest_run_id(user, folder))
-        self._send(
+        press(
+            self.client,
+            "submit",
             "upload",
-            student,
-            None,
+            user,
             f"/api/tasks/{SEED['task_id']}/submit-file",
             files={
                 "submission": (shared.SUBMISSION_PARQUET, run.parquet, "application/octet-stream"),
@@ -310,46 +397,11 @@ class Student(HttpUser):
             timeout=60,
         )
 
-    def _send(
-        self,
-        kind: str,
-        student: dict[str, str],
-        run_id: str | None,
-        path: str,
-        session: HttpSession | None = None,
-        **kwargs: Any,
-    ) -> tuple[int, int | None]:
-        """POST, log the answer, and return its status (0 for no answer) and Retry-After."""
-        sent = time.time()
-        client = session or self.client
-        with client.post(path, name=kind, catch_response=True, **kwargs) as response:
-            body = _answer(response)
-            status = response.status_code or 0
-            retry = response.headers.get("Retry-After", "")
-            record(
-                "submit",
-                path=kind,
-                user=student["id"],
-                run_id=run_id,
-                t=sent,
-                ms=round((time.time() - sent) * 1000),
-                status=status,
-                code=body.get("code"),
-                retry_after=int(retry) if retry.isdigit() else None,
-                submission_id=body.get("submission_id"),
-                sub_status=body.get("status"),
-                runs_left=body.get("runs_left"),
-            )
-            if status in (200, 202):
-                response.success()
-            else:
-                response.failure(f"{status} {body.get('code')}")
-        return status, int(retry) if retry.isdigit() else None
-
 
 class TaskPage(HttpUser):
     """An open task page (or leaderboard) that refetches when its live stream signals."""
 
+    abstract = PHASE != "deadline"
     host = SEED["base"]
     fixed_count = PAGES
     # EventSource reconnects a closed stream after a few seconds
@@ -375,9 +427,7 @@ class TaskPage(HttpUser):
             ]
         )
         for url, name in gets:
-            sent = time.time()
-            response = self.client.get(url, name=name, timeout=30)
-            record(name, t=sent, ms=round((time.time() - sent) * 1000), status=response.status_code)
+            get(self.client, url, name)
 
     @task
     def keep_open(self) -> None:
@@ -415,10 +465,47 @@ class TaskPage(HttpUser):
         record("sse_closed", user=self.student["id"], t=time.time(), stream=kind)
 
 
-class DeadlineShape(LoadTestShape):
-    """Start every student and page early, keep them until the tail after the deadline."""
+class Starter(TaskPage):
+    """A student at the start: logs in, opens the task and its workspace, keeps the page open."""
+
+    abstract = PHASE != "start"
+    fixed_count = STARTERS
+
+    def on_start(self) -> None:
+        picked = next(POOL.starts, None)
+        if picked is None:
+            raise StopUser
+        self.student, at = picked
+        self.board = False
+        gevent.sleep(max(0.0, at - time.time()))
+        if at < time.time() - 1:
+            record("late_start", user=self.student["id"], behind=time.time() - at)
+        csrf = login(self.client, self.student)
+        if not csrf:
+            return
+        # What the app loads after the login, then the task page
+        cid, tid = SEED["challenge_id"], SEED["task_id"]
+        get(self.client, "/api/auth/me", "start_me_get")
+        get(self.client, "/api/challenges", "start_challenges_get")
+        get(self.client, f"/api/challenges/{cid}/my-status", "start_my_status_get")
+        get(self.client, "/api/status", "start_status_get")
+        self.refetch()
+        gevent.sleep(random.uniform(*READ_TASK))  # noqa: S311
+        press(
+            self.client,
+            "launch",
+            "launch",
+            self.student["id"],
+            f"/api/tasks/{tid}/environment/launch",
+            headers={"X-CSRF-Token": csrf},
+            timeout=30,
+        )
+
+
+class PhaseShape(LoadTestShape):
+    """Start every user early and keep them until the tail after the deadline or the start."""
 
     def tick(self) -> tuple[int, float] | None:
         if time.time() > STOP_AT:
             return None
-        return SUBMITTERS + PAGES, SPAWN_RATE
+        return (STARTERS if PHASE == "start" else SUBMITTERS + PAGES), SPAWN_RATE

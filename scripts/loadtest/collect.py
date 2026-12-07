@@ -1,15 +1,22 @@
 #!/usr/bin/env python3
-"""Sample a load-test run's stack and check the pass criteria P1-P9 afterwards.
+"""Sample a load-test run's stack and check its pass criteria afterwards.
 
   collect.py sample [--interval 5] [--max-minutes 120]   until Ctrl-C or the limit
   collect.py report [--drain-minutes 20]                 writes report.md in the run folder
 
 ``sample`` records every few seconds: Postgres connections, lock waits, idle transactions and
-dead tuples (pg_stat_activity, through docker exec), the task's submissions by status, broker
-Redis memory and both nanoColab breakers, container memory, and the admin system status
-(queue depths, the oldest received row, alerts). ``report`` adds the load generator's own
-log (requests-*.jsonl), the final database state, container restarts and OOM kills, and
-the Postgres and LavBench logs since the run started. Container names are the compose ones.
+dead tuples (pg_stat_activity), the task's submissions by status, broker Redis memory and both
+nanoColab breakers, container memory, and the admin system status (queue depths, the oldest
+received row, alerts). Postgres and the broker are reached by URL (LOADTEST_DATABASE_URL and
+LOADTEST_BROKER_URL, else ``database_url`` and ``broker_url`` in seed.json), so the same code
+reads local containers and Cloud SQL or Memorystore. Container memory, restarts and OOM kills
+need Docker on the machine and are skipped without it.
+
+``report`` adds the load generator's own log (requests-*.jsonl), the final database state,
+container restarts, a timeline in 10 s buckets around the deadline (or the start) and the log
+lines that break a criterion. Logs are read from ``<container>.log`` in the run folder; a missing
+one is written from ``docker logs`` when the container is reachable, else that count is not read.
+A deadline run is judged by P1-P9, a start run (seed phase ``start``) by S1-S5.
 """
 
 from __future__ import annotations
@@ -17,22 +24,25 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import os
 import subprocess
 import sys
 import time
 from collections import Counter
+from collections.abc import Iterable
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import psycopg2
+import redis
 import shared
 
 sys.path.insert(0, str(shared.ROOT / "scripts"))
 import api_smoke_test as smoke
 from ui_check import seed as ui_seed
 
-DB = ("lavbench_db", "lavbench_user", "lavbench_db")
-BROKER = "lavbench_redis"
 CONTAINERS = (
     "lavbench_backend",
     "lavbench_fetch",
@@ -61,48 +71,77 @@ STUDENT_CODES = {
     "ERR_WORKSPACE_FILE_TOO_LARGE",
     "ERR_PAYLOAD_TOO_LARGE",
 }
-# Log lines that break P6 and P7 (Postgres and LavBench logs)
+# Log lines that break P6 and P7; on GCP the Postgres ones come from Cloud Logging (README)
 LOG_PATTERNS = {
-    "lock_timeout": (DB[0], "canceling statement due to lock timeout"),
-    "statement_timeout": (DB[0], "canceling statement due to statement timeout"),
-    "idle_in_transaction_terminated": (DB[0], "idle-in-transaction timeout"),
-    "too_many_connections": (DB[0], "too many clients already"),
+    "lock_timeout": ("lavbench_db", "canceling statement due to lock timeout"),
+    "statement_timeout": ("lavbench_db", "canceling statement due to statement timeout"),
+    "idle_in_transaction_terminated": ("lavbench_db", "idle-in-transaction timeout"),
+    "too_many_connections": ("lavbench_db", "too many clients already"),
     "pool_timeout": ("lavbench_backend", "QueuePool limit"),
     "breaker_open": ("lavbench_fetch", "keeps failing; calls are paused"),
     "fetch_retries": ("lavbench_fetch", "Retry in"),
 }
 COMMAND_TIMEOUT = 15
+CONNECT_TIMEOUT = 5
+# Every sampler and report query is read-only and bounded
+DB_OPTIONS = "-c statement_timeout=10000 -c default_transaction_read_only=on"
+BUCKET_SECONDS = 10
+# A quiet stretch of the timeline shows as one row per minute
+QUIET_ROW_BUCKETS = 6
 
 
-def run(command: list[str], stdin: str | None = None) -> str:
-    """A bounded docker call; an unreachable container gives an empty answer."""
+def run(command: list[str]) -> str:
+    """A bounded docker call; no Docker or an unreachable container gives an empty answer."""
     try:
         done = subprocess.run(  # noqa: S603
             command,
-            input=stdin,
             capture_output=True,
             text=True,
             timeout=COMMAND_TIMEOUT,
             check=False,
         )
-    except subprocess.TimeoutExpired:
+    except (subprocess.TimeoutExpired, FileNotFoundError):
         return ""
     return done.stdout
 
 
-def psql(sql: str, **variables: str | int) -> list[list[str]]:
-    """Rows of a query read from stdin; psql quotes the :'name' variables itself."""
-    container, user, database = DB
-    command = ["docker", "exec", "-i", container, "psql", "-U", user, "-d", database, "-AtF", "|"]
-    for name, value in variables.items():
-        command += ["-v", f"{name}={value}"]
-    out = run([*command, "-f", "-"], stdin=sql)
-    return [line.split("|") for line in out.splitlines() if line]
+def urls(seed: dict[str, Any]) -> tuple[str | None, str | None]:
+    """Postgres and broker URLs: the environment's, else the ones seed.py recorded."""
+    return (
+        os.environ.get("LOADTEST_DATABASE_URL") or seed["database_url"],
+        os.environ.get("LOADTEST_BROKER_URL") or seed["broker_url"],
+    )
 
 
-def redis(*args: str) -> str:
-    # The broker container carries its password in REDISCLI_AUTH, as its health check uses it
-    return run(["docker", "exec", BROKER, "redis-cli", "--no-auth-warning", *args]).strip()
+def database(url: str) -> psycopg2.extensions.connection:
+    """A read-only connection to the stack's Postgres, a container or Cloud SQL."""
+    connection = psycopg2.connect(
+        url,
+        connect_timeout=CONNECT_TIMEOUT,
+        application_name="lavbench-loadtest",
+        options=DB_OPTIONS,
+    )
+    connection.autocommit = True
+    return connection
+
+
+def query(
+    connection: psycopg2.extensions.connection, sql: str, **params: str | int
+) -> list[tuple[Any, ...]]:
+    with connection.cursor() as cursor:
+        # Without parameters a % in the SQL stays literal
+        cursor.execute(sql, params or None)
+        return list(cursor.fetchall())
+
+
+def broker(url: str) -> redis.Redis:
+    """The broker Redis, a container or Memorystore; the client reconnects by itself."""
+    return redis.Redis.from_url(
+        url,
+        socket_timeout=CONNECT_TIMEOUT,
+        socket_connect_timeout=CONNECT_TIMEOUT,
+        decode_responses=True,
+    )
 
 
 def _seed() -> dict[str, Any]:
@@ -114,46 +153,43 @@ def admin_api(seed: dict[str, Any]) -> smoke.Api:
     return ui_seed.login(seed["base"], user, key)
 
 
-def sample_once(api: smoke.Api, task_id: str) -> dict[str, Any]:
+def sample_once(
+    api: smoke.Api, db: psycopg2.extensions.connection, queue: redis.Redis, task_id: str
+) -> dict[str, Any]:
     now = time.time()
-    row = psql(
+    # The sampler's own connection is left out
+    row = query(
+        db,
         "SELECT"
-        " (SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'client backend'),"
+        " (SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'client backend'"
+        "  AND pid <> pg_backend_pid()),"
         " (SELECT count(*) FROM pg_stat_activity WHERE state = 'active'"
-        "  AND backend_type = 'client backend'),"
+        "  AND backend_type = 'client backend' AND pid <> pg_backend_pid()),"
         " (SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'),"
         " (SELECT count(*) FROM pg_stat_activity WHERE state LIKE 'idle in transaction%'),"
-        " current_setting('max_connections'),"
+        " current_setting('max_connections')::int,"
         " (SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'autovacuum worker'),"
-        " (SELECT n_dead_tup FROM pg_stat_user_tables WHERE relname = 'submissions')"
+        " (SELECT coalesce(max(n_dead_tup), 0) FROM pg_stat_user_tables"
+        "  WHERE relname = 'submissions')",
+    )[0]
+    keys = (
+        "connections",
+        "active",
+        "lock_waits",
+        "idle_in_tx",
+        "max_connections",
+        "autovacuum",
+        "dead_tuples",
     )
-    pg = dict(
-        zip(
-            (
-                "connections",
-                "active",
-                "lock_waits",
-                "idle_in_tx",
-                "max_connections",
-                "autovacuum",
-                "dead_tuples",
-            ),
-            (int(v or 0) for v in (row[0] if row else [])),
-            strict=False,
-        )
-    )
-    statuses = {
-        status: int(count)
-        for status, count in psql(
+    statuses = dict(
+        query(
+            db,
             "SELECT status, count(*) FROM submissions WHERE NOT is_baseline"
-            " AND task_id = :'task' GROUP BY status",
+            " AND task_id = %(task)s GROUP BY status",
             task=task_id,
         )
-    }
-    memory = dict(
-        line.split(":", 1) for line in redis("INFO", "memory").splitlines() if ":" in line
     )
-    breakers = {key: redis("HEXISTS", key, "opened") == "1" for key in BREAKERS}
+    memory = queue.info("memory")
     stats = {}
     for line in run(
         ["docker", "stats", "--no-stream", "--format", "{{json .}}", *CONTAINERS]
@@ -161,15 +197,20 @@ def sample_once(api: smoke.Api, task_id: str) -> dict[str, Any]:
         with contextlib.suppress(ValueError, KeyError):
             item = json.loads(line)
             stats[item["Name"]] = item["MemPerc"]
-    code, status = api.send("GET", "/api/admin/system-status", timeout=10)
+    try:
+        code, status = api.send("GET", "/api/admin/system-status", timeout=10)
+    except OSError:
+        # A frozen web container: the database and broker values still count
+        code, status = 0, None
     system = status if code == 200 and isinstance(status, dict) else {}
     return {
         "t": now,
-        "pg": pg,
+        "pg": dict(zip(keys, (int(v) for v in row), strict=True)),
         "submissions": statuses,
-        "broker_used": int(memory.get("used_memory", "0").strip() or 0),
-        "broker_max": int(memory.get("maxmemory", "0").strip() or 0),
-        "breakers_open": breakers,
+        "broker_used": int(memory.get("used_memory", 0)),
+        "broker_max": int(memory.get("maxmemory", 0)),
+        "breakers_open": {key: bool(queue.hexists(key, "opened")) for key in BREAKERS},
+        # Empty without Docker on this machine
         "mem_percent": stats,
         "status_code": code,
         "queues": {q["name"]: q["queued"] for q in system.get("queues", [])},
@@ -181,7 +222,11 @@ def sample_once(api: smoke.Api, task_id: str) -> dict[str, Any]:
 
 def sample(args: argparse.Namespace) -> None:
     seed = _seed()
+    db_url, broker_url = urls(seed)
+    if not db_url or not broker_url:
+        raise SystemExit("set LOADTEST_DATABASE_URL and LOADTEST_BROKER_URL (README.md)")
     api = admin_api(seed)
+    queue = broker(broker_url)
     out = shared.run_dir() / "samples.jsonl"
     started = time.time()
     (shared.run_dir() / "started_at").write_text(str(started), encoding="utf-8")
@@ -189,8 +234,9 @@ def sample(args: argparse.Namespace) -> None:
     with out.open("a", encoding="utf-8") as handle:
         while time.time() - started < args.max_minutes * 60:
             took = time.time()
-            with contextlib.suppress(Exception):
-                handle.write(json.dumps(sample_once(api, seed["task_id"])) + "\n")
+            # A sample that fails is skipped; a new connection each time survives a restart
+            with contextlib.suppress(Exception), closing(database(db_url)) as db:
+                handle.write(json.dumps(sample_once(api, db, queue, seed["task_id"])) + "\n")
                 handle.flush()
             time.sleep(max(0.0, args.interval - (time.time() - took)))
 
@@ -222,10 +268,11 @@ def verdict(ok: bool | None) -> str:
     return {True: "PASS", False: "FAIL", None: "not measured"}[ok]
 
 
-def log_counts(since: float) -> dict[str, int]:
-    stamp = datetime.fromtimestamp(since, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    counts = {}
-    for name, (container, needle) in LOG_PATTERNS.items():
+def log_text(folder: Path, container: str, since: float) -> str | None:
+    """A container's log for the run: the saved file, else docker logs saved there, else None."""
+    path = folder / f"{container}.log"
+    if not path.exists():
+        stamp = datetime.fromtimestamp(since, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         try:
             done = subprocess.run(  # noqa: S603
                 ["docker", "logs", "--since", stamp, container],  # noqa: S607
@@ -234,13 +281,25 @@ def log_counts(since: float) -> dict[str, int]:
                 timeout=60,
                 check=False,
             )
-            counts[name] = (done.stdout + done.stderr).count(needle)
-        except subprocess.TimeoutExpired:
-            counts[name] = -1
-    return counts
+        except (subprocess.TimeoutExpired, FileNotFoundError):
+            return None
+        if done.returncode != 0:
+            return None
+        path.write_text(done.stdout + done.stderr, encoding="utf-8")
+    return path.read_text(encoding="utf-8", errors="replace")
+
+
+def log_counts(folder: Path, since: float) -> dict[str, int | None]:
+    """Each pattern's count, or None when its container's log could not be read."""
+    texts = {name: log_text(folder, name, since) for name, _ in LOG_PATTERNS.values()}
+    return {
+        name: None if texts[container] is None else texts[container].count(needle)
+        for name, (container, needle) in LOG_PATTERNS.items()
+    }
 
 
 def restarts() -> dict[str, tuple[int, bool]]:
+    """Restarts and OOM kills of the containers Docker here knows; empty without Docker."""
     out = {}
     for name in CONTAINERS:
         line = run(
@@ -251,37 +310,51 @@ def restarts() -> dict[str, tuple[int, bool]]:
     return out
 
 
-def database_state(task_id: str, daily_limit: int) -> dict[str, Any]:
-    rows = psql(
-        "SELECT id, user_id, origin, coalesce(workspace_run_id, ''), status,"
-        " coalesce(detailed_status, ''), coalesce(failure_code, ''),"
-        " extract(epoch FROM created_at), coalesce(extract(epoch FROM queued_at), 0),"
-        " coalesce(extract(epoch FROM finished_at), 0)"
-        " FROM submissions WHERE NOT is_baseline AND task_id = :'task'",
-        task=task_id,
-    )
-    duplicates = psql(
-        "SELECT count(*) FROM (SELECT 1 FROM submissions"
-        " WHERE NOT is_baseline AND task_id = :'task' AND workspace_run_id IS NOT NULL"
-        " GROUP BY user_id, workspace_run_id HAVING count(*) > 1) d",
-        task=task_id,
-    )
-    # Counted as quota_counted counts: neither a platform failure nor a refused file
-    counted_twice = psql(
-        "SELECT count(*) FROM (SELECT 1 FROM submissions"
-        " WHERE NOT is_baseline AND task_id = :'task' AND artifact_sha256 IS NOT NULL"
-        " AND coalesce(detailed_status, '') NOT IN ('failed_infra', 'refused')"
-        " GROUP BY user_id, artifact_sha256 HAVING count(*) > 1) d",
-        task=task_id,
-    )
-    over_limit = psql(
-        "SELECT count(*) FROM (SELECT 1 FROM submissions"
-        " WHERE NOT is_baseline AND task_id = :'task'"
-        " AND coalesce(detailed_status, '') NOT IN ('failed_infra', 'refused')"
-        " GROUP BY user_id HAVING count(*) > :limit) d",
-        task=task_id,
-        limit=daily_limit,
-    )
+def database_state(seed: dict[str, Any]) -> dict[str, Any] | None:
+    """The task's rows and the duplicate checks; None when the database is not reachable."""
+    task, url = seed["task_id"], urls(seed)[0]
+    if not url:
+        return None
+    try:
+        db = database(url)
+    except psycopg2.OperationalError:
+        return None
+    with closing(db):
+        rows = query(
+            db,
+            "SELECT id::text, user_id::text, origin, coalesce(workspace_run_id, ''), status,"
+            " coalesce(detailed_status, ''), coalesce(failure_code, ''),"
+            " extract(epoch FROM created_at)::float8,"
+            " coalesce(extract(epoch FROM queued_at)::float8, 0),"
+            " coalesce(extract(epoch FROM finished_at)::float8, 0)"
+            " FROM submissions WHERE NOT is_baseline AND task_id = %(task)s",
+            task=task,
+        )
+        duplicates = query(
+            db,
+            "SELECT count(*) FROM (SELECT 1 FROM submissions"
+            " WHERE NOT is_baseline AND task_id = %(task)s AND workspace_run_id IS NOT NULL"
+            " GROUP BY user_id, workspace_run_id HAVING count(*) > 1) d",
+            task=task,
+        )
+        # Counted as quota_counted counts: neither a platform failure nor a refused file
+        counted_twice = query(
+            db,
+            "SELECT count(*) FROM (SELECT 1 FROM submissions"
+            " WHERE NOT is_baseline AND task_id = %(task)s AND artifact_sha256 IS NOT NULL"
+            " AND coalesce(detailed_status, '') NOT IN ('failed_infra', 'refused')"
+            " GROUP BY user_id, artifact_sha256 HAVING count(*) > 1) d",
+            task=task,
+        )
+        over_limit = query(
+            db,
+            "SELECT count(*) FROM (SELECT 1 FROM submissions"
+            " WHERE NOT is_baseline AND task_id = %(task)s"
+            " AND coalesce(detailed_status, '') NOT IN ('failed_infra', 'refused')"
+            " GROUP BY user_id HAVING count(*) > %(limit)s) d",
+            task=task,
+            limit=seed["daily_limit"],
+        )
     keys = (
         "id",
         "user",
@@ -295,10 +368,10 @@ def database_state(task_id: str, daily_limit: int) -> dict[str, Any]:
         "finished",
     )
     return {
-        "rows": [dict(zip(keys, row, strict=False)) for row in rows],
-        "duplicate_runs": int(duplicates[0][0]) if duplicates else -1,
-        "counted_twice": int(counted_twice[0][0]) if counted_twice else -1,
-        "over_limit": int(over_limit[0][0]) if over_limit else -1,
+        "rows": [dict(zip(keys, row, strict=True)) for row in rows],
+        "duplicate_runs": duplicates[0][0],
+        "counted_twice": counted_twice[0][0],
+        "over_limit": over_limit[0][0],
     }
 
 
@@ -324,37 +397,54 @@ def runs_left_check(seed: dict[str, Any], db: dict[str, Any], sample_size: int) 
     return wrong, len(students)
 
 
-def report(args: argparse.Namespace) -> None:
-    seed = _seed()
-    folder = shared.run_dir()
-    started_file = folder / "started_at"
-    started = float(started_file.read_text()) if started_file.exists() else seed["seeded_at"]
-    events = _read_jsonl(sorted(folder.glob("requests-*.jsonl")))
-    samples = _read_jsonl([folder / "samples.jsonl"]) if (folder / "samples.jsonl").exists() else []
-    db = database_state(seed["task_id"], seed["daily_limit"])
-    lines = [f"# Load test report: {folder.name}", ""]
-    lines += [
-        f"- Seed: {seed['students']} students, deadline {seed['deadline']}, emergency upload "
-        f"{'on' if seed['emergency_upload'] else 'off'}",
-        f"- Generated {datetime.now(UTC).isoformat(timespec='seconds')}",
-        "",
-    ]
-    results: list[tuple[str, bool | None, str]] = []
+Result = tuple[str, bool | None, str]
+NO_DATABASE = "not measured: the database is not reachable (LOADTEST_DATABASE_URL)"
+
+
+def shown(count: int | None) -> str:
+    return "not read" if count is None else str(count)
+
+
+def busy(event: dict[str, Any]) -> bool:
+    """A load refusal that names when to try again."""
+    status = event["status"]
+    return (
+        event.get("code") in LOAD_CODES
+        or status == 429
+        or (status == 503 and event.get("retry_after") is not None)
+    )
+
+
+def failed(event: dict[str, Any]) -> bool:
+    """Busy, a server error or no answer: what load causes."""
+    return busy(event) or event["status"] == 0 or event["status"] >= 500
+
+
+def accepted_ms(events: Iterable[dict[str, Any]]) -> list[float]:
+    return [e["ms"] for e in events if e["status"] in (200, 202)]
+
+
+def deadline_results(
+    args: argparse.Namespace,
+    seed: dict[str, Any],
+    events: list[dict[str, Any]],
+    samples: list[dict[str, Any]],
+    logs: dict[str, int | None],
+    chaos: list[tuple[float, str]],
+) -> tuple[list[Result], list[str]]:
+    """P1-P9 of the deadline burst, and the tables behind them."""
+    results: list[Result] = []
+    lines: list[str] = []
 
     # P1: answers to submits
     submits = [e for e in events if e["kind"] == "submit"]
-    deadline = seed["deadline_epoch"]
-
-    def by_load(e: dict[str, Any]) -> bool:
-        return e["code"] in LOAD_CODES or e["status"] == 0 or e["status"] >= 500
-
-    load = [e for e in submits if by_load(e)]
+    load = [e for e in submits if failed(e)]
     other = [
         e
         for e in submits
-        if e["status"] not in (200, 202) and not by_load(e) and e["code"] not in STUDENT_CODES
+        if e["status"] not in (200, 202) and not failed(e) and e["code"] not in STUDENT_CODES
     ]
-    before = [e for e in submits if e["t"] <= deadline]
+    before = [e for e in submits if e["t"] <= seed["deadline_epoch"]]
     by_answer = Counter(f"{e['path']} {e['status']} {e['code'] or ''}".strip() for e in submits)
     refused_to_student = [e for e in events if e["kind"] == "jupyter_refused"]
     results.append(
@@ -370,13 +460,12 @@ def report(args: argparse.Namespace) -> None:
     lines += [f"| {key} | {count} |" for key, count in sorted(by_answer.items())]
     lines.append("")
 
-    # P2: accept latency per path
-    def ms(kind_filter: Any) -> list[float]:
-        return [e["ms"] for e in submits if kind_filter(e["path"]) and e["status"] in (200, 202)]
-
-    hook = ms(lambda p: p.startswith("oneclick") and "button" not in p)
-    button = ms(lambda p: "button" in p)
-    upload = ms(lambda p: p == "upload")
+    # P2: accept latency per path, retries included
+    hook = accepted_ms(
+        e for e in submits if e["path"].startswith("oneclick") and "button" not in e["path"]
+    )
+    button = accepted_ms(e for e in submits if "button" in e["path"])
+    upload = accepted_ms(e for e in submits if e["path"].startswith("upload"))
     jupyter = [e["ms"] for e in events if e["kind"] == "jupyter_submitted"]
     p2 = (
         bool(hook)
@@ -395,122 +484,90 @@ def report(args: argparse.Namespace) -> None:
         )
     )
 
-    # P3: rows equal unique runs plus button presses plus uploads, nothing counted twice
-    accepted = [e for e in submits if e["status"] in (200, 202) and e.get("submission_id")]
-    expected = {e["submission_id"] for e in accepted}
-    stored = {r["id"] for r in db["rows"]}
-    runs = {(e["user"], e["run_id"]) for e in accepted if e["run_id"]}
-    missing = expected - stored
-    wrong, checked = runs_left_check(seed, db, args.runs_left_sample)
-    p3 = (
-        not missing
-        and len(stored) == len(expected)
-        and db["duplicate_runs"] == 0
-        and db["counted_twice"] == 0
-        and db["over_limit"] == 0
-        and wrong == 0
-    )
-    results.append(
-        (
-            "P3",
-            p3,
-            f"rows {len(stored)}, accepted submission ids {len(expected)} ({len(runs)} unique "
-            f"one-click runs), accepted but not stored {len(missing)}, duplicate run rows "
-            f"{db['duplicate_runs']}, same Parquet counted twice {db['counted_twice']}, students "
-            f"over the limit {db['over_limit']}, runs_left wrong for {wrong} of {checked} checked",
+    db = database_state(seed)
+    p3 = p4 = None
+    rows: list[dict[str, Any]] = db["rows"] if db else []
+    finished = [r["finished"] for r in rows if r["finished"]]
+    if db is None:
+        results += [("P3", None, NO_DATABASE), ("P4", None, NO_DATABASE)]
+    else:
+        # P3: rows equal unique runs plus button presses plus uploads, nothing counted twice
+        accepted = [e for e in submits if e["status"] in (200, 202) and e.get("submission_id")]
+        expected = {e["submission_id"] for e in accepted}
+        stored = {r["id"] for r in rows}
+        runs = {(e["user"], e["run_id"]) for e in accepted if e["run_id"]}
+        missing = expected - stored
+        wrong, checked = runs_left_check(seed, db, args.runs_left_sample)
+        p3 = (
+            not missing
+            and len(stored) == len(expected)
+            and db["duplicate_runs"] == 0
+            and db["counted_twice"] == 0
+            and db["over_limit"] == 0
+            and wrong == 0
         )
-    )
+        results.append(
+            (
+                "P3",
+                p3,
+                f"rows {len(stored)}, accepted submission ids {len(expected)} ({len(runs)} "
+                f"unique one-click runs), accepted but not stored {len(missing)}, duplicate run "
+                f"rows {db['duplicate_runs']}, same Parquet counted twice {db['counted_twice']}, "
+                f"students over the limit {db['over_limit']}, runs_left wrong for {wrong} of "
+                f"{checked} checked",
+            )
+        )
 
-    # P4: every row terminal within the drain limit; drain time W
-    rows = db["rows"]
-    active = [r for r in rows if r["status"] in ("received", "queued", "running")]
-    last_accept = max((float(r["created"]) for r in rows), default=0.0)
-    finished = [float(r["finished"]) for r in rows if float(r["finished"])]
-    drain = (max(finished) - last_accept) if finished and last_accept else None
-    per_row = [float(r["finished"]) - float(r["created"]) for r in rows if float(r["finished"])]
-    fetch = [
-        float(r["queued"]) - float(r["created"]) for r in rows if float(r["queued"]) and r["run_id"]
-    ]
-    received_late = [
-        s
-        for s in samples
-        if (s.get("submissions") or {}).get("received")
-        and s["t"] > last_accept + args.drain_minutes * 60
-    ]
-    p4 = not active and drain is not None and drain <= args.drain_minutes * 60 and not received_late
-    results.append(
-        (
-            "P4",
-            p4,
-            f"active rows now {len(active)}; drain W {fmt(drain, ' s')} after the last accept; "
-            f"per submission p50 {fmt(pct(per_row, 0.5), ' s')} "
-            f"p95 {fmt(pct(per_row, 0.95), ' s')} max {fmt(max(per_row, default=None), ' s')}; "
-            f"fetch (received to queued) p95 {fmt(pct(fetch, 0.95), ' s')}; twice the drain "
-            f"{fmt(2 * drain if drain else None, ' s')}",
+        # P4: every row terminal within the drain limit; drain time W
+        active = [r for r in rows if r["status"] in ("received", "queued", "running")]
+        last_accept = max((r["created"] for r in rows), default=0.0)
+        drain = (max(finished) - last_accept) if finished and last_accept else None
+        per_row = [r["finished"] - r["created"] for r in rows if r["finished"]]
+        fetch = [r["queued"] - r["created"] for r in rows if r["queued"] and r["run_id"]]
+        received_late = [
+            s
+            for s in samples
+            if (s.get("submissions") or {}).get("received")
+            and s["t"] > last_accept + args.drain_minutes * 60
+        ]
+        p4 = (
+            not active
+            and drain is not None
+            and drain <= args.drain_minutes * 60
+            and not received_late
         )
-    )
-    outcomes = Counter(f"{r['status']} {r['detail']} {r['code']}".strip() for r in rows)
-    lines += ["## Final rows", "", "| status detail code | rows |", "|---|---|"]
-    lines += [f"| {key} | {count} |" for key, count in sorted(outcomes.items())]
-    lines.append("")
+        results.append(
+            (
+                "P4",
+                p4,
+                f"active rows now {len(active)}; drain W {fmt(drain, ' s')} after the last "
+                f"accept; per submission p50 {fmt(pct(per_row, 0.5), ' s')} p95 "
+                f"{fmt(pct(per_row, 0.95), ' s')} max {fmt(max(per_row, default=None), ' s')}; "
+                f"fetch (received to queued) p95 {fmt(pct(fetch, 0.95), ' s')}; twice the drain "
+                f"{fmt(2 * drain if drain else None, ' s')}",
+            )
+        )
+        outcomes = Counter(f"{r['status']} {r['detail']} {r['code']}".strip() for r in rows)
+        lines += ["## Final rows", "", "| status detail code | rows |", "|---|---|"]
+        lines += [f"| {key} | {count} |" for key, count in sorted(outcomes.items())]
+        lines.append("")
 
     # P5: chaos events, judged by P3 and P4 of the same run
-    chaos = folder / "chaos.log"
-    chaos_lines = chaos.read_text(encoding="utf-8").splitlines() if chaos.exists() else []
-    logs = log_counts(started)
     results.append(
         (
             "P5",
-            (p3 and p4) if chaos_lines else None,
-            f"{len(chaos_lines)} chaos events (chaos.log); fetch retries logged "
-            f"{logs['fetch_retries']}; judge with P3 and P4 (drain limit 35 min for this run)",
+            (p3 and p4) if chaos else None,
+            f"{len(chaos)} chaos events (chaos.log); fetch retries logged "
+            f"{shown(logs['fetch_retries'])}; judge with P3 and P4 (drain limit 35 min for this "
+            "run)",
         )
     )
-
-    # P6: Postgres
-    pg = [s["pg"] for s in samples if s.get("pg")]
-    max_conn = max((p.get("connections", 0) for p in pg), default=0)
-    limit = max((p.get("max_connections", 0) for p in pg), default=0)
-    p6 = (
-        bool(pg)
-        and max_conn < 0.8 * limit
-        and logs["lock_timeout"] == 0
-        and logs["idle_in_transaction_terminated"] == 0
-        and logs["pool_timeout"] == 0
-    )
-    results.append(
-        (
-            "P6",
-            p6,
-            f"connections max {max_conn} of {limit}; lock waits max "
-            f"{max((p.get('lock_waits', 0) for p in pg), default=0)}; idle in transaction max "
-            f"{max((p.get('idle_in_tx', 0) for p in pg), default=0)}; lock_timeout errors "
-            f"{logs['lock_timeout']}, statement timeouts {logs['statement_timeout']}, idle "
-            f"terminations {logs['idle_in_transaction_terminated']}, pool timeouts logged "
-            f"{logs['pool_timeout']} (pool wait itself is not exposed); dead tuples max "
-            f"{max((p.get('dead_tuples', 0) for p in pg), default=0)}",
-        )
-    )
-
-    # P7: memory, broker, breakers
-    restarted = restarts()
-    oom = [name for name, (_, killed) in restarted.items() if killed]
-    broker = [s["broker_used"] / s["broker_max"] for s in samples if s.get("broker_max")]
-    opened = sorted({k for s in samples for k, v in s.get("breakers_open", {}).items() if v})
-    p7 = not oom and (max(broker, default=0) < 0.5) and not opened and logs["breaker_open"] == 0
-    results.append(
-        (
-            "P7",
-            p7 if samples else None,
-            f"OOM-killed {oom or 'none'}; restarts "
-            f"{ {k: v[0] for k, v in restarted.items() if v[0]} or 'none' }; broker memory max "
-            f"{max(broker, default=0):.0%} of maxmemory; breakers opened {opened or 'none'}",
-        )
-    )
+    results.append(("P6", *postgres(samples, logs)))
+    results.append(("P7", *containers(samples, logs)))
 
     # P8: SSE and leaderboard during scoring
     evicted = [e for e in events if e["kind"] == "sse_evicted"]
-    first_accept = min((float(r["created"]) for r in rows), default=0.0)
+    first_accept = min((r["created"] for r in rows), default=0.0)
     scoring_end = max(finished, default=0.0)
     board = [
         e["ms"]
@@ -536,24 +593,235 @@ def report(args: argparse.Namespace) -> None:
     results.append(
         (
             "P9",
-            (bool(fired) and cleared) if chaos_lines else None,
+            (bool(fired) and cleared) if chaos else None,
             f"FILES_NOT_COLLECTED seen in {len(fired)} samples, cleared at the end: {cleared}; "
             f"oldest received max {oldest} s (the alert needs 15 min, so a 60 s outage alone "
             "does not raise it)",
         )
     )
+    return results, lines
 
-    # The verdicts go right after the header, before the detail tables
-    header = 5
-    lines[header:header] = (
-        ["## Pass criteria", "", "| # | result | measured |", "|---|---|---|"]
-        + [f"| {name} | {verdict(ok)} | {detail} |" for name, ok, detail in results]
-        + [""]
+
+def start_results(
+    events: list[dict[str, Any]], samples: list[dict[str, Any]], logs: dict[str, int | None]
+) -> list[Result]:
+    """S1-S5 of the contest start: logins, launches, Postgres and the containers."""
+    logins = [e for e in events if e["kind"] == "login"]
+    launches = [e for e in events if e["kind"] == "launch"]
+    students = {e["user"] for e in logins}
+    launched = {e["user"] for e in launches if e["status"] == 200}
+    refused = [e for e in logins + launches if busy(e)]
+    broken = [e for e in logins + launches if failed(e) and not busy(e)]
+    login_ms, launch_ms = accepted_ms(logins), accepted_ms(launches)
+    return [
+        (
+            "S1",
+            bool(students) and launched == students and not broken,
+            f"{len(launched)} of {len(students)} students got a launch token; busy answers with "
+            f"Retry-After {len(refused)} (pressed again); timeouts and other 5xx {len(broken)}",
+        ),
+        (
+            "S2",
+            bool(login_ms)
+            and (pct(login_ms, 0.95) or 0) < 2000
+            and (pct(login_ms, 0.99) or 0) < 5000,
+            f"login p95 {fmt(pct(login_ms, 0.95))} p99 {fmt(pct(login_ms, 0.99))} "
+            f"({len(logins)} attempts)",
+        ),
+        (
+            "S3",
+            bool(launch_ms)
+            and (pct(launch_ms, 0.95) or 0) < 2000
+            and (pct(launch_ms, 0.99) or 0) < 5000,
+            f"launch p95 {fmt(pct(launch_ms, 0.95))} p99 {fmt(pct(launch_ms, 0.99))} "
+            f"({len(launches)} attempts, nanoColab's latency included)",
+        ),
+        ("S4", *postgres(samples, logs)),
+        ("S5", *containers(samples, logs)),
+    ]
+
+
+def postgres(samples: list[dict[str, Any]], logs: dict[str, int | None]) -> tuple[bool | None, str]:
+    """Connections under 80% of max_connections and no lock, idle or pool timeouts (P6, S4)."""
+    pg = [s["pg"] for s in samples if s.get("pg")]
+    max_conn = max((p["connections"] for p in pg), default=0)
+    limit = max((p["max_connections"] for p in pg), default=0)
+    timeouts = [logs["lock_timeout"], logs["idle_in_transaction_terminated"], logs["pool_timeout"]]
+    ok = None if not pg or None in timeouts else max_conn < 0.8 * limit and not any(timeouts)
+    return ok, (
+        f"connections max {max_conn} of {limit}; lock waits max "
+        f"{max((p['lock_waits'] for p in pg), default=0)}; idle in transaction max "
+        f"{max((p['idle_in_tx'] for p in pg), default=0)}; lock_timeout errors "
+        f"{shown(logs['lock_timeout'])}, statement timeouts {shown(logs['statement_timeout'])}, "
+        f"idle terminations {shown(logs['idle_in_transaction_terminated'])}, pool timeouts logged "
+        f"{shown(logs['pool_timeout'])} (pool wait itself is not exposed); dead tuples max "
+        f"{max((p['dead_tuples'] for p in pg), default=0)}"
     )
-    lines += ["## Log counts since the run started", ""]
-    lines += [f"- {name}: {count}" for name, count in logs.items()]
-    if chaos_lines:
-        lines += ["", "## Chaos events", "", *[f"- {line}" for line in chaos_lines]]
+
+
+def containers(
+    samples: list[dict[str, Any]], logs: dict[str, int | None]
+) -> tuple[bool | None, str]:
+    """No OOM kill, broker memory under half its maxmemory, no breaker opened (P7, S5)."""
+    restarted = restarts()
+    oom = [name for name, (_, killed) in restarted.items() if killed]
+    used = [s["broker_used"] / s["broker_max"] for s in samples if s.get("broker_max")]
+    opened = sorted({k for s in samples for k, v in s.get("breakers_open", {}).items() if v})
+    ok = not oom and max(used, default=0) < 0.5 and not opened and not logs["breaker_open"]
+    docker = (
+        f"OOM-killed {oom or 'none'}; restarts "
+        f"{ {k: v[0] for k, v in restarted.items() if v[0]} or 'none' }"
+        if restarted
+        else "OOM kills and restarts not read (no container found through Docker here)"
+    )
+    return ok if samples and restarted else None, (
+        f"{docker}; broker memory max {max(used, default=0):.0%} of maxmemory; breakers opened "
+        f"{opened or 'none'}"
+    )
+
+
+def _bucket(t: float, anchor: float) -> int:
+    return int((t - anchor) // BUCKET_SECONDS)
+
+
+def timeline(
+    events: list[dict[str, Any]],
+    samples: list[dict[str, Any]],
+    chaos: list[tuple[float, str]],
+    anchor: float,
+    key: str,
+) -> list[str]:
+    """10 s buckets: one row each with a failure, a chaos event or 1% of the key requests;
+    the quiet stretches between them collapse into a row per minute with totals and peaks."""
+    requests = [e for e in events if "t" in e and "status" in e]
+    if not requests:
+        return []
+    asked: dict[int, list[dict[str, Any]]] = {}
+    for e in requests:
+        asked.setdefault(_bucket(e["t"], anchor), []).append(e)
+    sampled: dict[int, list[dict[str, Any]]] = {}
+    for s in samples:
+        sampled.setdefault(_bucket(s["t"], anchor), []).append(s)
+    marks: dict[int, list[str]] = {}
+    for t, text in chaos:
+        marks.setdefault(_bucket(t, anchor), []).append(text)
+    busiest = max(1, sum(e["kind"] == key for e in requests) // 100)
+    first = min(min(asked), min(marks, default=0))
+    last = max(max(asked), max(marks, default=0), max(sampled, default=0))
+
+    def row(buckets: list[int], label: str) -> str:
+        sent = [e for b in buckets for e in asked.get(b, [])]
+        keyed = [e["ms"] for e in sent if e["kind"] == key]
+        seen = [s for b in buckets for s in sampled.get(b, [])]
+
+        def peak(*path: str) -> str:
+            values = []
+            for s in seen:
+                value: Any = s
+                for part in path:
+                    value = value.get(part) if isinstance(value, dict) else None
+                if value is not None:
+                    values.append(value)
+            return str(max(values)) if values else ""
+
+        cells = [
+            label,
+            str(len(sent)),
+            str(len(keyed)),
+            fmt(pct(keyed, 0.5), "") if keyed else "",
+            fmt(pct(keyed, 0.95), "") if keyed else "",
+            fmt(max(keyed), "") if keyed else "",
+            str(sum(busy(e) for e in sent)),
+            str(sum(e["status"] >= 500 and not busy(e) for e in sent)),
+            str(sum(e["status"] == 0 for e in sent)),
+            peak("pg", "connections"),
+            peak("pg", "lock_waits"),
+            peak("queues", "fetch"),
+            peak("oldest_received_seconds"),
+            "; ".join(text for b in buckets for text in marks.get(b, [])),
+        ]
+        return "| " + " | ".join(cells) + " |"
+
+    keys = "launches" if key == "launch" else "submits"
+    out = [
+        f"| s | requests | {keys} | p50 ms | p95 ms | max ms | busy | 5xx | timeouts | DB conn |"
+        " lock waits | fetch queue | oldest received s | chaos |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    quiet: list[int] = []
+
+    def flush() -> None:
+        start, end = quiet[0] * BUCKET_SECONDS, (quiet[-1] + 1) * BUCKET_SECONDS
+        out.append(row(quiet, f"{start:+d} to {end:+d} (quiet)"))
+        quiet.clear()
+
+    for b in range(first, last + 1):
+        sent = asked.get(b, [])
+        keyed = sum(e["kind"] == key for e in sent)
+        if b in marks or keyed >= busiest or any(failed(e) for e in sent):
+            if quiet:
+                flush()
+            out.append(row([b], f"{b * BUCKET_SECONDS:+d}"))
+            continue
+        quiet.append(b)
+        if len(quiet) == QUIET_ROW_BUCKETS:
+            flush()
+    if quiet:
+        flush()
+    return out
+
+
+def chaos_events(folder: Path) -> list[tuple[float, str]]:
+    """chaos.log as (epoch, text): one ``<ISO time>Z <text>`` line per hook."""
+    path = folder / "chaos.log"
+    out = []
+    for line in path.read_text(encoding="utf-8").splitlines() if path.exists() else []:
+        stamp, _, text = line.partition(" ")
+        at = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).timestamp()
+        out.append((at, text))
+    return out
+
+
+def report(args: argparse.Namespace) -> None:
+    seed = _seed()
+    folder = shared.run_dir()
+    started_file = folder / "started_at"
+    started = float(started_file.read_text()) if started_file.exists() else seed["seeded_at"]
+    events = _read_jsonl(sorted(folder.glob("requests-*.jsonl")))
+    samples = _read_jsonl([folder / "samples.jsonl"]) if (folder / "samples.jsonl").exists() else []
+    chaos = chaos_events(folder)
+    logs = log_counts(folder, started)
+    start = seed["phase"] == "start"
+    moment = f"start {seed['start']}" if start else f"deadline {seed['deadline']}"
+    if start:
+        results, details = start_results(events, samples, logs), []
+    else:
+        results, details = deadline_results(args, seed, events, samples, logs, chaos)
+    lines = [
+        f"# Load test report: {folder.name}",
+        "",
+        f"- Seed: {seed['students']} students, {moment}, emergency upload "
+        f"{'on' if seed['emergency_upload'] else 'off'}",
+        f"- Generated {datetime.now(UTC).isoformat(timespec='seconds')}",
+        "",
+        "## Pass criteria",
+        "",
+        "| # | result | measured |",
+        "|---|---|---|",
+        *[f"| {name} | {verdict(ok)} | {detail} |" for name, ok, detail in results],
+        "",
+        f"## Timeline (10 s buckets, seconds from the {moment.split()[0]})",
+        "",
+        *timeline(events, samples, chaos, shared.anchor(seed), "launch" if start else "submit"),
+        "",
+        *details,
+        "## Log counts since the run started",
+        "",
+        *[f"- {name}: {shown(count)}" for name, count in logs.items()],
+    ]
+    if chaos:
+        lines += ["", "## Chaos events", ""]
+        lines += [f"- {datetime.fromtimestamp(t, UTC):%H:%M:%S} {text}" for t, text in chaos]
     out = folder / "report.md"
     out.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(out.read_text(encoding="utf-8"))  # noqa: T201

@@ -16,6 +16,7 @@ import os
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -41,6 +42,11 @@ def run_dir() -> Path:
     path = CACHE_DIR / "runs" / os.environ.get("LOADTEST_RUN", "default")
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def anchor(seed: dict[str, Any]) -> float:
+    """The moment the seeded phase is about: the contest start or the deadline."""
+    return float(seed["start_epoch"] if seed["phase"] == "start" else seed["deadline_epoch"])
 
 
 def write_private(path: Path, text: str) -> None:

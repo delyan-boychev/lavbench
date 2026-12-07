@@ -4,7 +4,9 @@
   seed.py prepare   throwaway nanoColab API key and webhook secret, copied into the git-ignored
                     secrets/ the stack mounts, and a .env pointing LavBench at the fake nanoColab
   seed.py seed      one competition with a file-mode task in a workspace round, N students,
-                    the emergency upload on, and the deadline a few minutes ahead
+                    the emergency upload on, and the deadline a few minutes ahead; with
+                    LOADTEST_PHASE=start the start is a few minutes ahead instead and the
+                    students have no workspace yet (their first launch creates it)
 
 The competition, task and students go through the admin API. The published environment and the
 students' workspaces are rows nanoColab's build and launch would create, so they are written
@@ -44,6 +46,9 @@ ENV_LINES = {
     # The environment sync would only meet the fake's 503s; once a day keeps the logs readable
     "NANOCOLAB_SYNC_INTERVAL_SECONDS": "86400",
 }
+PHASES = ("deadline", "start")
+# A start-phase competition stays open this long after its start
+START_PHASE_HOURS = 4
 # Rows per CSV import: each password hash takes about 0.3 s on the server
 CSV_ROWS = 50
 CSV_ATTEMPTS = 20
@@ -155,6 +160,9 @@ def publish_workspaces(
 
 
 def seed(args: argparse.Namespace) -> None:
+    phase = os.environ.get("LOADTEST_PHASE", "deadline")
+    if phase not in PHASES:
+        raise SystemExit(f"LOADTEST_PHASE must be one of {', '.join(PHASES)}")
     user, key = smoke.read_admin_credentials(args.admin_credentials)
     api = ui_seed.login(args.base, user, key)
     stamp = dt.datetime.now(dt.UTC).strftime("%Y%m%d-%H%M%S")
@@ -196,18 +204,24 @@ def seed(args: argparse.Namespace) -> None:
     ui_seed.wait_for_baseline(api, tid)
     # Both times in one move, before the start and the publish lock them
     now = dt.datetime.now(dt.UTC).replace(microsecond=0)
-    deadline = now + dt.timedelta(minutes=args.deadline_minutes)
+    at = now + dt.timedelta(minutes=args.minutes)
+    if phase == "start":
+        start, deadline = at, at + dt.timedelta(hours=START_PHASE_HOURS)
+    else:
+        start, deadline = now - dt.timedelta(hours=1), at
     code, data = api.send(
         "PUT",
         f"/api/challenges/{cid}",
         {
-            "start_time": (now - dt.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "start_time": start.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "end_time": deadline.strftime("%Y-%m-%dT%H:%M:%SZ"),
         },
     )
     if code != 200:
-        raise SystemExit(f"deadline move failed: HTTP {code} {data}")
-    published = publish_workspaces(args.container, cid, tid, students)
+        raise SystemExit(f"time move failed: HTTP {code} {data}")
+    # At the start nobody has opened a workspace yet
+    opened = students if phase == "deadline" else []
+    published = publish_workspaces(args.container, cid, tid, opened)
     upload = False
     if not args.no_emergency_upload:
         code, data = api.send(
@@ -227,12 +241,18 @@ def seed(args: argparse.Namespace) -> None:
         "task_id": tid,
         "folder": published["folder"],
         "event_external_id": published["event_external_id"],
+        "phase": phase,
+        "start": start.isoformat(),
+        "start_epoch": start.timestamp(),
         "deadline": deadline.isoformat(),
         "deadline_epoch": deadline.timestamp(),
         "daily_limit": args.daily_limit,
         "students": len(students),
         "emergency_upload": upload,
         "artifact_version": shared.artifact_version(),
+        # For collect.py in another shell; the environment's own values win there
+        "database_url": os.environ.get("LOADTEST_DATABASE_URL"),
+        "broker_url": os.environ.get("LOADTEST_BROKER_URL"),
         "seeded_at": time.time(),
     }
     shared.write_private(shared.SEED_FILE, json.dumps(record, indent=2))
@@ -247,7 +267,12 @@ def main() -> None:
     seeding.add_argument("--base", default="http://localhost:9080")
     seeding.add_argument("--admin-credentials", default=str(shared.ROOT / "admin_credentials.txt"))
     seeding.add_argument("--students", type=int, default=400)
-    seeding.add_argument("--deadline-minutes", type=float, default=10)
+    seeding.add_argument(
+        "--minutes",
+        type=float,
+        default=10,
+        help="until the deadline, or the start with LOADTEST_PHASE=start",
+    )
     seeding.add_argument("--daily-limit", type=int, default=10)
     seeding.add_argument("--container", default="lavbench_backend")
     seeding.add_argument("--no-emergency-upload", action="store_true")
