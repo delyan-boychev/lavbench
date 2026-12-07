@@ -415,6 +415,7 @@ class TestSseHeartbeat:
         with sse_connection_limit(user_id=1) as member:
             fredis.zrem("sse:connections", member)
             assert sse_heartbeat(member, user_id=1) is False
+            assert fredis.zscore("sse:connections", member) is None
 
     @patch("utils.sse_utils.get_coordination_client")
     def test_empty_member_is_ok(self, mock_get_redis):
@@ -429,6 +430,6 @@ class TestSseHeartbeat:
     @patch("utils.sse_utils.get_coordination_client")
     def test_redis_exception_is_ok(self, mock_get_redis):
         bad_redis = MagicMock()
-        bad_redis.zscore.side_effect = Exception("Redis down")
+        bad_redis.pipeline.return_value.execute.side_effect = Exception("Redis down")
         mock_get_redis.return_value = bad_redis
         assert sse_heartbeat("member-1") is True

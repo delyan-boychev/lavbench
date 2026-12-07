@@ -59,12 +59,14 @@ class _FakeRedis:
 
     # ── Sorted sets ───────────────────────────────────────────────────
 
-    def zadd(self, key: str, mapping: dict[str, float]) -> int:
+    def zadd(self, key: str, mapping: dict[str, float], xx: bool = False) -> int:
         if key not in self._sorted_sets:
             self._sorted_sets[key] = {}
         ss = self._sorted_sets[key]
         n = 0
         for member, score in mapping.items():
+            if xx and member not in ss:
+                continue
             if member not in ss:
                 n += 1
             ss[member] = score
@@ -218,11 +220,19 @@ class _FakePipeline:
         self._commands.append(("expire", (key, seconds), {}))
         return self
 
+    def zscore(self, key: str, member: str) -> _FakePipeline:
+        self._commands.append(("zscore", (key, member), {}))
+        return self
+
+    def zadd(self, key: str, mapping: dict[str, float], xx: bool = False) -> _FakePipeline:
+        self._commands.append(("zadd", (key, mapping), {"xx": xx}))
+        return self
+
     def execute(self) -> list[Any]:
         results = []
-        for cmd, args, _kwargs in self._commands:
+        for cmd, args, kwargs in self._commands:
             method = getattr(self._redis, cmd)
-            results.append(method(*args))
+            results.append(method(*args, **kwargs))
         return results
 
 

@@ -130,12 +130,14 @@ def sse_heartbeat(member: str, user_id: Any = None) -> bool:
         if not r:
             return True
         now = time.time()
-        if r.zscore(_CONNECTIONS_KEY, member) is None:
-            return False
-        r.zadd(_CONNECTIONS_KEY, {member: now})
+        # One round trip per beat of every open stream
+        pipe = r.pipeline(transaction=False)
+        pipe.zscore(_CONNECTIONS_KEY, member)
+        # XX refreshes the member only while it is listed, so an evicted one stays out
+        pipe.zadd(_CONNECTIONS_KEY, {member: now}, xx=True)
         if user_id is not None:
-            r.zadd(f"sse:user:{user_id}", {member: now})
-        return True
+            pipe.zadd(f"sse:user:{user_id}", {member: now})
+        return pipe.execute()[0] is not None
     except Exception:
         return True
 
