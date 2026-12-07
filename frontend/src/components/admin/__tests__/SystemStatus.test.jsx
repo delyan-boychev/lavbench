@@ -60,6 +60,9 @@ describe('SystemStatus', () => {
     expect(screen.getByText('Platform failures (15 min)').nextElementSibling).toHaveTextContent(
       '1',
     );
+    // Submissions whose files are still being collected, and how long the oldest has waited
+    expect(screen.getByText('Collecting files').nextElementSibling).toHaveTextContent('4');
+    expect(screen.getByText('Oldest collecting').nextElementSibling).toHaveTextContent('1 min');
   });
 
   it('gives the jury symptoms only, from the jury route', async () => {

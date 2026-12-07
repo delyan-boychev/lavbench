@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import TaskService from '../services/TaskService';
 import { requireOk, retryUnlessClientError } from '../services/apiResult';
 
@@ -19,9 +19,16 @@ export function ownListPollMs(failures = 0) {
   return Math.min(base * 2 ** failures, OWN_LIST_POLL_BACKOFF_CAP_MS);
 }
 
+const ACTIVE_STATUSES = new Set(['received', 'queued', 'running']);
+
 /** @param {{ status?: string } | null | undefined} submission */
 export function isActiveSubmission(submission) {
-  return submission?.status === 'queued' || submission?.status === 'running';
+  return ACTIVE_STATUSES.has(submission?.status ?? '');
+}
+
+/** @param {{ items?: any[] } | undefined} data */
+function activeCount(data) {
+  return data?.items?.filter(isActiveSubmission).length ?? 0;
 }
 
 /**
@@ -35,7 +42,8 @@ export function isSubmissionsLocked(error) {
 
 /**
  * The signed-in competitor's own submissions for a task. The page polls every 15-30 s
- * while any of its submissions is queued or running, and stops once all are finished.
+ * while any of its submissions is received, queued or running, and stops once all are
+ * finished.
  * @param {string | undefined} taskId
  * @param {number} [page]
  * @param {number} [perPage]
@@ -45,14 +53,20 @@ export function useSubmissionsQuery(taskId, page = 1, perPage = 10, options = {}
   const { enabled = true } = options;
   // TanStack resets its failure count at every new fetch, so the backoff keeps its own
   const failures = useRef(0);
+  const queryClient = useQueryClient();
+  const queryKey = ['submissions', taskId, page, perPage];
   return useQuery({
-    queryKey: ['submissions', taskId, page, perPage],
+    queryKey,
     // The thrown ApiRequestError keeps the response code and message
     queryFn: () =>
       TaskService.getSubmissions(taskId, page, perPage)
         .then(requireOk)
         .then((res) => {
           failures.current = 0;
+          // A run that ended may have given its run back: a refused file or a platform failure
+          if (activeCount(res.data) < activeCount(queryClient.getQueryData(queryKey))) {
+            queryClient.invalidateQueries({ queryKey: ['my-status'] });
+          }
           return res.data;
         })
         .catch((error) => {

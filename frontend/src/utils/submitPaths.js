@@ -10,11 +10,16 @@ export function submitPaths(task, row = null) {
 }
 
 /**
- * The toast after a submit: a run already submitted from JupyterLab is replayed, not queued.
- * @param {{ res?: { headers?: Headers } } | null | undefined} result
+ * The toast after a submit: a run already submitted from JupyterLab is replayed, and a
+ * workspace file submission is received while LavBench collects its files.
+ * @param {{ res?: { headers?: Headers }, data?: { status?: string } } | null | undefined} result
  * @returns {string}
  */
 export function submittedToastKey(result) {
-  const replayed = result?.res?.headers?.get?.('Idempotent-Replayed') === 'true';
-  return replayed ? 'challenge.already_submitted' : 'challenge.submission_queued';
+  if (result?.res?.headers?.get?.('Idempotent-Replayed') === 'true') {
+    return 'challenge.already_submitted';
+  }
+  return result?.data?.status === 'received'
+    ? 'challenge.submission_received'
+    : 'challenge.submission_queued';
 }

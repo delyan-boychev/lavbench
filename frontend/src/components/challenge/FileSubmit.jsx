@@ -60,10 +60,10 @@ function FilePick({ name, accept, file, onPick, disabled }) {
 }
 
 /**
- * The student's submit card for a file task. In a workspace round Submit reads
- * submission.parquet and solution.ipynb from the workspace, and the two files can be uploaded
- * only while the admin allows the emergency upload; without workspaces uploading them is the
- * way to submit. The server's `submit_paths` says which of the two are offered.
+ * The student's submit card for a file task. In a workspace round Submit hands LavBench the
+ * run Run and submit last prepared, whose files LavBench then collects, and the two files can
+ * be uploaded only while the admin allows the emergency upload; without workspaces uploading
+ * them is the way to submit. The server's `submit_paths` says which of the two are offered.
  * @param {{ task: any, challenge: any, taskRow?: any }} props `taskRow` is the task's my-status
  */
 export default function FileSubmit({ task, challenge, taskRow = null }) {
@@ -145,7 +145,7 @@ export default function FileSubmit({ task, challenge, taskRow = null }) {
           className="self-start"
         >
           {submitFromWorkspace.isPending
-            ? t('challenge.file_submit.reading')
+            ? t('challenge.submitting')
             : t('challenge.file_submit.submit')}
         </Button>
       )}

@@ -31,6 +31,8 @@ const SUBMISSIONS = {
   queued: 37,
   running: 8,
   oldest_queued_seconds: 840,
+  received: 4,
+  oldest_received_seconds: 95,
   completed_last_15m: 52,
   failed_last_15m: 3,
   failed_infra_last_15m: 1,

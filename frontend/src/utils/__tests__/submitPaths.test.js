@@ -20,4 +20,9 @@ describe('submittedToastKey', () => {
     expect(submittedToastKey(answer({}))).toBe('challenge.submission_queued');
     expect(submittedToastKey(null)).toBe('challenge.submission_queued');
   });
+
+  it('says a workspace file submission is received while its files are collected', () => {
+    const received = { res: { headers: new Headers() }, data: { status: 'received' } };
+    expect(submittedToastKey(received)).toBe('challenge.submission_received');
+  });
 });
