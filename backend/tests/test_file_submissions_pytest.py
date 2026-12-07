@@ -1841,7 +1841,7 @@ def test_a_prepared_notebook_without_code_is_refused(
     url = f"/api/tasks/{notebook_task.id}/submit-workspace"
     body = {"run_id": RUN_ID}
     response = _post(client, csrf_headers(tokens.competitor), url, body)
-    assert (response.status_code, response.get_json()["code"]) == (422, "ERR_NOTEBOOK_NO_CODE")
+    assert (response.status_code, response.get_json()["code"]) == (400, "ERR_NO_CODE_CELLS")
 
 
 def test_a_notebook_over_the_cell_limit_names_the_limit(

@@ -116,10 +116,7 @@ DEFAULT_ERROR_MESSAGES = {
     "ERR_INVALID_METRIC_NAME": "Invalid metric name.",
     "ERR_INVALID_METRIC_CONFIG": "Invalid metrics configuration.",
     "ERR_INVALID_SELECTED_CELLS": "Each selected cell must be an object with id, type, and source.",
-    "ERR_NO_CODE_CELLS": (
-        "No code cells to submit: solution.ipynb must hold the code that made your result, "
-        "with at least one code cell selected."
-    ),
+    "ERR_NO_CODE_CELLS": "The notebook has no code cells to submit.",
     "ERR_POINTS_INVALID": "Points must be a number with at most 2 decimal places.",
     "ERR_POINTS_OUT_OF_BOUNDS": "Points must be between 0 and 100.",
     "ERR_INVALID_STAGE_ID": "Invalid stage_id for this challenge.",
@@ -253,7 +250,6 @@ DEFAULT_ERROR_MESSAGES = {
         "or press Run and submit again."
     ),
     "ERR_WORKSPACE_TASK_UNKNOWN": "This folder is not a task of your competition in this workspace.",
-    "ERR_NOTEBOOK_NO_CODE": "solution.ipynb has no code cells to submit.",
     "ERR_NANOCOLAB_SIGNATURE_INVALID": "The request is not signed by nanoColab, or too old.",
     "ERR_SUBMISSION_NOT_PREPARED": (
         "Your prepared files changed or were not made by the Run and submit button. "

@@ -185,7 +185,7 @@
     "ERR_INVALID_REQUEST_BODY": "Request must be JSON",
     "ERR_PAYLOAD_TOO_LARGE": "Request payload too large",
     "ERR_INVALID_SELECTED_CELLS": "Each selected cell must be an object with id, type, and source.",
-    "ERR_NO_CODE_CELLS": "No code cells to submit: solution.ipynb must hold the code that made your result, with at least one code cell selected.",
+    "ERR_NO_CODE_CELLS": "The notebook has no code cells to submit.",
     "ERR_INVALID_STAGE_ID": "Invalid stage_id for this challenge.",
     "ERR_INVALID_STATUS": "Invalid status value.",
     "ERR_INVALID_UPLOAD_FORMAT": "Only ZIP files uploaded as multipart/form-data are supported.",
@@ -322,7 +322,6 @@
     "ERR_TASK_SCORING_LOCKED": "Scoring cannot change after competitors have submitted. {{reason}}",
     "ERR_WORKSPACE_NOTEBOOK_CHANGED": "Your prepared files changed since this run. Review them again, or press Run and submit again.",
     "ERR_WORKSPACE_TASK_UNKNOWN": "This folder is not a task of your competition in this workspace.",
-    "ERR_NOTEBOOK_NO_CODE": "solution.ipynb has no code cells to submit.",
     "ERR_NANOCOLAB_SIGNATURE_INVALID": "The request is not signed by nanoColab, or too old.",
     "ERR_SUBMISSION_NOT_PREPARED": "Your prepared files changed or were not made by the Run and submit button. Press it again, then Submit.",
     "ERR_EMERGENCY_NOT_APPLICABLE": "Emergency upload does not apply to this task: it has no workspace to fall back from."

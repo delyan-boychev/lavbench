@@ -230,7 +230,7 @@ describe('FileSubmit', () => {
 
   it('shows an upload refusal under the upload button', async () => {
     TaskService.submitFile.mockResolvedValue(
-      result(400, { code: 'ERR_NO_CODE_CELLS', error: 'No code cells to submit.' }),
+      result(400, { code: 'ERR_NO_CODE_CELLS', error: 'The notebook has no code cells to submit.' }),
     );
     renderWithProviders(
       <FileSubmit task={{ ...task, submit_paths: ['upload'] }} challenge={challenge} />,

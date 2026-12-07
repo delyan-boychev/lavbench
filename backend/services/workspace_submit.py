@@ -120,10 +120,9 @@ def _submit_notebook_task(
     if not isinstance(loaded, WorkspaceNotebook):
         return loaded
     chosen = [cell for cell in notebook_cells(loaded.notebook) if cell["type"] == "code"]
-    if not chosen:
-        return err("ERR_NOTEBOOK_NO_CODE", 422)
     try:
-        cells = SelectedCellsSchema(selected_cells=chosen).selected_cells
+        # None at all is create_submission's refusal, the same on every path
+        cells = SelectedCellsSchema(selected_cells=chosen).selected_cells if chosen else []
     except ValidationError as exc:
         # Too many cells or characters: the limit in words JupyterLab can show as they are
         problem = schema_error(exc)
