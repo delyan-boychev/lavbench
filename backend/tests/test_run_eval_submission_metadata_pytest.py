@@ -417,4 +417,6 @@ class TestFileModeRunner:
         result = sr.run_notebook_submission(None, "sub_file_2", metadata)
         assert result == "Submission has no code cells to execute."
         self._assert_nothing_ran()
-        report.assert_not_called()
+        # The claimed run ends now as a platform failure instead of waiting for the watchdog
+        final = report.call_args.kwargs
+        assert (final["status"], final["detailed_status"]) == ("failed", sr.INFRA_FAILURE)

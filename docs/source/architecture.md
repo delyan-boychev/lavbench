@@ -264,7 +264,8 @@ raises `StdinNotImplementedError`, as in any headless run.
   for review; a notebook submission without cells is refused when it is sent
   (`ERR_INVALID_SELECTED_CELLS`). The worker fetches the cells, with the task's folder, from
   `GET /api/worker/submission-run-content/<id>` (`cells` and `folder`); when that fetch fails
-  after the claim, the worker ends the run as `failed_infra` at once.
+  after the claim, or returns no cells or no valid folder, the worker ends the run as
+  `failed_infra` at once.
 - **The log.** Each cell starts with `--- Cell N of M ---`, and its output (stream text, plain text
   results, `[image/png output]` for rich ones, tracebacks without colour codes) follows as it
   arrives, up to 2,000 lines per cell. A failing cell ends the run with `Error in cell N of M

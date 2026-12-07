@@ -413,6 +413,10 @@ def run_notebook_submission(
         content = fetch_submission_run_content(metadata)
     except Exception as e:
         logger.exception("Failed to fetch run content for submission %s", submission_id)
+        content, problem = None, f"Failed to fetch submission run content: {e}"
+    else:
+        problem = "Submission has no code cells to execute."
+    if content is None:
         # The claim made the run running, so it must end now, not at the watchdog's limit
         report_status_to_server(
             metadata=metadata,
@@ -420,9 +424,7 @@ def run_notebook_submission(
             detailed_status=INFRA_FAILURE,
             logs="[PLATFORM] The run's code could not be read from the server.",
         )
-        return f"Failed to fetch submission run content: {e}"
-    if content is None:
-        return "Submission has no code cells to execute."
+        return problem
     execution: dict[str, Any] = {key: metadata.get(key) for key in EXECUTION_KEYS}
     task = MockModel(
         id=metadata.get("task_id"),

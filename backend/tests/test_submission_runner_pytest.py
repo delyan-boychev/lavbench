@@ -786,6 +786,7 @@ class TestNothingToRun:
         from tasks.task_modules.submission_runner import run_notebook_submission
 
         sandbox = mocker.patch("tasks.task_modules.submission_runner.run_sandbox")
+        report = mocker.patch("tasks.task_modules.submission_runner.report_status_to_server")
         metadata = {
             "task_id": 1,
             "time_limit": 30,
@@ -796,6 +797,7 @@ class TestNothingToRun:
         result = run_notebook_submission(None, "sub_empty", metadata)
         assert result == "Submission has no code cells to execute."
         sandbox.assert_not_called()
+        assert report.call_args.kwargs["detailed_status"] == "failed_infra"
 
 
 class TestEvaluationEngineImport:
