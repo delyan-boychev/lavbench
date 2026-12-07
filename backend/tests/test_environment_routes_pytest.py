@@ -1877,6 +1877,40 @@ def test_jury_sees_aliases_while_double_blind(
     assert sample_competitor.alias_id in {row["alias"] for row in rows}
 
 
+def test_the_workspace_list_is_ordered_by_what_each_viewer_is_shown(
+    client,
+    fake,
+    queued,
+    db_session,
+    sample_challenge,
+    stage,
+    task,
+    tokens,
+    auth_headers,
+    jury_token,
+):
+    # Usernames and aliases sort the opposite way, so one order cannot serve both views
+    for username, alias in (("comp_aaa", "zz-last"), ("comp_zzz", "aa-first")):
+        db_session.add(
+            User(
+                username=username,
+                password_hash="x",
+                role="competitor",
+                alias_id=alias,
+                challenge_id=sample_challenge.id,
+            )
+        )
+    db_session.commit()
+    env_id = _ready_environment(client, auth_headers(tokens.admin), sample_challenge, stage)
+    url = f"/api/challenges/{sample_challenge.id}/environments/{env_id}/workspaces"
+    admin_rows = client.get(url, headers=auth_headers(tokens.admin)).get_json()["workspaces"]
+    usernames = [row["username"] for row in admin_rows]
+    assert usernames == sorted(usernames)
+    jury_rows = client.get(url, headers=auth_headers(jury_token)).get_json()["workspaces"]
+    aliases = [row["alias"] for row in jury_rows]
+    assert aliases == sorted(aliases)
+
+
 def test_launch_errors(
     client,
     fake,

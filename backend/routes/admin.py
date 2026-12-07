@@ -22,7 +22,7 @@ from typing import Any, Literal, cast
 from flask import Blueprint, request
 from flask import Response as FlaskResponse
 from spectree import Response
-from sqlalchemy import or_
+from sqlalchemy import case, or_
 from sqlalchemy.orm import contains_eager
 from werkzeug.security import generate_password_hash
 
@@ -267,6 +267,18 @@ def get_users() -> dict[str, Any] | tuple[FlaskResponse, int]:
             query = query.filter_by(role=role_filter)
         if challenge_id_filter is not None:
             query = query.filter_by(challenge_id=challenge_id_filter)
+
+    # One fixed order by what the viewer is shown: the alias where the jury judges by alias,
+    # else the username; an unordered page could pair a row before and after the start
+    alias_ids = [
+        cid
+        for cid, challenge in challenge_cache.items()
+        if requester_role == "jury" and jury_sees_alias(challenge)
+    ]
+    shown = User.username
+    if alias_ids:
+        shown = case((User.challenge_id.in_(alias_ids), User.alias_id), else_=User.username)
+    query = query.order_by(shown)
 
     if not search_term:
         pagination = query.paginate(page=page, per_page=per_page, error_out=False)
