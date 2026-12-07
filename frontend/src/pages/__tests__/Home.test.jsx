@@ -126,7 +126,7 @@ describe('Home Page', () => {
     expect(screen.queryByTestId('empty-state')).not.toBeInTheDocument();
   });
 
-  it('shows the workspace card above the task for competitors only', () => {
+  it('shows the workspace card, then the submit card, above the task for competitors', () => {
     const mockTask = { id: 10, title: 'Task 1' };
     useApp.mockReturnValue({
       selectedChallenge: { id: 1, title: 'Challenge', tasks: [mockTask] },
@@ -136,10 +136,11 @@ describe('Home Page', () => {
     });
 
     const { unmount } = render(<Home />);
-    const card = screen.getByTestId('workspace-card');
-    expect(card.compareDocumentPosition(screen.getByTestId('task-detail'))).toBe(
-      Node.DOCUMENT_POSITION_FOLLOWING,
+    const order = ['workspace-card', 'notebook-submit', 'task-detail'].map((id) =>
+      screen.getByTestId(id),
     );
+    expect(order[0].compareDocumentPosition(order[1])).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(order[1].compareDocumentPosition(order[2])).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     unmount();
 
     useAuth.mockReturnValue({ currentUser: { role: 'jury' } });
