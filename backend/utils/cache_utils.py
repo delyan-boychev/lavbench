@@ -152,17 +152,30 @@ def record_attempt_claimed(attempt_id: Any) -> None:
         r.set(attempt_claimed_key(attempt_id), str(redis_time(r)), ex=ATTEMPT_CLAIMED_TTL_SECONDS)
 
 
-def count_score_resend(submission_id: Any) -> int:
-    """Count one more re-send of a submission's score job; raises when Redis cannot answer."""
+def _score_resends_key(submission_id: Any) -> str:
+    return f"score:resends:{submission_id}"
+
+
+def score_resends(submission_id: Any) -> int:
+    """How often a submission's score job was sent again; raises when Redis cannot answer."""
     r = get_coordination_client()
     if r is None:
         raise LockUnavailableError("coordination")
-    key = f"score:resends:{submission_id}"
-    pipe = r.pipeline(transaction=True)
-    pipe.incr(key)
-    pipe.expire(key, ATTEMPT_CLAIMED_TTL_SECONDS)
-    count, _ = pipe.execute()
-    return int(count)
+    return int(r.get(_score_resends_key(submission_id)) or 0)
+
+
+def count_score_resend(submission_id: Any) -> None:
+    """Count one more re-send of a submission's score job."""
+    r = get_coordination_client()
+    if r is None:
+        return
+    try:
+        pipe = r.pipeline(transaction=True)
+        pipe.incr(_score_resends_key(submission_id))
+        pipe.expire(_score_resends_key(submission_id), ATTEMPT_CLAIMED_TTL_SECONDS)
+        pipe.execute()
+    except Exception as e:
+        logger.warning("Could not count the re-send of submission %s: %s", submission_id, e)
 
 
 def broker_message_ids(queue_names: Iterable[str]) -> set[str]:

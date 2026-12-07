@@ -617,7 +617,7 @@ def watchdog_stuck_submissions() -> dict[str, Any]:
         now = utcnow()
         # (id, status read, attempt, challenge, is_baseline, reason); failed after the scan
         overdue: list[tuple[Any, str, str | None, Any, bool, str]] = []
-        # Score jobs among them, which are sent again before they fail
+        # Score jobs whose message was lost, which are sent again before they fail
         rescorable: set[Any] = set()
         # Chain() streams both queries lazily (yield_per) without materializing
         for sub in chain(timed_out_candidates, running_candidates):
@@ -629,7 +629,9 @@ def watchdog_stuck_submissions() -> dict[str, Any]:
                 if score_reason is None:
                     continue
                 reason = score_reason
-                rescorable.add(sub.id)
+                # A job that ran past its hard limit would only do so again, so it ends now
+                if sub.id in lost:
+                    rescorable.add(sub.id)
             elif sub.executed_at and sub.time_limit_snapshot is None:
                 # Dispatch records the limit on every run, so its absence is a platform bug
                 logger.error("Watchdog: running submission %s has no time limit snapshot", sub.id)

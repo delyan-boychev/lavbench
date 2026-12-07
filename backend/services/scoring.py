@@ -54,6 +54,7 @@ from utils.cache_utils import (
     invalidate_leaderboard_cache,
     mark_attempt_ended,
     record_attempt_claimed,
+    score_resends,
 )
 from utils.dates import utcnow
 from utils.error_utils import format_size
@@ -68,7 +69,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _ATTEMPT_RE = re.compile(r"^[a-z]+_(\d{16})_")
-# Re-sends of a lost or overdue score job before the run fails as a platform failure
+# Re-sends of a lost score job before the run fails as a platform failure
 MAX_SCORE_RESENDS = 2
 # Labels kept per scoring process, keyed by their sha256, so a burst re-reads none
 _LABELS_CACHE_SIZE = 4
@@ -129,18 +130,21 @@ def send_score_job(submission: Submission) -> str | None:
 
 
 def resend_score_job(submission_id: Any, attempt_id: str | None, status: str, why: str) -> bool:
-    """Send a lost or overdue score job again under a new attempt, MAX_SCORE_RESENDS times.
+    """Send a lost score job again under a new attempt, MAX_SCORE_RESENDS times.
 
     Scoring is deterministic and the file stays on the server, so the run is scored again
-    instead of failing. False when it has no stored file, used its re-sends or moved on.
+    instead of failing. False when it has no stored file, used its re-sends, moved on or
+    Redis cannot count them; the caller then ends the run.
     """
     submission = db.session.get(Submission, submission_id)
     path = submission.artifact_path if submission is not None else None
-    if (
-        not path
-        or not os.path.isfile(path)
-        or count_score_resend(submission_id) > MAX_SCORE_RESENDS
-    ):
+    if not path or not os.path.isfile(path):
+        return False
+    try:
+        if score_resends(submission_id) >= MAX_SCORE_RESENDS:
+            return False
+    except Exception as e:
+        logger.warning("Could not read the re-sends of submission %s: %s", submission_id, e)
         return False
     new_attempt = new_attempt_id("score", submission_id)
     if not transition(
@@ -155,6 +159,7 @@ def resend_score_job(submission_id: Any, attempt_id: str | None, status: str, wh
     submission = _row(submission_id)
     submission.logs = _with_line(submission.logs, f"[WATCHDOG] Scoring sent again: {why}.")
     db.session.commit()
+    count_score_resend(submission_id)
     mark_attempt_ended(attempt_id)
     problem = send_score_job(submission)
     if problem is not None:

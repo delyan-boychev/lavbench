@@ -8,9 +8,14 @@ from unittest.mock import patch
 import pytest
 
 from models import Challenge, Submission, Task, User, db
-from services.scoring import MAX_SCORE_RESENDS, score_time_limits
+from services.scoring import MAX_SCORE_RESENDS, resend_score_job, score_time_limits
 from tasks import CLAIM_OVERRUN_SECONDS, LOST_MESSAGE_CHECK_SECONDS, watchdog_stuck_submissions
-from utils.cache_utils import attempt_claimed_key, get_coordination_client, record_attempt_claimed
+from utils.cache_utils import (
+    attempt_claimed_key,
+    get_coordination_client,
+    record_attempt_claimed,
+    score_resends,
+)
 from utils.dates import utcnow
 from utils.metadata import HANDOFF_SECONDS
 
@@ -440,14 +445,10 @@ class TestWatchdogStuckSubmissions:
         sub.artifact_path = str(path)
         db.session.commit()
 
-    @pytest.mark.parametrize("claimed", [False, True])
-    def test_a_lost_or_overdue_score_job_with_its_file_is_sent_again(self, tmp_path, claimed):
+    def test_a_lost_score_job_with_its_file_is_sent_again(self, tmp_path):
         sub = self._score_row()
         self._stored(sub, tmp_path)
         old_attempt = sub.celery_task_id
-        if claimed:
-            _soft, hard = score_time_limits(self.task)
-            self._claim(sub, hard + CLAIM_OVERRUN_SECONDS + 60)
         with patch("tasks.score_submission.apply_async") as scored:
             result = watchdog_stuck_submissions()
         assert (result["timed_out"], result["rescored"]) == (0, 1)
@@ -456,6 +457,39 @@ class TestWatchdogStuckSubmissions:
         assert resent.celery_task_id != old_attempt
         assert scored.call_args.kwargs["task_id"] == resent.celery_task_id
         assert "Scoring sent again" in resent.logs
+        assert score_resends(sub.id) == 1
+
+    def test_a_score_job_past_its_hard_limit_ends_instead_of_running_again(self, tmp_path):
+        sub = self._score_row()
+        self._stored(sub, tmp_path)
+        _soft, hard = score_time_limits(self.task)
+        self._claim(sub, hard + CLAIM_OVERRUN_SECONDS + 60)
+        with patch("tasks.score_submission.apply_async") as scored:
+            result = watchdog_stuck_submissions()
+        assert (result["timed_out"], result["rescored"]) == (1, 0)
+        scored.assert_not_called()
+        ended = self._reload(sub)
+        assert (ended.status, ended.detailed_status) == ("failed", "failed_infra")
+
+    def test_a_lost_score_job_ends_when_redis_cannot_count_its_resends(self, tmp_path):
+        sub = self._score_row()
+        self._stored(sub, tmp_path)
+        with (
+            patch("services.scoring.score_resends", side_effect=ConnectionError("down")),
+            patch("tasks.score_submission.apply_async") as scored,
+        ):
+            assert watchdog_stuck_submissions()["timed_out"] == 1
+        scored.assert_not_called()
+        ended = self._reload(sub)
+        assert (ended.status, ended.detailed_status) == ("failed", "failed_infra")
+
+    def test_a_resend_that_finds_the_run_moved_on_uses_no_resend(self, tmp_path):
+        sub = self._score_row()
+        self._stored(sub, tmp_path)
+        with patch("tasks.score_submission.apply_async") as scored:
+            assert not resend_score_job(sub.id, sub.celery_task_id, "queued", "test")
+        scored.assert_not_called()
+        assert score_resends(sub.id) == 0
 
     def test_a_score_job_that_used_its_resends_fails(self, tmp_path):
         sub = self._score_row()
