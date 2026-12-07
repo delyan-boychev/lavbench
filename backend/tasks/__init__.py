@@ -824,11 +824,7 @@ def _lost_messages() -> set[Any]:
     failed delivery, a crash before the send) ends the run instead of leaving it queued.
     """
     from services.scoring import attempt_sent_at
-    from utils.cache_utils import (
-        attempt_claimed_key,
-        broker_message_ids,
-        get_coordination_client,
-    )
+    from utils.cache_utils import broker_message_ids, get_coordination_client
 
     cutoff = utcnow() - timedelta(seconds=LOST_MESSAGE_CHECK_SECONDS)
     rows = (
@@ -850,23 +846,34 @@ def _lost_messages() -> set[Any]:
     r = get_coordination_client()
     if not sent or r is None:
         return unsent
+    queues = (*EVALUATION_QUEUES, SCORE_QUEUE)
     try:
-        pipe = r.pipeline(transaction=False)
-        for _sid, attempt in sent:
-            pipe.exists(attempt_claimed_key(attempt))
-        claimed = pipe.execute()
-        suspects = [
-            (sid, attempt)
-            for (sid, attempt), is_claimed in zip(sent, claimed, strict=True)
-            if not is_claimed
-        ]
-        if not suspects:
-            return unsent
-        in_broker = broker_message_ids((*EVALUATION_QUEUES, SCORE_QUEUE))
+        suspects = _unclaimed(r, sent)
+        if suspects:
+            in_broker = broker_message_ids(queues)
+            suspects = [(sid, a) for sid, a in suspects if a not in in_broker]
+        if suspects:
+            # Kombu moves a message from its queue to the unacknowledged hash in two steps, so
+            # one being taken can be in neither: look again, then at its claim
+            in_broker = broker_message_ids(queues)
+            suspects = _unclaimed(r, [(sid, a) for sid, a in suspects if a not in in_broker])
     except Exception as e:
         logger.warning("Watchdog: could not check queued messages: %s", e)
         return unsent
-    return unsent | {sid for sid, attempt in suspects if attempt not in in_broker}
+    return unsent | {sid for sid, _attempt in suspects}
+
+
+def _unclaimed(r: Any, runs: list[tuple[Any, str]]) -> list[tuple[Any, str]]:
+    """The (submission, attempt) pairs whose attempt no worker has claimed, in one round trip."""
+    from utils.cache_utils import attempt_claimed_key
+
+    if not runs:
+        return []
+    pipe = r.pipeline(transaction=False)
+    for _sid, attempt in runs:
+        pipe.exists(attempt_claimed_key(attempt))
+    claimed = pipe.execute()
+    return [run for run, is_claimed in zip(runs, claimed, strict=True) if not is_claimed]
 
 
 def _claimed_at(attempt_id: str | None) -> float | None:

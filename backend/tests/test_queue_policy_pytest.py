@@ -243,6 +243,25 @@ class TestNoRefusalForLoad:
         assert (lost.status, lost.detailed_status) == ("failed", "failed_infra")
         assert "lost" in lost.logs
 
+    def test_a_message_being_taken_is_not_lost(
+        self, task, sample_competitor, watchdog, redis_flush, monkeypatch
+    ):
+        import tasks
+
+        taken = _row(
+            sample_competitor,
+            task,
+            status="queued",
+            created_at=utcnow() - timedelta(seconds=tasks.LOST_MESSAGE_CHECK_SECONDS + 60),
+            celery_task_id="attempt-in-transit",
+        )
+        # Between its queue and the unacknowledged hash at the first look, reserved at the next
+        looks = iter([set(), {"attempt-in-transit"}])
+        monkeypatch.setattr("utils.cache_utils.broker_message_ids", lambda _queues: next(looks))
+        watchdog()
+        db.session.refresh(taken)
+        assert taken.status == "queued"
+
     def test_the_broker_scan_reads_queued_and_unacknowledged_messages(self, redis_flush):
         import json
 
