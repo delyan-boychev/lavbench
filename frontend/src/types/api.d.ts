@@ -394,7 +394,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Authenticate a user and receive a session cookie. Password must be sent as plaintext; the server hashes it. Sets httpOnly cookie `auth_token` on success. Only failures count: 5 for one username from one address in 60 seconds lock that pair, and 100 from one address in 10 minutes lock the address for wrong passwords only (429 with Retry-After); a correct password still logs in from a locked address. */
+        /** Authenticate a user and receive a session cookie. Password must be sent as plaintext; the server hashes it. Sets httpOnly cookie `auth_token` on success. Only failures count, and a locked login gets 429 with Retry-After before any hash: 10 failures for one username from any address in 10 minutes lock it for 5 minutes, and 500 from one address in 10 minutes lock the address until they leave the window. */
         post: operations["post__api_auth_login"];
         delete?: never;
         options?: never;
