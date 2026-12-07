@@ -1029,18 +1029,25 @@ def new_environment(owner: Owner) -> Environment:
 
 
 def apply_workspace_setting(challenge: Challenge, actor_id: Any = None) -> None:
-    """Derive every unpublished environment of the competition from its setting, then sync."""
+    """Derive every unpublished environment of the competition from its setting, clear the
+    emergency switches of the owners left without workspaces, then sync."""
+    from services.submission_service import clear_emergency_uploads
+
     setting = challenge.workspace_setting
     owners = workspace_owners(challenge)
     if owners[0].stage is not None:
         _retire_competition_environment(challenge)
     to_sync = []
+    without_workspaces: set[Any] = set()
     for owner in owners:
         env = owner.environment(for_update=True) or new_environment(owner)
         if not env.is_published:
             _derive(env, owner, setting, actor_id)
+        if not env.enabled:
+            without_workspaces.add(owner.stage.id if owner.stage else None)
         if needs_sync(env):
             to_sync.append(env)
+    clear_emergency_uploads(challenge, without_workspaces, actor_id)
     db.session.commit()
     for env in to_sync:
         enqueue_sync(env.id)

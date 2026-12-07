@@ -262,6 +262,28 @@ def test_new_stages_inherit_the_setting_and_follow_its_edits(
     assert not any(env.enabled for env in Environment.query.all())
 
 
+def test_turning_workspaces_off_clears_every_emergency_switch(
+    client, fake, queued, db_session, sample_challenge, stage, task, tokens, auth_headers
+):
+    admin = auth_headers(tokens.admin)
+    assert _set_workspace(client, admin, sample_challenge).status_code == 200
+    switch = f"/api/tasks/{task.id}/emergency-upload"
+    on = client.put(switch, json={"enabled": True, "reason": "Outage"}, headers=admin)
+    assert on.status_code == 200, on.get_json()
+    assert _set_workspace(client, admin, sample_challenge, enabled=False).status_code == 200
+    db_session.expire_all()
+    # Otherwise the next workspace round would take uploads with no fresh reason
+    assert db_session.get(Task, task.id).emergency_upload_enabled is False
+    cleared = AuditLog.query.filter_by(action_type="emergency_upload", target_id=task.id)
+    assert [entry.reason for entry in cleared.order_by(AuditLog.id)] == [
+        "Outage",
+        "Workspaces turned off",
+    ]
+    assert _set_workspace(client, admin, sample_challenge).status_code == 200
+    db_session.expire_all()
+    assert db_session.get(Task, task.id).emergency_upload_enabled is False
+
+
 def test_published_stages_keep_their_settings_while_others_follow(
     client, fake, queued, db_session, sample_challenge, stage, task, tokens, auth_headers
 ):

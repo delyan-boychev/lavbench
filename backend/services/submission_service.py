@@ -609,6 +609,32 @@ def submit_paths(task: Task, env: Environment | None, role: str) -> list[str]:
     return [WORKSPACE_PATH]
 
 
+def clear_emergency_uploads(challenge: Challenge, stage_ids: set[Any], actor_id: Any) -> None:
+    """Turn off, audited, the emergency upload of the competition's tasks in the given stages
+    (None: the competition without stages), whose environments have no workspaces.
+
+    A switch left on would reopen uploads in a later workspace round with no fresh reason.
+    The caller commits.
+    """
+    from services.audit_service import log_action
+
+    if not stage_ids:
+        return
+    tasks = Task.query.filter_by(challenge_id=challenge.id, emergency_upload_enabled=True).all()
+    for task in tasks:
+        if task.stage_id not in stage_ids:
+            continue
+        task.emergency_upload_enabled = False
+        log_action(
+            admin_id=actor_id,
+            action_type="emergency_upload",
+            target_type="task",
+            target_id=task.id,
+            details={"enabled": False, "challenge_id": str(challenge.id)},
+            reason="Workspaces turned off",
+        )
+
+
 # ── Queue positions ──
 QUEUE_POSITIONS_KEY = "queue_positions"
 QUEUE_POSITIONS_SECONDS = 5
