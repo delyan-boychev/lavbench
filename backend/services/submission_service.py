@@ -472,12 +472,7 @@ def create_submission(
     """
     if origin not in ORIGINS:
         raise ValueError(f"Unknown submission origin {origin!r}")
-    from utils.cache_utils import (
-        LockUnavailableError,
-        cache_lock,
-        clear_attempt_pending,
-        mark_attempt_pending,
-    )
+    from utils.cache_utils import LockUnavailableError, cache_lock
     from utils.metadata import build_submission_metadata
     from utils.sse_utils import publish_queue_update
 
@@ -578,11 +573,8 @@ def create_submission(
             )
             # The dispatch-time limit and HF ZIP are read back by the watchdog and the routes
             db.session.commit()
-            # Marked before sending, so a worker's claim can never come before it
-            mark_attempt_pending(attempt_id)
             runner.dispatch(submission, metadata, priority)
     except Exception as e:
-        clear_attempt_pending(attempt_id)
         # No message was sent, so the row keeps no attempt id
         if transition(
             submission.id,

@@ -778,13 +778,14 @@ UNKNOWN_CLAIM_LIMIT = timedelta(days=1)
 
 
 def _lost_messages() -> set[Any]:
-    """Unclaimed runs sent over ten minutes ago whose message is neither pending nor in the broker.
+    """Unclaimed runs sent over ten minutes ago whose message is not in the broker.
 
     Queued runs of either step, and notebook runs whose Parquet waits for the score service.
+    After the cutoff the broker alone decides, so a message consumed without a claim (a
+    failed delivery, a crash before the send) ends the run instead of leaving it queued.
     """
     from services.scoring import attempt_sent_at
     from utils.cache_utils import (
-        EVAL_PENDING_SET,
         attempt_claimed_key,
         broker_message_ids,
         get_coordination_client,
@@ -813,13 +814,12 @@ def _lost_messages() -> set[Any]:
     try:
         pipe = r.pipeline(transaction=False)
         for _sid, attempt in sent:
-            pipe.sismember(EVAL_PENDING_SET, attempt)
             pipe.exists(attempt_claimed_key(attempt))
-        answers = pipe.execute()
+        claimed = pipe.execute()
         suspects = [
             (sid, attempt)
-            for index, (sid, attempt) in enumerate(sent)
-            if not answers[2 * index] and not answers[2 * index + 1]
+            for (sid, attempt), is_claimed in zip(sent, claimed, strict=True)
+            if not is_claimed
         ]
         if not suspects:
             return unsent

@@ -10,7 +10,7 @@ import pytest
 from models import Challenge, Submission, Task, User, db
 from services.scoring import score_time_limits
 from tasks import CLAIM_OVERRUN_SECONDS, LOST_MESSAGE_CHECK_SECONDS, watchdog_stuck_submissions
-from utils.cache_utils import attempt_claimed_key, get_coordination_client, mark_attempt_pending
+from utils.cache_utils import attempt_claimed_key, get_coordination_client
 from utils.dates import utcnow
 from utils.metadata import HANDOFF_SECONDS
 
@@ -434,12 +434,9 @@ class TestWatchdogStuckSubmissions:
         assert (ended.status, ended.detailed_status) == ("failed", "failed_infra")
         assert "scoring message was lost" in ended.logs
 
-    def test_an_unclaimed_score_job_waits_while_its_message_is_pending(self):
-        sub = self._score_row()
-        mark_attempt_pending(sub.celery_task_id)
+    def test_a_recent_unclaimed_score_job_waits(self):
         recent = self._score_row(sent_ago=60)
         assert watchdog_stuck_submissions()["timed_out"] == 0
-        assert self._reload(sub).status == "running"
         assert self._reload(recent).status == "running"
 
     def test_a_claimed_score_job_past_its_limit_fails(self):

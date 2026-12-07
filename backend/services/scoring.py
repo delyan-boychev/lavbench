@@ -49,10 +49,8 @@ from services.submission_status import (
 )
 from utils.cache_utils import (
     SCORE_QUEUE,
-    clear_attempt_pending,
     invalidate_leaderboard_cache,
     mark_attempt_ended,
-    mark_attempt_pending,
     record_attempt_claimed,
 )
 from utils.dates import utcnow
@@ -112,7 +110,6 @@ def send_score_job(submission: Submission) -> str | None:
     attempt_id = submission.celery_task_id
     soft, hard = score_time_limits(submission.task)
     try:
-        mark_attempt_pending(attempt_id)
         score_submission.apply_async(
             args=[str(submission.id)],
             queue=SCORE_QUEUE,
@@ -122,7 +119,6 @@ def send_score_job(submission: Submission) -> str | None:
             time_limit=hard,
         )
     except Exception as e:
-        clear_attempt_pending(attempt_id)
         logger.exception("Could not queue the score job of submission %s", submission.id)
         return str(e)
     return None
