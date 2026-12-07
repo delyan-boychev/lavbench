@@ -556,7 +556,7 @@ def test_hostile_parquet_is_refused_in_the_score_step_and_uses_no_run(
 def test_id_mismatch_reports_counts_only(
     client, tokens, csrf_headers, file_task, workspace, fake, enqueued
 ):
-    swapped = parquet(pd.DataFrame({"id": [1, 2, 3, 99], "prediction": [0, 1, 0, 1]}))
+    swapped = parquet(pd.DataFrame({"id": [1, 2, 3, 987654321], "prediction": [0, 1, 0, 1]}))
     _put_prepared(fake, workspace, swapped)
     headers = _student(tokens, csrf_headers)
     row = _scored(_submit(client, headers, file_task))
@@ -568,7 +568,7 @@ def test_id_mismatch_reports_counts_only(
         "unexpected_ids": 1,
         "expected_ids": 4,
     }
-    assert "99" not in row.logs
+    assert "987654321" not in row.logs
 
 
 @pytest.mark.parametrize(
