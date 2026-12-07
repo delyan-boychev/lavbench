@@ -73,7 +73,7 @@ CROWD_SIZE = 121
 WORKSPACE_WAIT_SEC = 600
 # The multipart task request takes only these; data files stream one by one after it
 FORM_FILE_FIELDS = {"baseline_notebook", "evaluator_script"}
-# The emergency task is scored by this evaluator, so staff see the hash of a real score
+# The uploaded file task is scored by this evaluator, so staff see the hash of a real score
 EVALUATOR_METRIC = "custom_accuracy"
 EVALUATOR_SOURCE = (
     f'METRIC_NAME = "{EVALUATOR_METRIC}"\n'

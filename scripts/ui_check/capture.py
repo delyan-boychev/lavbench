@@ -701,7 +701,7 @@ def scoring_scenarios() -> list[tuple]:
                 {},
             )
         )
-        # The seed scores the emergency upload with a custom evaluator
+        # The seed scores the uploaded file task with a custom evaluator
         hashes = [("text", SEED["aliases"][0]), ("sub", SEED["file_submission"])]
         integrity = {"element": "[data-testid=submission-integrity]"}
         out += [
