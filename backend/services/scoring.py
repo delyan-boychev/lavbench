@@ -221,8 +221,9 @@ def receive_output(
 ) -> bool | None:
     """Copy a run's Parquet onto the upload volume and accept it (accept_executed_output).
 
-    None when the copy failed, exceeded MAX_PARQUET_FILE_BYTES or does not match
-    *expected* (size, sha256); otherwise whether this attempt still owned the run.
+    None when the copy exceeded MAX_PARQUET_FILE_BYTES or does not match *expected*
+    (size, sha256); otherwise whether this attempt still owned the run. Raises OSError when
+    the upload volume cannot take the file.
     """
     directory = incoming_dir()
     try:
@@ -230,8 +231,8 @@ def receive_output(
         try:
             with open(path, "wb") as target:
                 size, sha256 = copy_with_digest(source, target, Config.MAX_PARQUET_FILE_BYTES)
-        except (OSError, ValueError):
-            logger.exception("Could not receive the output of submission %s", submission_id)
+        except ValueError:
+            logger.warning("The output of submission %s exceeds the Parquet limit", submission_id)
             return None
         if expected != (size, sha256):
             return None

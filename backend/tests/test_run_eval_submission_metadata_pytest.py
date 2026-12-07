@@ -240,7 +240,7 @@ class TestRunEvalSubmissionMetadataMode:
         assert "custom_eval_code" not in metadata
 
     def test_metadata_mode_fails_when_run_content_fetch_fails(self, mocker, tmp_path):
-        self._setup_happy(mocker, tmp_path)
+        report = self._setup_happy(mocker, tmp_path)
         mocker.patch(
             "utils.worker_utils.fetch_submission_run_content",
             side_effect=RuntimeError("server unreachable"),
@@ -249,6 +249,10 @@ class TestRunEvalSubmissionMetadataMode:
         del metadata["user_code"]
         result = self._run(metadata)
         assert result.startswith("Failed to fetch submission run content")
+        # The claimed run ends now as a platform failure instead of waiting for the watchdog
+        final = report.call_args.kwargs
+        assert (final["status"], final["detailed_status"]) == ("failed", sr.INFRA_FAILURE)
+        sr.run_sandbox.assert_not_called()
 
     def test_fallback_key_written_when_report_fails(self, mocker, tmp_path):
         mock_report = self._setup_happy(mocker, tmp_path)

@@ -646,6 +646,24 @@ class TestWorkerEndpoints:
         assert (sub.status, sub.queue_name, sub.artifact_path) == (RUNNING, None, None)
         assert self._incoming_files() == []
 
+    def test_output_the_server_cannot_store_is_retried_not_final(self):
+        import errno
+
+        full = OSError(errno.ENOSPC, "No space left on device")
+        with (
+            patch("services.scoring.copy_with_digest", side_effect=full),
+            patch("tasks.score_submission.apply_async") as scored,
+        ):
+            resp = self._post_output()
+        # 507 is not among the answers a worker treats as final, so it sends the file again
+        assert resp.status_code == 507
+        assert resp.get_json()["code"] == "ERR_UPLOAD_NO_SPACE"
+        scored.assert_not_called()
+        db.session.expire_all()
+        sub = db.session.get(Submission, self.submission.id)
+        assert (sub.status, sub.queue_name, sub.artifact_path) == (RUNNING, None, None)
+        assert self._incoming_files() == []
+
     def test_output_above_the_parquet_limit_ends_the_run(self):
         self._monkeypatch.setattr(Config, "MAX_PARQUET_FILE_BYTES", 8)
         with patch("tasks.score_submission.apply_async") as scored:

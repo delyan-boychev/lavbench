@@ -1881,6 +1881,7 @@ def get_submission_run_content(submission_id: Any) -> tuple[WorkerRunContentResp
         HTTP_409=ErrorResponse,
         HTTP_411=ErrorResponse,
         HTTP_413=ErrorResponse,
+        HTTP_507=ErrorResponse,
     ),
     tags=["Tasks"],
 )
@@ -1926,7 +1927,14 @@ def receive_submission_output(
             limit=format_size(limit),
         )
     end_db_transaction()
-    accepted = receive_output(submission_id, attempt_id, request.stream, expected=(length, sha256))
+    try:
+        accepted = receive_output(
+            submission_id, attempt_id, request.stream, expected=(length, sha256)
+        )
+    except OSError:
+        logger.exception("Could not store the output of submission %s", submission_id)
+        # Not an answer the worker treats as final: it retries, then ends the run itself
+        return err("ERR_UPLOAD_NO_SPACE", 507, message="The server could not store the file.")
     if accepted is None:
         return err("ERR_UPLOAD_INTERRUPTED", 400)
     if not accepted:
