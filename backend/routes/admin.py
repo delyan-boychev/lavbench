@@ -13,7 +13,6 @@ import secrets
 import stat
 import string
 import tempfile
-import time
 import uuid
 import zipfile
 from collections.abc import Generator
@@ -37,7 +36,7 @@ from models import (
     db,
     decrypt_field,
     generate_pseudonym,
-    to_base36,
+    random_suffix,
 )
 from schemas.admin import (
     CreateUserSchema,
@@ -128,16 +127,7 @@ def generate_unique_username(name: str, surname: str, role: str = "competitor") 
     if len(base) < len(prefix) + 4:
         base = f"{prefix}_user"
 
-    # 1. Get millisecond timestamp modulo 36^4 (1,679,616)
-    ts_ms = int(time.time() * 1000)
-    raw_num = ts_ms % 1679616
-
-    # 2. Scramble using LCG-like bijective modular multiplication (7919 is coprime to 36)
-    scrambled = (raw_num * 7919 + 104729) % 1679616
-
-    # 3. Convert to exactly 4 characters of base36
-    suffix = to_base36(scrambled).zfill(4)
-    return f"{base}_{suffix}"
+    return f"{base}_{random_suffix()}"
 
 
 def generate_random_password(length: int = 12) -> str:

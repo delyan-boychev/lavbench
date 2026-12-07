@@ -611,3 +611,19 @@ def test_setup_admin_reset_needs_the_typed_phrase(monkeypatch):
     monkeypatch.setattr("builtins.input", lambda _prompt: "yes")
     assert module.main(["--reset-database"]) == 1
     assert touched == []
+
+
+class TestAnonymousSuffixes:
+    """Alias and username suffixes must not encode when the account was made."""
+
+    def test_suffixes_made_in_the_same_millisecond_differ(self, monkeypatch):
+        from models.naming import generate_pseudonym
+        from routes.admin import generate_unique_username
+
+        monkeypatch.setattr("time.time", lambda: 1_765_000_000.123)
+        aliases = {generate_pseudonym().rsplit("-", 1)[1] for _ in range(20)}
+        usernames = {generate_unique_username("Ivan", "Petrov") for _ in range(20)}
+        assert len(aliases) > 1
+        assert len(usernames) > 1
+        assert all(re.fullmatch(r"comp_iva_pet_[0-9a-z]{4}", name) for name in usernames)
+        assert all(re.fullmatch(r"[0-9a-z]{4}", suffix) for suffix in aliases)
