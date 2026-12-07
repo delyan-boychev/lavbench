@@ -329,6 +329,15 @@ def test_a_concurrent_update_is_retried_once(fake, client, monkeypatch):
     assert (len(fake.calls), slept) == (2, [1.0])
 
 
+def test_a_request_is_answered_busy_at_once_without_waiting(app, fake, client, monkeypatch):
+    slept = []
+    monkeypatch.setattr(nanocolab_client.time, "sleep", slept.append)
+    fake.fail("PUT", "/v1/events/{external_id}", "CONCURRENT_UPDATE", retry_after_seconds=1)
+    with app.test_request_context(), pytest.raises(NanoColabError) as raised:
+        client.put_event("stage-1", _minimal_event())
+    assert (len(fake.calls), slept, raised.value.retry_after) == (1, [], 1)
+
+
 class _Clock:
     """Stands in for the client's time module: sleeping moves the clock, nothing waits."""
 

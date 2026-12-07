@@ -21,6 +21,7 @@ from typing import IO, Any
 from urllib.parse import quote, urlsplit
 
 import requests
+from flask import has_request_context
 
 from config import Config
 from utils.cache_utils import circuit_record, circuit_wait
@@ -379,7 +380,9 @@ class NanoColabClient:
     ) -> Answer:
         """Every attempt and backoff fits in one deadline, so a timeout leaves no retry.
 
-        The headers, an Idempotency-Key included, are the same on every attempt.
+        Only background jobs wait and retry; a web request answers at once with the
+        Retry-After it got. The headers, an Idempotency-Key included, are the same on every
+        attempt.
         """
         deadline = time.monotonic() + self.timeout
         attempts = max(1, Config.NANOCOLAB_MAX_ATTEMPTS) if retry else 1
@@ -394,6 +397,9 @@ class NanoColabClient:
                     failures += 1
                     delay = _retry_delay(exc, failures) if failures < attempts else None
                     if delay is None or time.monotonic() + delay >= deadline:
+                        raise
+                    # No request waits: the page gets the answer and its Retry-After now
+                    if has_request_context():
                         raise
                     time.sleep(delay)
 
