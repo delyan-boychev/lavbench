@@ -729,6 +729,30 @@ class TestImportCompetitorsCsv:
         assert data["competitors"][0]["name"] == "Alice"
         assert data["competitors"][1]["name"] == "Bob"
 
+    def test_import_draws_new_suffixes_for_taken_or_repeated_names(
+        self, client, db_session, tokens, sample_challenge, create_user, monkeypatch
+    ):
+        create_user(username="comp_ali_smi_aaaa", alias_id="Neon-Nova-aaaa")
+        db_session.commit()
+        csv_data = (
+            "name,surname,middle_name,birth_date,grade,school,city\n"
+            "Alice,Smith,Marie,2008-05-14,10,School A,Sofia\n"
+            "Alice,Smith,Anne,2008-06-14,10,School A,Sofia\n"
+        )
+        # Both rows draw the taken name, then the same new one, then the second a free one
+        suffixes = iter(["aaaa", "aaaa", "bbbb", "bbbb", "cccc"])
+        monkeypatch.setattr("routes.admin.random_suffix", lambda: next(suffixes))
+        aliases = iter(["Neon-Nova-aaaa", "Neon-Nova-bbbb", "Neon-Nova-cccc"])
+        monkeypatch.setattr("routes.admin.generate_pseudonym", lambda: next(aliases))
+        res = self._upload_csv(client, sample_challenge.id, tokens.admin, csv_data)
+        assert res.status_code == 201
+        imported = res.get_json()["competitors"]
+        assert [c["generated_username"] for c in imported] == [
+            "comp_ali_smi_bbbb",
+            "comp_ali_smi_cccc",
+        ]
+        assert [c["alias_id"] for c in imported] == ["Neon-Nova-cccc", "Neon-Nova-bbbb"]
+
     def test_import_competitors_as_jury(
         self, client, db_session, sample_future_challenge, create_user
     ):

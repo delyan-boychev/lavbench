@@ -389,6 +389,21 @@ class TestRegisterCompetitor:
         assert "generated_password" in data
         assert "user" in data
 
+    def test_a_taken_generated_username_gets_a_new_suffix(
+        self, client, db_session, sample_challenge, tokens, auth_headers, create_user, monkeypatch
+    ):
+        create_user(username="comp_iva_pet_aaaa")
+        db_session.commit()
+        suffixes = iter(["aaaa", "bbbb"])
+        monkeypatch.setattr("routes.admin.random_suffix", lambda: next(suffixes))
+        resp = client.post(
+            "/api/admin/register-competitor",
+            headers=auth_headers(tokens.admin),
+            json={**self.COMP_PAYLOAD, "challenge_id": sample_challenge.id},
+        )
+        assert resp.status_code == 201
+        assert resp.get_json()["generated_username"] == "comp_iva_pet_bbbb"
+
     def test_missing_challenge_id_returns_400(self, client, tokens, auth_headers):
         resp = client.post(
             "/api/admin/register-competitor",
