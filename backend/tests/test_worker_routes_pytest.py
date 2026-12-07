@@ -657,11 +657,39 @@ class TestWorkerEndpoints:
             resp = self._post_output()
         # 507 is not among the answers a worker treats as final, so it sends the file again
         assert resp.status_code == 507
-        assert resp.get_json()["code"] == "ERR_UPLOAD_NO_SPACE"
+        assert (resp.get_json()["code"], resp.get_json()["limit"]) == (
+            "ERR_UPLOAD_NO_SPACE",
+            "0 MB",
+        )
         scored.assert_not_called()
         db.session.expire_all()
         sub = db.session.get(Submission, self.submission.id)
         assert (sub.status, sub.queue_name, sub.artifact_path) == (RUNNING, None, None)
+        assert self._incoming_files() == []
+
+    def test_output_cut_off_by_the_connection_is_answered_as_interrupted(self):
+        reset = ConnectionResetError(104, "Connection reset by peer")
+        with (
+            patch("services.scoring.copy_with_digest", side_effect=reset),
+            patch("tasks.score_submission.apply_async") as scored,
+        ):
+            resp = self._post_output()
+        assert resp.status_code == 400
+        assert resp.get_json()["code"] == "ERR_UPLOAD_INTERRUPTED"
+        scored.assert_not_called()
+        assert self._incoming_files() == []
+
+    def test_output_write_error_is_not_reported_as_a_full_disk(self):
+        import errno
+
+        broken = OSError(errno.EIO, "Input/output error")
+        with (
+            patch("services.scoring.copy_with_digest", side_effect=broken),
+            patch("tasks.score_submission.apply_async"),
+            pytest.raises(OSError),
+        ):
+            self._post_output()
+        # Flask answers it as a 500, which the worker retries
         assert self._incoming_files() == []
 
     def test_output_above_the_parquet_limit_ends_the_run(self):

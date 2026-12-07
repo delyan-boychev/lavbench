@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import gzip
 import io
 import json
@@ -19,6 +20,7 @@ from flask import Response as FlaskResponse
 from spectree import Response
 from sqlalchemy import func
 from sqlalchemy import inspect as sa_inspect
+from werkzeug.exceptions import ClientDisconnected
 from werkzeug.utils import secure_filename
 
 from config import Config
@@ -135,7 +137,7 @@ from utils.sse_utils import publish_queue_update
 from utils.streaming import stream_file_response
 from utils.task_visibility import competitor_task_access
 from utils.text import task_folder_name
-from utils.uploads import busy, store_lock
+from utils.uploads import busy, no_space, store_lock
 from utils.worker_auth import (
     build_submission_capabilities,
     check_worker_auth,
@@ -1931,10 +1933,15 @@ def receive_submission_output(
         accepted = receive_output(
             submission_id, attempt_id, request.stream, expected=(length, sha256)
         )
-    except OSError:
-        logger.exception("Could not store the output of submission %s", submission_id)
+    except (ClientDisconnected, ConnectionError):
+        logger.warning("The output upload of submission %s was cut off", submission_id)
+        return err("ERR_UPLOAD_INTERRUPTED", 400)
+    except OSError as e:
+        if e.errno not in (errno.ENOSPC, errno.EDQUOT):
+            raise
+        logger.error("No disk space left for the output of submission %s", submission_id)
         # Not an answer the worker treats as final: it retries, then ends the run itself
-        return err("ERR_UPLOAD_NO_SPACE", 507, message="The server could not store the file.")
+        return no_space(0)
     if accepted is None:
         return err("ERR_UPLOAD_INTERRUPTED", 400)
     if not accepted:

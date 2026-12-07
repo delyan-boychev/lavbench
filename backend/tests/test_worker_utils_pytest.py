@@ -8,7 +8,7 @@ import os
 import threading
 import time
 from collections.abc import Iterator
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 import requests
@@ -470,6 +470,16 @@ class TestUploadSubmissionOutput:
         mock_post.return_value.status_code = status
         assert upload_submission_output(self._metadata(), str(parquet)) is True
         assert mock_post.call_count == 1
+
+    @patch("utils.worker_utils.worker_request_headers", return_value={})
+    def test_an_upload_the_server_got_in_part_is_sent_again(self, mock_headers, clock, parquet):
+        cut = MagicMock(status_code=400)
+        cut.json.return_value = {"code": "ERR_UPLOAD_INTERRUPTED"}
+        with patch(
+            "utils.worker_utils.requests.post", side_effect=[cut, MagicMock(status_code=200)]
+        ) as post:
+            assert upload_submission_output(self._metadata(), str(parquet)) is True
+        assert post.call_count == 2
 
     @pytest.fixture
     def clock(self, monkeypatch):

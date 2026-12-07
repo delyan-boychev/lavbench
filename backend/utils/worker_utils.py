@@ -73,6 +73,14 @@ _NOTEBOOK_UPLOAD_SECONDS = 3
 _UPLOAD_MAX_BACKOFF_SECONDS = 30
 
 
+def _cut_off(res: requests.Response) -> bool:
+    """The server got only part of the body, which sending it again fixes."""
+    with contextlib.suppress(ValueError):
+        body = res.json()
+        return isinstance(body, dict) and body.get("code") == "ERR_UPLOAD_INTERRUPTED"
+    return False
+
+
 def _upload_run_file(
     metadata: dict[str, Any], path: str, route: str, operation: str, retry_seconds: float
 ) -> bool:
@@ -105,7 +113,7 @@ def _upload_run_file(
                 )
             if res.status_code == 200:
                 return True
-            if res.status_code in _OUTPUT_FINAL_STATUSES:
+            if res.status_code in _OUTPUT_FINAL_STATUSES and not _cut_off(res):
                 logger.warning(
                     "Server refused the %s of submission %s (%s)",
                     route,

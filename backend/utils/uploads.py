@@ -60,6 +60,11 @@ def _no_space(length: int, directory: str) -> ErrorResult | None:
         return None
     if length <= free:
         return None
+    return no_space(free)
+
+
+def no_space(free: int) -> ErrorResult:
+    """507 with the space left, which the locale text shows as ``{{limit}}``."""
     available = format_size(max(free, 0))
     return err(
         "ERR_UPLOAD_NO_SPACE",
