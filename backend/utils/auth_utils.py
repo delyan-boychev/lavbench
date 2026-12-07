@@ -15,7 +15,7 @@ from functools import wraps
 from typing import Any
 
 import jwt
-from flask import Response, jsonify, request
+from flask import Response, g, jsonify, request
 
 from config import Config
 from utils.dates import utcnow
@@ -244,6 +244,8 @@ def verify_token(token: str | None) -> dict[str, Any] | None:
             token_fingerprint, current_fingerprint
         ):
             return None
+        # The identity map holds rows weakly; held here, later lookups of the user read no row
+        g.auth_user = user
         return {"user_id": user_id, "role": user.role, "exp": int(payload["exp"])}
     except jwt.ExpiredSignatureError:
         return None

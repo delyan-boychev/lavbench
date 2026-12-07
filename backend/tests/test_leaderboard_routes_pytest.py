@@ -830,8 +830,8 @@ class TestManualPointsEndpoint:
         )
         assert res.status_code == 200
 
-    @patch("routes.leaderboard.invalidate_leaderboard_cache")
-    def test_cache_invalidated_on_manual_points_save(self, mock_invalidate, client, db_session):
+    @patch("routes.leaderboard.mark_leaderboard_dirty")
+    def test_manual_points_mark_the_leaderboard_dirty(self, mark_dirty, client, db_session):
         self._seed_completed_submission(db_session)
         payload = {
             "user_id": self.competitor.alias_id,
@@ -844,8 +844,8 @@ class TestManualPointsEndpoint:
             json=payload,
         )
         assert res.status_code == 200
-        assert mock_invalidate.call_count == 1
-        assert str(mock_invalidate.call_args[0][0]) == str(self.challenge.id)
+        assert mark_dirty.call_count == 1
+        assert str(mark_dirty.call_args[0][0]) == str(self.challenge.id)
 
     def test_challenge_not_found_returns_404(self, client):
         payload = {"user_id": self.competitor.alias_id, "points": {str(self.task.id): 50}}

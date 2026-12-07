@@ -13,7 +13,6 @@ from typing import Any
 from flask import Blueprint, make_response, request
 from flask import Response as FlaskResponse
 from spectree import Response
-from werkzeug.security import check_password_hash, generate_password_hash
 
 from models import User, db
 from schemas.auth import LoginSchema
@@ -35,17 +34,12 @@ from utils.auth_utils import (
 )
 from utils.dates import iso_z
 from utils.error_utils import err, service_busy, with_retry_after
+from utils.passwords import DUMMY_HASH, hash_password, needs_rehash, verify_password
 from utils.spec import api
 from utils.threadpool import run_blocking
 
 logger = logging.getLogger(__name__)
 auth_bp = Blueprint("auth", __name__)
-
-# Precomputed hash so a login for an unknown username runs the same PBKDF2
-# work as a real one (~100-200ms). Without this, the short-circuit leaks
-# whether a username exists via response timing (username enumeration)
-_DUMMY_PASSWORD_HASH = generate_password_hash("lavbench-timing-equalizer")
-
 
 # Only failed logins count (OWASP, NIST SP 800-63B), so a whole school behind one address can
 # log in at once. Both locks are checked before the password hash, so a locked login costs no
@@ -58,10 +52,18 @@ LOGIN_IP_FAILURE_WINDOW_SECONDS = 600
 
 
 def _verify_password(user: User | None, password: str) -> bool:
-    # PBKDF2 releases the GIL, so a native thread hashes while the gevent hub serves others
-    stored = user.password_hash if user is not None else _DUMMY_PASSWORD_HASH
-    matches = run_blocking(check_password_hash, stored, password)
+    # An unknown username costs the same hash, so the answer time never tells it exists; the
+    # hash releases the GIL, so a native thread hashes while the gevent hub serves others
+    stored = user.password_hash if user is not None else DUMMY_HASH
+    matches = run_blocking(verify_password, stored, password)
     return user is not None and matches
+
+
+def _upgrade_hash(user: User, password: str) -> None:
+    """Replace an older hash, now that the password is known, with one at today's settings."""
+    if needs_rehash(user.password_hash):
+        user.password_hash = run_blocking(hash_password, password)
+        db.session.commit()
 
 
 def _user_key(username: str) -> str:
@@ -197,6 +199,7 @@ def login(json: LoginSchema) -> FlaskResponse | tuple[FlaskResponse, int]:
         return err("ERR_INVALID_CREDENTIALS", 401)
 
     _clear_user_failures(username)
+    _upgrade_hash(user, password)
 
     if user.role == "competitor" and user.challenge_id:
         from models import Challenge

@@ -684,6 +684,26 @@ class TestServerAndProxySettings:
         dockerfile = _read("frontend", "Dockerfile")
         assert "COPY nginx.site.conf.template /etc/nginx/lavbench-site.conf.template" in dockerfile
 
+    def test_every_nginx_response_keeps_the_security_headers(self):
+        include = "include /etc/nginx/lavbench-security-headers.conf;"
+        site = _read("frontend", "nginx.site.conf.template")
+        assert re.search(rf"^{re.escape(include)}$", site, re.MULTILINE)
+        assert "Content-Security-Policy" in _read("frontend", "nginx.security-headers.conf")
+        # nginx drops the server's headers in a location that adds its own, as /assets/ does
+        own = [
+            block
+            for block in re.findall(r"location [^{]*\{[^{}]*\}", site)
+            if "add_header" in block
+        ]
+        assert own
+        assert all(include in block for block in own), own
+        dockerfile = _read("frontend", "Dockerfile")
+        assert f"COPY nginx.security-headers.conf {include.split()[1][:-1]}" in dockerfile
+
+    def test_nginx_compresses_responses_behind_a_load_balancer(self):
+        # A balancer adds a Via header; without gzip_proxied nginx sends those uncompressed
+        assert re.search(r"^gzip_proxied any;$", _read("frontend", "nginx.conf"), re.MULTILINE)
+
     def test_nginx_buffers_a_file_submission(self):
         site = _read("frontend", "nginx.site.conf.template")
         upload = site.split("/submit-file$", 1)[1].split("proxy_pass", 1)[0]

@@ -24,7 +24,7 @@ from services.leaderboard_service import (
 )
 from utils.access import ensure_registered
 from utils.auth_utils import jury_access_required, login_required, rate_limit, role_required
-from utils.cache_utils import invalidate_leaderboard_cache, leaderboard_version
+from utils.cache_utils import leaderboard_version, mark_leaderboard_dirty
 from utils.error_utils import err
 from utils.identity import jury_sees_alias, resolve_competitor
 from utils.json_utils import safe_json_loads
@@ -204,7 +204,7 @@ def save_manual_points(
         record_result_snapshot(challenge, None, admin_id)
     db.session.commit()
 
-    invalidate_leaderboard_cache(challenge_id)
+    mark_leaderboard_dirty(challenge_id)
 
     return ManualPointsResponse(
         message="Manual points saved successfully.",

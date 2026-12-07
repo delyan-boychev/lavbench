@@ -94,10 +94,10 @@ class TestWatchdogStuckSubmissions:
             "queued",
             created_at=utcnow() - timedelta(seconds=LOST_MESSAGE_CHECK_SECONDS + 60),
         )
-        with patch("utils.cache_utils.invalidate_leaderboard_cache") as invalidate:
+        with patch("utils.cache_utils.mark_leaderboard_dirty") as mark_dirty:
             result = watchdog_stuck_submissions()
         assert result.get("timed_out", 0) >= 1
-        invalidate.assert_called_once_with(self.challenge.id)
+        mark_dirty.assert_called_once_with(self.challenge.id)
         sub = Submission.query.first()
         assert sub.status == "failed"
         # Never picked up is the platform's fault, so it costs no quota
@@ -198,10 +198,10 @@ class TestWatchdogStuckSubmissions:
         r.set(f"worker:attempt:{sub.celery_task_id}", "worker-watchdog", ex=3600)
         r.set(fallback_key, json.dumps(fallback_data))
 
-        with patch("utils.cache_utils.invalidate_leaderboard_cache") as invalidate:
+        with patch("utils.cache_utils.mark_leaderboard_dirty") as mark_dirty:
             result = watchdog_stuck_submissions()
         assert result.get("recovered", 0) >= 1
-        invalidate.assert_called_once_with(self.challenge.id)
+        mark_dirty.assert_called_once_with(self.challenge.id)
 
         db.session.expire_all()
         updated = db.session.get(Submission, sub.id)
@@ -247,7 +247,7 @@ class TestWatchdogStuckSubmissions:
         r.set(f"worker:attempt:{sub.celery_task_id}", "worker-watchdog", ex=3600)
         r.set(f"submission:{sub.id}:fallback", json.dumps(fallback))
 
-        with patch("utils.cache_utils.invalidate_leaderboard_cache"):
+        with patch("utils.cache_utils.mark_leaderboard_dirty"):
             assert watchdog_stuck_submissions().get("recovered", 0) >= 1
 
         db.session.expire_all()

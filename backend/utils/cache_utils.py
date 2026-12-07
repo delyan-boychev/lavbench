@@ -684,13 +684,32 @@ def invalidate_challenge_cache(challenge_id: Any = None) -> None:
         delete_cached(f"challenge:{challenge_id}")
 
 
+def mark_leaderboard_dirty(challenge_id: Any) -> None:
+    """Mark the challenge leaderboard dirty for the beat rebuild, which moves its version on and
+    signals live viewers; scores wait for it, so a burst of them builds each board once."""
+    if not challenge_id:
+        return
+    challenge_id = str(challenge_id)
+    r = get_coordination_client()
+    if r:
+        try:
+            r.hincrby(DIRTY_LEADERBOARD_VERSIONS, challenge_id, 1)
+            return
+        except Exception as e:
+            logger.warning("Failed to mark challenge %s as dirty in Redis: %s", challenge_id, e)
+
+    # Fallback if Redis is down/unavailable: delete cache to avoid serving stale indefinitely
+    delete_cached(leaderboard_cache_key(challenge_id))
+
+
 def invalidate_leaderboard_cache(
     challenge_id: Any, delete_only: bool = False, roster_changed: bool = False
 ) -> None:
-    """Mark the challenge leaderboard dirty for the beat rebuild, and move its version on now,
-    since a visibility flag may have changed even when no score did. ``roster_changed`` also
-    drops the cached rows, so a competitor added, moved or removed is listed by the next read
-    instead of after the beat rebuild; new scores still wait for the beat."""
+    """Move the challenge leaderboard's version on now, for a change of what viewers may see or
+    of the competition itself, and mark it dirty for the beat rebuild; a score only marks it
+    (``mark_leaderboard_dirty``). ``roster_changed`` also drops the cached rows, so a
+    competitor added, moved or removed is listed by the next read instead of after the beat
+    rebuild."""
     if not challenge_id:
         return
     challenge_id = str(challenge_id)
@@ -707,14 +726,4 @@ def invalidate_leaderboard_cache(
             with suppress(Exception):
                 r.hdel(DIRTY_LEADERBOARD_VERSIONS, challenge_id)
         return
-
-    r = get_coordination_client()
-    if r:
-        try:
-            r.hincrby(DIRTY_LEADERBOARD_VERSIONS, challenge_id, 1)
-            return
-        except Exception as e:
-            logger.warning("Failed to mark challenge %s as dirty in Redis: %s", challenge_id, e)
-
-    # Fallback if Redis is down/unavailable: delete cache to avoid serving stale indefinitely
-    delete_cached(leaderboard_cache_key(challenge_id))
+    mark_leaderboard_dirty(challenge_id)

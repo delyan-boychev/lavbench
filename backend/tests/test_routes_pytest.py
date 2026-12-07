@@ -1488,11 +1488,9 @@ class TestRouteLevelLogic:
         self.challenge.is_archived = True
         db.session.commit()
 
-        from werkzeug.security import generate_password_hash
+        from utils.passwords import hash_password
 
-        self.competitor.password_hash = generate_password_hash(
-            "my-competitor-password", method="pbkdf2:sha256"
-        )
+        self.competitor.password_hash = hash_password("my-competitor-password")
         db.session.commit()
 
         login_res = self.client.post(

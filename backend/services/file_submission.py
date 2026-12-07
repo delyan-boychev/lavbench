@@ -12,7 +12,9 @@ import shutil
 import sys
 import tempfile
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
+
+from sqlalchemy import Exists
 
 from config import Config
 from models import Submission, Task, db
@@ -605,22 +607,29 @@ def parse_latest(raw: bytes) -> LatestRun | None:
     return LatestRun(run_id, commitment, prepared_at)
 
 
-def is_duplicate(user_id: Any, task: Task, sha256: str) -> bool:
-    """Whether the user already sent this Parquet for the task.
+def duplicate_probe(user_id: Any, task: Task, sha256: str) -> Exists:
+    """Whether the user already sent this Parquet for the task, as an EXISTS another query can
+    select.
 
     Only a platform failure or a refused file lets the same file be sent again; any other
     state, a scoring failure included, blocks it.
     """
     from services.submission_service import quota_counted
 
-    query = quota_counted(
-        Submission.query.filter(
+    probe = quota_counted(
+        db.session.query(Submission.id).filter(
             Submission.user_id == user_id,
             Submission.task_id == task.id,
             Submission.artifact_sha256 == sha256,
         )
-    )
-    return bool(query.first() is not None)
+    ).exists()
+    # Never correlated, so it reads every run even when selected by a query over submissions
+    return cast(Exists, probe.correlate(None))
+
+
+def is_duplicate(user_id: Any, task: Task, sha256: str) -> bool:
+    """Whether the user already sent this Parquet for the task (see ``duplicate_probe``)."""
+    return bool(db.session.query(duplicate_probe(user_id, task, sha256)).scalar())
 
 
 # Renewed while the request works, so a crashed worker frees it within a minute

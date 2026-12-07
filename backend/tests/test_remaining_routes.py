@@ -5,10 +5,10 @@ import os
 
 import pytest
 
-# ── Area 1: Task File Download ──
-from werkzeug.security import generate_password_hash
-
 from models import JuryChallenge, Task, User
+
+# ── Area 1: Task File Download ──
+from utils.passwords import hash_password
 
 
 class TestTaskFileDownload:
@@ -329,7 +329,7 @@ class TestLoginRateLimiting:
 
         user = User(
             username=target_user,
-            password_hash=generate_password_hash("correctpass", method="pbkdf2:sha256"),
+            password_hash=hash_password("correctpass"),
             role="competitor",
         )
         db_session.add(user)

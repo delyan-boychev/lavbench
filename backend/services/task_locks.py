@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Any
+from typing import Any, cast
 
 from flask import Response
+from sqlalchemy import Exists
 
 from models import Submission, Task, User, db
 from models.task import STAFF_ROLES
@@ -32,8 +33,8 @@ def competitor_submitted(task_ids: Iterable[Any]) -> set[str]:
     return {str(task_id) for (task_id,) in rows}
 
 
-def mode_locked(task: Task) -> bool:
-    """The evaluation mode is fixed once a competitor has submitted to the task."""
+def mode_lock_probe(task: Task) -> Exists:
+    """Whether a competitor has submitted to the task, as an EXISTS another query can select."""
     # EXISTS stops at the first row, so the cost does not grow with the submissions
     probe = (
         db.session.query(Submission.id)
@@ -45,7 +46,13 @@ def mode_locked(task: Task) -> bool:
         )
         .exists()
     )
-    return bool(db.session.query(probe).scalar())
+    # Never correlated, so it reads every run even when selected by a query over submissions
+    return cast(Exists, probe.correlate(None))
+
+
+def mode_locked(task: Task) -> bool:
+    """The evaluation mode is fixed once a competitor has submitted to the task."""
+    return bool(db.session.query(mode_lock_probe(task)).scalar())
 
 
 def scoring_refusal(task: Task, field: str) -> tuple[Response, int] | None:

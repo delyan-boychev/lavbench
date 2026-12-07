@@ -31,6 +31,18 @@ def end_db_transaction() -> None:
     db.session.commit()
 
 
+def commit_keeping_loaded() -> None:
+    """Commit without expiring what the request loaded, so later steps read no row again."""
+    from models import db
+
+    session = db.session()
+    session.expire_on_commit = False
+    try:
+        session.commit()
+    finally:
+        session.expire_on_commit = True
+
+
 def after_response(work: Callable[[], object]) -> None:
     """Run ``work`` once the response has been sent, or at once outside a request."""
     if not has_request_context():

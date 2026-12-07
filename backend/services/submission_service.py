@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from flask import Response
-from sqlalchemy import and_, case, func, or_, text
+from sqlalchemy import and_, case, func, literal, or_, text
 from sqlalchemy.exc import IntegrityError
 
 from config import Config
@@ -60,7 +60,7 @@ from utils.error_utils import (
     with_retry_after,
 )
 from utils.json_utils import compact_json, safe_json_loads
-from utils.request_helpers import after_response
+from utils.request_helpers import after_response, commit_keeping_loaded
 from utils.task_visibility import competitor_task_access
 
 logger = logging.getLogger(__name__)
@@ -193,14 +193,23 @@ def runs_today(
 
 @dataclass(frozen=True)
 class SentToday:
-    """A sender's runs to one task today: those that count, and refused ones that age priority."""
+    """A sender's runs to one task today: those that count, and refused ones that age priority;
+    whether the Parquet was sent to the task before; and whether the task's mode is locked."""
 
     counted: int
     refused: int
+    duplicate: bool
+    mode_locked: bool
 
 
-def sent_today(user_id: Any, challenge: Challenge, task_id: Any, now: datetime) -> SentToday:
-    """Count a task's runs sent today in one query; a run sent again or withdrawn ages nothing."""
+def sent_today(
+    user_id: Any, challenge: Challenge, task: Task, now: datetime, parquet_sha256: str | None
+) -> SentToday:
+    """Count a task's runs sent today, and probe for a duplicate Parquet and the mode lock, in
+    one query; a run sent again or withdrawn ages nothing."""
+    from services.file_submission import duplicate_probe
+    from services.task_locks import mode_lock_probe
+
     counted = or_(
         Submission.detailed_status.is_(None),
         Submission.detailed_status.not_in(UNCOUNTED_DETAILS),
@@ -212,21 +221,26 @@ def sent_today(user_id: Any, challenge: Challenge, task_id: Any, now: datetime) 
             Submission.failure_code.not_in((DUPLICATE, ALREADY_SUBMITTED, WITHDRAWN)),
         ),
     )
+    duplicate = duplicate_probe(user_id, task, parquet_sha256) if parquet_sha256 else literal(False)
     row = (
         db.session.query(
             func.coalesce(func.sum(case((counted, 1), else_=0)), 0),
             func.coalesce(func.sum(case((aging_refusal, 1), else_=0)), 0),
+            duplicate,
+            mode_lock_probe(task),
         )
         .filter(
             Submission.user_id == user_id,
             Submission.challenge_id == challenge.id,
-            Submission.task_id == task_id,
+            Submission.task_id == task.id,
             Submission.is_baseline.is_(False),
             Submission.created_at >= local_day_start_utc(challenge.timezone, now),
         )
         .one()
     )
-    return SentToday(counted=int(row[0]), refused=int(row[1]))
+    return SentToday(
+        counted=int(row[0]), refused=int(row[1]), duplicate=bool(row[2]), mode_locked=bool(row[3])
+    )
 
 
 @dataclass(frozen=True)
@@ -435,16 +449,6 @@ class Accepted:
     runs_left: RunsLeft | None = None
 
 
-def _commit_keeping_loaded() -> None:
-    """Commit without expiring what the request loaded, so its answer reads no row again."""
-    session = db.session()
-    session.expire_on_commit = False
-    try:
-        session.commit()
-    finally:
-        session.expire_on_commit = True
-
-
 def lock_user(user_id: Any) -> None:
     """Serialise one student's submits until the transaction ends."""
     # FOR NO KEY UPDATE serialises one student's submits without blocking the foreign-key
@@ -500,7 +504,7 @@ def _quota_refusal(
     challenge: Challenge,
     user_id: Any,
     user_role: str,
-    parquet_sha256: str | None,
+    duplicate: bool,
     queue_name: str,
     used_today: int,
     period: PeriodUse | None,
@@ -509,11 +513,8 @@ def _quota_refusal(
     broker's ceiling protect the execution workers, so they apply to notebook runs only."""
     from utils.cache_utils import get_queue_depth
 
-    if parquet_sha256 is not None:
-        from services.file_submission import is_duplicate
-
-        if is_duplicate(user_id, task, parquet_sha256):
-            return err("ERR_SUBMISSION_DUPLICATE", 409)
+    if duplicate:
+        return err("ERR_SUBMISSION_DUPLICATE", 409)
     limited = _check_quotas(user_id, user_role, task, challenge, used_today, period)
     if limited:
         return limited
@@ -622,7 +623,7 @@ def accept_submission(
         if deadline is not None:
             bound_statements(deadline)
         lock_user(user_id)
-        sent = sent_today(user_id, challenge, task.id, received_at)
+        sent = sent_today(user_id, challenge, task, received_at, _committed_sha256(files))
         used_today = sent.counted
         period = period_uses(user_id, [task], utcnow()).get(str(task.id))
         refused = _quota_refusal(
@@ -630,7 +631,7 @@ def accept_submission(
             challenge,
             user_id,
             user_role,
-            _committed_sha256(files),
+            sent.duplicate,
             queue_name,
             used_today,
             period,
@@ -645,13 +646,8 @@ def accept_submission(
             left = remaining_runs(task, challenge, used_today + 1, after, received_at)
         # A student sending bad files all day does not keep the first place in the queue
         priority = submission_priority(user_role, used_today + sent.refused)
-        from services.task_locks import mode_locked
-
-        # The first competitor submission locks the mode, so cached task views go stale;
-        # a run already sent today means the mode is locked
-        locks_mode = (
-            user_role == "competitor" and used_today + sent.refused == 0 and not mode_locked(task)
-        )
+        # The first competitor submission locks the mode, so cached task views go stale
+        locks_mode = user_role == "competitor" and not sent.mode_locked
 
     status = RECEIVED if pending else QUEUED
     submission_id = new_id()
@@ -687,7 +683,7 @@ def accept_submission(
         if _past_deadline(deadline, received_at, "before the commit"):
             remove_stored_files(submission)
             return service_busy()
-        _commit_keeping_loaded()
+        commit_keeping_loaded()
     except IntegrityError:
         db.session.rollback()
         remove_stored_files(submission)
