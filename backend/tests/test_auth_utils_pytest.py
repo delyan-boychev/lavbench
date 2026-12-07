@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
-from flask import Flask, jsonify, request
+from flask import Flask, g, jsonify, request
 
 from utils.auth_utils import (
     SECRET_KEY,
@@ -33,10 +33,16 @@ class TestAuthUtils:
         assert token is not None
         assert len(token) > 20
 
-    def test_verify_token_returns_user_data(self):
+    def test_verify_token_returns_user_data_and_holds_the_user(self):
         token = _token()
-        with patch("utils.auth_utils._fetch_current_user", return_value=_user()):
+        user = _user()
+        with (
+            Flask(__name__).app_context(),
+            patch("utils.auth_utils._fetch_current_user", return_value=user),
+        ):
             result = verify_token(token)
+            # Held for the request, so later lookups of the user find it in the identity map
+            assert g.auth_user is user
         assert result is not None
         assert result["user_id"] == "42"
         assert result["role"] == "competitor"
@@ -47,7 +53,10 @@ class TestAuthUtils:
 
     def test_verify_token_handles_bearer_prefix(self):
         token = _token(role="admin")
-        with patch("utils.auth_utils._fetch_current_user", return_value=_user(role="admin")):
+        with (
+            Flask(__name__).app_context(),
+            patch("utils.auth_utils._fetch_current_user", return_value=_user(role="admin")),
+        ):
             result = verify_token(f"Bearer {token}")
         assert result is not None
         assert result["user_id"] == "42"

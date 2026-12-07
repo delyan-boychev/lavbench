@@ -122,7 +122,12 @@ from utils.files import (
 from utils.identity import resolve_competitor
 from utils.ipynb import preview_cells
 from utils.json_utils import safe_json_loads
-from utils.request_helpers import end_db_transaction, logs_refusals, release_db_before_body
+from utils.request_helpers import (
+    commit_keeping_loaded,
+    end_db_transaction,
+    logs_refusals,
+    release_db_before_body,
+)
 from utils.spec import api
 from utils.sse_utils import publish_queue_update
 from utils.streaming import stream_file_response
@@ -1229,7 +1234,6 @@ def _save_upload(field: str, directory: str, name: str) -> _SavedUpload | ErrorR
 @login_required
 @jury_access_required
 @rate_limit(max_requests=10, window_seconds=60)
-@release_db_before_body
 @api.validate(
     resp=Response(HTTP_202=SubmitResponse, **_SUBMIT_FILE_ERRORS),
     tags=["Tasks"],
@@ -1247,7 +1251,9 @@ def submit_file(task_id: Any) -> tuple[SubmitResponse, int] | ErrorResult:
     blocked = _file_task_gate(task)
     if blocked:
         return blocked
-    end_db_transaction()
+    # The transaction ends before the body is read; the rows the gate loaded stay, so the
+    # accept checks them again without reading them again
+    commit_keeping_loaded()
     # Only the transport is checked here; the score step checks the content
     directory = incoming_dir()
     try:

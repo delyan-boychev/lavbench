@@ -166,12 +166,15 @@ class Owner:
             query = query.filter(Task.stage_id.is_(None))
         return list(query.order_by(Task.id).all())
 
+    def environment_query(self) -> Any:
+        """The query of the owner's environment."""
+        if self.stage is not None:
+            return Environment.query.filter_by(stage_id=self.stage.id)
+        return Environment.query.filter_by(challenge_id=self.challenge.id)
+
     def environment(self, for_update: bool = False) -> Environment | None:
         """The owner's environment; ``for_update`` reads it again and locks its row to write."""
-        if self.stage is not None:
-            query = Environment.query.filter_by(stage_id=self.stage.id)
-        else:
-            query = Environment.query.filter_by(challenge_id=self.challenge.id)
+        query = self.environment_query()
         if for_update:
             query = query.with_for_update().populate_existing()
         env: Environment | None = query.first()
@@ -1748,16 +1751,6 @@ def _missing(folder: str) -> ErrorResult:
     )
 
 
-def published_environment(task: Task) -> Environment | ErrorResult:
-    """The task's environment when students can read files from it."""
-    if not nanocolab_enabled():
-        return err("ERR_NANOCOLAB_DISABLED", 404)
-    env = environment_for_task(task)
-    if env is None or not workspaces_on(env) or not env.is_published:
-        return err("ERR_TASK_NOT_WORKSPACE_BACKED", 409)
-    return env
-
-
 @dataclass(frozen=True)
 class WorkspaceSource:
     """The student's own workspace for a task, resolved from LavBench's records only."""
@@ -1784,12 +1777,23 @@ class ExportMeta:
 
 def workspace_source(task: Task, user_id: Any) -> WorkspaceSource | ErrorResult:
     """Database lookups only; the caller ends the transaction before any nanoColab call."""
-    env = published_environment(task)
-    if not isinstance(env, Environment):
-        return env
-    row: Workspace | None = Workspace.query.filter_by(
-        environment_id=env.id, user_id=user_id
-    ).first()
+    if not nanocolab_enabled():
+        return err("ERR_NANOCOLAB_DISABLED", 404)
+    # The environment and the student's workspace in it, in one query
+    found = (
+        owner_of_task(task)
+        .environment_query()
+        .outerjoin(
+            Workspace,
+            (Workspace.environment_id == Environment.id) & (Workspace.user_id == user_id),
+        )
+        .add_entity(Workspace)
+        .first()
+    )
+    env, row = found if found is not None else (None, None)
+    # Students read files only from a published environment
+    if env is None or not workspaces_on(env) or not env.is_published:
+        return err("ERR_TASK_NOT_WORKSPACE_BACKED", 409)
     if row is None:
         return with_retry_after(
             err("ERR_WORKSPACE_EXPORT_UNAVAILABLE", 409),

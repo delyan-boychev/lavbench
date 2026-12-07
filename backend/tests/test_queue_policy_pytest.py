@@ -115,7 +115,7 @@ class TestActiveRunLimit:
         _row(sample_competitor, task, status="running")
         # And full notebook slots never refuse a file
         refused = _quota_refusal(
-            files, files.challenge, sample_competitor.id, "competitor", None, "fetch", 0, None
+            files, files.challenge, sample_competitor.id, "competitor", False, "fetch", 0, None
         )
         assert refused is None
 
@@ -190,7 +190,6 @@ class TestPriorityAtDispatch:
             _row(sample_competitor, task)
         files = MagicMock(artifact_sha256="a" * 64)
         with (
-            patch("services.file_submission.is_duplicate", return_value=False),
             patch("services.submission_service.validate_submission_allowed", return_value=None),
             # A file goes straight to the score queue with the same priority
             patch("tasks.score_submission.apply_async") as scored,

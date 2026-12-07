@@ -5,14 +5,17 @@ import io
 import json
 import logging
 import os
+import re
 import time
 import uuid
+from contextlib import contextmanager
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pandas as pd
 import pytest
+from sqlalchemy import event
 
 from config import Config
 from models import (
@@ -648,7 +651,9 @@ def test_a_refused_run_submitted_again_is_answered_with_its_refusal(
         assert again.get_json()["submission_id"] == refused.id
         assert Submission.query.count() == 1
     assert enqueued.call_count == 1
-    assert sent_today(sample_competitor.id, sample_challenge, file_task.id, utcnow()).refused == 1
+    assert (
+        sent_today(sample_competitor.id, sample_challenge, file_task, utcnow(), None).refused == 1
+    )
 
 
 def test_a_new_run_of_a_refused_parquet_is_checked_again(
@@ -2453,7 +2458,7 @@ def test_a_committed_submit_is_answered_without_the_database(
 
     file_task.max_submissions_per_period, file_task.submission_period_hours = 2, 24
     db_session.commit()
-    real_commit = submission_service._commit_keeping_loaded
+    real_commit = submission_service.commit_keeping_loaded
 
     def pool_exhausted(*_args):
         raise PoolTimeoutError("QueuePool limit reached")
@@ -2462,7 +2467,7 @@ def test_a_committed_submit_is_answered_without_the_database(
         real_commit()
         event.listen(db.engine, "before_cursor_execute", pool_exhausted)
 
-    monkeypatch.setattr(submission_service, "_commit_keeping_loaded", commit_then_exhaust_the_pool)
+    monkeypatch.setattr(submission_service, "commit_keeping_loaded", commit_then_exhaust_the_pool)
     try:
         response = _call(client, _body(file_task, sample_competitor))
     finally:
@@ -2575,52 +2580,95 @@ def test_a_repeated_run_is_replayed_without_a_second_run(
     assert fetch_jobs.call_count == 1
 
 
-# The accept's whole database cost, so it cannot creep back up
-ACCEPT_STATEMENTS = {"jupyterlab": 12, "button": 10}
+_TABLE = re.compile(r"\b(?:FROM|INTO|UPDATE)\s+\"?(\w+)")
 
 
-class _Statements:
-    """Counts the SQL statements the engine runs, with their text for a failing assert."""
+@contextmanager
+def _statements():
+    """The statements and commits a request runs, from an empty session as in production,
+    where nothing the test loaded is in the request's identity map."""
+    seen: list[str] = []
 
-    def __init__(self):
-        self.seen = []
+    def statement(_conn, _cursor, sql, *_args):
+        match = _TABLE.search(sql)
+        seen.append(f"{sql.split()[0].upper()} {match.group(1) if match else ''}".strip())
 
-    def __call__(self, _conn, _cursor, statement, *_args):
-        self.seen.append(" ".join(statement.split())[:120])
+    def commit(_conn):
+        seen.append("COMMIT")
+
+    db.session.remove()
+    event.listen(db.engine, "before_cursor_execute", statement)
+    event.listen(db.engine, "commit", commit)
+    try:
+        yield seen
+    finally:
+        event.remove(db.engine, "before_cursor_execute", statement)
+        event.remove(db.engine, "commit", commit)
 
 
-@pytest.fixture
-def statements(app):
-    from sqlalchemy import event
+# The accept's whole database cost, so it cannot creep back up: the user, task, competition,
+# environment (with the workspace) and stages; then the user's row lock, one query for the
+# day's runs, the duplicate and the mode lock, and the insert
+_SUBMIT_STATEMENTS = {
+    "button": [
+        "SELECT users",
+        "SELECT tasks",
+        "SELECT challenges",
+        "SELECT environments",
+        "SELECT stages",
+        "SELECT users",
+        "SELECT submissions",
+        "INSERT submissions",
+        "COMMIT",
+    ],
+    # The stored-run lookup answers a resend
+    "hook": [
+        "SELECT tasks",
+        "SELECT users",
+        "SELECT challenges",
+        "SELECT environments",
+        "SELECT submissions",
+        "SELECT stages",
+        "SELECT users",
+        "SELECT submissions",
+        "INSERT submissions",
+        "COMMIT",
+    ],
+    # The gate's transaction ends before the body is read, and the accept reads none of it again
+    "upload": [
+        "SELECT users",
+        "SELECT tasks",
+        "SELECT challenges",
+        "SELECT environments",
+        "SELECT stages",
+        "COMMIT",
+        "SELECT users",
+        "SELECT submissions",
+        "INSERT submissions",
+        "COMMIT",
+    ],
+}
 
-    counter = _Statements()
-    engine = db.engine
-    event.listen(engine, "before_cursor_execute", counter)
-    yield counter
-    event.remove(engine, "before_cursor_execute", counter)
 
-
-@pytest.mark.parametrize("way", ["jupyterlab", "button"])
-def test_the_accept_runs_a_fixed_small_number_of_statements(
-    client,
-    tokens,
-    csrf_headers,
-    file_task,
-    workspace,
-    enqueued,
-    fetch_jobs,
-    secret_file,
-    sample_competitor,
-    statements,
-    way,
+@pytest.mark.parametrize("path", sorted(_SUBMIT_STATEMENTS))
+def test_a_first_submit_runs_a_fixed_set_of_statements(
+    request, client, tokens, csrf_headers, file_task, enqueued, sample_competitor, path
 ):
-    body, headers = _body(file_task, sample_competitor), _student(tokens, csrf_headers)
-    button = f"/api/tasks/{file_task.id}/submit-workspace"
-    db.session.expire_all()
-    statements.seen.clear()
-    response = _call(client, body) if way == "jupyterlab" else client.post(button, headers=headers)
+    headers = _student(tokens, csrf_headers)
+    task = SimpleNamespace(id=file_task.id)
+    if path != "upload":
+        request.getfixturevalue("workspace")
+        request.getfixturevalue("secret_file")
+    hook_body = _body(file_task, sample_competitor)
+    with _statements() as seen:
+        if path == "button":
+            response = _submit(client, headers, task)
+        elif path == "hook":
+            response = _call(client, hook_body)
+        else:
+            response = _upload(client, headers, task)
     assert response.status_code == 202, response.get_json()
-    assert len(statements.seen) == ACCEPT_STATEMENTS[way], statements.seen
+    assert seen == _SUBMIT_STATEMENTS[path]
 
 
 def test_the_tighter_rolling_quota_sets_the_runs_left(
@@ -2664,7 +2712,7 @@ def test_lavbench_button_after_jupyterlab_names_the_submission_and_does_not_coun
     assert not fetched.logs.startswith("Error")
     assert quota_counted(Submission.query).one().id == earlier
     # A press for a run already sent does not age the student's queue priority
-    sent = sent_today(sample_competitor.id, file_task.challenge, file_task.id, utcnow())
+    sent = sent_today(sample_competitor.id, file_task.challenge, file_task, utcnow(), None)
     assert (sent.counted, sent.refused) == (1, 0)
 
 
