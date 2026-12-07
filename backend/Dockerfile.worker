@@ -6,6 +6,23 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
+# Docker's credential helper for Artifact Registry: pulls environment images with the VM's
+# service account (deploy-worker.sh configures it). A pinned release, checked by its SHA-256
+ARG TARGETARCH=amd64
+RUN set -eu; \
+    version=2.2.3; \
+    case "$TARGETARCH" in \
+      amd64) sum=a110454d2f55d8b74ccd72398777922d0e2bec034dad5451a37ee6301f305377 ;; \
+      arm64) sum=7bd7aa1e2a64b36eefeb2e70a84666a8b2da3efa20ce18248f8d2147e00351ad ;; \
+      *) echo "No docker-credential-gcr checksum for $TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    url="https://github.com/GoogleCloudPlatform/docker-credential-gcr/releases/download/v${version}/docker-credential-gcr_linux_${TARGETARCH}-${version}.tar.gz"; \
+    python -c "import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], sys.argv[2])" "$url" /tmp/credential-gcr.tar.gz; \
+    echo "$sum  /tmp/credential-gcr.tar.gz" | sha256sum -c -; \
+    tar -xzf /tmp/credential-gcr.tar.gz -C /usr/local/bin docker-credential-gcr; \
+    rm /tmp/credential-gcr.tar.gz; \
+    docker-credential-gcr version
+
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 

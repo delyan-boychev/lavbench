@@ -33,19 +33,6 @@ def checked_reference(reference: Any) -> str:
     return reference
 
 
-def _auth_config() -> dict[str, str] | None:
-    username = Config.ENVIRONMENT_REGISTRY_USERNAME
-    path = Config.ENVIRONMENT_REGISTRY_PASSWORD_FILE
-    if not username or not path:
-        return None
-    try:
-        with open(path, encoding="utf-8") as handle:
-            password = handle.read().strip()
-    except OSError as exc:
-        raise EnvironmentImageError(f"The registry password file cannot be read: {exc}") from None
-    return {"username": username, "password": password}
-
-
 def ensure_environment_image(docker_client: Any, reference: Any) -> str:
     """Return the checked reference once the image is on this worker, pulling it if needed."""
     import docker  # type: ignore[import-untyped]
@@ -60,8 +47,10 @@ def ensure_environment_image(docker_client: Any, reference: Any) -> str:
         raise EnvironmentImageError(f"Docker could not look up the image: {exc}") from None
     repository, digest = image.split("@", 1)
     try:
-        docker_client.images.pull(repository, tag=digest, auth_config=_auth_config())
-    except docker.errors.APIError as exc:
+        # Without auth_config Docker asks the credential helper configured for the registry
+        docker_client.images.pull(repository, tag=digest, auth_config=None)
+    # DockerException also covers a credential helper that fails before the daemon is asked
+    except docker.errors.DockerException as exc:
         logger.warning("Pulling %s failed: %s", image, exc)
         raise EnvironmentImageError(f"The environment image could not be pulled: {exc}") from None
     return image

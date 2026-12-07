@@ -75,6 +75,7 @@ docker-compose.*.local.yml
 # LavBench Specific Ignores
 admin_credentials.txt
 worker.env
+worker-docker-config/
 certs/
 secrets/
 .local-nanocolab/
