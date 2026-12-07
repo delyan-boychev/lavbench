@@ -108,6 +108,15 @@ export default function SystemStatus({ role, onOpenLink }) {
           ? t('status.submissions.nothing_queued')
           : formatDuration(submissions.oldest_queued_seconds, locale),
     },
+    { key: 'received', label: t('status.submissions.received'), value: submissions.received },
+    {
+      key: 'oldest-received',
+      label: t('status.submissions.oldest_received'),
+      value:
+        submissions.oldest_received_seconds == null
+          ? t('status.submissions.nothing_received')
+          : formatDuration(submissions.oldest_received_seconds, locale),
+    },
     {
       key: 'completed',
       label: t('status.submissions.completed_last_15m'),

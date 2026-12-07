@@ -148,6 +148,10 @@ class SubmissionCounts(BaseModel):
     oldest_queued_seconds: int | None = Field(
         None, description="Age of the oldest queued submission, or null when none is queued"
     )
+    received: int = Field(0, description="Workspace submissions waiting for their files")
+    oldest_received_seconds: int | None = Field(
+        None, description="Age of the oldest received submission, or null when none waits"
+    )
     completed_last_15m: int
     failed_last_15m: int
     failed_infra_last_15m: int = Field(..., description="Platform failures, part of failed")

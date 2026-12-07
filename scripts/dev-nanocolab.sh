@@ -157,6 +157,8 @@ micromamba run -n lavbench_backend sh "$repo_root/backend/scripts/build-evaluato
   "$evaluator" "$repo_root/backend/evaluator-requirements.txt" >/dev/null
 start celery-score env WORKER_ROLE=score CUSTOM_EVALUATOR_PYTHON="$evaluator/bin/python" \
   micromamba run -n lavbench_backend celery -A tasks.celery worker -Q score -c 2 --loglevel=info -n "score@%h"
+start celery-fetch env WORKER_ROLE=fetch micromamba run -n lavbench_backend \
+  celery -A tasks.celery worker -Q fetch -c 4 --loglevel=info -n "fetch@%h"
 start celery-beat env WORKER_ROLE=scheduler micromamba run -n lavbench_backend \
   celery -A tasks.celery beat --loglevel=info --schedule "$state/celerybeat-schedule"
 [[ -d "$repo_root/frontend/node_modules" ]] || (cd "$repo_root/frontend" && npm ci --silent)

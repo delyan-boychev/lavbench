@@ -18,6 +18,12 @@ describe('queuePositionText', () => {
     );
   });
 
+  it('says the files of a received run are being collected', () => {
+    expect(queuePositionText(t, { status: 'received', queue_position: null })).toBe(
+      'submissions.collecting_files',
+    );
+  });
+
   it('is empty once the run has left the queue or has no place', () => {
     expect(queuePositionText(t, { status: 'running', queue_position: 1 })).toBe('');
     expect(queuePositionText(t, { status: 'queued', queue_position: null })).toBe('');

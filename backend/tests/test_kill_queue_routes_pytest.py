@@ -11,6 +11,7 @@ from utils.dates import utcnow
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from models import Challenge, JuryChallenge, Submission, Task, User, db
+from services.submission_service import quota_counted
 from utils.auth_utils import generate_token
 
 
@@ -145,6 +146,29 @@ class TestKillSubmission:
         sub = db.session.get(Submission, self.running_sub.id)
         assert sub.status == "failed"
         assert sub.detailed_status == "killed"
+
+    @pytest.mark.parametrize(
+        ("role", "detailed", "code"),
+        [("admin", "failed_infra", None), ("comp", "refused", "withdrawn")],
+    )
+    def test_a_received_row_ended_by_anyone_uses_no_run(self, role, detailed, code):
+        received = Submission(
+            user_id=self.competitor.id,
+            challenge_id=self.challenge.id,
+            task_id=self.task.id,
+            status="received",
+            detailed_status="received",
+            celery_task_id="fetch-received",
+        )
+        db.session.add(received)
+        db.session.commit()
+        token = self.admin_token if role == "admin" else self.comp_token
+        resp = self.client.post(f"/api/submissions/{received.id}/kill", headers=self._auth(token))
+        assert resp.status_code == 200
+        # Nothing was collected or scored: a platform failure for staff, withdrawn for the student
+        sub = db.session.get(Submission, received.id)
+        assert (sub.status, sub.detailed_status, sub.failure_code) == ("failed", detailed, code)
+        assert quota_counted(Submission.query.filter_by(id=received.id)).count() == 0
 
     def test_admin_cannot_kill_completed(self):
         resp = self.client.post(
@@ -539,6 +563,16 @@ class TestClearQueue:
         )
         db.session.add(self.completed_sub)
 
+        self.received_sub = Submission(
+            user_id=self.competitor.id,
+            challenge_id=self.challenge.id,
+            task_id=self.task.id,
+            status="received",
+            detailed_status="received",
+            celery_task_id="fetch-clear-received",
+        )
+        db.session.add(self.received_sub)
+
         db.session.commit()
 
         self.admin_token = generate_token(self.admin.id, "admin")
@@ -552,16 +586,19 @@ class TestClearQueue:
             )
             assert resp.status_code == 200
             data = resp.get_json()
-            assert "Cleared 2 submission(s)" in data["message"]
+            assert "Cleared 3 submission(s)" in data["message"]
 
             # Queued and running should be killed
             assert db.session.get(Submission, self.queued_sub.id).status == "failed"
             assert db.session.get(Submission, self.running_sub.id).status == "failed"
+            # A received row whose files never arrived is the platform's failure
+            received = db.session.get(Submission, self.received_sub.id)
+            assert (received.status, received.detailed_status) == ("failed", "failed_infra")
 
             # Completed should remain
             assert db.session.get(Submission, self.completed_sub.id).status == "completed"
 
-            assert mock_revoke.call_count == 2
+            assert mock_revoke.call_count == 3
 
     def test_jury_cannot_clear_queue(self):
         resp = self.client.post(

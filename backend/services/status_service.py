@@ -44,12 +44,14 @@ from services.submission_status import (
     FAILED,
     INFRA_FAILURE,
     QUEUED,
+    RECEIVED,
     RUNNING,
     TERMINAL_STATUSES,
 )
 from services.task_data import problem_fields
 from utils.cache_utils import (
     EVALUATION_PRIORITY_STEPS,
+    FETCH_PLATFORM_ERROR_KEY,
     SCORE_QUEUE,
     cache_lock,
     get_cached,
@@ -267,17 +269,17 @@ def _queue_entries(client: Any | None, workers: list[dict[str, Any]]) -> list[di
 
 
 def _submission_counts(now: datetime, slots: int) -> dict[str, Any]:
-    active = dict(
-        db.session.query(Submission.status, func.count())
+    # A fetched row waits in the queue from its files' arrival, not from its postmark
+    waiting_since = func.coalesce(Submission.queued_at, Submission.created_at)
+    grouped = (
+        db.session.query(Submission.status, func.count(), func.min(waiting_since))
         .filter(Submission.status.in_(ACTIVE_STATUSES))
         .group_by(Submission.status)
         .all()
     )
-    oldest_queued = (
-        db.session.query(func.min(Submission.created_at))
-        .filter(Submission.status == QUEUED)
-        .scalar()
-    )
+    active = {status: count for status, count, _oldest in grouped}
+    oldest = {status: first for status, _count, first in grouped}
+    oldest_queued, oldest_received = oldest.get(QUEUED), oldest.get(RECEIVED)
     # A row stored without a finish time counts from its creation
     finished_since = func.coalesce(Submission.finished_at, Submission.created_at)
     recent = (
@@ -305,9 +307,9 @@ def _submission_counts(now: datetime, slots: int) -> dict[str, Any]:
     return {
         "queued": int(active.get(QUEUED, 0)),
         "running": int(active.get(RUNNING, 0)),
-        "oldest_queued_seconds": (
-            max(0, int((now - oldest_queued).total_seconds())) if oldest_queued else None
-        ),
+        "oldest_queued_seconds": _age_seconds(now, oldest_queued),
+        "received": int(active.get(RECEIVED, 0)),
+        "oldest_received_seconds": _age_seconds(now, oldest_received),
         "completed_last_15m": recent_count("completed"),
         "failed_last_15m": recent_count(FAILED),
         "failed_infra_last_15m": platform_failures,
@@ -315,11 +317,17 @@ def _submission_counts(now: datetime, slots: int) -> dict[str, Any]:
     }
 
 
+def _age_seconds(now: datetime, since: datetime | None) -> int | None:
+    return max(0, int((now - since).total_seconds())) if since else None
+
+
 def _empty_submission_counts(slots: int) -> dict[str, Any]:
     return {
         "queued": 0,
         "running": 0,
         "oldest_queued_seconds": None,
+        "received": 0,
+        "oldest_received_seconds": None,
         "completed_last_15m": 0,
         "failed_last_15m": 0,
         "failed_infra_last_15m": 0,
@@ -345,7 +353,8 @@ def _markers(client: Any) -> dict[str, Any]:
         pipe.get(SCHEDULER_TICK_KEY)
         pipe.hgetall(NANOCOLAB_CONTACT_KEY)
         pipe.lrange("dead_letter_queue", 0, _DEAD_LETTER_SCAN - 1)
-        last_auto, last_full, failure, tick, contact, letters = pipe.execute()
+        pipe.get(FETCH_PLATFORM_ERROR_KEY)
+        last_auto, last_full, failure, tick, contact, letters, fetch_error = pipe.execute()
     except Exception as e:
         logger.warning("Status check: reading the status markers failed: %s", e)
         return {}
@@ -365,6 +374,7 @@ def _markers(client: Any) -> dict[str, Any]:
         "tick": tick_epoch,
         "contact": {_text(k): _text(v) for k, v in (contact or {}).items()},
         "letters": letters or [],
+        "fetch_error": _text(fetch_error),
     }
 
 
@@ -662,6 +672,7 @@ def compute_system_status() -> dict[str, Any]:
         task_problems=_task_problems(now) if database_ok else [],
         evaluator_failures=_evaluator_failures(now) if database_ok else [],
         dead_letters=_dead_letters(letters, now) if letters is not None else None,
+        fetch_error=markers.get("fetch_error"),
         server_version=BUILD_VERSION,
         uses_workers=uses_workers,
         machines=_machines(now) if database_ok and uses_workers else [],

@@ -6786,8 +6786,27 @@
             "description": "Age of the oldest queued submission, or null when none is queued",
             "title": "Oldest Queued Seconds"
           },
+          "oldest_received_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Age of the oldest received submission, or null when none waits",
+            "title": "Oldest Received Seconds"
+          },
           "queued": {
             "title": "Queued",
+            "type": "integer"
+          },
+          "received": {
+            "default": 0,
+            "description": "Workspace submissions waiting for their files",
+            "title": "Received",
             "type": "integer"
           },
           "running": {
@@ -15316,8 +15335,27 @@
             "description": "Age of the oldest queued submission, or null when none is queued",
             "title": "Oldest Queued Seconds"
           },
+          "oldest_received_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Age of the oldest received submission, or null when none waits",
+            "title": "Oldest Received Seconds"
+          },
           "queued": {
             "title": "Queued",
+            "type": "integer"
+          },
+          "received": {
+            "default": 0,
+            "description": "Workspace submissions waiting for their files",
+            "title": "Received",
             "type": "integer"
           },
           "running": {
@@ -19340,6 +19378,26 @@
             "title": "Folder",
             "type": "string"
           },
+          "notebook_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Notebook Sha256",
+            "type": "string"
+          },
+          "notebook_size": {
+            "minimum": 1,
+            "title": "Notebook Size",
+            "type": "integer"
+          },
+          "parquet_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Parquet Sha256",
+            "type": "string"
+          },
+          "parquet_size": {
+            "minimum": 1,
+            "title": "Parquet Size",
+            "type": "integer"
+          },
           "run_id": {
             "pattern": "^[0-9a-f]{32}$",
             "title": "Run Id",
@@ -19357,7 +19415,11 @@
           "external_user_id",
           "workspace_id",
           "folder",
-          "run_id"
+          "run_id",
+          "parquet_sha256",
+          "parquet_size",
+          "notebook_sha256",
+          "notebook_size"
         ],
         "title": "WorkspaceSubmissionSchema",
         "type": "object"
@@ -23994,7 +24056,7 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "Submit the run a student staged with Run and submit; a repeated run is replayed.",
+        "summary": "Record the run a student staged with Run and submit; a repeated run is replayed.",
         "tags": [
           "nanoColab"
         ]

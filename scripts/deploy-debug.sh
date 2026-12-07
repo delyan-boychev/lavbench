@@ -133,6 +133,16 @@ cd ..
 echo "    Logs: backend/celery_score.log"
 echo ""
 
+# ── Start the fetch worker ─────────────────────────────────────────
+# Collects the files of workspace submissions from nanoColab before they are scored
+echo "  → Starting the fetch worker..."
+cd backend
+WORKER_ROLE="fetch" celery -A tasks.celery worker --loglevel=info \
+  -c "${FETCH_WORKER_CONCURRENCY:-4}" -Q fetch -n "fetch@%h" > celery_fetch.log 2>&1 &
+cd ..
+echo "    Logs: backend/celery_fetch.log"
+echo ""
+
 # ── Start Celery beat ──────────────────────────────────────────────
 echo "  → Starting Celery beat..."
 cd backend

@@ -14,13 +14,17 @@ from typing import Any
 # the app, the database or the PII key; the writers import the models when called
 
 # ── Statuses ──
+# A workspace submission is accepted before its files are on LavBench; the fetch collects them
+RECEIVED = "received"
 QUEUED = "queued"
 RUNNING = "running"
 COMPLETED = "completed"
 FAILED = "failed"
-STATUSES: tuple[str, ...] = (QUEUED, RUNNING, COMPLETED, FAILED)
+STATUSES: tuple[str, ...] = (RECEIVED, QUEUED, RUNNING, COMPLETED, FAILED)
 # A worker may still change an active run; a terminal one never changes again
-ACTIVE_STATUSES: tuple[str, ...] = (QUEUED, RUNNING)
+ACTIVE_STATUSES: tuple[str, ...] = (RECEIVED, QUEUED, RUNNING)
+# A run a worker may hold: queued for or in its execute or score job
+WORKER_STATUSES: tuple[str, ...] = (QUEUED, RUNNING)
 TERMINAL_STATUSES: tuple[str, ...] = (COMPLETED, FAILED)
 
 # ── Detailed statuses ──
@@ -55,6 +59,14 @@ WORKER_FAILURE_CODES: tuple[str, ...] = ("timeout", "memory", "runtime_error", "
 # record the prepared run of this Parquet
 INVALID_FILE = "invalid_file"
 NOT_PREPARED = "not_prepared"
+# Why the fetch refused a workspace submission: the run's files are gone, differ from what was
+# committed or exceed the limit, or the run (or its Parquet) was already submitted
+FILES_MISSING = "files_missing"
+FILES_CHANGED = "files_changed"
+FILE_TOO_LARGE = "file_too_large"
+DUPLICATE = "duplicate"
+# A student stopped a received submission before its files were collected: nothing was scored
+WITHDRAWN = "withdrawn"
 # What a worker may report with failed_infra: a platform failure, which uses no quota
 _WORKER_PLATFORM_CODES = frozenset({GPU_UNAVAILABLE, WORKER_CAPACITY})
 # Platform failures of the server's scoring: a new run of the same output fails the same way
@@ -92,6 +104,9 @@ def failure_code(
 # self-transition of an active status carries progress (detailed status, logs, timings)
 ALLOWED_TRANSITIONS: frozenset[tuple[str, str]] = frozenset(
     {
+        (RECEIVED, RECEIVED),
+        (RECEIVED, QUEUED),
+        (RECEIVED, FAILED),
         (QUEUED, QUEUED),
         (QUEUED, RUNNING),
         (QUEUED, FAILED),

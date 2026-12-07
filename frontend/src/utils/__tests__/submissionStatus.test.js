@@ -1,7 +1,16 @@
 import { describe, it, expect } from 'vitest';
-import { isPlatformFailure, platformFailureNoteKey } from '../submissionStatus';
+import { detailBadgeStatus, isPlatformFailure, platformFailureNoteKey } from '../submissionStatus';
 
 describe('submissionStatus', () => {
+  it('labels a received submission its student stopped as stopped, not refused', () => {
+    expect(detailBadgeStatus({ detailed_status: 'refused', failure_code: 'withdrawn' })).toBe(
+      'killed',
+    );
+    expect(detailBadgeStatus({ detailed_status: 'refused', failure_code: 'invalid_file' })).toBe(
+      'refused',
+    );
+  });
+
   it('treats only failed_infra as a platform failure', () => {
     expect(isPlatformFailure({ detailed_status: 'failed_infra' })).toBe(true);
     expect(isPlatformFailure({ detailed_status: 'failed' })).toBe(false);

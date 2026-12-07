@@ -22,16 +22,22 @@ from sqlalchemy.exc import OperationalError
 from config import Config
 from config.log_config import RemoteShipHandler, setup_logging
 from services.submission_status import (
-    ACTIVE_STATUSES,
     FAILED,
     INFRA_FAILURE,
     QUEUED,
+    RECEIVED,
     RUNNING,
+    WORKER_STATUSES,
     predecessors,
     transition,
     worker_may_report,
 )
-from utils.cache_utils import EVALUATION_PRIORITY_STEPS, EVALUATION_QUEUES, SCORE_QUEUE
+from utils.cache_utils import (
+    EVALUATION_PRIORITY_STEPS,
+    EVALUATION_QUEUES,
+    FETCH_QUEUE,
+    SCORE_QUEUE,
+)
 from utils.dates import utcnow
 
 from .task_modules.submission_runner import run_notebook_submission
@@ -74,6 +80,7 @@ IS_EVAL_WORKER = Config.IS_EVAL_WORKER
 RUNS_EVALUATION = Config.RUNS_EVALUATION
 RUNS_INTERNAL = Config.RUNS_INTERNAL
 RUNS_SCORING = Config.RUNS_SCORING
+RUNS_FETCH = Config.RUNS_FETCH
 
 if RUNS_SCORING and not DISPATCH_ONLY:
     from utils.limited_process import make_non_dumpable
@@ -175,7 +182,14 @@ celery.conf.update(
     task_queues=(
         *(
             Queue(name)  # type: ignore[no-untyped-call]
-            for name in ("celery", "internal", INTERNAL_LONG_QUEUE, *EVALUATION_QUEUES, SCORE_QUEUE)
+            for name in (
+                "celery",
+                "internal",
+                INTERNAL_LONG_QUEUE,
+                *EVALUATION_QUEUES,
+                SCORE_QUEUE,
+                FETCH_QUEUE,
+            )
         ),
         Broadcast(HOST_MAINTENANCE_QUEUE),  # type: ignore[no-untyped-call]
     ),
@@ -476,6 +490,82 @@ def score_submission(self: CeleryTask, submission_id: str) -> Any:
             _end_delivery(attempt_id)
 
 
+# Two files of at most NANOCOLAB_EXPORT_MAX_BYTES each fit well within these
+FETCH_SOFT_TIME_LIMIT = 240
+FETCH_TIME_LIMIT = 300
+# Full-jitter backoff from 5 s up to 120 s, about 4.5 minutes in all; the watchdog then sends
+# the fetch again once per cycle
+FETCH_MAX_RETRIES = 6
+FETCH_BACKOFF_SECONDS = 5
+FETCH_BACKOFF_MAX_SECONDS = 120
+# nanoColab's Retry-After is unbounded; a longer wait would let the watchdog's ten-minute claim
+# rule (_stalled_fetches) take a waiting retry for a dead one
+FETCH_MAX_COUNTDOWN_SECONDS = 300
+
+
+@celery.task(
+    bind=True,
+    soft_time_limit=FETCH_SOFT_TIME_LIMIT,
+    time_limit=FETCH_TIME_LIMIT,
+    acks_late=True,
+    reject_on_worker_lost=True,
+    max_retries=FETCH_MAX_RETRIES,
+)
+def fetch_submission(self: CeleryTask, submission_id: str) -> Any:
+    """Celery task: collect a received workspace submission's files from nanoColab.
+
+    A transient failure is retried here, with full-jitter backoff that honours nanoColab's
+    Retry-After (the one retry point on this path); after the last retry, or for a failure an
+    operator must fix, the row stays received and the watchdog sends the fetch again.
+    """
+    if not RUNS_FETCH or app is None:
+        return {"skipped": "role_not_fetch"}
+    from celery.exceptions import MaxRetriesExceededError
+    from celery.utils.time import get_exponential_backoff_interval
+
+    from services.submission_fetch import (
+        FetchPlatformError,
+        FetchRetryError,
+        record_platform_error,
+        run_fetch_step,
+    )
+
+    attempt_id = self.request.id
+    deliveries = _start_delivery(attempt_id)
+    with app.app_context():
+        try:
+            if deliveries > Config.EVALUATION_MAX_DELIVERIES:
+                # Never failed for the platform's fault: acknowledging ends the loop of a fetch
+                # that keeps killing its process, and the watchdog tries again next cycle
+                logger.error("Fetch of submission %s ended its process repeatedly", submission_id)
+                return None
+            return run_fetch_step(submission_id, attempt_id)
+        except FetchPlatformError as e:
+            db.session.rollback()
+            logger.error("Fetch of submission %s needs an operator: %s", submission_id, e)
+            record_platform_error(str(e))
+            return None
+        except (FetchRetryError, SoftTimeLimitExceeded, OperationalError) as e:
+            db.session.rollback()
+            backoff = get_exponential_backoff_interval(
+                FETCH_BACKOFF_SECONDS,
+                self.request.retries,
+                FETCH_BACKOFF_MAX_SECONDS,
+                full_jitter=True,
+            )
+            retry_after = e.retry_after if isinstance(e, FetchRetryError) else None
+            countdown = min(max(backoff, retry_after or 0), FETCH_MAX_COUNTDOWN_SECONDS)
+            logger.warning("Fetch of submission %s retried in %ss: %s", submission_id, countdown, e)
+            try:
+                raise self.retry(countdown=countdown) from e
+            except MaxRetriesExceededError:
+                logger.warning("Fetch of submission %s is left to the watchdog", submission_id)
+                return None
+        finally:
+            # Only a killed process skips this, which is what the count records
+            _end_delivery(attempt_id)
+
+
 @celery.task
 def run_backup(auto: bool = True, db_only: bool = False, scheduled_at: str | None = None) -> Any:
     """Celery task: create a pg_dump+uploads tarball backup.
@@ -577,6 +667,7 @@ def watchdog_stuck_submissions() -> dict[str, Any]:
     if not app:
         return {"skipped": "no_app_context"}
     from services.scoring import resend_score_job
+    from services.submission_fetch import resend_fetch
     from utils.metadata import HANDOFF_SECONDS
 
     mark_scheduler_tick()
@@ -606,7 +697,7 @@ def watchdog_stuck_submissions() -> dict[str, Any]:
         # 2. Time out stuck submissions with dynamic per-task timeout
         lost = _lost_messages()
         timed_out_candidates = Submission.query.filter(
-            Submission.status.in_(ACTIVE_STATUSES),
+            Submission.status.in_(WORKER_STATUSES),
             Submission.executed_at.is_(None),
         ).yield_per(500)
         # Also check running submissions with executed_at set
@@ -698,13 +789,28 @@ def watchdog_stuck_submissions() -> dict[str, Any]:
                 affected_challenge_ids.add(challenge_id)
             ended.append((sub_id, FAILED, is_baseline))
 
+        # 3. A received row is never failed for the platform's fault: a stalled fetch is sent
+        # again, once per cycle, until its files arrive or staff end it
+        refetched = 0
+        for sub_id, attempt in _stalled_fetches():
+            try:
+                refetched += int(resend_fetch(sub_id, attempt))
+            except Exception as e:
+                db.session.rollback()
+                logger.warning("Watchdog: could not send the fetch of %s again: %s", sub_id, e)
+
         if recovered > 0 or timeout_count > 0:
             from utils.cache_utils import invalidate_leaderboard_cache
 
             for cid in affected_challenge_ids:
                 invalidate_leaderboard_cache(cid)
             _settle_ended_submissions(ended)
-        return {"recovered": recovered, "timed_out": timeout_count, "rescored": rescored}
+        return {
+            "recovered": recovered,
+            "timed_out": timeout_count,
+            "rescored": rescored,
+            "refetched": refetched,
+        }
 
 
 def _revoke(attempt: str | None) -> None:
@@ -724,7 +830,7 @@ def _owned_fallbacks(r: Any) -> list[tuple[Any, Any, bool, dict[str, Any]]]:
 
     found: list[tuple[Any, Any, bool, dict[str, Any]]] = []
     try:
-        active = Submission.query.filter(Submission.status.in_(ACTIVE_STATUSES)).yield_per(100)
+        active = Submission.query.filter(Submission.status.in_(WORKER_STATUSES)).yield_per(100)
         for sub in active:
             fallback_key = submission_fallback_key(sub.id)
             fallback_data = r.get(fallback_key)
@@ -810,6 +916,8 @@ def _apply_fallback(submission_id: Any, fb: dict[str, Any]) -> bool:
 
 # A queued run is checked against the broker only after this long, never before
 LOST_MESSAGE_CHECK_SECONDS = 600
+# Received rows the watchdog looks at per cycle, oldest first; the rest wait for the next cycle
+STALLED_FETCH_SCAN_LIMIT = 1000
 # A claimed run that has not started its container after its hard limit was lost with its worker
 CLAIM_OVERRUN_SECONDS = 300
 # Without a recorded claim time (claimed before this check existed) a run is given a day
@@ -861,6 +969,64 @@ def _lost_messages() -> set[Any]:
         logger.warning("Watchdog: could not check queued messages: %s", e)
         return unsent
     return unsent | {sid for sid, _attempt in suspects}
+
+
+def _stalled_fetches() -> list[tuple[Any, str | None]]:
+    """Received rows sent over ten minutes ago with no delivery in ten minutes: their fetch was
+    lost, ran out of retries, needs an operator or died with its worker.
+
+    A message still waiting on the queue is not stalled. One a worker took but never
+    acknowledged is, once its claim is ten minutes old: a hard-killed worker leaves it there
+    until the visibility timeout (two hours), and a live delivery renews its claim within one
+    time limit plus the longest retry countdown, which is ten minutes.
+    """
+    from services.scoring import attempt_sent_at
+    from utils.cache_utils import (
+        attempt_claimed_key,
+        broker_unacked_ids,
+        broker_waiting_ids,
+        get_coordination_client,
+        redis_time,
+    )
+
+    cutoff = utcnow() - timedelta(seconds=LOST_MESSAGE_CHECK_SECONDS)
+    rows = (
+        db.session.query(Submission.id, Submission.celery_task_id, Submission.created_at)
+        .filter(Submission.status == RECEIVED)
+        .order_by(Submission.created_at)
+        .limit(STALLED_FETCH_SCAN_LIMIT)
+        .all()
+    )
+    sent = [
+        (sid, attempt)
+        for sid, attempt, created in rows
+        if (attempt_sent_at(attempt) or created) < cutoff
+    ]
+    r = get_coordination_client()
+    if not sent or r is None:
+        return []
+    idle = sent
+    try:
+        # Kombu moves a message from its queue to the unacknowledged hash in two steps, so a
+        # fetch being taken can be in neither: look twice, each time at its claim too
+        for _look in range(2):
+            claims = r.mget([attempt_claimed_key(attempt) for _sid, attempt in idle])
+            stale_before = redis_time(r) - LOST_MESSAGE_CHECK_SECONDS
+            waiting = broker_waiting_ids((FETCH_QUEUE,))
+            # A message just taken has no claim yet; only an old claim exposes a dead worker
+            in_broker = waiting | broker_unacked_ids()
+            idle = [
+                (sid, attempt)
+                for (sid, attempt), claim in zip(idle, claims, strict=True)
+                if (claim is None and attempt not in in_broker)
+                or (claim is not None and float(claim) < stale_before and attempt not in waiting)
+            ]
+            if not idle:
+                break
+    except Exception as e:
+        logger.warning("Watchdog: could not check received submissions: %s", e)
+        return []
+    return idle
 
 
 def _unclaimed(r: Any, runs: list[tuple[Any, str]]) -> list[tuple[Any, str]]:
@@ -1173,9 +1339,14 @@ EVALUATION_TASKS = {
     "tasks.prune_docker_images",
 }
 SCORING_TASKS = {"tasks.score_submission"}
+FETCH_TASKS = {"tasks.fetch_submission"}
 
 if not RUNS_SCORING:
     for tname in SCORING_TASKS:
+        with contextlib.suppress(KeyError):
+            celery.tasks.unregister(tname)
+if not RUNS_FETCH:
+    for tname in FETCH_TASKS:
         with contextlib.suppress(KeyError):
             celery.tasks.unregister(tname)
 if not RUNS_EVALUATION:

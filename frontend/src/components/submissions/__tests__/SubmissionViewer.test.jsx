@@ -71,6 +71,17 @@ describe('SubmissionViewer Component', () => {
     expect(screen.getByTestId('queue-position')).toHaveTextContent('About 3 runs ahead of you');
   });
 
+  it('tells a competitor the files of a received run are being collected', () => {
+    const received = { id: 45, status: 'received', code_cells: '[]', user: { id: 7 } };
+    render(<SubmissionViewer submission={received} currentUser={{ role: 'competitor', id: 7 }} />);
+    expect(screen.getByText('Received')).toBeInTheDocument();
+    expect(screen.getByTestId('queue-position')).toHaveTextContent(
+      'LavBench is collecting your files',
+    );
+    // A received run can still be stopped, like a queued one
+    expect(screen.getByRole('button', { name: 'Stop run' })).toBeInTheDocument();
+  });
+
   it('never shows the queue place to staff', () => {
     const queued = { id: 44, status: 'queued', queue_position: 1, code_cells: '[]' };
     render(<SubmissionViewer submission={queued} currentUser={{ role: 'admin' }} />);

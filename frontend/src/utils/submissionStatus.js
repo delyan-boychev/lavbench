@@ -17,6 +17,15 @@ export function isRefused(submission) {
   return submission?.detailed_status === 'refused';
 }
 
+/**
+ * The badge of a detailed status. A received submission its student stopped is refused, so
+ * it uses no run, but it reads Stopped.
+ * @param {{ detailed_status?: string | null, failure_code?: string | null } | null | undefined} submission
+ */
+export function detailBadgeStatus(submission) {
+  return submission?.failure_code === 'withdrawn' ? 'killed' : submission?.detailed_status;
+}
+
 // Platform failures whose verdict has its own note
 const NOTED_PLATFORM_VERDICTS = new Set(['evaluator_error', 'scoring_error', 'worker_capacity']);
 

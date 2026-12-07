@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { renderHook } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import TaskService from '../../services/TaskService';
 import {
@@ -83,6 +83,24 @@ describe('useSubmissionsQuery', () => {
     expect(TaskService.getSubmissions).toHaveBeenCalledTimes(1);
   });
 
+  it('refreshes the runs left when one of the runs ends, as a refusal gives it back', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    TaskService.getSubmissions
+      .mockResolvedValueOnce(page('received', 'queued'))
+      .mockResolvedValueOnce(page('failed', 'queued'));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    const own = ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    renderHook(() => useSubmissionsQuery('task-1', 1, 10), { wrapper: own });
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(invalidate).not.toHaveBeenCalled();
+    await act(() => vi.advanceTimersByTimeAsync(OWN_LIST_POLL_MIN_MS));
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['my-status'] });
+    vi.mocked(Math.random).mockRestore();
+  });
+
   it('does not fetch when disabled', async () => {
     renderHook(() => useSubmissionsQuery('task-1', 1, 10, { enabled: false }), { wrapper });
     await vi.advanceTimersByTimeAsync(OWN_LIST_POLL_MAX_MS);
@@ -120,6 +138,7 @@ describe('useSubmissionsQuery', () => {
   });
 
   it.each([
+    ['received', true],
     ['queued', true],
     ['running', true],
     ['completed', false],

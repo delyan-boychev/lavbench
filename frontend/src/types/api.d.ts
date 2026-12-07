@@ -1155,7 +1155,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Submit the run a student staged with Run and submit; a repeated run is replayed. */
+        /** Record the run a student staged with Run and submit; a repeated run is replayed. */
         post: operations["post__api_nanocolab_workspace-submissions"];
         delete?: never;
         options?: never;
@@ -4740,8 +4740,20 @@ export interface components {
              * @default null
              */
             oldest_queued_seconds: number | null;
+            /**
+             * Oldest Received Seconds
+             * @description Age of the oldest received submission, or null when none waits
+             * @default null
+             */
+            oldest_received_seconds: number | null;
             /** Queued */
             queued: number;
+            /**
+             * Received
+             * @description Workspace submissions waiting for their files
+             * @default 0
+             */
+            received: number;
             /** Running */
             running: number;
             /**
@@ -8596,8 +8608,20 @@ export interface components {
              * @default null
              */
             oldest_queued_seconds: number | null;
+            /**
+             * Oldest Received Seconds
+             * @description Age of the oldest received submission, or null when none waits
+             * @default null
+             */
+            oldest_received_seconds: number | null;
             /** Queued */
             queued: number;
+            /**
+             * Received
+             * @description Workspace submissions waiting for their files
+             * @default 0
+             */
+            received: number;
             /** Running */
             running: number;
             /**
@@ -10388,6 +10412,14 @@ export interface components {
             external_user_id: string;
             /** Folder */
             folder: string;
+            /** Notebook Sha256 */
+            notebook_sha256: string;
+            /** Notebook Size */
+            notebook_size: number;
+            /** Parquet Sha256 */
+            parquet_sha256: string;
+            /** Parquet Size */
+            parquet_size: number;
             /** Run Id */
             run_id: string;
             /** Workspace Id */

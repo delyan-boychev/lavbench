@@ -505,12 +505,22 @@ class FakeNanoColab(requests.adapters.BaseAdapter):
             raise ProblemError("WORKSPACE_NOT_FOUND", "Workspace not found")
         return workspace
 
+    @staticmethod
+    def _stored(path: str, run_id: str | None) -> str:
+        """Where a requested path lives: a run's own folder when the request names one."""
+        if run_id is None:
+            return path
+        folder, marker, name = path.split("/")
+        if marker != ".submission":
+            raise ProblemError("VALIDATION_FAILED", "The path is not a run file")
+        return f"{folder}/.submission/{run_id}/{name}"
+
     def _describe(self, workspace_id: str, body: dict[str, Any]) -> dict[str, Any]:
         self._owned(workspace_id, body["external_user_id"])
         limit = self.limits["export"]["raw_file_max_bytes"]
         files: list[dict[str, Any]] = []
         for path in body["paths"]:
-            data = self.files.get((workspace_id, path))
+            data = self.files.get((workspace_id, self._stored(path, body.get("run_id"))))
             if data is None:
                 files.append({"path": path, "status": "MISSING"})
                 continue
@@ -529,7 +539,7 @@ class FakeNanoColab(requests.adapters.BaseAdapter):
         self, request: requests.PreparedRequest, workspace_id: str, body: dict[str, Any]
     ) -> requests.Response:
         self._owned(workspace_id, body["external_user_id"])
-        data = self.files.get((workspace_id, body["path"]))
+        data = self.files.get((workspace_id, self._stored(body["path"], body.get("run_id"))))
         if data is None:
             raise ProblemError("FILE_NOT_FOUND", "The file does not exist in the workspace")
         digest = base64.b64encode(hashlib.sha256(data).digest()).decode()

@@ -13,10 +13,11 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from flask import Response
-from sqlalchemy import and_, func, or_
+from sqlalchemy import and_, case, func, or_
+from sqlalchemy.exc import IntegrityError
 
 from config import Config
-from models import Challenge, Environment, Stage, Submission, Task, db
+from models import Challenge, Environment, Stage, Submission, Task, User, db
 from models.base import new_id
 from models.submission import (
     ORIGIN_EMERGENCY_UPLOAD,
@@ -35,12 +36,15 @@ from services.notebook_mode import (
 from services.scoring import new_attempt_id, send_score_job
 from services.submission_status import (
     ACTIVE_STATUSES,
+    DUPLICATE,
     FAILED,
     INFRA_FAILURE,
     KILLED,
     QUEUED,
+    RECEIVED,
     REFUSED,
     UNCOUNTED_DETAILS,
+    WITHDRAWN,
     transition,
 )
 from services.task_data import problem_fields, readiness_by_task, readiness_problems
@@ -51,7 +55,6 @@ from utils.error_utils import (
     DEFAULT_ERROR_MESSAGES,
     SERVICE_BUSY_RETRY_SECONDS,
     err,
-    service_busy,
     with_retry_after,
 )
 from utils.json_utils import compact_json, safe_json_loads
@@ -60,26 +63,27 @@ from utils.task_visibility import competitor_task_access
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
-    from services.file_submission import SubmissionFiles
+    from services.file_submission import Pending, SubmissionFiles
 
 
 def validate_submission_allowed(
-    user_id: str, user_role: str, task: Task, challenge: Challenge
+    user_id: str, user_role: str, task: Task, challenge: Challenge, at: datetime | None = None
 ) -> tuple[Response, int] | None:
     """Gate every submission before registration-independent work starts.
 
     Enforces, in order: active, not archived, not frozen, not finalized
     (competitors), stage/challenge deadlines with grace period, and task
-    readiness (no recorded problem codes). Returns an ``err()`` response when
-    blocked, otherwise ``None``. ``create_submission`` adds the registration check,
-    the AST rules and the quotas around it.
+    readiness (no recorded problem codes). The window is read at ``at``, the submission's
+    receipt (now by default). Returns an ``err()`` response when blocked, otherwise
+    ``None``. ``accept_submission`` adds the registration check, the AST rules and the
+    quotas around it.
     """
     if not challenge.is_active:
         return err("ERR_CHALLENGE_INACTIVE", 400)
     if challenge.is_archived:
         return err("ERR_CHALLENGE_ARCHIVED", 400)
     stage = db.session.get(Stage, task.stage_id) if task and task.stage_id else None
-    window = window_state(challenge, stage)
+    window = window_state(challenge, stage, at)
     if window.state == FROZEN:
         return err("ERR_COMPETITION_FROZEN", 403)
 
@@ -128,34 +132,15 @@ def _problem_entry(code: str, fields: dict[str, Any]) -> dict[str, Any]:
 
 
 def submission_gate(
-    task: Task, challenge: Challenge, user_id: Any, user_role: str
+    task: Task, challenge: Challenge, user_id: Any, user_role: str, at: datetime | None = None
 ) -> tuple[Response, int] | None:
-    """Registration, window and readiness: checked again before a workspace export starts."""
+    """Registration, window (at ``at``) and readiness: the gates every submission passes."""
     if user_role == "competitor" and ensure_registered(user_id, challenge.id) is None:
         return err("ERR_NOT_REGISTERED", 403)
-    blocked = validate_submission_allowed(user_id, user_role, task, challenge)
+    blocked = validate_submission_allowed(user_id, user_role, task, challenge, at)
     if blocked is None and user_role == "competitor" and not competitor_task_access(user_id, task):
         return err("ERR_NOT_AVAILABLE", 403)
     return blocked
-
-
-def file_precheck(
-    task: Task, challenge: Challenge, user_id: Any, user_role: str, sha256: str
-) -> tuple[Response, int] | None:
-    """Quota, active-run and duplicate checks from a file's hash, before it is fetched.
-
-    Ends the transaction, since the export from nanoColab is slow. ``create_submission``
-    repeats the checks under the submit lock and stays the final authority.
-    """
-    from services.file_submission import is_duplicate
-
-    refused = (
-        err("ERR_SUBMISSION_DUPLICATE", 409)
-        if is_duplicate(user_id, task, sha256)
-        else _check_quotas(user_id, user_role, task, challenge)
-    )
-    db.session.commit()
-    return refused
 
 
 def quota_counted(query: Any) -> Any:
@@ -203,21 +188,42 @@ def runs_today(
     return {str(task_id): counts.get(str(task_id), 0) for task_id in task_ids}
 
 
-def refused_today(user_id: Any, challenge: Challenge, task_id: Any) -> int:
-    """Refused files sent to a task today: they use no run, but age the sender's priority."""
-    count: int = (
-        db.session.query(func.count(Submission.id))
+@dataclass(frozen=True)
+class SentToday:
+    """A sender's runs to one task today: those that count, and refused ones that age priority."""
+
+    counted: int
+    refused: int
+
+
+def sent_today(user_id: Any, challenge: Challenge, task_id: Any, now: datetime) -> SentToday:
+    """Count a task's runs sent today in one query; duplicates and withdrawn runs age nothing."""
+    counted = or_(
+        Submission.detailed_status.is_(None),
+        Submission.detailed_status.not_in(UNCOUNTED_DETAILS),
+    )
+    aging_refusal = and_(
+        Submission.detailed_status == REFUSED,
+        or_(
+            Submission.failure_code.is_(None),
+            Submission.failure_code.not_in((DUPLICATE, WITHDRAWN)),
+        ),
+    )
+    row = (
+        db.session.query(
+            func.coalesce(func.sum(case((counted, 1), else_=0)), 0),
+            func.coalesce(func.sum(case((aging_refusal, 1), else_=0)), 0),
+        )
         .filter(
             Submission.user_id == user_id,
             Submission.challenge_id == challenge.id,
             Submission.task_id == task_id,
             Submission.is_baseline.is_(False),
-            Submission.detailed_status == REFUSED,
-            Submission.created_at >= local_day_start_utc(challenge.timezone),
+            Submission.created_at >= local_day_start_utc(challenge.timezone, now),
         )
-        .scalar()
-    ) or 0
-    return count
+        .one()
+    )
+    return SentToday(counted=int(row[0]), refused=int(row[1]))
 
 
 @dataclass(frozen=True)
@@ -284,12 +290,21 @@ def _killed_runs_still_running(user_id: Any) -> int:
 
 
 def active_runs(user_id: Any) -> int:
-    """Runs of a competitor holding an active-run slot, in every competition."""
-    queued_or_running: int = Submission.query.filter(
-        Submission.user_id == user_id,
-        Submission.is_baseline.is_(False),
-        Submission.status.in_(ACTIVE_STATUSES),
-    ).count()
+    """Notebook runs of a competitor holding an active-run slot, in every competition.
+
+    The limit protects the execution workers, so file submissions, which only wait for a
+    fetch or a score, never take a slot.
+    """
+    queued_or_running: int = (
+        Submission.query.join(Task, Task.id == Submission.task_id)
+        .filter(
+            Submission.user_id == user_id,
+            Submission.is_baseline.is_(False),
+            Submission.status.in_(ACTIVE_STATUSES),
+            Task.evaluation_mode != "file",
+        )
+        .count()
+    )
     return queued_or_running + _killed_runs_still_running(user_id)
 
 
@@ -302,9 +317,15 @@ class RunsLeft:
     resets_at: datetime | None
 
 
-def runs_left(user_id: Any, task: Task, challenge: Challenge, now: datetime) -> RunsLeft:
-    """The daily limit's runs left, or the task's rolling quota's when fewer remain."""
-    used = runs_today(user_id, challenge, [task.id], now)[str(task.id)]
+def runs_left(
+    user_id: Any, task: Task, challenge: Challenge, now: datetime, used: int | None = None
+) -> RunsLeft:
+    """The daily limit's runs left, or the task's rolling quota's when fewer remain.
+
+    ``used`` is today's count when the caller already has it.
+    """
+    if used is None:
+        used = runs_today(user_id, challenge, [task.id], now)[str(task.id)]
     limit = challenge.max_eval_requests
     left = RunsLeft(max(0, limit - used), limit, next_local_midnight_utc(challenge.timezone, now))
     period = period_uses(user_id, [task], now).get(str(task.id))
@@ -364,7 +385,7 @@ def _check_quotas(
     if used_today is None:
         used_today = runs_today(user_id, challenge, [task.id], now)[str(task.id)]
     period = period_uses(user_id, [task], now).get(str(task.id))
-    active = active_runs(user_id) if user_role == "competitor" else None
+    active = active_runs(user_id) if user_role == "competitor" and not task.is_file_mode else None
     block = quota_block(task, challenge, used_today, period, active, now)
     if block is None:
         return None
@@ -397,72 +418,79 @@ def _check_quotas(
     return with_retry_after(refused, _seconds_until(resets_at, now))
 
 
-def _add_queued_submission(
-    task: Task,
-    challenge: Challenge,
-    user_id: Any,
-    cells: list[dict[str, Any]],
-    *,
-    is_baseline: bool = False,
-    infra_retry_count: int = 0,
-    files: SubmissionFiles | None = None,
-    origin: str,
-    run_id: str | None = None,
-) -> Submission:
-    submission = Submission(
-        id=new_id(),
-        origin=origin,
-        workspace_run_id=run_id,
-        user_id=user_id,
-        challenge_id=challenge.id,
-        task_id=task.id,
-        status=QUEUED,
-        detailed_status=QUEUED,
-        is_baseline=is_baseline,
-        infra_retry_count=infra_retry_count,
-    )
+@dataclass(frozen=True)
+class Accepted:
+    """A stored submission, and whether it was an earlier one for the same run (a replay)."""
+
+    submission: Submission
+    replayed: bool = False
+    # A competitor's runs counted today, this one included, so the answer need not count again
+    used_today: int | None = None
+
+
+def _commit_keeping_loaded() -> None:
+    """Commit without expiring what the request loaded, so its answer reads no row again."""
+    session = db.session()
+    session.expire_on_commit = False
     try:
-        if files is not None:
-            files.attach(submission)
-        # A file task keeps its notebook's code cells too, for the jury to re-run
-        if cells:
-            submission.code_cells = compact_json(cells)
-        db.session.add(submission)
-        db.session.commit()
-    except BaseException:
-        # A row that was never written leaves no files behind; a gevent timeout included
-        db.session.rollback()
-        remove_stored_files(submission)
-        raise
-    return submission
+        session.commit()
+    finally:
+        session.expire_on_commit = True
 
 
-def _checks_under_lock(
+def lock_user(user_id: Any) -> None:
+    """Serialise one student's submits until the transaction ends."""
+    # FOR NO KEY UPDATE serialises one student's submits without blocking the foreign-key
+    # checks of other rows that reference the user; SQLite ignores it and serialises writers
+    db.session.query(User.id).filter(User.id == user_id).with_for_update(key_share=True).first()
+
+
+def run_submission(user_id: Any, task: Task, run_id: str) -> Submission | None:
+    """The submission a run made, unless the platform failed it."""
+    row: Submission | None = Submission.query.filter(
+        Submission.user_id == user_id,
+        Submission.task_id == task.id,
+        Submission.workspace_run_id == run_id,
+        Submission.detailed_status != INFRA_FAILURE,
+    ).first()
+    return row
+
+
+def _quota_refusal(
     task: Task,
     challenge: Challenge,
     user_id: Any,
     user_role: str,
-    files: SubmissionFiles | None,
+    parquet_sha256: str | None,
     queue_name: str,
     used_today: int,
 ) -> tuple[Response, int] | None:
-    """Duplicate, quota, active-run and ceiling checks, run under the submit lock."""
+    """Duplicate and quota checks, under the user's row lock; the active-run limit and the
+    broker's ceiling protect the execution workers, so they apply to notebook runs only."""
     from utils.cache_utils import get_queue_depth
 
-    if files is not None:
+    if parquet_sha256 is not None:
         from services.file_submission import is_duplicate
 
-        if is_duplicate(user_id, task, files.artifact_sha256):
+        if is_duplicate(user_id, task, parquet_sha256):
             return err("ERR_SUBMISSION_DUPLICATE", 409)
     limited = _check_quotas(user_id, user_role, task, challenge, used_today)
     if limited:
         return limited
-    if get_queue_depth(queue_name) >= Config.EVALUATION_QUEUE_CEILING:
+    if not task.is_file_mode and get_queue_depth(queue_name) >= Config.EVALUATION_QUEUE_CEILING:
         return with_retry_after(err("ERR_QUEUE_FULL", 503), SERVICE_BUSY_RETRY_SECONDS)
     return None
 
 
-def create_submission(
+def _committed_sha256(files: SubmissionFiles | Pending | None) -> str | None:
+    from services.file_submission import Pending
+
+    if isinstance(files, Pending):
+        return files.commitment.parquet_sha256 if files.commitment else None
+    return files.artifact_sha256 if files is not None else None
+
+
+def accept_submission(
     task: Task,
     challenge: Challenge,
     user_id: Any,
@@ -472,32 +500,38 @@ def create_submission(
     origin: str,
     is_baseline: bool = False,
     infra_retry_count: int = 0,
-    files: SubmissionFiles | None = None,
+    files: SubmissionFiles | Pending | None = None,
     run_id: str | None = None,
-) -> Submission | tuple[Response, int]:
+    received_at: datetime | None = None,
+) -> Accepted | tuple[Response, int]:
     """Create and dispatch a submission; the single creation path for every route.
 
-    Returns the queued submission, or an ``err()`` response. A rejection happens
-    before any row exists; an enqueue failure keeps the row, marks it
-    ``failed_infra`` and returns 503 with its ``submission_id``. Competitor submissions pass
-    registration, the window and readiness gates, the AST rules, the quotas and the
-    limit of active runs per competitor; a rejection creates no row and uses no quota
-    (Q21); only the broker's safety ceiling refuses for load. Baselines skip those checks
-    and the ceiling: they are the system's own run that settles the task's readiness, so
-    dropping one would leave the task blocked with no signal. ``infra_retry_count``
-    numbers a baseline rerun after a platform failure. File tasks take ``files`` instead
-    of cells, whose content the score step checks; a Parquet the user already submitted to
-    the task is refused. A notebook task needs at least one code cell, and the AST rules
-    apply only to the cells it runs.
-    ``origin`` (one of ``models.submission.ORIGINS``) records which route sent it, and
-    ``run_id`` the Run and submit staging a workspace submission came from.
+    ``received_at``, the moment LavBench held the whole request, is the postmark: the window
+    is read at it and it becomes ``created_at``. Competitor submissions pass registration,
+    the window and readiness gates, the AST rules and the quotas in one transaction under a
+    lock on the user's row; a refusal creates no row and uses no quota (Q21). A run already
+    stored (``run_id``) is answered as a replay. Baselines skip those checks: they are the
+    system's own run that settles the task's readiness. ``infra_retry_count`` numbers a
+    baseline rerun after a platform failure.
+
+    A notebook task takes its code cells, and the AST rules apply to them. A file task takes
+    ``files``: the uploaded pair (``SubmissionFiles``), which goes to the score queue, or a
+    workspace run (``Pending``), which is ``received`` until the fetch collects its files. A
+    Parquet the user already submitted to the task is refused. ``origin`` (one of
+    ``models.submission.ORIGINS``) records which route sent it, and ``run_id`` the Run and
+    submit staging a workspace submission came from. After the commit the job is sent; a
+    failed send of a score or notebook job ends the row as ``failed_infra`` (503), while a
+    received row waits for the watchdog to send its fetch again.
     """
     if origin not in ORIGINS:
         raise ValueError(f"Unknown submission origin {origin!r}")
-    from utils.cache_utils import LockUnavailableError, cache_lock
+    from services.file_submission import Pending
+    from services.submission_fetch import send_fetch_job
+    from utils.cache_utils import FETCH_QUEUE
     from utils.metadata import build_submission_metadata
     from utils.sse_utils import publish_queue_update
 
+    received_at = received_at or utcnow()
     if task.is_file_mode != (files is not None):
         return err("ERR_TASK_MODE_MISMATCH", 409)
     # A notebook run executes only its cells; a file task's cells come from its notebook,
@@ -505,7 +539,7 @@ def create_submission(
     if files is None and not cells:
         return err("ERR_NO_CODE_CELLS", 400)
     if not is_baseline:
-        blocked = submission_gate(task, challenge, user_id, user_role)
+        blocked = submission_gate(task, challenge, user_id, user_role, received_at)
         if blocked:
             return blocked
         if files is None:
@@ -523,8 +557,10 @@ def create_submission(
     if not task.is_file_mode and runner is None:
         return notebook_mode_unavailable()
     execution: ExecutionEnvironment | None = None
-    # A file goes straight to the score service; a notebook first to its runner
-    queue_name = SCORE_QUEUE
+    pending = isinstance(files, Pending)
+    # A workspace file waits for its fetch, an upload goes to the score service, and a
+    # notebook first to its runner
+    queue_name = FETCH_QUEUE if pending else SCORE_QUEUE
     if runner is not None:
         resolved = execution_environment(task)
         if isinstance(resolved, tuple):
@@ -532,58 +568,86 @@ def create_submission(
         execution = resolved
         queue_name = runner.queue_for(execution.gpu_type is not None)
     priority = STAFF_PRIORITY
-    if is_baseline:
-        submission = _add_queued_submission(
-            task,
-            challenge,
-            user_id,
-            cells,
-            is_baseline=True,
-            infra_retry_count=infra_retry_count,
-            files=files,
-            origin=origin,
+    locks_mode = False
+    counted: int | None = None
+    if not is_baseline:
+        lock_user(user_id)
+        sent = sent_today(user_id, challenge, task.id, received_at)
+        used_today = sent.counted
+        refused = _quota_refusal(
+            task, challenge, user_id, user_role, _committed_sha256(files), queue_name, used_today
         )
-    else:
-        try:
-            # One lock per user: the active-run limit spans every competition
-            with cache_lock(f"submit_lock:user_{user_id}", ttl=10, strict=True) as got:
-                if not got:
-                    return err("ERR_SUBMIT_LOCKED", 429)
-                used_today = runs_today(user_id, challenge, [task.id])[str(task.id)]
-                refused = _checks_under_lock(
-                    task, challenge, user_id, user_role, files, queue_name, used_today
-                )
-                if refused:
-                    return refused
-                # A student sending bad files all day does not keep the first place in the queue
-                sent_today = used_today
-                if user_role == "competitor":
-                    sent_today += refused_today(user_id, challenge, task.id)
-                priority = submission_priority(user_role, sent_today)
-                from services.task_locks import mode_locked
+        if refused:
+            # A resend that waited on the lock finds its run stored: a replay, not a refusal
+            stored = run_submission(user_id, task, run_id) if run_id is not None else None
+            db.session.rollback()
+            return Accepted(stored, replayed=True) if stored is not None else refused
+        counted = used_today + 1
+        # A student sending bad files all day does not keep the first place in the queue
+        priority = submission_priority(user_role, used_today + sent.refused)
+        from services.task_locks import mode_locked
 
-                # The first competitor submission locks the mode, so cached task views go stale
-                locks_mode = user_role == "competitor" and not mode_locked(task)
-                submission = _add_queued_submission(
-                    task, challenge, user_id, cells, files=files, origin=origin, run_id=run_id
-                )
-                if locks_mode:
-                    from utils.cache_utils import invalidate_challenge_cache
+        # The first competitor submission locks the mode, so cached task views go stale;
+        # a run already sent today means the mode is locked
+        locks_mode = (
+            user_role == "competitor" and used_today + sent.refused == 0 and not mode_locked(task)
+        )
 
-                    invalidate_challenge_cache(challenge.id)
-        except LockUnavailableError:
-            return service_busy()
+    status = RECEIVED if pending else QUEUED
+    submission_id = new_id()
+    attempt_id = new_attempt_id("fetch" if pending else "submission", submission_id)
+    submission = Submission(
+        id=submission_id,
+        origin=origin,
+        workspace_run_id=run_id,
+        user_id=user_id,
+        challenge_id=challenge.id,
+        task_id=task.id,
+        status=status,
+        detailed_status=status,
+        is_baseline=is_baseline,
+        infra_retry_count=infra_retry_count,
+        created_at=received_at,
+        celery_task_id=attempt_id,
+        queue_name=queue_name,
+        queue_priority=priority,
+    )
+    try:
+        if files is not None:
+            if isinstance(files, Pending):
+                files.record(submission)
+            else:
+                files.attach(submission)
+        if cells:
+            submission.code_cells = compact_json(cells)
+        db.session.add(submission)
+        _commit_keeping_loaded()
+    except IntegrityError:
+        db.session.rollback()
+        remove_stored_files(submission)
+        # The same run committed by a concurrent request: answer it as a replay
+        stored = run_submission(user_id, task, run_id) if run_id is not None else None
+        if stored is None:
+            raise
+        db.session.commit()
+        return Accepted(stored, replayed=True)
+    except BaseException:
+        # A row that was never written leaves no files behind; a gevent timeout included
+        db.session.rollback()
+        remove_stored_files(submission)
+        raise
+    if locks_mode:
+        from utils.cache_utils import invalidate_challenge_cache
 
+        invalidate_challenge_cache(challenge.id)
     # A queued submission cannot change the leaderboard, which counts completed
     # submissions only; the results path invalidates it when the score arrives
     publish_queue_update()
 
-    attempt_id = new_attempt_id("submission", submission.id)
-    submission.celery_task_id = attempt_id
-    submission.queue_name = queue_name
-    submission.queue_priority = priority
-    db.session.commit()
-
+    if pending:
+        # A failed send leaves the row received; the watchdog sends its fetch again
+        send_fetch_job(submission)
+        return Accepted(submission, used_today=counted)
     try:
         if runner is None:
             problem = send_score_job(submission)
@@ -614,7 +678,20 @@ def create_submission(
         db.session.commit()
         publish_queue_update()
         return err("ERR_QUEUE_UNAVAILABLE", 503, submission_id=submission.id)
-    return submission
+    return Accepted(submission, used_today=counted)
+
+
+def create_submission(
+    task: Task,
+    challenge: Challenge,
+    user_id: Any,
+    user_role: str,
+    cells: list[dict[str, Any]],
+    **options: Any,
+) -> Submission | tuple[Response, int]:
+    """``accept_submission`` for callers that name no run: the stored submission or a refusal."""
+    result = accept_submission(task, challenge, user_id, user_role, cells, **options)
+    return result if isinstance(result, tuple) else result.submission
 
 
 # ── Submit paths ──
@@ -745,7 +822,8 @@ def my_status(user_id: Any, challenge: Challenge, now: datetime | None = None) -
     for task in tasks:
         period = periods.get(str(task.id))
         used_today = used[str(task.id)]
-        block = quota_block(task, challenge, used_today, period, active, now)
+        notebook_active = None if task.is_file_mode else active
+        block = quota_block(task, challenge, used_today, period, notebook_active, now)
         rows.append(
             {
                 "task_id": task.id,

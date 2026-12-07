@@ -80,7 +80,6 @@ from services.submission_service import (
     upload_origin,
 )
 from services.submission_status import (
-    ACTIVE_STATUSES,
     BUILDING_ENV,
     COMPLETED,
     FAILED,
@@ -91,6 +90,7 @@ from services.submission_status import (
     RUNNING_INFERENCE,
     STATUSES,
     TERMINAL_STATUSES,
+    WORKER_STATUSES,
     is_allowed,
     transition,
     worker_may_report,
@@ -233,7 +233,7 @@ def _task_capability(operation: str, task_id: Any) -> dict[str, Any] | None:
     submission = Submission.query.filter_by(celery_task_id=claims.get("attempt_id")).first()
     if not submission or str(submission.task_id) != str(task_id):
         return None
-    if submission.status not in ACTIVE_STATUSES:
+    if submission.status not in WORKER_STATUSES:
         return None
     return claims
 
@@ -1184,9 +1184,12 @@ def submit_workspace(
     task_id: Any, json: WorkspaceSubmitSchema
 ) -> tuple[SubmitResponse, int, dict[str, str]] | ErrorResult:
     """Submit the files Run and submit prepared in the task folder of the workspace."""
+    received_at = utcnow()
     task = db.get_or_404(Task, task_id)
     user_id, role = request.user["user_id"], request.user["role"]
-    result = workspace_submit.submit_from_workspace(task, user_id, role, json.run_id)
+    result = workspace_submit.submit_from_workspace(
+        task, user_id, role, json.run_id, received_at=received_at
+    )
     if isinstance(result, tuple):
         return result
     body, status, headers = workspace_submit.answer(result, task, user_id, role)
@@ -1262,8 +1265,16 @@ def submit_file(task_id: Any) -> tuple[SubmitResponse, int] | ErrorResult:
             notebook_sha256=notebook.sha256,
             directory=directory,
         )
+        # The postmark of an upload is the end of its body
         result = create_submission(
-            task, task.challenge, user_id, role, [], files=files, origin=g.submit_origin
+            task,
+            task.challenge,
+            user_id,
+            role,
+            [],
+            files=files,
+            origin=g.submit_origin,
+            received_at=utcnow(),
         )
         if isinstance(result, tuple):
             return result
@@ -1444,7 +1455,7 @@ def claim_worker_capabilities(
     if not submission or submission.celery_task_id != attempt_id:
         return err("ERR_STALE_WORKER_ATTEMPT", 409)
     # A score job belongs to the server's score service, never to a worker
-    if submission.status not in ACTIVE_STATUSES or submission.queue_name == SCORE_QUEUE:
+    if submission.status not in WORKER_STATUSES or submission.queue_name == SCORE_QUEUE:
         return err("ERR_STALE_WORKER_ATTEMPT", 409)
 
     coordination = get_coordination_client()
@@ -1728,7 +1739,7 @@ def worker_download_hf_zip(
     submission = Submission.query.filter_by(celery_task_id=claims.get("attempt_id")).first()
     if (
         submission is None
-        or submission.status not in ACTIVE_STATUSES
+        or submission.status not in WORKER_STATUSES
         or submission.hf_zip_sha256 != sha256
     ):
         return err("ERR_UNAUTHORIZED", 401)

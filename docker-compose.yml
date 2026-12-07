@@ -452,7 +452,23 @@ services:
     container_name: lavbench_worker_long
     command: sh -c 'celery -A tasks.celery worker --loglevel=info -Q internal_long -c $${CELERY_WORKER_CONCURRENCY:-2}'
 
-  # 6c. Score worker: scores every submission and baseline, custom evaluators included
+  # 6c. Fetch worker: collects the files of received workspace submissions from nanoColab,
+  # one network-bound fetch per slot, so a deadline burst never waits in a web request
+  celery_fetch:
+    <<: *internal-worker
+    container_name: lavbench_fetch
+    # A restart lets a running fetch reach its 300 s hard limit instead of cutting it
+    stop_grace_period: 330s
+    # 16 prefork processes of about 150 MB each, plus their files in flight
+    mem_limit: ${FETCH_WORKER_MEMORY:-3g}
+    # The internal workers' allowlist already holds the nanoColab client's settings
+    environment:
+      <<: *internal-env
+      WORKER_ROLE: "fetch"
+      EVALUATION_MAX_DELIVERIES:
+    command: celery -A tasks.celery worker --loglevel=info -Q fetch -c ${FETCH_WORKER_CONCURRENCY:-16} -n fetch@%h
+
+  # 6d. Score worker: scores every submission and baseline, custom evaluators included
   # (each in a sandboxed subprocess); it never runs a notebook and needs no Docker socket
   celery_score:
     build: *backend-build

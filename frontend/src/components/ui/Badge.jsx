@@ -27,6 +27,7 @@ import {
   Laptop,
   Star,
   Ban,
+  Inbox,
 } from 'lucide-react';
 
 const ICON = {
@@ -34,6 +35,7 @@ const ICON = {
   failed: X,
   failed_infra: ServerCrash,
   running: Loader2,
+  received: Inbox,
   queued: Clock,
   building_env: Settings,
   running_inference: Loader2,
@@ -109,6 +111,7 @@ const CONFIG = {
     key: 'badge.failed_infra',
   },
   running: { style: 'border-blue-500/30 bg-blue-500/10 text-blue-400', key: 'badge.running' },
+  received: { style: 'border-sky-500/30 bg-sky-500/10 text-sky-400', key: 'badge.received' },
   queued: { style: 'border-amber-500/30 bg-amber-500/10 text-amber-400', key: 'badge.queued' },
   building_env: {
     style: 'border-purple-500/30 bg-purple-500/10 text-purple-400',

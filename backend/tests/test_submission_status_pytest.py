@@ -18,6 +18,7 @@ from services.submission_status import (
     INFRA_FAILURE,
     KILLED,
     QUEUED,
+    RECEIVED,
     RUNNING,
     STATUSES,
     TERMINAL_STATUSES,
@@ -30,6 +31,9 @@ from utils.dates import utcnow
 
 # The whole table, written out: a run moves forward only, and never leaves a terminal status
 EXPECTED_TRANSITIONS = {
+    (RECEIVED, RECEIVED),
+    (RECEIVED, QUEUED),
+    (RECEIVED, FAILED),
     (QUEUED, QUEUED),
     (QUEUED, RUNNING),
     (QUEUED, FAILED),

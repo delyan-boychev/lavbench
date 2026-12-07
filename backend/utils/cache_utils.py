@@ -34,6 +34,10 @@ EVALUATION_PRIORITY_STEPS = (0, 1, 2, 3, 4)
 # Broker queues of the two steps: notebook runs on evaluation workers, score jobs on the server
 EVALUATION_QUEUES = ("cpu_queue", "gpu_queue")
 SCORE_QUEUE = "score"
+# Workspace file submissions wait here for their files; only celery_fetch consumes it
+FETCH_QUEUE = "fetch"
+# The last fetch nanoColab refused for a reason only an operator can fix, for system status
+FETCH_PLATFORM_ERROR_KEY = "fetch:platform_error"
 
 _DELETE_IF_VALUE_SCRIPT = """
 if redis.call('get', KEYS[1]) == ARGV[1] then
@@ -180,15 +184,29 @@ def count_score_resend(submission_id: Any) -> None:
 
 def broker_message_ids(queue_names: Iterable[str]) -> set[str]:
     """Task ids of every message waiting on the queues or held unacknowledged by a worker."""
+    return broker_waiting_ids(queue_names) | broker_unacked_ids()
+
+
+def broker_waiting_ids(queue_names: Iterable[str]) -> set[str]:
+    """Task ids of the messages waiting on the queues, not yet taken by a worker."""
     r = get_coordination_client()
-    ids: set[str] = set()
     if r is None:
         raise LockUnavailableError("broker")
+    ids: set[str] = set()
     for name in queue_names:
         for key in _priority_list_keys(name):
             for raw in r.lrange(key, 0, -1):
                 with suppress(Exception):
                     ids.add(str(json.loads(raw)["headers"]["id"]))
+    return ids
+
+
+def broker_unacked_ids() -> set[str]:
+    """Task ids of the messages a worker took and has not acknowledged, on any queue."""
+    r = get_coordination_client()
+    if r is None:
+        raise LockUnavailableError("broker")
+    ids: set[str] = set()
     for raw in r.hvals("unacked"):
         with suppress(Exception):
             ids.add(str(json.loads(raw)[0]["headers"]["id"]))

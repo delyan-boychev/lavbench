@@ -10,7 +10,11 @@ import { FileText } from 'lucide-react';
 import { appendCappedLog } from '../../utils/logBuffer';
 import { formatScore } from '../../utils/formatScore';
 import Notice from '../ui/Notice';
-import { isPlatformFailure, platformFailureNoteKey } from '../../utils/submissionStatus';
+import {
+  detailBadgeStatus,
+  isPlatformFailure,
+  platformFailureNoteKey,
+} from '../../utils/submissionStatus';
 import { formatBytes, formatDuration } from '../../utils/formatUnits';
 import { formatLocalizedDate } from '../../utils/formatDate';
 import { downloadName, saveBlob } from '../../utils/download';
@@ -19,6 +23,7 @@ import TaskService from '../../services/TaskService';
 import { useApiError } from '../../hooks/useApiError';
 import Button from '../ui/Button';
 import QueuePosition from './QueuePosition';
+import { isActiveSubmission } from '../../hooks/useSubmissionsQuery';
 
 // Live log lines are batched so a chatty submission does not re-render once per line
 const LOG_FLUSH_MS = 250;
@@ -196,12 +201,12 @@ function SubmissionViewer({
               </span>
               <Badge status={submission.status} />
               {submission.detailed_status && submission.detailed_status !== submission.status && (
-                <Badge status={submission.detailed_status} />
+                <Badge status={detailBadgeStatus(submission)} />
               )}
               {isAdminOrJury && <OriginBadge origin={submission.origin} />}
               {submission.is_baseline && <Badge status="baseline" />}
               {submission.is_final_selection && <Badge status="final_selection" />}
-              {(submission.status === 'queued' || submission.status === 'running') &&
+              {isActiveSubmission(submission) &&
                 (currentUser?.role === 'admin' ||
                   currentUser?.role === 'jury' ||
                   (currentUser?.role === 'competitor' &&
