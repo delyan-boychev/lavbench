@@ -437,7 +437,8 @@ services:
     build: *backend-build
     container_name: lavbench_score
     restart: always
-    # A restart lets running score jobs finish instead of killing them after 10 s
+    # A restart lets running score jobs finish instead of killing them after 10 s; a task whose
+    # scoring budget is longer is cut (see SCORE_TIME_LIMIT in .env.example)
     stop_grace_period: ${SCORE_TIME_LIMIT:-960}s
     init: true
     cap_drop: ["ALL"]
