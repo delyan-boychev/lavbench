@@ -39,6 +39,7 @@ from services.submission_status import (
     INFRA_FAILURE,
     KILLED,
     QUEUED,
+    REFUSED,
     UNCOUNTED_DETAILS,
     transition,
 )
@@ -143,7 +144,7 @@ def file_precheck(
 ) -> tuple[Response, int] | None:
     """Quota, active-run and duplicate checks from a file's hash, before it is fetched.
 
-    Ends the transaction, since the fetch and the Parquet check are slow. ``create_submission``
+    Ends the transaction, since the export from nanoColab is slow. ``create_submission``
     repeats the checks under the submit lock and stays the final authority.
     """
     from services.file_submission import is_duplicate
@@ -200,6 +201,23 @@ def runs_today(
     ).group_by(Submission.task_id)
     counts = {str(task_id): int(count) for task_id, count in rows}
     return {str(task_id): counts.get(str(task_id), 0) for task_id in task_ids}
+
+
+def refused_today(user_id: Any, challenge: Challenge, task_id: Any) -> int:
+    """Refused files sent to a task today: they use no run, but age the sender's priority."""
+    count: int = (
+        db.session.query(func.count(Submission.id))
+        .filter(
+            Submission.user_id == user_id,
+            Submission.challenge_id == challenge.id,
+            Submission.task_id == task_id,
+            Submission.is_baseline.is_(False),
+            Submission.detailed_status == REFUSED,
+            Submission.created_at >= local_day_start_utc(challenge.timezone),
+        )
+        .scalar()
+    ) or 0
+    return count
 
 
 @dataclass(frozen=True)
@@ -537,7 +555,11 @@ def create_submission(
                 )
                 if refused:
                     return refused
-                priority = submission_priority(user_role, used_today)
+                # A student sending bad files all day does not keep the first place in the queue
+                sent_today = used_today
+                if user_role == "competitor":
+                    sent_today += refused_today(user_id, challenge, task.id)
+                priority = submission_priority(user_role, sent_today)
                 from services.task_locks import mode_locked
 
                 # The first competitor submission locks the mode, so cached task views go stale
