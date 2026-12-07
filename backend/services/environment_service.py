@@ -1028,9 +1028,12 @@ def new_environment(owner: Owner) -> Environment:
     return env
 
 
-def apply_workspace_setting(challenge: Challenge, actor_id: Any = None) -> None:
+def apply_workspace_setting(challenge: Challenge, actor_id: Any, reason: str) -> None:
     """Derive every unpublished environment of the competition from its setting, clear the
-    emergency switches of the owners left without workspaces, then sync."""
+    emergency switches of the owners left without workspaces, then sync.
+
+    ``actor_id`` and ``reason`` are the admin and the change that led here, for the audit
+    row of each switch turned off."""
     from services.submission_service import clear_emergency_uploads
 
     setting = challenge.workspace_setting
@@ -1047,7 +1050,7 @@ def apply_workspace_setting(challenge: Challenge, actor_id: Any = None) -> None:
             without_workspaces.add(owner.stage.id if owner.stage else None)
         if needs_sync(env):
             to_sync.append(env)
-    clear_emergency_uploads(challenge, without_workspaces, actor_id)
+    clear_emergency_uploads(challenge, without_workspaces, actor_id, reason)
     db.session.commit()
     for env in to_sync:
         enqueue_sync(env.id)

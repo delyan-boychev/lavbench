@@ -628,7 +628,9 @@ def upload_origin(env: Environment | None, role: str) -> str:
     return ORIGIN_EMERGENCY_UPLOAD if in_workspace else ORIGIN_UPLOAD
 
 
-def clear_emergency_uploads(challenge: Challenge, stage_ids: set[Any], actor_id: Any) -> None:
+def clear_emergency_uploads(
+    challenge: Challenge, stage_ids: set[Any], actor_id: Any, reason: str
+) -> None:
     """Turn off, audited, the emergency upload of the competition's tasks in the given stages
     (None: the competition without stages), whose environments have no workspaces.
 
@@ -650,7 +652,7 @@ def clear_emergency_uploads(challenge: Challenge, stage_ids: set[Any], actor_id:
             target_type="task",
             target_id=task.id,
             details={"enabled": False, "challenge_id": str(challenge.id)},
-            reason="Workspaces turned off",
+            reason=reason,
         )
 
 
