@@ -30,6 +30,7 @@ from schemas.responses import (
 from services.baseline_service import apply_baseline_outcome
 from services.contest_rules import counted_run, is_submission_eligible, selection_window
 from services.file_validation import validate_extension, validate_notebook_content
+from services.submission_fetch import current_refusal
 from services.submission_service import own_run_fields, queue_positions
 from services.submission_status import (
     ACTIVE_STATUSES,
@@ -270,6 +271,7 @@ def get_submission_detail(submission_id: Any) -> SubmissionResponse | tuple[Flas
             return err("ERR_SUBMISSIONS_LOCKED", 403)
 
     payload = submission.to_dict(view_role=user_role, current_user_id=user_id)
+    payload["refusal"] = current_refusal(submission)
     if user_role == "competitor" and submission.task is not None:
         payload.update(
             own_run_fields(submission, submission.task, submission.challenge, queue_positions())

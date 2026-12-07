@@ -110,14 +110,27 @@ class _RefusedError(Exception):
         self.code, self.line, self.refusal = code, line, refusal
 
 
-def _already_submitted(earlier_id: Any) -> _RefusedError:
-    """A button press for a run LavBench already accepted: nothing more is needed."""
+def _already_submitted(earlier: Submission) -> _RefusedError:
+    """A button press for a run LavBench already accepted, naming that submission."""
     return _RefusedError(
         ALREADY_SUBMITTED,
-        f"This run was already submitted as submission {earlier_id}; nothing more is needed."
+        f"This run was already submitted as submission {earlier.id}."
         " This entry does not count toward your submission limit.",
-        {"submission_id": str(earlier_id)},
+        {"submission_id": str(earlier.id), "status": earlier.status},
     )
+
+
+def current_refusal(submission: Submission) -> dict[str, Any] | None:
+    """A refusal as shown now: an already-submitted run names its submission's status today."""
+    refusal: dict[str, Any] | None = (submission.workspace_meta or {}).get("refusal")
+    if submission.failure_code != ALREADY_SUBMITTED or not refusal:
+        return refusal
+    status = (
+        db.session.query(Submission.status)
+        .filter(Submission.id == refusal["submission_id"])
+        .scalar()
+    )
+    return {**refusal, "status": status or refusal.get("status")}
 
 
 def send_fetch_job(submission: Submission) -> bool:
@@ -234,44 +247,58 @@ def _claim_run(
 
     Under the user's row lock, like the accept, so a run or Parquet is never counted twice.
     """
-    from services.submission_service import lock_user, run_submission
+    from services.submission_service import lock_user
 
     lock_user(user_id)
     sha256 = latest.commitment.parquet_sha256
-    earlier = run_submission(user_id, task, latest.run_id)
-    if earlier is not None and earlier.detailed_status != REFUSED:
-        earlier_id = earlier.id
-        db.session.rollback()
-        raise _already_submitted(earlier_id)
-    if earlier is not None or is_duplicate(user_id, task, sha256):
+    _refuse_taken_run(user_id, task, latest.run_id)
+    if is_duplicate(user_id, task, sha256):
         db.session.rollback()
         raise _RefusedError(DUPLICATE)
-    applied = transition(
-        submission_id,
-        RECEIVED,
-        from_statuses=(RECEIVED,),
-        attempt_id=attempt_id,
-        fields={
-            "workspace_run_id": latest.run_id,
-            "artifact_sha256": sha256,
-            "artifact_size": latest.commitment.parquet_size,
-            "notebook_sha256": latest.commitment.notebook_sha256,
-            "workspace_meta": {
-                "notebook_size": latest.commitment.notebook_size,
-                "prepared_at": latest.prepared_at,
+    try:
+        applied = transition(
+            submission_id,
+            RECEIVED,
+            from_statuses=(RECEIVED,),
+            attempt_id=attempt_id,
+            fields={
+                "workspace_run_id": latest.run_id,
+                "artifact_sha256": sha256,
+                "artifact_size": latest.commitment.parquet_size,
+                "notebook_sha256": latest.commitment.notebook_sha256,
+                "workspace_meta": {
+                    "notebook_size": latest.commitment.notebook_size,
+                    "prepared_at": latest.prepared_at,
+                },
             },
-        },
-    )
+        )
+    except IntegrityError:
+        # The unique index refuses the update when another submission stored the run meanwhile
+        db.session.rollback()
+        _refuse_taken_run(user_id, task, latest.run_id)
+        raise _RefusedError(DUPLICATE) from None
     if not applied:
         db.session.rollback()
         return False
-    try:
-        db.session.commit()
-    except IntegrityError:
-        # The same run committed by another submission in the meantime
-        db.session.rollback()
-        raise _RefusedError(DUPLICATE) from None
+    db.session.commit()
     return True
+
+
+def _refuse_taken_run(user_id: Any, task: Task, run_id: str) -> None:
+    """Refuse a run another submission holds: an accepted one as already submitted, naming it,
+    a refused one as a duplicate."""
+    from services.submission_service import run_submission
+
+    earlier = run_submission(user_id, task, run_id)
+    if earlier is None:
+        return
+    refused = (
+        _already_submitted(earlier)
+        if earlier.detailed_status != REFUSED
+        else _RefusedError(DUPLICATE)
+    )
+    db.session.rollback()
+    raise refused
 
 
 def _queue(

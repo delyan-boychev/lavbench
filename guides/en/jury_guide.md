@@ -134,6 +134,8 @@ The platform enforces double-blind privacy controls during active competition:
    competitor sees "The platform could not score this submission."
    A file the score step could not score (wrong ids or columns, nested values, a notebook without
    code) shows only a **Refused** badge, not **Failed**, with the reason, and does not count either.
+   A press of LavBench's button for a run already submitted shows a blue **Already submitted**
+   badge naming the earlier submission; it does not count either.
 3. Click any submission entry to show it in the submission viewer, which scrolls into view when it is below the list (on narrow screens):
    - The code cells executed in the container (**Submitted Code**).
    - The **Execution Log**: stdout and stderr streaming live from the worker sandbox while it runs, the stored log once it has finished.

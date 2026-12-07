@@ -263,22 +263,38 @@ describe('SubmissionViewer Component', () => {
       expect(screen.queryByText('Failed')).toBeNull();
     });
 
-    it('names the earlier submission of a run sent again, as information', () => {
+    const sentAgain = (status) => ({
+      ...failed,
+      detailed_status: 'refused',
+      failure_code: 'already_submitted',
+      refusal: { submission_id: 'abc-123', status },
+    });
+
+    it('names the earlier submission of a run sent again and its status, as information', () => {
       render(
         <SubmissionViewer
-          submission={{
-            ...failed,
-            detailed_status: 'refused',
-            failure_code: 'already_submitted',
-            refusal: { submission_id: 'abc-123' },
-          }}
+          submission={sentAgain('completed')}
           currentUser={{ role: 'competitor' }}
         />,
       );
       const verdict = screen.getByTestId('failure-verdict');
-      expect(verdict).toHaveTextContent('submission #abc-123');
+      expect(verdict).toHaveTextContent('submission #abc-123 (Completed)');
       expect(verdict).toHaveTextContent('Nothing more is needed');
       expect(verdict.parentElement.className).not.toMatch(/rose|red/);
+      // A blue Already submitted badge, neither Refused nor Failed
+      expect(screen.getByText('Already submitted').closest('span').className).toMatch(/blue/);
+      expect(screen.queryByText('Refused')).toBeNull();
+      expect(screen.queryByText('Failed')).toBeNull();
+    });
+
+    it('asks for a new run when the earlier submission of the run failed', () => {
+      render(
+        <SubmissionViewer submission={sentAgain('failed')} currentUser={{ role: 'competitor' }} />,
+      );
+      const verdict = screen.getByTestId('failure-verdict');
+      expect(verdict).toHaveTextContent('submission #abc-123, which failed');
+      expect(verdict).toHaveTextContent('Press Run and submit again');
+      expect(verdict).not.toHaveTextContent('Nothing more is needed');
     });
 
     it('shows nothing for a run without a failure code', () => {

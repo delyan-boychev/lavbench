@@ -28,6 +28,21 @@ describe('SubmissionStatusBadges', () => {
     expect(screen.queryByText('Platform error')).not.toBeInTheDocument();
   });
 
+  it('shows a run sent again as Already submitted, not Refused', () => {
+    render(
+      <SubmissionStatusBadges
+        submission={{
+          status: 'failed',
+          detailed_status: 'refused',
+          failure_code: 'already_submitted',
+        }}
+      />,
+    );
+    expect(screen.getByText('Already submitted')).toBeInTheDocument();
+    expect(screen.queryByText('Refused')).not.toBeInTheDocument();
+    expect(screen.queryByText('Failed')).not.toBeInTheDocument();
+  });
+
   it.each([
     [{ detailed_status: 'refused' }, true],
     [{ detailed_status: 'failed_infra' }, false],

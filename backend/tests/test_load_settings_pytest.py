@@ -513,7 +513,9 @@ class TestDatabaseWaits:
 
 
 class TestBoundedBrokerPublish:
-    def test_a_hung_broker_holds_the_fetch_publish_about_three_seconds(self, monkeypatch):
+    def test_the_web_options_give_up_a_fetch_publish_to_a_hung_broker_in_two_seconds(
+        self, monkeypatch
+    ):
         monkeypatch.setattr(Config, "SQLALCHEMY_ENGINE_OPTIONS", {})
         monkeypatch.setattr(
             Config, "CELERY_BROKER_TRANSPORT_OPTIONS", dict(Config.CELERY_BROKER_TRANSPORT_OPTIONS)

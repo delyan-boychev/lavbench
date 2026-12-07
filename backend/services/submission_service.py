@@ -60,6 +60,7 @@ from utils.error_utils import (
     with_retry_after,
 )
 from utils.json_utils import compact_json, safe_json_loads
+from utils.request_helpers import after_response
 from utils.task_visibility import competitor_task_access
 
 logger = logging.getLogger(__name__)
@@ -319,22 +320,23 @@ class RunsLeft:
     resets_at: datetime | None
 
 
-def runs_left(
-    user_id: Any, task: Task, challenge: Challenge, now: datetime, used: int | None = None
+def remaining_runs(
+    task: Task, challenge: Challenge, used: int, period: PeriodUse | None, now: datetime
 ) -> RunsLeft:
-    """The daily limit's runs left, or the task's rolling quota's when fewer remain.
-
-    ``used`` is today's count when the caller already has it.
-    """
-    if used is None:
-        used = runs_today(user_id, challenge, [task.id], now)[str(task.id)]
+    """The daily limit's runs left, or the task's rolling quota's when fewer remain."""
     limit = challenge.max_eval_requests
     left = RunsLeft(max(0, limit - used), limit, next_local_midnight_utc(challenge.timezone, now))
-    period = period_uses(user_id, [task], now).get(str(task.id))
     if period is not None and task.max_submissions_per_period - period.used < left.left:
         quota = task.max_submissions_per_period
         left = RunsLeft(max(0, quota - period.used), quota, period.resets_at)
     return left
+
+
+def runs_left(user_id: Any, task: Task, challenge: Challenge, now: datetime) -> RunsLeft:
+    """A competitor's runs left on a task now, read from the database."""
+    used = runs_today(user_id, challenge, [task.id], now)[str(task.id)]
+    period = period_uses(user_id, [task], now).get(str(task.id))
+    return remaining_runs(task, challenge, used, period, now)
 
 
 @dataclass(frozen=True)
@@ -380,13 +382,15 @@ def _seconds_until(moment: datetime, now: datetime) -> int:
 
 
 def _check_quotas(
-    user_id: Any, user_role: str, task: Task, challenge: Challenge, used_today: int | None = None
+    user_id: Any,
+    user_role: str,
+    task: Task,
+    challenge: Challenge,
+    used_today: int,
+    period: PeriodUse | None,
 ) -> tuple[Response, int] | None:
     """Refuse a run over a quota: 429, with Retry-After when the quota frees at a known time."""
     now = utcnow()
-    if used_today is None:
-        used_today = runs_today(user_id, challenge, [task.id], now)[str(task.id)]
-    period = period_uses(user_id, [task], now).get(str(task.id))
     active = active_runs(user_id) if user_role == "competitor" and not task.is_file_mode else None
     block = quota_block(task, challenge, used_today, period, active, now)
     if block is None:
@@ -426,8 +430,9 @@ class Accepted:
 
     submission: Submission
     replayed: bool = False
-    # A competitor's runs counted today, this one included, so the answer need not count again
-    used_today: int | None = None
+    # A competitor's runs left after a new run, taken before its commit, so the answer of a
+    # committed run reads nothing more and never fails on a busy database
+    runs_left: RunsLeft | None = None
 
 
 def _commit_keeping_loaded() -> None:
@@ -447,14 +452,22 @@ def lock_user(user_id: Any) -> None:
     db.session.query(User.id).filter(User.id == user_id).with_for_update(key_share=True).first()
 
 
-# Each statement of an accept with a deadline; the web's lock_timeout (2 s) stays below it
-_BOUND_ACCEPT_STATEMENTS = text("SET LOCAL statement_timeout = 5000")
+def _bound_statements(deadline: datetime) -> None:
+    """Bound each statement of this transaction by the time left; SQLite, used by the tests,
+    has no timeouts."""
+    if db.session.get_bind().dialect.name != "postgresql":
+        return
+    left_ms = max(1, int((deadline - utcnow()).total_seconds() * 1000))
+    # SET takes no bind parameters; the value is an int
+    db.session.execute(text(f"SET LOCAL statement_timeout = {left_ms}"))
 
 
-def _bound_statements() -> None:
-    """Bound every statement of this transaction; SQLite, used by the tests, has no timeouts."""
-    if db.session.get_bind().dialect.name == "postgresql":
-        db.session.execute(_BOUND_ACCEPT_STATEMENTS)
+def _with_new_run(period: PeriodUse | None, task: Task, at: datetime) -> PeriodUse | None:
+    """A rolling quota's use once a run made ``at`` is stored."""
+    if period is None:
+        return None
+    resets_at = period.resets_at or at + timedelta(hours=task.submission_period_hours)
+    return PeriodUse(period.used + 1, resets_at)
 
 
 def _past_deadline(deadline: datetime | None, received_at: datetime, step: str) -> bool:
@@ -490,6 +503,7 @@ def _quota_refusal(
     parquet_sha256: str | None,
     queue_name: str,
     used_today: int,
+    period: PeriodUse | None,
 ) -> tuple[Response, int] | None:
     """Duplicate and quota checks, under the user's row lock; the active-run limit and the
     broker's ceiling protect the execution workers, so they apply to notebook runs only."""
@@ -500,7 +514,7 @@ def _quota_refusal(
 
         if is_duplicate(user_id, task, parquet_sha256):
             return err("ERR_SUBMISSION_DUPLICATE", 409)
-    limited = _check_quotas(user_id, user_role, task, challenge, used_today)
+    limited = _check_quotas(user_id, user_role, task, challenge, used_today, period)
     if limited:
         return limited
     if not task.is_file_mode and get_queue_depth(queue_name) >= Config.EVALUATION_QUEUE_CEILING:
@@ -547,12 +561,12 @@ def accept_submission(
     Parquet the user already submitted to the task is refused. ``origin`` (one of
     ``models.submission.ORIGINS``) records which route sent it, and ``run_id`` the Run and
     submit staging a workspace submission came from. After the commit the job is sent; a
-    failed send of a score or notebook job ends the row as ``failed_infra`` (503), while a
-    received row waits for the watchdog to send its fetch again.
+    failed send of a score or notebook job ends the row as ``failed_infra`` (503). A received
+    row's fetch is sent after the answer, and the watchdog sends it again when that fails.
 
-    With a ``deadline`` (a caller that stops waiting) each statement is bounded, and an
-    accept still short of the user's row lock or of its commit at the deadline answers
-    ``ERR_SERVICE_BUSY`` and stores nothing.
+    With a ``deadline`` (nanoColab's call, which stops waiting) each statement is bounded by
+    the time left, and an accept still short of the user's row lock or of its commit at the
+    deadline answers ``ERR_SERVICE_BUSY`` and stores nothing.
     """
     if origin not in ORIGINS:
         raise ValueError(f"Unknown submission origin {origin!r}")
@@ -564,7 +578,7 @@ def accept_submission(
 
     received_at = received_at or utcnow()
     if deadline is not None:
-        _bound_statements()
+        _bound_statements(deadline)
     if task.is_file_mode != (files is not None):
         return err("ERR_TASK_MODE_MISMATCH", 409)
     # A notebook run executes only its cells; a file task's cells come from its notebook,
@@ -602,22 +616,32 @@ def accept_submission(
         queue_name = runner.queue_for(execution.gpu_type is not None)
     priority = STAFF_PRIORITY
     locks_mode = False
-    counted: int | None = None
+    left: RunsLeft | None = None
     if not is_baseline:
         if _past_deadline(deadline, received_at, "before the row lock"):
             return service_busy()
         lock_user(user_id)
         sent = sent_today(user_id, challenge, task.id, received_at)
         used_today = sent.counted
+        period = period_uses(user_id, [task], utcnow()).get(str(task.id))
         refused = _quota_refusal(
-            task, challenge, user_id, user_role, _committed_sha256(files), queue_name, used_today
+            task,
+            challenge,
+            user_id,
+            user_role,
+            _committed_sha256(files),
+            queue_name,
+            used_today,
+            period,
         )
         if refused:
             # A resend that waited on the lock finds its run stored: a replay, not a refusal
             stored = run_submission(user_id, task, run_id) if run_id is not None else None
             db.session.rollback()
             return Accepted(stored, replayed=True) if stored is not None else refused
-        counted = used_today + 1
+        if user_role == "competitor":
+            after = _with_new_run(period, task, received_at)
+            left = remaining_runs(task, challenge, used_today + 1, after, received_at)
         # A student sending bad files all day does not keep the first place in the queue
         priority = submission_priority(user_role, used_today + sent.refused)
         from services.task_locks import mode_locked
@@ -647,8 +671,6 @@ def accept_submission(
         queue_name=queue_name,
         queue_priority=priority,
     )
-    if _past_deadline(deadline, received_at, "before the commit"):
-        return service_busy()
     try:
         if files is not None:
             if isinstance(files, Pending):
@@ -658,6 +680,10 @@ def accept_submission(
         if cells:
             submission.code_cells = compact_json(cells)
         db.session.add(submission)
+        db.session.flush()
+        if _past_deadline(deadline, received_at, "before the commit"):
+            remove_stored_files(submission)
+            return service_busy()
         _commit_keeping_loaded()
     except IntegrityError:
         db.session.rollback()
@@ -679,12 +705,13 @@ def accept_submission(
         invalidate_challenge_cache(challenge.id)
     # A queued submission cannot change the leaderboard, which counts completed
     # submissions only; the results path invalidates it when the score arrives
-    publish_queue_update()
+    after_response(publish_queue_update)
 
     if pending:
-        # A failed send leaves the row received; the watchdog sends its fetch again
-        send_fetch_job(submission)
-        return Accepted(submission, used_today=counted)
+        # Sent after the answer, so a hung broker never delays it; a failed send leaves the
+        # row received, and the watchdog sends its fetch again
+        after_response(lambda: send_fetch_job(submission))
+        return Accepted(submission, runs_left=left)
     try:
         if runner is None:
             problem = send_score_job(submission)
@@ -715,7 +742,7 @@ def accept_submission(
         db.session.commit()
         publish_queue_update()
         return err("ERR_QUEUE_UNAVAILABLE", 503, submission_id=submission.id)
-    return Accepted(submission, used_today=counted)
+    return Accepted(submission, runs_left=left)
 
 
 def create_submission(

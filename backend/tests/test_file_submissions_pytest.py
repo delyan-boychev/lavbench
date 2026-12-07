@@ -229,7 +229,10 @@ def _put_prepared(fake, workspace_id, data, run_id=RUN_ID, notebook=None):
 
 
 def _submit(client, headers, task, body=None):
-    return client.post(f"/api/tasks/{task.id}/submit-workspace", headers=headers, json=body)
+    # Buffered, the test client closes the response as a server does, which sends the fetch
+    return client.post(
+        f"/api/tasks/{task.id}/submit-workspace", headers=headers, json=body, buffered=True
+    )
 
 
 def _student(tokens, csrf_headers):
@@ -742,6 +745,43 @@ def test_a_second_press_of_an_accepted_run_is_already_submitted(
         assert (fetched.status, fetched.workspace_run_id) == ("queued", RUN_ID)
     else:
         _assert_refused(fetched, outcome)
+
+
+def test_a_run_claimed_concurrently_is_already_submitted(
+    client, tokens, csrf_headers, file_task, workspace, enqueued, monkeypatch
+):
+    headers = _student(tokens, csrf_headers)
+    first = _submit(client, headers, file_task).get_json()["submission_id"]
+    second = _submit(client, headers, file_task).get_json()["submission_id"]
+    _fetched(first)
+    # The second fetch checked before the first committed; the unique index then decides
+    real, missed = submission_service.run_submission, []
+
+    def looked_up(*args):
+        if not missed:
+            missed.append(args)
+            return None
+        return real(*args)
+
+    monkeypatch.setattr(submission_service, "run_submission", looked_up)
+    monkeypatch.setattr("services.submission_fetch.is_duplicate", lambda *_args: False)
+    fetched = _fetched(second)
+    _assert_refused(fetched, "already_submitted")
+    assert fetched.workspace_meta["refusal"]["submission_id"] == first
+
+
+def test_the_detail_names_the_status_the_submitted_run_has_now(
+    client, tokens, csrf_headers, file_task, workspace, enqueued, db_session
+):
+    headers = _student(tokens, csrf_headers)
+    first = _submitted(client, headers, file_task).get_json()["submission_id"]
+    second = _submitted(client, headers, file_task).get_json()["submission_id"]
+    assert db_session.get(Submission, second).workspace_meta["refusal"]["status"] == "queued"
+    # Scoring then fails the run the press named
+    db_session.get(Submission, first).status = "failed"
+    db_session.commit()
+    detail = client.get(f"/api/submissions/{second}", headers=headers).get_json()
+    assert detail["refusal"] == {"submission_id": first, "status": "failed"}
 
 
 def test_the_window_gate_applies_before_any_export(
@@ -2208,7 +2248,7 @@ def _body(task, user, **changes):
     }
 
 
-def _call(client, body, secret=WEBHOOK_SECRET, age=0, sent=None):
+def _call(client, body, secret=WEBHOOK_SECRET, age=0, sent=None, buffered=True):
     raw = json.dumps(body).encode()
     msg_id = f"msg_{body.get('run_id')}"
     timestamp = str(int(time.time()) - age)
@@ -2218,7 +2258,8 @@ def _call(client, body, secret=WEBHOOK_SECRET, age=0, sent=None):
         "webhook-timestamp": timestamp,
         "webhook-signature": signature(secret, msg_id, timestamp, raw),
     }
-    return client.post(HOOK_URL, data=sent if sent is not None else raw, headers=headers)
+    sent = sent if sent is not None else raw
+    return client.post(HOOK_URL, data=sent, headers=headers, buffered=buffered)
 
 
 def test_a_signed_submit_is_queued_with_the_runs_left(
@@ -2347,14 +2388,22 @@ def test_a_resend_waiting_on_the_lock_is_answered_as_a_replay_not_refused(
     assert Submission.query.count() == 1
 
 
-def _post_either_way(client, tokens, csrf_headers, task, user, way):
-    if way == "jupyterlab":
-        return _call(client, _body(task, user))
-    return _submit(client, _student(tokens, csrf_headers), task)
-
-
-@pytest.mark.parametrize(("way", "route"), [("jupyterlab", "nanocolab_hooks"), ("button", "tasks")])
 def test_a_submit_out_of_time_before_the_lock_stores_nothing(
+    client, file_task, workspace, enqueued, fetch_jobs, secret_file, sample_competitor, monkeypatch
+):
+    # The request waited for the pool or Redis until nanoColab no longer waits for it
+    stamped = utcnow() - timedelta(seconds=Config.WORKSPACE_SUBMIT_BUDGET_SECONDS + 1)
+    monkeypatch.setattr("routes.nanocolab_hooks.utcnow", lambda: stamped)
+    locked = []
+    monkeypatch.setattr(submission_service, "lock_user", locked.append)
+    response = _call(client, _body(file_task, sample_competitor))
+    assert (response.status_code, response.get_json()["code"]) == (503, "ERR_SERVICE_BUSY")
+    assert response.headers["Retry-After"] == "5"
+    assert (locked, Submission.query.count()) == ([], 0)
+    fetch_jobs.assert_not_called()
+
+
+def test_the_button_has_no_deadline(
     client,
     tokens,
     csrf_headers,
@@ -2362,22 +2411,65 @@ def test_a_submit_out_of_time_before_the_lock_stores_nothing(
     workspace,
     enqueued,
     fetch_jobs,
-    secret_file,
     sample_competitor,
     monkeypatch,
-    way,
-    route,
 ):
-    # The request waited for the pool or Redis until nanoColab no longer waits for it
+    # The browser keeps waiting, so a slow button submit still gets its answer
     stamped = utcnow() - timedelta(seconds=Config.WORKSPACE_SUBMIT_BUDGET_SECONDS + 1)
-    monkeypatch.setattr(f"routes.{route}.utcnow", lambda: stamped)
-    locked = []
-    monkeypatch.setattr(submission_service, "lock_user", locked.append)
-    response = _post_either_way(client, tokens, csrf_headers, file_task, sample_competitor, way)
-    assert (response.status_code, response.get_json()["code"]) == (503, "ERR_SERVICE_BUSY")
-    assert response.headers["Retry-After"] == "5"
-    assert (locked, Submission.query.count()) == ([], 0)
-    fetch_jobs.assert_not_called()
+    monkeypatch.setattr("routes.tasks.utcnow", lambda: stamped)
+    response = _submit(client, _student(tokens, csrf_headers), file_task)
+    assert response.status_code == 202, response.get_json()
+    assert Submission.query.one().created_at == stamped
+    fetch_jobs.assert_called_once()
+
+
+def test_the_answer_leaves_before_the_fetch_and_the_queue_signal(
+    client, file_task, workspace, enqueued, fetch_jobs, secret_file, sample_competitor, monkeypatch
+):
+    signals = []
+    monkeypatch.setattr("utils.sse_utils.publish_queue_update", lambda: signals.append("queue"))
+    # Unbuffered, the test client holds the response open as a server writing it does
+    response = _call(client, _body(file_task, sample_competitor), buffered=False)
+    assert response.status_code == 202, response.get_json()
+    assert (signals, fetch_jobs.call_count) == ([], 0)
+    response.close()
+    assert (signals, fetch_jobs.call_count) == (["queue"], 1)
+
+
+def test_a_committed_submit_is_answered_without_the_database(
+    client,
+    file_task,
+    workspace,
+    enqueued,
+    fetch_jobs,
+    secret_file,
+    sample_competitor,
+    db_session,
+    monkeypatch,
+):
+    from sqlalchemy import event
+    from sqlalchemy.exc import TimeoutError as PoolTimeoutError
+
+    file_task.max_submissions_per_period, file_task.submission_period_hours = 2, 24
+    db_session.commit()
+    real_commit = submission_service._commit_keeping_loaded
+
+    def pool_exhausted(*_args):
+        raise PoolTimeoutError("QueuePool limit reached")
+
+    def commit_then_exhaust_the_pool():
+        real_commit()
+        event.listen(db.engine, "before_cursor_execute", pool_exhausted)
+
+    monkeypatch.setattr(submission_service, "_commit_keeping_loaded", commit_then_exhaust_the_pool)
+    try:
+        response = _call(client, _body(file_task, sample_competitor))
+    finally:
+        if event.contains(db.engine, "before_cursor_execute", pool_exhausted):
+            event.remove(db.engine, "before_cursor_execute", pool_exhausted)
+    # The row exists, so the answer is never a busy "nothing was done"
+    assert response.status_code == 202, response.get_json()
+    assert (response.get_json()["runs_left"], response.get_json()["runs_limit"]) == (1, 2)
 
 
 def test_a_submit_out_of_time_after_the_lock_wait_stores_nothing(
@@ -2401,8 +2493,16 @@ def test_a_submit_out_of_time_after_the_lock_wait_stores_nothing(
     assert _call(client, _body(file_task, sample_competitor)).status_code == 202
 
 
-def test_a_workspace_accept_bounds_each_statement_before_the_lock(
-    client, file_task, workspace, enqueued, secret_file, sample_competitor, monkeypatch
+def test_a_workspace_accept_bounds_each_statement_by_the_time_left(
+    client,
+    tokens,
+    csrf_headers,
+    file_task,
+    workspace,
+    enqueued,
+    secret_file,
+    sample_competitor,
+    monkeypatch,
 ):
     steps = []
     real_execute, real_lock = db.session.execute, submission_service.lock_user
@@ -2422,8 +2522,19 @@ def test_a_workspace_accept_bounds_each_statement_before_the_lock(
     monkeypatch.setattr(db.session, "get_bind", lambda *_args, **_kwargs: postgres)
     monkeypatch.setattr(db.session, "execute", execute)
     monkeypatch.setattr(submission_service, "lock_user", lock)
+    # Arrived 6 s ago: each statement gets the 2 s left of the budget
+    stamped = utcnow() - timedelta(seconds=Config.WORKSPACE_SUBMIT_BUDGET_SECONDS - 2)
+    monkeypatch.setattr("routes.nanocolab_hooks.utcnow", lambda: stamped)
     assert _call(client, _body(file_task, sample_competitor)).status_code == 202
-    assert steps == ["SET LOCAL statement_timeout = 5000", "lock"]
+    bound, locked = steps
+    assert (bound.rsplit(" = ")[0], locked) == ("SET LOCAL statement_timeout", "lock")
+    assert 1000 < int(bound.rsplit(" = ")[1]) <= 2000
+    # The button's browser keeps waiting, so its statements keep the usual timeout
+    steps.clear()
+    db.session.query(Submission).delete()
+    db.session.commit()
+    assert _submit(client, _student(tokens, csrf_headers), file_task).status_code == 202
+    assert steps == ["lock"]
 
 
 def test_a_burst_over_the_limit_is_asked_to_resend_within_ten_seconds(
@@ -2543,8 +2654,8 @@ def test_lavbench_button_after_jupyterlab_names_the_submission_and_does_not_coun
     assert button.status_code == 202, button.get_json()
     fetched = _fetched(button.get_json()["submission_id"])
     _assert_refused(fetched, "already_submitted")
-    assert fetched.workspace_meta["refusal"] == {"submission_id": earlier}
-    assert f"already submitted as submission {earlier}; nothing more is needed" in fetched.logs
+    assert fetched.workspace_meta["refusal"] == {"submission_id": earlier, "status": "received"}
+    assert f"already submitted as submission {earlier}." in fetched.logs
     assert not fetched.logs.startswith("Error")
     assert quota_counted(Submission.query).one().id == earlier
     # A press for a run already sent does not age the student's queue priority

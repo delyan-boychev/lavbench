@@ -3,6 +3,7 @@ import {
   isPlatformFailure,
   platformFailureNoteKey,
   statusBadge,
+  verdictCode,
   verdictTone,
 } from '../submissionStatus';
 
@@ -11,14 +12,28 @@ describe('submissionStatus', () => {
     const refused = { status: 'failed', detailed_status: 'refused' };
     expect(statusBadge({ ...refused, failure_code: 'withdrawn' })).toBe('killed');
     expect(statusBadge({ ...refused, failure_code: 'invalid_file' })).toBe('refused');
+    expect(statusBadge({ ...refused, failure_code: 'already_submitted' })).toBe(
+      'already_submitted',
+    );
     expect(statusBadge({ status: 'failed', detailed_status: 'failed_infra' })).toBe('failed');
     expect(statusBadge({ status: 'completed', detailed_status: 'completed' })).toBe('completed');
   });
 
   it('tells a run already accepted as information, other verdicts as errors', () => {
-    expect(verdictTone({ failure_code: 'already_submitted' })).toBe('info');
+    const again = { failure_code: 'already_submitted', refusal: { status: 'completed' } };
+    expect(verdictTone(again)).toBe('info');
     expect(verdictTone({ failure_code: 'duplicate' })).toBe('error');
     expect(verdictTone(null)).toBe('error');
+  });
+
+  it('warns when the submission a run already has failed, so it must run again', () => {
+    const again = { failure_code: 'already_submitted', refusal: { status: 'failed' } };
+    expect(verdictTone(again)).toBe('warning');
+    expect(verdictCode(again)).toBe('already_submitted_failed');
+    expect(verdictCode({ ...again, refusal: { status: 'queued' } })).toBe('already_submitted');
+    expect(verdictCode({ failure_code: 'duplicate', refusal: { status: 'failed' } })).toBe(
+      'duplicate',
+    );
   });
 
   it('treats only failed_infra as a platform failure', () => {

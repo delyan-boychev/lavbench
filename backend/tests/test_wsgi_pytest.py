@@ -99,6 +99,15 @@ class TestWebProcessImports:
         )
         assert out.splitlines()[-1] == "psycogreen.gevent"
 
+    def test_the_web_process_celery_app_gives_up_on_a_hung_broker(self):
+        # Imported as gunicorn does, so the real app is built after the web switch
+        out = _run_python(
+            "import utils.wsgi; from tasks import celery; "
+            "o = celery.conf.broker_transport_options; "
+            "print(o['socket_timeout'], o['socket_connect_timeout'])"
+        )
+        assert out.splitlines()[-1] == "1 1"
+
     def test_web_app_import_loads_no_heavy_data_libraries(self):
         out = _run_python(
             "import sys, app; "

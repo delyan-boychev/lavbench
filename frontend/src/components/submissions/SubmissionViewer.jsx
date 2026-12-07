@@ -15,6 +15,7 @@ import {
   isRefused,
   platformFailureNoteKey,
   statusBadge,
+  verdictCode,
   verdictTone,
 } from '../../utils/submissionStatus';
 import { formatBytes, formatDuration } from '../../utils/formatUnits';
@@ -283,9 +284,10 @@ function SubmissionViewer({
         {submission.failure_code && !isPlatformFailure(submission) && (
           <Notice tone={verdictTone(submission)} className="mb-4">
             <span data-testid="failure-verdict">
-              {t(`submissions.verdict.${submission.failure_code}`, {
+              {t(`submissions.verdict.${verdictCode(submission)}`, {
                 defaultValue: t('submissions.verdict.unknown'),
                 submission_id: submission.refusal?.submission_id,
+                status: t(`badge.${submission.refusal?.status}`),
                 reason: reasonText(t, submission.refusal ?? {}),
               })}
             </span>

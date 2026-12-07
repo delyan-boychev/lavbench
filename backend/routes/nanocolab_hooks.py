@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from datetime import timedelta
 from functools import wraps
 from typing import Any
 
@@ -95,6 +96,8 @@ def workspace_submission(
             user.role,
             json.run_id,
             received_at=received_at,
+            # nanoColab stops waiting for the answer; the browser behind the button does not
+            deadline=received_at + timedelta(seconds=Config.WORKSPACE_SUBMIT_BUDGET_SECONDS),
             commitment=commitment,
             source=student.source,
         )

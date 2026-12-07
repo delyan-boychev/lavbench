@@ -190,8 +190,8 @@ class Config:
     # answers 503 ERR_SERVICE_BUSY; the workers keep 30 s and no lock timeout
     DB_POOL_TIMEOUT_SECONDS = int(os.environ.get("DB_POOL_TIMEOUT_SECONDS", 3))
     PG_LOCK_TIMEOUT_MS = int(os.environ.get("PG_LOCK_TIMEOUT_MS", 2000))
-    # A workspace submit not committed this long after it arrived gives up with 503 and no
-    # row; below nanoColab's 10 s wait for LavBench, so it never commits after nanoColab left
+    # nanoColab's submit call not committed this long after LavBench received it gives up with
+    # 503 and no row, inside nanoColab's 10 s wait for the call (it bounds its own reads before)
     WORKSPACE_SUBMIT_BUDGET_SECONDS = int(os.environ.get("WORKSPACE_SUBMIT_BUDGET_SECONDS", 8))
 
     # SSE (Server-Sent Events) connection limits
