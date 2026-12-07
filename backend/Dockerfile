@@ -10,6 +10,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
+# METEOR needs NLTK's WordNet; /usr/local/share/nltk_data is on NLTK's default search path
+RUN python -c "import nltk; nltk.download('wordnet', download_dir='/usr/local/share/nltk_data', quiet=True, raise_on_error=True)"
 
 # Stage 2: Runtime
 FROM python:3.12-slim

@@ -13,7 +13,6 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 from services.evaluation import (
     EvaluationError,
     calculate_box_iou,
-    calculate_lcs,
     compute_audio_snr,
     compute_bleu,
     compute_chrf,
@@ -34,24 +33,6 @@ from services.evaluation import (
     validate_parquet_schema,
     validate_parquet_schema_columns,
 )
-
-
-class TestCalculateLcs:
-    def test_empty_strings(self):
-        assert calculate_lcs("", "") == 0
-
-    def test_one_empty(self):
-        assert calculate_lcs("", "hello") == 0
-        assert calculate_lcs("hello", "") == 0
-
-    def test_identical(self):
-        assert calculate_lcs("the cat sat on the mat", "the cat sat on the mat") == 6
-
-    def test_no_common(self):
-        assert calculate_lcs("abc", "xyz") == 0
-
-    def test_partial_overlap(self):
-        assert calculate_lcs("the cat sat", "the dog sat") == 2
 
 
 class TestComputeBleu:
@@ -117,10 +98,41 @@ class TestComputeMeteor:
         score = compute_meteor("the cat", "")
         assert score == 0.0
 
-    def test_partial_jaccard(self):
+    def test_partial_overlap(self):
         score = compute_meteor("the cat sat", "the dog ran")
         assert score > 0.0
         assert score < 1.0
+
+    def test_without_wordnet_it_fails_instead_of_scoring_another_metric(self, tmp_path):
+        import os
+        import subprocess
+        import sys
+
+        # A fresh process: a corpus loaded earlier in this one stays loaded
+        empty = tmp_path / "nltk_data"
+        empty.mkdir(mode=0o700)
+        code = (
+            "import sys, nltk; nltk.data.path[:] = [sys.argv[1]]; "
+            "from services.evaluation.metrics import compute_meteor; "
+            "print(compute_meteor('the dog ran', 'the cat sat'))"
+        )
+        backend = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        result = subprocess.run(  # noqa: S603
+            [sys.executable, "-c", code, str(empty)],
+            cwd=backend,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        assert result.returncode != 0
+        assert "LookupError" in result.stderr
+
+    def test_a_missing_corpus_ends_the_run_as_a_platform_failure(self):
+        from services.scoring import classify
+
+        outcome = classify(LookupError("Resource wordnet not found."))
+        assert (outcome.status, outcome.detailed_status) == ("failed", "failed_infra")
 
 
 class TestComputeChrf:

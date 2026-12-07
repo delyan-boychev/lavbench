@@ -551,6 +551,8 @@ files are already verified; the next sync re-checks them.
 | + | **Retrieval** | `ndcg_k`, `recall_k`, `mrr` | Information retrieval and ranking metrics. |
 | * | **Custom Evaluators** | Dynamic `METRIC_NAME` returned by `evaluator.py` | Custom domain evaluation scripts (`evaluate(df_sub, df_labels, options)`). |
 
+The text metrics call their libraries directly: BLEU, METEOR and chrF use NLTK and ROUGE uses `rouge-score`. METEOR needs NLTK's WordNet corpus, which the backend image installs in `/usr/local/share/nltk_data`. A missing library or corpus fails the score step as a platform error (`failed_infra`, `scoring_error`) instead of scoring another metric.
+
 **Custom evaluators** run on the server, never on a worker: in `celery_score` for scoring and in the web process for the upload self-test (`services/evaluation/custom_evaluator.py`). Each run is a child process of the fixed evaluator environment's interpreter (`CUSTOM_EVALUATOR_PYTHON`, default `/opt/evaluator/bin/python`) started with `-I`, in a fresh temporary folder holding only the predictions, the labels, the options and the result file, with an environment built from scratch. A trusted launcher (`utils/limited_launcher.py`, applied by `utils.limited_process.run_limited` with a `Sandbox(read=..., write=...)`) sets up, in this order, before any evaluator code runs:
 
 1. `PR_SET_PDEATHSIG` (`SIGKILL`) and a check that the parent still lives, so the evaluator never outlives the scoring process.
