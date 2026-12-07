@@ -3,8 +3,8 @@
 # BODY_MAX_* upload caps from the backend size settings
 server_name localhost;
 
-# Default request body cap. Only the upload, notebook parse and worker locations
-# inside /api raise it; the backend enforces each route's limit
+# Default request body cap. The upload, submit, notebook parse and worker locations
+# inside /api set their own; the backend enforces each route's limit
 client_max_body_size 10m;
 
 # Answer oversized bodies in the API's error shape instead of nginx's HTML page
@@ -91,9 +91,15 @@ location /api {
         proxy_pass http://backend_api;
     }
 
+    # A competitor's cell submission; the backend allows MAX_SUBMISSION_REQUEST_BYTES
+    location ~ "^/api/tasks/[0-9a-fA-F-]{36}/submit$" {
+        client_max_body_size ${BODY_MAX_SUBMIT};
+        proxy_pass http://backend_api;
+    }
+
     # A competitor's emergency upload (submission.parquet and solution.ipynb). nginx buffers
-    # it, so a slow client never holds the backend, and caps above the backend's bound
-    # (twice NANOCOLAB_EXPORT_MAX_BYTES plus 1 MiB), which answers with the precise limit
+    # it, so a slow client never holds the backend, and caps it at the backend's bound
+    # (twice NANOCOLAB_EXPORT_MAX_BYTES plus 1 MiB)
     location ~ "^/api/tasks/[0-9a-fA-F-]{36}/submit-file$" {
         client_max_body_size ${BODY_MAX_SUBMIT_FILE};
         proxy_pass http://backend_api;

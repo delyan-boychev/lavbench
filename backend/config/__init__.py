@@ -220,7 +220,6 @@ class Config:
     UPLOAD_FOLDER = os.environ.get("UPLOAD_FOLDER") or os.path.join(
         os.path.abspath(os.path.dirname(__file__)), "uploads"
     )
-    MAX_CONTENT_LENGTH = 2 * 1024 * 1024 * 1024  # 2 GB limit
     CHALLENGE_ARCHIVE_MAX_COMPRESSED_BYTES = int(
         os.environ.get("CHALLENGE_ARCHIVE_MAX_COMPRESSED_BYTES", 200 * 1024 * 1024)
     )
@@ -474,6 +473,25 @@ class Config:
     )
     MAX_SUBMISSION_REQUEST_BYTES = int(
         os.environ.get("MAX_SUBMISSION_REQUEST_BYTES", 6 * 1024 * 1024)
+    )
+    # Room for a multipart body's boundaries and headers around its files
+    MULTIPART_FRAMING_BYTES = 1024 * 1024
+    # Werkzeug's cap on any request body: the largest size setting, so none is cut short
+    MAX_CONTENT_LENGTH = (
+        max(
+            3 * MAX_NOTEBOOK_BYTES,
+            2 * NANOCOLAB_EXPORT_MAX_BYTES,
+            MAX_SUBMISSION_REQUEST_BYTES,
+            CHALLENGE_ARCHIVE_MAX_COMPRESSED_BYTES,
+            TASK_FILE_MAX_BYTES,
+            HF_ZIP_MAX_BYTES,
+            MAX_PARQUET_FILE_BYTES,
+            EXECUTED_NOTEBOOK_MAX_BYTES,
+            MAX_WORKER_REPORT_BYTES,
+            MAX_WORKER_LOG_SHIP_BYTES,
+            MAX_WORKER_AUTH_BODY_BYTES,
+        )
+        + MULTIPART_FRAMING_BYTES
     )
 
     # Redis SSL settings

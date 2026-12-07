@@ -4,10 +4,14 @@ worker rate keys, the leaderboard response path and the server and proxy configu
 import ast
 import base64
 import contextlib
+import glob
 import json
 import os
+import pathlib
 import re
+import shutil
 import subprocess
+import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -16,7 +20,6 @@ import yaml
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from flask import Flask, jsonify
 
-import app as app_module
 from config import Config
 from routes import admin as admin_routes
 from utils import cache_utils
@@ -27,6 +30,7 @@ REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 _NGINX_SIZE_SETTINGS = (
     "MAX_NOTEBOOK_BYTES",
     "NANOCOLAB_EXPORT_MAX_BYTES",
+    "MAX_SUBMISSION_REQUEST_BYTES",
     "CHALLENGE_ARCHIVE_MAX_COMPRESSED_BYTES",
     "TASK_FILE_MAX_BYTES",
     "HF_ZIP_MAX_BYTES",
@@ -39,11 +43,17 @@ _NGINX_SIZE_SETTINGS = (
 # Each upload location of the nginx site, by the end of its path pattern
 _UPLOAD_LOCATIONS = {
     "parse_notebook": "/parse-notebook$",
+    "submit": "/submit$",
     "submit_file": "/submit-file$",
     "admin_upload": "admin/import-competitors-csv)$",
     "task_data": "(files/[^/]+|hf-zip)$",
     "worker": "^/api/(worker/|workers/logs$)",
 }
+
+# The entrypoint renders the nginx site with envsubst, which CI's runner has
+_needs_envsubst = pytest.mark.skipif(
+    shutil.which("envsubst") is None, reason="envsubst (gettext) is not installed"
+)
 
 
 def _read(*parts):
@@ -58,7 +68,7 @@ def _run_entrypoint(tmp_path, env, check=True):
     script = (
         _read("frontend", "docker-entrypoint.sh")
         .replace("/app/logs", str(tmp_path / "logs"))
-        .replace("/etc/nginx/templates/lavbench-site.conf.template", template)
+        .replace("/etc/nginx/lavbench-site.conf.template", template)
         .replace("/etc/nginx/lavbench-site.conf", str(rendered))
         .replace("exec nginx", "echo nginx")
     )
@@ -99,91 +109,123 @@ def _config_defaults():
     return defaults
 
 
-# Settings whose default is the image's own path in every container
-_IMAGE_PATH_SETTINGS = {"LOG_DIR", "CUSTOM_EVALUATOR_PYTHON", "ENVIRONMENT_RESOLVER_CACHE_DIR"}
-
-# The code each compose worker runs, as {file: [function, ...]} ("<module>" for import-time
-# reads, "*" for the whole file); every setting it reads must be in the worker's allowlist
-_APP_WORKER_CODE = {
-    "config": [
-        "SQLALCHEMY_DATABASE_URI",
-        "DB_POOL_SIZE",
-        "DB_MAX_OVERFLOW",
-        "PG_STATEMENT_TIMEOUT_MS",
-        "CELERY_BROKER_URL",
-        "CELERY_BROKER_TRANSPORT_OPTIONS",
-        "CACHE_REDIS_URL",
-    ],
-    "utils/cache_utils.py": [
-        "_build_ssl_kwargs",
-        "_blocking_pool",
-        "_get_pool",
-        "get_redis_client",
-        "get_coordination_client",
-    ],
-    "models/submission.py": ["Submission.logs"],
-    "utils/sse_utils.py": ["publish_submission_status"],
-}
-_INTERNAL_CODE = {
-    **_APP_WORKER_CODE,
-    "services/nanocolab_client.py": [
-        "<module>",
-        "_error_from",
-        "backoff_delay",
-        "_record",
-        "_guarded",
-        "NanoColabClient.from_config",
-        "NanoColabClient._send",
-    ],
-    "services/environment_resolver.py": ["resolve_lock"],
-    "utils/worker_utils.py": ["run_hf_cache_sweep"],
-    "tasks/task_modules/system.py": [
-        "backup_dispatch_ttl",
-        "_tar_timeout",
-        "_record_auto_backup",
-        "required_free_bytes",
-        "_check_free_space",
-        "run_backup",
-    ],
-    "tasks/__init__.py": ["check_and_backup", "sync_environments"],
-}
-_WORKER_CODE = {
-    "celery_worker": {
-        **_INTERNAL_CODE,
-        "tasks/__init__.py": [
-            "check_and_backup",
-            "sync_environments",
-            "watchdog_stuck_submissions",
-            "_claimed_run_overdue",
-            "_score_overdue",
-        ],
-        "services/execution.py": ["WorkerRunner.dispatch"],
-        "utils/metadata.py": [
-            "scoring_time_budget",
-            "resolved_time_limit",
-            "build_submission_metadata",
-        ],
-        "services/scoring.py": ["score_time_limits"],
-    },
-    "celery_worker_long": _INTERNAL_CODE,
-    "celery_score": {
-        **_APP_WORKER_CODE,
-        "tasks/__init__.py": ["_start_delivery", "score_submission"],
-        "services/scoring.py": ["*"],
-        "services/evaluation/custom_evaluator.py": ["*"],
-        "services/evaluation/validation.py": ["*"],
-        "services/file_submission.py": [
-            "_ceiling_mb",
-            "required_memory_mb",
-            "_run_child",
-            "parquet_read_limits",
-            "check_parquet",
-        ],
-    },
+# Settings a worker reads that its allowlist leaves out on purpose
+_NOT_FOR_WORKERS = {
+    # Image paths whose default is right in every container
+    "LOG_DIR",
+    "CUSTOM_EVALUATOR_PYTHON",
+    "ENVIRONMENT_RESOLVER_CACHE_DIR",
+    # Folders on volumes the internal workers mount and set; the score worker has none
+    "HF_CACHE_DIR",
+    "LAVBENCH_WORKSPACE_DIR",
+    # The server's secrets; only the score worker holds the split secret
+    "SECRET_KEY",
+    "ENCRYPTION_KEY",
+    "EVALUATION_SPLIT_SECRET",
+    "WORKER_CAPABILITY_SECRET",
+    # An evaluation host's own description; the compose workers run no notebooks
+    "WORKER_GPU_ID",
+    "WORKER_GPU_TYPE",
+    "RESERVED_RAM_GB",
+    "RESERVED_CPU_CORES",
+    "CPU_RAM_PER_TASK_GB",
+    "GPU_RAM_PER_TASK_GB",
+    "CPU_CORES_PER_TASK",
+    "GPU_CORES_PER_TASK",
+    "WORKER_LOG_SHIP_URL",
 }
 
+_TASKS = "tasks/__init__.py"
+_RUNNER = "tasks/task_modules/submission_runner.py"
+_SYSTEM = "tasks/task_modules/system.py"
+_SHORT, _LONG, _SCORE, _EVAL = "celery_worker", "celery_worker_long", "celery_score", "eval"
+_EVERY_WORKER = (_SHORT, _LONG, _SCORE, _EVAL)
+# The modules a run dispatch goes through (debounced or fallback baselines)
+_DISPATCH = (
+    "services/baseline_service.py",
+    "services/submission_service.py",
+    "services/execution.py",
+    "services/notebook_mode.py",
+    "services/scoring.py",
+    "utils/metadata.py",
+)
+_NANOCOLAB = (
+    "services/environment_service.py",
+    "services/nanocolab_client.py",
+    "services/nanocolab_problems.py",
+    "services/nanocolab_limits.py",
+)
+# What every app-booting worker reads: the Celery app, the engine options, Redis and the
+# submission rows and status events it writes
+_BOOT = (
+    f"{_TASKS}:<module>",
+    "Config.SQLALCHEMY_DATABASE_URI",
+    "Config.DB_POOL_SIZE",
+    "Config.DB_MAX_OVERFLOW",
+    "Config.PG_STATEMENT_TIMEOUT_MS",
+    "utils/cache_utils.py",
+    "models/submission.py",
+    "utils/sse_utils.py",
+)
+# Every Celery task and worker signal hook: the workers that run it and the code it calls
+# beyond its own function (functions it calls in the same file are followed); "eval" is the
+# remote evaluation worker, configured by worker.env, not compose
+_WORKER_ENTRIES = {
+    f"{_TASKS}:_dispose_inherited_db_connections": (_EVERY_WORKER, ()),
+    f"{_TASKS}:_reset_inherited_docker_client": (_EVERY_WORKER, ()),
+    f"{_TASKS}:_configure_worker_logging": (_EVERY_WORKER, ()),
+    # The score worker has no workspace or Hugging Face cache, so both sweeps end at once there
+    f"{_TASKS}:_stale_dir_sweep_on_start": (
+        (_SHORT, _LONG, _EVAL),
+        ("utils/worker_utils.py:run_stale_dir_sweep",),
+    ),
+    f"{_TASKS}:_start_sandbox_reaper": ((_EVAL,), ()),
+    f"{_TASKS}:_hf_cache_sweep_on_ready": (
+        (_SHORT, _LONG, _EVAL),
+        ("utils/worker_utils.py:run_hf_cache_sweep",),
+    ),
+    f"{_RUNNER}:register_worker_specs": (_EVERY_WORKER, ()),
+    f"{_RUNNER}:unregister_worker_spec": (_EVERY_WORKER, ()),
+    f"{_TASKS}:execute_submission": ((_EVAL,), ()),
+    f"{_TASKS}:prune_docker_images": ((_EVAL,), ()),
+    f"{_TASKS}:sweep_stale_task_dirs": ((_EVAL,), ()),
+    f"{_TASKS}:score_submission": (
+        (_SCORE,),
+        (
+            *_DISPATCH,
+            "services/submission_status.py",
+            "services/evaluation",
+            "services/file_submission.py",
+        ),
+    ),
+    f"{_TASKS}:run_backup": ((_LONG,), (_SYSTEM,)),
+    f"{_TASKS}:check_and_backup": ((_SHORT,), (_SYSTEM,)),
+    f"{_TASKS}:watchdog_stuck_submissions": (
+        (_SHORT,),
+        (*_DISPATCH, _SYSTEM, "services/submission_status.py"),
+    ),
+    f"{_TASKS}:recalculate_dirty_leaderboards": (
+        (_SHORT,),
+        (_SYSTEM, "services/leaderboard_service.py", "services/contest_rules.py"),
+    ),
+    f"{_TASKS}:sync_environments": ((_SHORT,), _NANOCOLAB),
+    f"{_TASKS}:run_due_baseline": ((_SHORT,), _DISPATCH),
+    f"{_TASKS}:reconcile_nanocolab_events": ((_LONG,), _NANOCOLAB),
+    f"{_TASKS}:sweep_upload_store": ((_LONG,), ("services/task_data.py",)),
+    f"{_TASKS}:sync_environment": (
+        (_LONG,),
+        (
+            *_NANOCOLAB,
+            *_DISPATCH,
+            "services/environment_build.py",
+            "services/environment_resolver.py",
+            "services/environment_package.py",
+        ),
+    ),
+}
 
-def _setting_env_names():
+
+def _env_names():
     """Config attribute -> the environment variables its value is read from."""
     tree = ast.parse(_read("backend", "config", "__init__.py"))
     config = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Config")
@@ -192,45 +234,86 @@ def _setting_env_names():
         targets = node.targets if isinstance(node, ast.Assign) else [getattr(node, "target", None)]
         for target in targets:
             if isinstance(target, ast.Name):
-                names[target.id] = {
-                    call.args[0].value
-                    for call in ast.walk(node)
-                    if isinstance(call, ast.Call)
-                    and ast.unparse(call.func) == "os.environ.get"
-                    and isinstance(call.args[0], ast.Constant)
-                }
+                names[target.id] = _environ_reads(node)
     return names
 
 
-def _config_reads(path, functions):
-    """Config attributes read in the named functions of one backend file."""
-    tree = ast.parse(_read("backend", path))
-    scopes = {}
-
-    def collect(body, prefix):
-        for node in body:
-            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
-                scopes[prefix + node.name] = node
-                collect(node.body, f"{prefix}{node.name}.")
-
-    collect(tree.body, "")
-    module = [n for n in tree.body if not isinstance(n, ast.FunctionDef | ast.ClassDef)]
-    if functions == ["*"]:
-        nodes = [tree]
-    else:
-        missing = set(functions) - set(scopes) - {"<module>"}
-        assert not missing, f"{path} has no {sorted(missing)}"
-        nodes = [scopes[name] for name in functions if name != "<module>"]
-        if "<module>" in functions:
-            nodes += module
+def _environ_reads(tree):
     return {
-        node.attr
-        for root in nodes
-        for node in ast.walk(root)
-        if isinstance(node, ast.Attribute)
-        and isinstance(node.value, ast.Name)
-        and node.value.id == "Config"
+        call.args[0].value
+        for call in ast.walk(tree)
+        if isinstance(call, ast.Call)
+        and ast.unparse(call.func) == "os.environ.get"
+        and isinstance(call.args[0], ast.Constant)
     }
+
+
+def _functions(path):
+    tree = ast.parse(_read("backend", path))
+    return tree, {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+
+
+def _source_nodes(source):
+    """The AST nodes a source names: a file or folder, "file:function" or "file:<module>".
+
+    A function brings along the functions of its file it calls, and their calls in turn.
+    """
+    path, _, name = source.partition(":")
+    if not name:
+        folder = os.path.join(REPO, "backend", path)
+        files = sorted(glob.glob(f"{folder}/*.py")) if os.path.isdir(folder) else [folder]
+        return [ast.parse(pathlib.Path(f).read_text()) for f in files]
+    tree, functions = _functions(path)
+    if name == "<module>":
+        return [n for n in tree.body if not isinstance(n, ast.FunctionDef | ast.ClassDef)]
+    assert name in functions, f"{path} has no function {name}"
+    seen, todo = set(), [name]
+    while todo:
+        current = todo.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        todo += [
+            n.id
+            for n in ast.walk(functions[current])
+            if isinstance(n, ast.Name) and n.id in functions
+        ]
+    return [functions[n] for n in seen]
+
+
+def _settings_read(sources):
+    """The environment variables behind every Config attribute the sources read."""
+    env_names = _env_names()
+    attrs = set()
+    for source in sources:
+        if source.startswith("Config."):
+            attrs.add(source.removeprefix("Config."))
+            continue
+        for root in _source_nodes(source):
+            attrs |= {
+                n.attr
+                for n in ast.walk(root)
+                if isinstance(n, ast.Attribute)
+                and isinstance(n.value, ast.Name)
+                and n.value.id == "Config"
+            }
+    return {name for attr in attrs for name in env_names.get(attr, ())}
+
+
+def _worker_hooks_and_tasks():
+    """Every function in the Celery package that is a task or a worker signal hook."""
+    found = set()
+    modules = glob.glob(os.path.join(REPO, "backend", "tasks", "task_modules", "*.py"))
+    for path in [_TASKS, *(os.path.relpath(m, os.path.join(REPO, "backend")) for m in modules)]:
+        for name, node in _functions(path)[1].items():
+            decorators = [ast.unparse(d) for d in node.decorator_list]
+            if any(d.startswith("celery.task") or d.endswith(".connect") for d in decorators):
+                found.add(f"{path}:{name}")
+    return found
+
+
+def _compose_env(service):
+    return yaml.safe_load(_read("docker-compose.yml"))["services"][service]["environment"]
 
 
 def _upload_caps(site):
@@ -464,10 +547,7 @@ class TestServerAndProxySettings:
             assert include in server
             assert "location" not in server
         dockerfile = _read("frontend", "Dockerfile")
-        assert (
-            "COPY nginx.site.conf.template /etc/nginx/templates/lavbench-site.conf.template"
-            in dockerfile
-        )
+        assert "COPY nginx.site.conf.template /etc/nginx/lavbench-site.conf.template" in dockerfile
 
     def test_nginx_buffers_a_file_submission(self):
         site = _read("frontend", "nginx.site.conf.template")
@@ -475,34 +555,28 @@ class TestServerAndProxySettings:
         # Buffered, so a slow competitor never holds a backend connection or the submit lock
         assert "proxy_request_buffering" not in upload
 
-    def test_nginx_keeps_its_upload_caps_at_the_default_settings(self, tmp_path):
+    @_needs_envsubst
+    def test_nginx_caps_each_upload_at_its_limit_plus_framing(self, tmp_path):
         caps = _upload_caps(_run_entrypoint(tmp_path, {}).site)
         mib = 1024 * 1024
         assert caps == {
-            "parse_notebook": 20 * mib,
-            "submit_file": 48 * mib,
-            "admin_upload": 256 * mib,
-            "task_data": 11 * 1024 * mib,
-            "worker": 100 * mib,
+            "parse_notebook": 17 * mib,
+            "submit": 7 * mib,
+            "submit_file": 41 * mib,
+            "admin_upload": 201 * mib,
+            "task_data": 10 * 1024 * mib + mib,
+            "worker": 6 * mib,
         }
 
+    @_needs_envsubst
     @pytest.mark.parametrize("factor", [1, 8])
-    def test_nginx_upload_caps_stay_above_the_backend_limits(self, tmp_path, factor):
+    def test_nginx_upload_caps_follow_the_backend_limits(self, tmp_path, factor):
         """Raising a size setting raises nginx's cap, so the backend still answers the 413."""
         defaults = _config_defaults()
-        sizes = {name: str(defaults[name] * factor) for name in _NGINX_SIZE_SETTINGS}
-        caps = _upload_caps(_run_entrypoint(tmp_path, sizes).site)
-        size = {name: int(value) for name, value in sizes.items()}
-        framing = app_module.MULTIPART_FRAMING_BYTES
-        assert caps["parse_notebook"] > size["MAX_NOTEBOOK_BYTES"] + framing
-        assert caps["submit_file"] > 2 * size["NANOCOLAB_EXPORT_MAX_BYTES"] + framing
-        admin = max(
-            size["CHALLENGE_ARCHIVE_MAX_COMPRESSED_BYTES"],
-            3 * size["MAX_NOTEBOOK_BYTES"],
-            admin_routes.MAX_COMPETITOR_CSV_BYTES,
-        )
-        assert caps["admin_upload"] > admin + framing
-        assert caps["task_data"] > max(size["TASK_FILE_MAX_BYTES"], size["HF_ZIP_MAX_BYTES"])
+        size = {name: defaults[name] * factor for name in _NGINX_SIZE_SETTINGS}
+        caps = _upload_caps(_run_entrypoint(tmp_path, {k: str(v) for k, v in size.items()}).site)
+        framing = Config.MULTIPART_FRAMING_BYTES
+        admin = max(size["CHALLENGE_ARCHIVE_MAX_COMPRESSED_BYTES"], 3 * size["MAX_NOTEBOOK_BYTES"])
         worker = max(
             size[name]
             for name in (
@@ -512,7 +586,15 @@ class TestServerAndProxySettings:
                 "MAX_WORKER_AUTH_BODY_BYTES",
             )
         )
-        assert caps["worker"] > worker + framing
+        assert caps == {
+            "parse_notebook": size["MAX_NOTEBOOK_BYTES"] + framing,
+            "submit": size["MAX_SUBMISSION_REQUEST_BYTES"] + framing,
+            "submit_file": 2 * size["NANOCOLAB_EXPORT_MAX_BYTES"] + framing,
+            "admin_upload": admin + framing,
+            "task_data": max(size["TASK_FILE_MAX_BYTES"], size["HF_ZIP_MAX_BYTES"]) + framing,
+            "worker": worker + framing,
+        }
+        assert caps["admin_upload"] > admin_routes.MAX_COMPETITOR_CSV_BYTES
 
     def test_nginx_reads_the_backend_size_settings_with_their_defaults(self):
         entrypoint = _read("frontend", "docker-entrypoint.sh")
@@ -521,14 +603,29 @@ class TestServerAndProxySettings:
         config = _config_defaults()
         assert defaults == {name: config[name] for name in _NGINX_SIZE_SETTINGS}
         # The frontend container receives each one from .env, like the backend
-        frontend = yaml.safe_load(_read("docker-compose.yml"))["services"]["frontend"]
-        assert set(_NGINX_SIZE_SETTINGS) <= set(frontend["environment"])
+        assert set(_NGINX_SIZE_SETTINGS) <= set(_compose_env("frontend"))
 
-    @pytest.mark.parametrize("value", ["abc", "0", "012", "16m"])
+    @_needs_envsubst
+    @pytest.mark.parametrize("value", ["abc", "0", "012", "16m", "1234567890123456"])
     def test_the_nginx_entrypoint_refuses_a_size_that_is_not_bytes(self, tmp_path, value):
         result = _run_entrypoint(tmp_path, {"MAX_NOTEBOOK_BYTES": value}, check=False)
         assert result.returncode == 1
         assert "MAX_NOTEBOOK_BYTES must be a positive number of bytes" in result.stderr
+
+    def test_flask_takes_a_body_as_large_as_any_size_setting(self):
+        """Werkzeug's MAX_CONTENT_LENGTH must not cut short an upload a setting allows."""
+        script = "from config import Config; print(Config.MAX_CONTENT_LENGTH)"
+        for name in (*_NGINX_SIZE_SETTINGS, "MAX_PARQUET_FILE_BYTES"):
+            raised = 50 * 1024 * 1024 * 1024
+            out = subprocess.run(  # noqa: S603
+                [sys.executable, "-c", script],
+                env={**os.environ, name: str(raised)},
+                cwd=os.path.join(REPO, "backend"),
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+            assert int(out.strip().splitlines()[-1]) > raised, name
 
     def test_nginx_raises_its_descriptor_and_connection_limits(self):
         main = _read("frontend", "nginx.main.conf")
@@ -546,22 +643,22 @@ class TestServerAndProxySettings:
     @pytest.mark.parametrize(
         ("value", "ok"), [("2", True), ("auto", True), ("0", False), ("x", False)]
     )
+    @_needs_envsubst
     def test_the_nginx_entrypoint_checks_the_worker_count(self, tmp_path, value, ok):
         result = _run_entrypoint(tmp_path, {"NGINX_WORKER_PROCESSES": value}, check=False)
         assert (result.returncode == 0) is ok
         if ok:
             assert f"worker_processes {value};" in result.stdout
 
-    def test_only_the_score_worker_gets_the_split_secret(self):
+    def test_no_compose_worker_gets_a_server_secret(self):
+        for worker in (_SHORT, _LONG, _SCORE):
+            secrets = {"SECRET_KEY", "ENCRYPTION_KEY", "WORKER_CAPABILITY_SECRET"}
+            if worker != _SCORE:
+                secrets.add("EVALUATION_SPLIT_SECRET")
+            assert not secrets & set(_compose_env(worker)), worker
+        assert "EVALUATION_SPLIT_SECRET" in _compose_env(_SCORE)
         compose = yaml.safe_load(_read("docker-compose.yml"))
-        env = {name: compose["services"][name]["environment"] for name in _WORKER_CODE}
-        assert "EVALUATION_SPLIT_SECRET" in env["celery_score"]
-        assert "EVALUATION_SPLIT_SECRET" not in env["celery_worker"]
-        assert "EVALUATION_SPLIT_SECRET" not in env["celery_worker_long"]
-        # Only the short-job worker dispatches runs
-        assert "NOTEBOOK_RUNNER" in env["celery_worker"]
-        assert "NOTEBOOK_RUNNER" not in env["celery_worker_long"]
-        assert "-Q score" in compose["services"]["celery_score"]["command"]
+        assert "-Q score" in compose["services"][_SCORE]["command"]
 
     def test_nginx_streams_a_notebook_output_to_the_backend(self):
         site = _read("frontend", "nginx.site.conf.template")
@@ -589,13 +686,21 @@ class TestSettingsReachEveryProcess:
         }
         assert wrong == {}
 
-    @pytest.mark.parametrize("worker", sorted(_WORKER_CODE))
+    def test_every_celery_task_and_worker_hook_is_assigned_to_its_workers(self):
+        assert _worker_hooks_and_tasks() == set(_WORKER_ENTRIES)
+
+    @pytest.mark.parametrize("worker", [_SHORT, _LONG, _SCORE])
     def test_every_setting_a_worker_reads_is_in_its_allowlist(self, worker):
-        """Workers get no env_file: a setting missing here silently keeps its default."""
-        env_names = _setting_env_names()
-        read = set()
-        for path, functions in _WORKER_CODE[worker].items():
-            attrs = functions if path == "config" else _config_reads(path, functions)
-            read |= {name for attr in attrs for name in env_names.get(attr, ())}
-        allowlist = yaml.safe_load(_read("docker-compose.yml"))["services"][worker]["environment"]
-        assert read - _IMAGE_PATH_SETTINGS - set(allowlist) == set()
+        """Compose workers get no env_file: a setting missing here keeps its default there."""
+        sources = list(_BOOT)
+        for entry, (workers, called) in _WORKER_ENTRIES.items():
+            if worker in workers:
+                sources += [entry, *called]
+        missing = _settings_read(sources) - _NOT_FOR_WORKERS - set(_compose_env(worker))
+        assert missing == set()
+
+    @pytest.mark.parametrize("worker", [_SHORT, _LONG, _SCORE, "frontend"])
+    def test_every_allowlisted_setting_is_one_the_code_reads(self, worker):
+        config = "\n".join(_read("backend", "config", f) for f in ("__init__.py", "log_config.py"))
+        known = _environ_reads(ast.parse(config)) | {"OMP_NUM_THREADS", "NGINX_WORKER_PROCESSES"}
+        assert set(_compose_env(worker)) - known == set()

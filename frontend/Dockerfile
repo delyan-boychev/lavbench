@@ -21,8 +21,9 @@ COPY --from=builder /app/dist /usr/share/nginx/html
 # Copy custom nginx configuration for routing and proxying
 COPY nginx.main.conf /etc/nginx/nginx.conf
 COPY nginx.conf /etc/nginx/conf.d/default.conf
-# The entrypoint renders the server body's upload caps from the backend size settings
-COPY nginx.site.conf.template /etc/nginx/templates/lavbench-site.conf.template
+# The entrypoint renders its upload caps; not in /etc/nginx/templates, which the stock
+# nginx entrypoint would render into conf.d
+COPY nginx.site.conf.template /etc/nginx/lavbench-site.conf.template
 
 # Optional TLS listener (443). Activated by the entrypoint only when the
 # self-signed cert (./certs/web/lavbench.crt) is mounted at /etc/nginx/ssl.

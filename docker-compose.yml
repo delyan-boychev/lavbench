@@ -14,8 +14,9 @@ x-backend-build: &backend-build
   args:
     LAVBENCH_BUILD: "${LAVBENCH_BUILD:-}"
 
-# Settings every worker that boots the app reads: the database, Redis, Celery and the
-# submission rows they write (an explicit allowlist, see the top)
+# Settings every worker that boots the app reads: the database, Redis, Celery, the
+# submission rows they write and the run dispatch the baselines go through (an explicit
+# allowlist, see the top; backend/tests/test_load_settings_pytest.py checks it)
 x-app-worker-env: &app-worker-env
   # In-network URLs only — .env's localhost URLs are for `make dev` and
   # must never be interpolated into the compose network.
@@ -40,6 +41,25 @@ x-app-worker-env: &app-worker-env
   CELERY_VISIBILITY_TIMEOUT:
   MAX_LOG_CHARS:
   SSE_LOG_TTL:
+  SSE_LOG_MAX_LINES:
+  SSE_LOG_MAX_LINE_BYTES:
+  SSE_MAX_GLOBAL:
+  SSE_MAX_PER_USER:
+  REDIS_HEALTH_MIN_FREE_PERCENT:
+  WORKER_HEARTBEAT_SECONDS:
+  CELERY_WORKER_CONCURRENCY: "${CELERY_WORKER_CONCURRENCY:-2}"
+  NANOCOLAB_SYNC_INTERVAL_SECONDS: "${NANOCOLAB_SYNC_INTERVAL_SECONDS:-60}"
+  MAIN_SERVER_URL: "${MAIN_SERVER_URL:-http://frontend:80}"
+  NOTEBOOK_RUNNER: "${NOTEBOOK_RUNNER:-workers}"
+  DEFAULT_TIME_LIMIT_SEC:
+  CUSTOM_EVALUATOR_TIME_LIMIT_SECONDS:
+  CELERY_TASK_SOFT_TIME_LIMIT:
+  CELERY_TASK_TIME_LIMIT:
+  SCORE_SOFT_TIME_LIMIT:
+  SCORE_TIME_LIMIT:
+  EVALUATION_QUEUE_CEILING:
+  MAX_ACTIVE_RUNS_PER_USER:
+  MAX_PARQUET_FILE_BYTES:
 
 # Settings both internal workers receive
 x-internal-env: &internal-env
@@ -49,8 +69,6 @@ x-internal-env: &internal-env
   LAVBENCH_WORKSPACE_DIR: "/var/lib/lavbench/workspace"
   BACKUPS_DIR: "/backups"
   WORKER_ROLE: "internal"
-  CELERY_WORKER_CONCURRENCY: "${CELERY_WORKER_CONCURRENCY:-2}"
-  MAIN_SERVER_URL: "${MAIN_SERVER_URL:-http://frontend:80}"
   # The worker start sweeps the Hugging Face caches of the shared volume
   HF_CACHE_UNUSED_DAYS:
   # Allowlisted settings for the system tasks this worker runs (backups,
@@ -67,7 +85,6 @@ x-internal-env: &internal-env
   NANOCOLAB_API_KEY_FILE: "${NANOCOLAB_API_KEY_FILE:-}"
   NANOCOLAB_TIMEOUT_SECONDS: "${NANOCOLAB_TIMEOUT_SECONDS:-10}"
   NANOCOLAB_ALLOW_INSECURE_HTTP: "${NANOCOLAB_ALLOW_INSECURE_HTTP:-false}"
-  NANOCOLAB_SYNC_INTERVAL_SECONDS: "${NANOCOLAB_SYNC_INTERVAL_SECONDS:-60}"
   NANOCOLAB_AUTO_PUBLISH_LEAD_HOURS: "${NANOCOLAB_AUTO_PUBLISH_LEAD_HOURS:-24}"
   NANOCOLAB_ROSTER_LEAD_HOURS: "${NANOCOLAB_ROSTER_LEAD_HOURS:-24}"
   NANOCOLAB_ATTENDANCE_HEADROOM_PERCENT: "${NANOCOLAB_ATTENDANCE_HEADROOM_PERCENT:-5}"
@@ -79,16 +96,10 @@ x-internal-env: &internal-env
   NANOCOLAB_BREAKER_WINDOW_SECONDS:
   NANOCOLAB_BREAKER_COOLDOWN_SECONDS:
   ENVIRONMENT_RESOLVE_TIMEOUT_SECONDS:
-
-# Only the short-job worker dispatches runs, so only it gets the dispatch settings
-x-dispatch-env: &dispatch-env
-  NOTEBOOK_RUNNER: "${NOTEBOOK_RUNNER:-workers}"
-  DEFAULT_TIME_LIMIT_SEC:
-  CUSTOM_EVALUATOR_TIME_LIMIT_SECONDS:
-  CELERY_TASK_SOFT_TIME_LIMIT:
-  CELERY_TASK_TIME_LIMIT:
-  SCORE_SOFT_TIME_LIMIT:
-  SCORE_TIME_LIMIT:
+  NANOCOLAB_EXPORT_MAX_BYTES:
+  NANOCOLAB_EXPORT_TIMEOUT_SECONDS:
+  NANOCOLAB_STATUS_STALE_SECONDS:
+  NANOCOLAB_PREPARING_ALERT_MINUTES:
 
 # The score worker's allowlist: the shared worker settings, the split secret and the
 # scoring settings. Only it and the web server hold the split secret; no worker does
@@ -99,12 +110,8 @@ x-score-env: &score-env
   # One CPU per slot: scoring and its Parquet reads stay single-threaded
   OMP_NUM_THREADS: "1"
   EVALUATION_MAX_DELIVERIES:
-  CUSTOM_EVALUATOR_TIME_LIMIT_SECONDS:
   CUSTOM_EVALUATOR_MEMORY_MB:
   CUSTOM_EVALUATOR_OUTPUT_BYTES:
-  SCORE_SOFT_TIME_LIMIT:
-  SCORE_TIME_LIMIT:
-  MAX_PARQUET_FILE_BYTES:
   MAX_PARQUET_UNCOMPRESSED_BYTES:
   MAX_PARQUET_ROWS:
   MAX_PARQUET_COLUMNS:
@@ -436,8 +443,6 @@ services:
   celery_worker:
     <<: *internal-worker
     container_name: lavbench_worker
-    environment:
-      <<: [*internal-env, *dispatch-env]
     command: sh -c 'celery -A tasks.celery worker --loglevel=info -Q celery,internal -c $${CELERY_WORKER_CONCURRENCY:-2}'
 
   # 6b. Celery Worker for the long system jobs (backups, nanoColab syncs), so a
@@ -509,6 +514,7 @@ services:
       # The backend size settings nginx's upload caps follow (docker-entrypoint.sh)
       MAX_NOTEBOOK_BYTES:
       NANOCOLAB_EXPORT_MAX_BYTES:
+      MAX_SUBMISSION_REQUEST_BYTES:
       CHALLENGE_ARCHIVE_MAX_COMPRESSED_BYTES:
       TASK_FILE_MAX_BYTES:
       HF_ZIP_MAX_BYTES:

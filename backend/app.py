@@ -43,9 +43,6 @@ from utils.migrations import verify_database_revision  # noqa: E402
 from utils.spec import api  # noqa: E402
 from utils.version import __version__  # noqa: E402
 
-# Multipart boundaries and part headers on top of the files themselves
-MULTIPART_FRAMING_BYTES = 1024 * 1024
-
 
 def _is_file_upload() -> bool:
     return request.method == "POST" and request.path.endswith("/submit-file")
@@ -169,7 +166,7 @@ def create_app() -> Flask:
         limit = Config.MAX_SUBMISSION_REQUEST_BYTES if is_submission else None
         if request.method == "POST" and request.path.endswith("/submit-file"):
             # Two exported files plus the framing; nginx caps a little above this
-            limit = 2 * Config.NANOCOLAB_EXPORT_MAX_BYTES + MULTIPART_FRAMING_BYTES
+            limit = 2 * Config.NANOCOLAB_EXPORT_MAX_BYTES + Config.MULTIPART_FRAMING_BYTES
         elif request.path == "/api/nanocolab/workspace-submissions":
             limit = WEBHOOK_MAX_BODY_BYTES
         elif request.path.startswith("/api/worker/report/"):
