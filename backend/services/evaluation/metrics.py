@@ -17,7 +17,7 @@ import pandas as pd
 
 logger = logging.getLogger(__name__)
 
-# Caps for mask images decoded host-side. PIL's own default
+# Caps for every image decoded host-side (masks, psnr, ssim). PIL's own default
 # DecompressionBombWarning threshold is ~89M pixels; enforce explicit,
 # configurable caps before any pixel data is decoded
 MAX_MASK_IMAGE_PIXELS = int(os.environ.get("MAX_MASK_IMAGE_PIXELS", 50 * 1024 * 1024))
@@ -26,39 +26,59 @@ MAX_MASK_IMAGE_DIM = int(os.environ.get("MAX_MASK_IMAGE_DIM", 16384))
 # ── 0. DECOMPRESSION HELPERS ──
 
 
+def _open_bounded_image(data: bytes) -> Any:
+    """The image in *data*, opened without decoding, or None when it exceeds the caps."""
+    import io
+
+    from PIL import Image
+
+    image = Image.open(io.BytesIO(data))
+    # Guard against decompression bombs: cap total pixels and per-axis dimensions before
+    # the image is ever decoded
+    if (
+        0 < image.width <= MAX_MASK_IMAGE_DIM
+        and 0 < image.height <= MAX_MASK_IMAGE_DIM
+        and image.width * image.height <= MAX_MASK_IMAGE_PIXELS
+    ):
+        return image
+    logger.warning(
+        "Rejecting oversized image (%dx%d) exceeding caps %dx%d / %d pixels",
+        image.width,
+        image.height,
+        MAX_MASK_IMAGE_DIM,
+        MAX_MASK_IMAGE_DIM,
+        MAX_MASK_IMAGE_PIXELS,
+    )
+    image.close()
+    return None
+
+
 def decode_mask_bytes(b: bytes) -> Any:
     """Decode mask bytes to raw pixel array, handling compressed image formats."""
     if not b:
         return np.array([], dtype=np.uint8)
     if b[:4] == b"\x89PNG" or b[:2] == b"\xff\xd8":
         try:
-            import io
-
-            from PIL import Image
-
-            with Image.open(io.BytesIO(b)) as pil_img:
-                # Guard against decompression bombs: cap total pixels and
-                # per-axis dimensions before the image is ever decoded
-                if (
-                    pil_img.width > 0
-                    and pil_img.height > 0
-                    and pil_img.width * pil_img.height <= MAX_MASK_IMAGE_PIXELS
-                    and pil_img.width <= MAX_MASK_IMAGE_DIM
-                    and pil_img.height <= MAX_MASK_IMAGE_DIM
-                ):
-                    return np.array(pil_img.convert("L"), dtype=np.uint8)
-                logger.warning(
-                    "Rejecting oversized mask image (%dx%d) exceeding caps %dx%d / %d pixels",
-                    pil_img.width,
-                    pil_img.height,
-                    MAX_MASK_IMAGE_DIM,
-                    MAX_MASK_IMAGE_DIM,
-                    MAX_MASK_IMAGE_PIXELS,
-                )
+            image = _open_bounded_image(b)
+            if image is None:
                 return np.array([], dtype=np.uint8)
+            with image:
+                return np.array(image.convert("L"), dtype=np.uint8)
         except Exception:
             logger.debug("Failed to decode image with PIL, falling back to raw bytes")
     return np.frombuffer(b, dtype=np.uint8)
+
+
+def _bounded_pair(ref: bytes, hyp: bytes, mode: str) -> tuple[Any, Any] | None:
+    """Both images decoded in *mode*, the prediction resized to the reference's size, or None
+    when either exceeds the pixel caps."""
+    ref_image = _open_bounded_image(ref)
+    hyp_image = _open_bounded_image(hyp)
+    if ref_image is None or hyp_image is None:
+        return None
+    if hyp_image.size != ref_image.size:
+        hyp_image = hyp_image.resize(ref_image.size)
+    return np.array(ref_image.convert(mode)), np.array(hyp_image.convert(mode))
 
 
 # ── 1. TASK TYPE SCHEMAS & METRICS CONFIG ──
@@ -251,20 +271,11 @@ def compute_psnr(ref_bytes_list: list[bytes], hyp_bytes_list: list[bytes]) -> fl
             psnr_scores.append(0.0)
             continue
         try:
-            # Try loading via PIL
-            import io
-
-            from PIL import Image
-
-            img_ref = np.array(Image.open(io.BytesIO(ref)).convert("RGB"))
-            img_hyp = np.array(Image.open(io.BytesIO(hyp)).convert("RGB"))
-            if img_ref.shape != img_hyp.shape:
-                # Resize hyp to match ref
-                img_hyp = np.array(
-                    Image.open(io.BytesIO(hyp))
-                    .resize((img_ref.shape[1], img_ref.shape[0]))
-                    .convert("RGB")
-                )
+            pair = _bounded_pair(ref, hyp, "RGB")
+            if pair is None:
+                psnr_scores.append(0.0)
+                continue
+            img_ref, img_hyp = pair
             # Pixels are uint8, whose subtraction wraps around; the error needs real numbers
             mse = np.mean((img_ref.astype(np.float64) - img_hyp.astype(np.float64)) ** 2)
             if mse == 0:
@@ -295,19 +306,13 @@ def compute_ssim(ref_bytes_list: list[bytes], hyp_bytes_list: list[bytes]) -> fl
             ssim_scores.append(0.0)
             continue
         try:
-            import io
-
-            from PIL import Image
             from skimage.metrics import structural_similarity
 
-            img_ref = np.array(Image.open(io.BytesIO(ref)).convert("L"))
-            img_hyp = np.array(Image.open(io.BytesIO(hyp)).convert("L"))
-            if img_ref.shape != img_hyp.shape:
-                img_hyp = np.array(
-                    Image.open(io.BytesIO(hyp))
-                    .resize((img_ref.shape[1], img_ref.shape[0]))
-                    .convert("L")
-                )
+            pair = _bounded_pair(ref, hyp, "L")
+            if pair is None:
+                ssim_scores.append(0.0)
+                continue
+            img_ref, img_hyp = pair
             ssim_val = structural_similarity(img_ref, img_hyp)
             ssim_scores.append(ssim_val)
         except Exception:

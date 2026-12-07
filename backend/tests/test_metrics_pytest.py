@@ -321,6 +321,27 @@ class TestComputePsnr:
         assert math.isnan(score) or score == 0.0
 
 
+@pytest.mark.parametrize("metric", [compute_psnr, compute_ssim])
+def test_an_image_above_the_pixel_cap_is_never_decoded(metric, monkeypatch):
+    import io
+
+    from PIL import Image
+
+    def png(size):
+        buffer = io.BytesIO()
+        Image.new("RGB", size, (9, 9, 9)).save(buffer, format="PNG")
+        return buffer.getvalue()
+
+    small, large = png((8, 8)), png((64, 64))
+    monkeypatch.setattr("services.evaluation.metrics.MAX_MASK_IMAGE_PIXELS", 100)
+    decoded = []
+    monkeypatch.setattr(Image.Image, "load", lambda image: decoded.append(image.size))
+    # A small reference with an oversized prediction, and the reverse, both score 0
+    assert metric([small], [large]) == 0.0
+    assert metric([large], [small]) == 0.0
+    assert (64, 64) not in decoded
+
+
 class TestComputeSsim:
     def test_identical_bytes(self):
         data = np.arange(8, dtype=np.float32).tobytes()
