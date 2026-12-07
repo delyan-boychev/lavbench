@@ -144,17 +144,12 @@ def attempt_claimed_key(attempt_id: Any) -> str:
 
 
 def record_attempt_claimed(attempt_id: Any) -> None:
-    """A worker took the attempt: its claim time is kept."""
+    """A worker took the attempt: each delivery, a retry included, restarts its claim time."""
     r = get_coordination_client()
     if r is None or not attempt_id:
         return
     with suppress(Exception):
-        r.set(
-            attempt_claimed_key(attempt_id),
-            str(redis_time(r)),
-            ex=ATTEMPT_CLAIMED_TTL_SECONDS,
-            nx=True,
-        )
+        r.set(attempt_claimed_key(attempt_id), str(redis_time(r)), ex=ATTEMPT_CLAIMED_TTL_SECONDS)
 
 
 def count_score_resend(submission_id: Any) -> int:

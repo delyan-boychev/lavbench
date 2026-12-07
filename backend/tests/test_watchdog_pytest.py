@@ -10,7 +10,7 @@ import pytest
 from models import Challenge, Submission, Task, User, db
 from services.scoring import MAX_SCORE_RESENDS, score_time_limits
 from tasks import CLAIM_OVERRUN_SECONDS, LOST_MESSAGE_CHECK_SECONDS, watchdog_stuck_submissions
-from utils.cache_utils import attempt_claimed_key, get_coordination_client
+from utils.cache_utils import attempt_claimed_key, get_coordination_client, record_attempt_claimed
 from utils.dates import utcnow
 from utils.metadata import HANDOFF_SECONDS
 
@@ -480,6 +480,15 @@ class TestWatchdogStuckSubmissions:
         ended = self._reload(sub)
         assert (ended.status, ended.detailed_status) == ("failed", "failed_infra")
         assert "score service lost" in ended.logs
+
+    def test_a_retried_score_job_gets_its_whole_limit_again(self):
+        sub = self._score_row()
+        _soft, hard = score_time_limits(self.task)
+        self._claim(sub, hard + CLAIM_OVERRUN_SECONDS + 60)
+        # The retry's delivery claims the same attempt again
+        record_attempt_claimed(sub.celery_task_id)
+        assert watchdog_stuck_submissions()["timed_out"] == 0
+        assert self._reload(sub).status == "running"
 
     def test_a_claimed_score_job_within_its_limit_stays(self):
         # A notebook run executed long ago; its score job has its own limit
