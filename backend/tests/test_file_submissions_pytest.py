@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import logging
 import os
 from datetime import timedelta
 from unittest.mock import patch
@@ -358,6 +359,34 @@ def test_a_pair_not_prepared_together_uses_no_run(
     assert "Run and submit" in body["error"]
     assert Submission.query.count() == 0
     assert _incoming_files() == []
+
+
+@pytest.mark.parametrize("refusal", ["not_prepared", "not_parquet"])
+def test_a_refused_submit_is_logged_with_its_code(
+    client,
+    tokens,
+    csrf_headers,
+    file_task,
+    workspace,
+    fake,
+    enqueued,
+    sample_competitor,
+    caplog,
+    refusal,
+):
+    if refusal == "not_prepared":
+        fake.put_file(workspace, f"{SUBMITTED}/solution.ipynb", json.dumps(prepared(b"")).encode())
+    else:
+        _put_prepared(fake, workspace, HOSTILE["not_parquet"])
+    with caplog.at_level(logging.INFO, logger="routes.tasks"):
+        response = _submit(client, _student(tokens, csrf_headers), file_task)
+    body = response.get_json()
+    logged = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Submit refused")]
+    assert logged == [
+        f"Submit refused: {body['code']} ({response.status_code}), "
+        f"reason {body.get('reason')}, user {sample_competitor.id}, task {file_task.id}, "
+        "origin workspace"
+    ]
 
 
 def test_the_receipt_shows_the_prepared_time_and_notebook(

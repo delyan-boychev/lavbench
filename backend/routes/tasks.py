@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 import gzip
 import io
 import json
@@ -14,7 +15,7 @@ from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from typing import Any
 
-from flask import Blueprint, current_app, request
+from flask import Blueprint, current_app, g, make_response, request
 from flask import Response as FlaskResponse
 from pydantic import ValidationError
 from spectree import Response
@@ -1086,7 +1087,34 @@ def download_task_file(
 
 
 # ── TASK SUBMISSIONS & EVALUATIONS ──
+def logs_refusals(origin: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    """Log every refused submit with its code, so support can tell a student what happened."""
+
+    def decorate(view: Callable[..., Any]) -> Callable[..., Any]:
+        @functools.wraps(view)
+        def wrapper(*args: Any, **kwargs: Any) -> FlaskResponse:
+            response = make_response(view(*args, **kwargs))
+            if response.status_code >= 400:
+                body = response.get_json(silent=True) or {}
+                user = getattr(request, "user", None) or {}
+                logger.info(
+                    "Submit refused: %s (%s), reason %s, user %s, task %s, origin %s",
+                    body.get("code"),
+                    response.status_code,
+                    body.get("reason"),
+                    user.get("user_id"),
+                    kwargs.get("task_id"),
+                    g.get("submit_origin", origin),
+                )
+            return response
+
+        return wrapper
+
+    return decorate
+
+
 @tasks_bp.route("/tasks/<uuid:task_id>/submit", methods=["POST"])
+@logs_refusals(ORIGIN_CELLS)
 @login_required
 @jury_access_required
 @rate_limit(max_requests=10, window_seconds=60)
@@ -1110,17 +1138,18 @@ def submit_task(
     task = db.get_or_404(Task, task_id)
     role = request.user["role"]
     env = environment_service.environment_for_task(task)
-    if not task.is_file_mode and UPLOAD_PATH not in submit_paths(task, env, role):
-        return err("ERR_EMERGENCY_UPLOAD_DISABLED", 403)
     # A competitor's upload in a workspace round is the emergency path
     in_workspace = role == "competitor" and environment_service.workspaces_on(env)
+    g.submit_origin = ORIGIN_EMERGENCY_UPLOAD if in_workspace else ORIGIN_CELLS
+    if not task.is_file_mode and UPLOAD_PATH not in submit_paths(task, env, role):
+        return err("ERR_EMERGENCY_UPLOAD_DISABLED", 403)
     result = create_submission(
         task,
         task.challenge,
         request.user["user_id"],
         role,
         json.selected_cells,
-        origin=ORIGIN_EMERGENCY_UPLOAD if in_workspace else ORIGIN_CELLS,
+        origin=g.submit_origin,
     )
     if isinstance(result, tuple):
         return result
@@ -1294,6 +1323,7 @@ def _submit_workspace_notebook(
 
 
 @tasks_bp.route("/tasks/<uuid:task_id>/submit-workspace", methods=["POST"])
+@logs_refusals(ORIGIN_WORKSPACE)
 @login_required
 @jury_access_required
 @rate_limit(max_requests=10, window_seconds=60)
@@ -1398,6 +1428,7 @@ def _save_upload(field: str, directory: str, name: str) -> _SavedUpload | ErrorR
 
 
 @tasks_bp.route("/tasks/<uuid:task_id>/submit-file", methods=["POST"])
+@logs_refusals(ORIGIN_EMERGENCY_UPLOAD)
 @login_required
 @jury_access_required
 @rate_limit(max_requests=10, window_seconds=60)
