@@ -471,14 +471,38 @@ class TestUploadSubmissionOutput:
         assert upload_submission_output(self._metadata(), str(parquet)) is True
         assert mock_post.call_count == 1
 
-    @patch("utils.worker_utils.time.sleep")
+    @pytest.fixture
+    def clock(self, monkeypatch):
+        now = [1000.0]
+        monkeypatch.setattr("utils.worker_utils.time.monotonic", lambda: now[0])
+        monkeypatch.setattr(
+            "utils.worker_utils.time.sleep", lambda seconds: now.__setitem__(0, now[0] + seconds)
+        )
+        return now
+
+    @patch("utils.worker_utils.worker_request_headers", return_value={})
+    def test_a_short_outage_does_not_lose_the_output(self, mock_headers, clock, parquet):
+        back_at = clock[0] + 90
+
+        def post(*_args, **_kwargs):
+            if clock[0] < back_at:
+                raise requests.ConnectionError("restarting")
+            return type("Answer", (), {"status_code": 200})()
+
+        with patch("utils.worker_utils.requests.post", side_effect=post):
+            assert upload_submission_output(self._metadata(), str(parquet)) is True
+
     @patch("utils.worker_utils.requests.post", side_effect=requests.ConnectionError("down"))
     @patch("utils.worker_utils.worker_request_headers", return_value={})
-    def test_an_unreachable_server_fails_after_retries(
-        self, mock_headers, mock_post, mock_sleep, parquet
+    def test_an_unreachable_server_fails_after_the_hand_off_window(
+        self, mock_headers, mock_post, clock, parquet
     ):
+        from utils.metadata import HANDOFF_SECONDS
+
+        started = clock[0]
         assert upload_submission_output(self._metadata(), str(parquet)) is False
-        assert mock_post.call_count == Config.WORKER_REPORT_MAX_RETRIES
+        assert clock[0] - started == HANDOFF_SECONDS
+        assert mock_post.call_count > 3
 
 
 class TestRunCommandStreaming:

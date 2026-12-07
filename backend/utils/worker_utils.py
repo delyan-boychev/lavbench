@@ -25,7 +25,7 @@ from docker.types import DeviceRequest, Mount, Ulimit  # type: ignore[import-unt
 from config import Config
 from services import hf_zip
 from utils.files import file_sha256, task_file_visibility
-from utils.metadata import hf_prep_seconds
+from utils.metadata import HANDOFF_SECONDS, hf_prep_seconds
 from utils.text import is_valid_folder_name, keep_log_tail
 from utils.worker_auth import worker_request_headers
 
@@ -68,19 +68,29 @@ def fetch_submission_run_content(metadata: dict[str, Any]) -> dict[str, Any] | N
 
 # Server answers that end the hand-off for good: the server already ended the run
 _OUTPUT_FINAL_STATUSES = frozenset({400, 404, 409, 413})
+# The executed notebook is only kept for staff, so it gets the short retries of a report
+_NOTEBOOK_UPLOAD_SECONDS = 3
+_UPLOAD_MAX_BACKOFF_SECONDS = 30
 
 
-def _upload_run_file(metadata: dict[str, Any], path: str, route: str, operation: str) -> bool:
-    """POST one file of a run to ``/api/worker/<route>/<submission id>`` with its sha256.
+def _upload_run_file(
+    metadata: dict[str, Any], path: str, route: str, operation: str, retry_seconds: float
+) -> bool:
+    """POST one file of a run to ``/api/worker/<route>/<submission id>`` with its sha256,
+    retrying with capped exponential backoff for up to *retry_seconds*.
 
     True once the server has answered for good: it took the file, or refused it and ended
-    the run or no longer owns it. False when the server could not be reached.
+    the run or no longer owns it. False when the server could not be reached in time.
     """
     submission_id = metadata.get("submission_id", "unknown")
     url = f"{metadata.get('main_server_url')}/api/worker/{route}/{submission_id}"
     sha256 = file_sha256(path)
     size = os.path.getsize(path)
-    for attempt in range(Config.WORKER_REPORT_MAX_RETRIES):
+    deadline = time.monotonic() + retry_seconds
+    delay = 1.0
+    attempt = 0
+    while True:
+        attempt += 1
         try:
             headers = worker_request_headers(metadata, operation)
             headers["Content-Type"] = "application/octet-stream"
@@ -103,24 +113,40 @@ def _upload_run_file(metadata: dict[str, Any], path: str, route: str, operation:
                     res.status_code,
                 )
                 return True
-            logger.warning("Upload of %s for %s got %s", route, submission_id, res.status_code)
+            logger.warning(
+                "Upload of %s for %s got %s (attempt %s)",
+                route,
+                submission_id,
+                res.status_code,
+                attempt,
+            )
         except (OSError, requests.RequestException) as e:
             logger.warning(
-                "Upload of %s for %s failed (attempt %s): %s", route, submission_id, attempt + 1, e
+                "Upload of %s for %s failed (attempt %s): %s", route, submission_id, attempt, e
             )
-        if attempt < Config.WORKER_REPORT_MAX_RETRIES - 1:
-            time.sleep(2**attempt)
-    return False
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        time.sleep(min(delay, remaining))
+        delay = min(delay * 2, _UPLOAD_MAX_BACKOFF_SECONDS)
 
 
 def upload_submission_output(metadata: dict[str, Any], path: str) -> bool:
-    """Send a run's Parquet to the server, which keeps it and queues its score job."""
-    return _upload_run_file(metadata, path, "submission-output", "submission_output")
+    """Send a run's Parquet to the server, which keeps it and queues its score job.
+
+    The upload is idempotent per attempt, so it is retried for the whole hand-off window:
+    a short API outage must not throw away a finished run.
+    """
+    return _upload_run_file(
+        metadata, path, "submission-output", "submission_output", HANDOFF_SECONDS
+    )
 
 
 def upload_executed_notebook(metadata: dict[str, Any], path: str) -> bool:
     """Send a run's executed notebook, kept for staff, before the run's end is reported."""
-    return _upload_run_file(metadata, path, "executed-notebook", "executed_notebook")
+    return _upload_run_file(
+        metadata, path, "executed-notebook", "executed_notebook", _NOTEBOOK_UPLOAD_SECONDS
+    )
 
 
 SANDBOX_UID = 65534
