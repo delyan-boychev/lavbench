@@ -49,8 +49,8 @@ from utils.access import competitor_submissions_locked
 from utils.auth_utils import jury_access_required, login_required, rate_limit, role_required
 from utils.cache_utils import (
     get_redis_client,
-    invalidate_leaderboard_cache,
     mark_attempt_ended,
+    mark_leaderboard_dirty,
     submission_logs_key,
 )
 from utils.dates import utcnow
@@ -320,7 +320,7 @@ def select_final_submission(submission_id: Any) -> SelectFinalResponse | tuple[F
     db.session.commit()
 
     # The leaderboard beat task rebuilds and signals live viewers
-    invalidate_leaderboard_cache(submission.challenge_id)
+    mark_leaderboard_dirty(submission.challenge_id)
 
     return SelectFinalResponse(
         message="Submission selected as final.",

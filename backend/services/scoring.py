@@ -58,8 +58,8 @@ from utils.cache_utils import (
     SCORE_QUEUE,
     LockUnavailableError,
     count_score_resend,
-    invalidate_leaderboard_cache,
     mark_attempt_ended,
+    mark_leaderboard_dirty,
     record_attempt_claimed,
     score_resends,
 )
@@ -620,7 +620,7 @@ def settle_ended(submission: Submission) -> None:
         db.session.rollback()
         logger.exception("Could not settle baseline %s", submission.id)
     try:
-        invalidate_leaderboard_cache(submission.challenge_id)
+        mark_leaderboard_dirty(submission.challenge_id)
         publish_submission_status(submission.id, submission.status)
         clear_submission_logs(submission.id)
     except Exception:

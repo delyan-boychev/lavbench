@@ -7,9 +7,20 @@ import pytest
 
 from models import JuryChallenge, Submission
 from services import leaderboard_service
-from services.leaderboard_service import PageRequest, leaderboard_audience, leaderboard_page
+from services.leaderboard_service import (
+    PageRequest,
+    leaderboard_audience,
+    leaderboard_page,
+    rebuild_leaderboard,
+)
+from services.scoring import settle_ended
 from utils.auth_utils import generate_token
-from utils.cache_utils import invalidate_leaderboard_cache, leaderboard_version
+from utils.cache_utils import (
+    get_coordination_client,
+    get_dirty_leaderboard_versions,
+    invalidate_leaderboard_cache,
+    leaderboard_version,
+)
 from utils.dates import utcnow
 
 
@@ -108,6 +119,30 @@ def test_rebuild_bumps_the_version_and_serves_new_bytes(client, board):
     assert again.status_code == 200
     assert again.headers["ETag"] != first.headers["ETag"]
     assert again.get_json()["version"] == version + 1
+
+
+def test_scores_move_no_version_until_the_rebuild(client, board):
+    challenge_id = board["challenge"].id
+    first = _get(client, board, "competitor")
+    version = leaderboard_version(challenge_id)
+    scored = Submission.query.filter_by(challenge_id=challenge_id).all()
+
+    # A deadline burst: every settled score only marks the board dirty
+    real = leaderboard_service.build_board
+    with patch.object(leaderboard_service, "build_board", wraps=real) as build:
+        for _ in range(50):
+            for submission in scored:
+                settle_ended(submission)
+        again = _get(client, board, "competitor", etag=first.headers["ETag"])
+    assert leaderboard_version(challenge_id) == version
+    assert again.status_code == 304
+    build.assert_not_called()
+    assert str(challenge_id) in get_dirty_leaderboard_versions(get_coordination_client())
+
+    # The beat's rebuild moves the version once, so readers build the new board once
+    assert rebuild_leaderboard(challenge_id)
+    assert leaderboard_version(challenge_id) == version + 1
+    assert _get(client, board, "competitor", etag=first.headers["ETag"]).status_code == 200
 
 
 def test_cached_bytes_are_served_without_a_rebuild(client, board):

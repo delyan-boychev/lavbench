@@ -805,10 +805,10 @@ def watchdog_stuck_submissions() -> dict[str, Any]:
             ended.append((sub_id, FAILED, is_baseline))
 
         if recovered > 0 or timeout_count > 0:
-            from utils.cache_utils import invalidate_leaderboard_cache
+            from utils.cache_utils import mark_leaderboard_dirty
 
             for cid in affected_challenge_ids:
-                invalidate_leaderboard_cache(cid)
+                mark_leaderboard_dirty(cid)
             _settle_ended_submissions(ended)
         return {
             "recovered": recovered,

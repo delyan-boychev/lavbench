@@ -1666,11 +1666,11 @@ def report_worker_progress(
         publish_submission_status(submission.id, submission.status)
 
         try:
-            from utils.cache_utils import invalidate_leaderboard_cache
+            from utils.cache_utils import mark_leaderboard_dirty
 
-            invalidate_leaderboard_cache(submission.challenge_id)
+            mark_leaderboard_dirty(submission.challenge_id)
         except Exception:
-            current_app.logger.exception("Failed to invalidate leaderboard cache in report route")
+            current_app.logger.exception("Failed to mark the leaderboard dirty in report route")
 
     return {"message": "Status updated successfully"}, 200
 
