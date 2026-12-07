@@ -5,6 +5,7 @@ import os
 import re
 import uuid
 from datetime import timedelta
+from unittest.mock import MagicMock
 
 import pytest
 from sqlalchemy.exc import IntegrityError
@@ -407,7 +408,7 @@ def test_successful_logins_are_never_limited(client, db_session, create_user, re
         assert res.status_code == 200
 
 
-def test_failed_logins_lock_the_address(client, db_session, create_user, redis_flush):
+def test_failed_logins_lock_the_address(client, db_session, create_user, redis_flush, monkeypatch):
     from utils.cache_utils import get_coordination_client
 
     redis = get_coordination_client()
@@ -418,6 +419,8 @@ def test_failed_logins_lock_the_address(client, db_session, create_user, redis_f
     ip = "198.51.100.7"
     for i in range(auth_routes.LOGIN_IP_MAX_FAILURES):
         auth_routes._record_login_failure(f"guess{i}", ip)
+    hashed = MagicMock(side_effect=auth_routes.check_password_hash)
+    monkeypatch.setattr(auth_routes, "check_password_hash", hashed)
     res = client.post(
         "/api/auth/login",
         json={"username": "student2", "password": "Correct-horse-2"},
@@ -425,6 +428,8 @@ def test_failed_logins_lock_the_address(client, db_session, create_user, redis_f
     )
     assert res.status_code == 429
     assert res.headers["Retry-After"] == str(auth_routes.LOGIN_IP_FAILURE_WINDOW_SECONDS)
+    # A locked address gets no password check, so it can guess nothing
+    hashed.assert_not_called()
     ok = client.post(
         "/api/auth/login",
         json={"username": "student2", "password": "Correct-horse-2"},
@@ -433,7 +438,27 @@ def test_failed_logins_lock_the_address(client, db_session, create_user, redis_f
     assert ok.status_code == 200
 
 
-def test_failed_logins_lock_the_username(client, db_session, create_user, redis_flush, monkeypatch):
+def test_failures_from_many_addresses_lock_the_username(
+    client, db_session, create_user, redis_flush
+):
+    create_user(username="student5", password="Correct-horse-5")
+    db_session.commit()
+    for i in range(auth_routes.LOGIN_USER_MAX_FAILURES):
+        bad = client.post(
+            "/api/auth/login",
+            json={"username": "student5", "password": "wrong"},
+            headers={"X-Real-IP": f"198.51.100.{20 + i}"},
+        )
+        assert bad.status_code == 401
+    res = client.post(
+        "/api/auth/login",
+        json={"username": "student5", "password": "Correct-horse-5"},
+        headers={"X-Real-IP": "203.0.113.5"},
+    )
+    assert res.status_code == 429
+
+
+def test_failed_logins_lock_the_username(client, db_session, create_user, redis_flush):
     create_user(username="student4", password="Correct-horse-4")
     db_session.commit()
     for _ in range(auth_routes.LOGIN_USER_MAX_FAILURES):
@@ -444,17 +469,10 @@ def test_failed_logins_lock_the_username(client, db_session, create_user, redis_
     )
     assert res.status_code == 429
     assert res.get_json()["code"] == "ERR_RATE_LIMIT_EXCEEDED"
-    # The wait is what is left of the window, the same in the header and the body
+    # The wait is what is left of the lock, the same in the header and the body
     wait = int(res.headers["Retry-After"])
-    assert 0 < wait <= auth_routes.LOGIN_USER_FAILURE_WINDOW_SECONDS
+    assert auth_routes.LOGIN_USER_LOCK_SECONDS - 5 <= wait <= auth_routes.LOGIN_USER_LOCK_SECONDS
     assert res.get_json()["retry_after"] == wait
-    later = auth_routes.time.time() + 20
-    monkeypatch.setattr(auth_routes.time, "time", lambda: later)
-    again = client.post(
-        "/api/auth/login", json={"username": "student4", "password": "Correct-horse-4"}
-    )
-    assert again.status_code == 429
-    assert int(again.headers["Retry-After"]) <= wait - 19
 
 
 def test_password_checks_run_off_the_gevent_hub(client, db_session, create_user, monkeypatch):
@@ -611,3 +629,19 @@ def test_setup_admin_reset_needs_the_typed_phrase(monkeypatch):
     monkeypatch.setattr("builtins.input", lambda _prompt: "yes")
     assert module.main(["--reset-database"]) == 1
     assert touched == []
+
+
+class TestAnonymousSuffixes:
+    """Alias and username suffixes must not encode when the account was made."""
+
+    def test_suffixes_made_in_the_same_millisecond_differ(self, monkeypatch):
+        from models.naming import generate_pseudonym
+        from routes.admin import generate_unique_username
+
+        monkeypatch.setattr("time.time", lambda: 1_765_000_000.123)
+        aliases = {generate_pseudonym().rsplit("-", 1)[1] for _ in range(20)}
+        usernames = {generate_unique_username("Ivan", "Petrov") for _ in range(20)}
+        assert len(aliases) > 1
+        assert len(usernames) > 1
+        assert all(re.fullmatch(r"comp_iva_pet_[0-9a-z]{4}", name) for name in usernames)
+        assert all(re.fullmatch(r"[0-9a-z]{4}", suffix) for suffix in aliases)

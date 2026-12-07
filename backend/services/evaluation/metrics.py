@@ -17,7 +17,7 @@ import pandas as pd
 
 logger = logging.getLogger(__name__)
 
-# Caps for mask images decoded host-side. PIL's own default
+# Caps for every image decoded host-side (masks, psnr, ssim). PIL's own default
 # DecompressionBombWarning threshold is ~89M pixels; enforce explicit,
 # configurable caps before any pixel data is decoded
 MAX_MASK_IMAGE_PIXELS = int(os.environ.get("MAX_MASK_IMAGE_PIXELS", 50 * 1024 * 1024))
@@ -26,39 +26,59 @@ MAX_MASK_IMAGE_DIM = int(os.environ.get("MAX_MASK_IMAGE_DIM", 16384))
 # ── 0. DECOMPRESSION HELPERS ──
 
 
+def _open_bounded_image(data: bytes) -> Any:
+    """The image in *data*, opened without decoding, or None when it exceeds the caps."""
+    import io
+
+    from PIL import Image
+
+    image = Image.open(io.BytesIO(data))
+    # Guard against decompression bombs: cap total pixels and per-axis dimensions before
+    # the image is ever decoded
+    if (
+        0 < image.width <= MAX_MASK_IMAGE_DIM
+        and 0 < image.height <= MAX_MASK_IMAGE_DIM
+        and image.width * image.height <= MAX_MASK_IMAGE_PIXELS
+    ):
+        return image
+    logger.warning(
+        "Rejecting oversized image (%dx%d) exceeding caps %dx%d / %d pixels",
+        image.width,
+        image.height,
+        MAX_MASK_IMAGE_DIM,
+        MAX_MASK_IMAGE_DIM,
+        MAX_MASK_IMAGE_PIXELS,
+    )
+    image.close()
+    return None
+
+
 def decode_mask_bytes(b: bytes) -> Any:
     """Decode mask bytes to raw pixel array, handling compressed image formats."""
     if not b:
         return np.array([], dtype=np.uint8)
     if b[:4] == b"\x89PNG" or b[:2] == b"\xff\xd8":
         try:
-            import io
-
-            from PIL import Image
-
-            with Image.open(io.BytesIO(b)) as pil_img:
-                # Guard against decompression bombs: cap total pixels and
-                # per-axis dimensions before the image is ever decoded
-                if (
-                    pil_img.width > 0
-                    and pil_img.height > 0
-                    and pil_img.width * pil_img.height <= MAX_MASK_IMAGE_PIXELS
-                    and pil_img.width <= MAX_MASK_IMAGE_DIM
-                    and pil_img.height <= MAX_MASK_IMAGE_DIM
-                ):
-                    return np.array(pil_img.convert("L"), dtype=np.uint8)
-                logger.warning(
-                    "Rejecting oversized mask image (%dx%d) exceeding caps %dx%d / %d pixels",
-                    pil_img.width,
-                    pil_img.height,
-                    MAX_MASK_IMAGE_DIM,
-                    MAX_MASK_IMAGE_DIM,
-                    MAX_MASK_IMAGE_PIXELS,
-                )
+            image = _open_bounded_image(b)
+            if image is None:
                 return np.array([], dtype=np.uint8)
+            with image:
+                return np.array(image.convert("L"), dtype=np.uint8)
         except Exception:
             logger.debug("Failed to decode image with PIL, falling back to raw bytes")
     return np.frombuffer(b, dtype=np.uint8)
+
+
+def _bounded_pair(ref: bytes, hyp: bytes, mode: str) -> tuple[Any, Any] | None:
+    """Both images decoded in *mode*, the prediction resized to the reference's size, or None
+    when either exceeds the pixel caps."""
+    ref_image = _open_bounded_image(ref)
+    hyp_image = _open_bounded_image(hyp)
+    if ref_image is None or hyp_image is None:
+        return None
+    if hyp_image.size != ref_image.size:
+        hyp_image = hyp_image.resize(ref_image.size)
+    return np.array(ref_image.convert(mode)), np.array(hyp_image.convert(mode))
 
 
 # ── 1. TASK TYPE SCHEMAS & METRICS CONFIG ──
@@ -114,96 +134,39 @@ AVAILABLE_METRICS = {
     "v_measure": {},
 }
 
-# ── 3. ROBUST METRIC COMPUTATIONS WITH FALLBACKS ──
+# ── 3. METRIC COMPUTATIONS ──
+# Text metrics call their libraries directly: a missing package or NLTK corpus raises and
+# fails the score step as a platform error instead of scoring a different metric
 
 
-# Basic String/NLP Helpers
-def calculate_lcs(x: str, y: str) -> int:
-    """Computes the Longest Common Subsequence of tokens for ROUGE-L fallback."""
-    x_tokens = x.split()
-    y_tokens = y.split()
-    m, n = len(x_tokens), len(y_tokens)
-    lcsl = [[0] * (n + 1) for _ in range(m + 1)]
-    for i in range(m + 1):
-        for j in range(n + 1):
-            if i == 0 or j == 0:
-                lcsl[i][j] = 0
-            elif x_tokens[i - 1] == y_tokens[j - 1]:
-                lcsl[i][j] = lcsl[i - 1][j - 1] + 1
-            else:
-                lcsl[i][j] = max(lcsl[i - 1][j], lcsl[i][j - 1])
-    return lcsl[m][n]
-
-
-# NLP Metric Fallbacks
 def compute_bleu(ref: str, hyp: str) -> float:
     """Compute BLEU score for machine translation quality."""
-    try:
-        from nltk.translate.bleu_score import SmoothingFunction, sentence_bleu
+    from nltk.translate.bleu_score import SmoothingFunction, sentence_bleu
 
-        cc = SmoothingFunction()
-        return float(sentence_bleu([ref.split()], hyp.split(), smoothing_function=cc.method1))
-    except ImportError:
-        # Simplistic word overlap ratio as fallback
-        ref_words = set(ref.split())
-        hyp_words = set(hyp.split())
-        if not ref_words or not hyp_words:
-            return 0.0
-        overlap = len(ref_words.intersection(hyp_words))
-        return overlap / max(len(ref_words), len(hyp_words))
+    smoothing = SmoothingFunction().method1
+    return float(sentence_bleu([ref.split()], hyp.split(), smoothing_function=smoothing))
 
 
 def compute_rouge(ref: str, hyp: str, rouge_type: str = "rougeL") -> float:
     """Compute ROUGE score for summarization evaluation."""
-    try:
-        from rouge_score import rouge_scorer
+    from rouge_score import rouge_scorer
 
-        scorer = rouge_scorer.RougeScorer([rouge_type], use_stemmer=True)
-        scores = scorer.score(ref, hyp)
-        return float(scores[rouge_type].fmeasure)
-    except ImportError:
-        if rouge_type != "rougeL":
-            return 0.0
-        lcs = calculate_lcs(ref, hyp)
-        ref_len = len(ref.split())
-        hyp_len = len(hyp.split())
-        if ref_len == 0 or hyp_len == 0:
-            return 0.0
-        precision = lcs / hyp_len
-        recall = lcs / ref_len
-        if precision + recall == 0:
-            return 0.0
-        return (2 * precision * recall) / (precision + recall)
+    scorer = rouge_scorer.RougeScorer([rouge_type], use_stemmer=True)
+    return float(scorer.score(ref, hyp)[rouge_type].fmeasure)
 
 
 def compute_meteor(ref: str, hyp: str) -> float:
-    """Compute METEOR score for machine translation evaluation."""
-    try:
-        from nltk.translate.meteor_score import meteor_score
+    """Compute METEOR score for machine translation evaluation; needs NLTK's WordNet."""
+    from nltk.translate.meteor_score import meteor_score
 
-        # Nltk meteor_score expects token lists
-        return float(meteor_score([ref.split()], hyp.split()))
-    except Exception:
-        # Fallback to Jaccard similarity
-        r = set(ref.split())
-        h = set(hyp.split())
-        if not r and not h:
-            return 1.0
-        return len(r.intersection(h)) / len(r.union(h))
+    return float(meteor_score([ref.split()], hyp.split()))
 
 
 def compute_chrf(ref: str, hyp: str, beta: int = 3) -> float:
     """Compute chrF (character n-gram F-score) for translation quality."""
-    try:
-        from nltk.translate.chrf_score import sentence_chrf
+    from nltk.translate.chrf_score import sentence_chrf
 
-        return float(sentence_chrf(ref, hyp, beta=beta))
-    except ImportError:
-        ref_chars = set(ref)
-        hyp_chars = set(hyp)
-        if not ref_chars or not hyp_chars:
-            return 0.0
-        return len(ref_chars.intersection(hyp_chars)) / len(ref_chars.union(hyp_chars))
+    return float(sentence_chrf(ref, hyp, beta=beta))
 
 
 def compute_ter(ref: str, hyp: str) -> float:
@@ -308,20 +271,11 @@ def compute_psnr(ref_bytes_list: list[bytes], hyp_bytes_list: list[bytes]) -> fl
             psnr_scores.append(0.0)
             continue
         try:
-            # Try loading via PIL
-            import io
-
-            from PIL import Image
-
-            img_ref = np.array(Image.open(io.BytesIO(ref)).convert("RGB"))
-            img_hyp = np.array(Image.open(io.BytesIO(hyp)).convert("RGB"))
-            if img_ref.shape != img_hyp.shape:
-                # Resize hyp to match ref
-                img_hyp = np.array(
-                    Image.open(io.BytesIO(hyp))
-                    .resize((img_ref.shape[1], img_ref.shape[0]))
-                    .convert("RGB")
-                )
+            pair = _bounded_pair(ref, hyp, "RGB")
+            if pair is None:
+                psnr_scores.append(0.0)
+                continue
+            img_ref, img_hyp = pair
             # Pixels are uint8, whose subtraction wraps around; the error needs real numbers
             mse = np.mean((img_ref.astype(np.float64) - img_hyp.astype(np.float64)) ** 2)
             if mse == 0:
@@ -352,19 +306,13 @@ def compute_ssim(ref_bytes_list: list[bytes], hyp_bytes_list: list[bytes]) -> fl
             ssim_scores.append(0.0)
             continue
         try:
-            import io
-
-            from PIL import Image
             from skimage.metrics import structural_similarity
 
-            img_ref = np.array(Image.open(io.BytesIO(ref)).convert("L"))
-            img_hyp = np.array(Image.open(io.BytesIO(hyp)).convert("L"))
-            if img_ref.shape != img_hyp.shape:
-                img_hyp = np.array(
-                    Image.open(io.BytesIO(hyp))
-                    .resize((img_ref.shape[1], img_ref.shape[0]))
-                    .convert("L")
-                )
+            pair = _bounded_pair(ref, hyp, "L")
+            if pair is None:
+                ssim_scores.append(0.0)
+                continue
+            img_ref, img_hyp = pair
             ssim_val = structural_similarity(img_ref, img_hyp)
             ssim_scores.append(ssim_val)
         except Exception:

@@ -621,7 +621,9 @@ class TestRouteLevelLogic:
         assert res.status_code == 200
         leaderboard = res.get_json()["items"]
 
-        comp_item = next(item for item in leaderboard if item["user"]["id"] == self.competitor.id)
+        comp_item = next(
+            item for item in leaderboard if item["user"]["alias_id"] == self.competitor.alias_id
+        )
         # The shared bytes do not name the own row; the client takes the name from /auth/me
         assert "name" not in comp_item["user"]
 
@@ -643,7 +645,9 @@ class TestRouteLevelLogic:
             headers=self.get_auth_header(self.competitor_token),
         )
         leaderboard = res.get_json()["items"]
-        other_item = next(item for item in leaderboard if item["user"]["id"] == other_comp.id)
+        other_item = next(
+            item for item in leaderboard if item["user"]["alias_id"] == other_comp.alias_id
+        )
         assert "name" not in other_item["user"]
         assert "email" not in other_item["user"]
         assert other_item["user"]["alias_id"] == "Other-Pseudonym"
@@ -737,7 +741,9 @@ class TestRouteLevelLogic:
         )
         assert res.status_code == 200
         leaderboard = res.get_json()["items"]
-        comp_item = next(item for item in leaderboard if item["user"]["id"] == self.competitor.id)
+        comp_item = next(
+            item for item in leaderboard if item["user"]["alias_id"] == self.competitor.alias_id
+        )
         assert comp_item["public_score"] == 0.75
 
     def test_task_creation_parameter_validation(self):
@@ -1115,7 +1121,7 @@ class TestRouteLevelLogic:
         data = json.loads(res.data)
         leaderboard = data["items"]
 
-        anon_entry = next(e for e in leaderboard if e["user"]["id"] == anon_comp.id)
+        anon_entry = next(e for e in leaderboard if e["user"]["alias_id"] == anon_comp.alias_id)
         assert "name" not in anon_entry["user"]
         assert "school" not in anon_entry["user"]
         assert "city" not in anon_entry["user"]
@@ -1128,7 +1134,9 @@ class TestRouteLevelLogic:
         data = json.loads(res.data)
         leaderboard = data["items"]
 
-        anon_entry_admin = next(e for e in leaderboard if e["user"]["id"] == anon_comp.id)
+        anon_entry_admin = next(
+            e for e in leaderboard if e["user"]["alias_id"] == anon_comp.alias_id
+        )
         assert anon_entry_admin["user"]["name"] == "John"
         assert anon_entry_admin["user"]["school"] == "Varna High"
         assert anon_entry_admin["user"]["city"] == "Varna"
@@ -1216,11 +1224,11 @@ class TestRouteLevelLogic:
         data = res.get_json()
         leaderboard = data["items"]
 
-        assert leaderboard[0]["user"]["id"] == comp2.id
+        assert leaderboard[0]["user"]["alias_id"] == comp2.alias_id
         assert leaderboard[0]["total_points"] == 95
         assert leaderboard[0]["rank"] == 1
 
-        assert leaderboard[1]["user"]["id"] == self.competitor.id
+        assert leaderboard[1]["user"]["alias_id"] == self.competitor.alias_id
         assert leaderboard[1]["total_points"] == 85
         assert leaderboard[1]["rank"] == 2
 

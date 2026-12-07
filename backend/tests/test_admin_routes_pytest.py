@@ -505,6 +505,33 @@ class TestCompetitorListByCompetition:
             headers={"Authorization": f"Bearer {self.tokens[role]}"},
         )
 
+    def test_the_list_is_ordered_by_what_the_viewer_is_shown(self, client, db_session):
+        # Inserted out of order, with usernames and aliases sorting the opposite way
+        for username, alias in (("First_z", "Fa"), ("First_a", "Fz"), ("First_m", "Fm")):
+            db_session.add(
+                User(
+                    username=username,
+                    password_hash="x",
+                    role="competitor",
+                    alias_id=alias,
+                    challenge_id=self.first.id,
+                )
+            )
+        db_session.commit()
+        query = f"&challenge_id={self.first.id}"
+
+        def shown(role, field):
+            return [u[field] for u in self._list(client, role, query).get_json()["items"]]
+
+        for role in ("admin", "jury"):
+            assert shown(role, "username") == sorted(shown(role, "username"))
+        # Once the blind competition starts the jury sees aliases, in their own order
+        self.first.start_time = utcnow() - timedelta(hours=1)
+        db_session.commit()
+        aliases = shown("jury", "alias_id")
+        assert aliases == sorted(aliases)
+        assert shown("admin", "username") == sorted(shown("admin", "username"))
+
     def test_jury_sees_only_the_selected_competition(self, client):
         for challenge, count in ((self.first, 3), (self.second, 2)):
             resp = self._list(client, "jury", f"&challenge_id={challenge.id}")

@@ -602,7 +602,7 @@ def main() -> int:
     # A first stage is created before its competition starts, then both move to `now`
     later = (started + datetime.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     future = "2027-12-31T00:00:00Z"
-    cid = tid = sid = stage_id = comp_user = comp_pass = jury_user = jury_pass = jury_id = comp_id = ""
+    cid = tid = sid = stage_id = comp_user = comp_pass = jury_user = jury_pass = jury_id = comp_id = comp_alias = ""
     pipe_cid = pipe_uid = ""
 
     # ── 1. Health, docs, swagger (no auth) ──────────────────────────────
@@ -748,6 +748,7 @@ def main() -> int:
         comp_user = data.get("generated_username", "")
         comp_pass = data.get("generated_password", "")
         comp_id = data.get("user", {}).get("id", "")
+        comp_alias = data.get("user", {}).get("alias_id", "")
     check("register-competitor 201", code == 201 and bool(comp_user))
     comp = Api(args.base)
     code, data = comp.send("POST", "/api/auth/login", {"username": comp_user, "password": comp_pass})
@@ -824,7 +825,7 @@ def main() -> int:
     code, data = comp.send("GET", f"/api/challenges/{cid}/leaderboard?per_page=1")
     own = (data.get("own_row") or {}) if code == 200 and isinstance(data, dict) else {}
     check("competitor leaderboard carries the own row and its page",
-          (own.get("entry") or {}).get("user", {}).get("id") == comp_id and own.get("page", 0) >= 1,
+          (own.get("entry") or {}).get("user", {}).get("alias_id") == comp_alias and own.get("page", 0) >= 1,
           f"status={code} own_row={json.dumps(own)[:160]}")
     code, data = _post_register(api,
                                 {"name": "Jury", "surname": "One", "role": "jury", "jury_challenges": [cid]})
@@ -1034,9 +1035,10 @@ def main() -> int:
     check("competitor login after unarchive 200", code == 200)
     code, data = comp.send("GET", "/api/auth/csrf-token")
     comp.csrf = data.get("csrf_token", "") if isinstance(data, dict) else ""
-    for i in range(6):
+    # The 10th failure locks the username, so the 11th attempt is refused before the password check
+    for i in range(11):
         code, data = anon.send("POST", "/api/auth/login", {"username": "rate_limit_probe", "password": "x"})
-    check("6th bad login same user → 429 ERR_RATE_LIMIT_EXCEEDED",
+    check("11th bad login same user → 429 ERR_RATE_LIMIT_EXCEEDED",
           code == 429 and expect_error(data, "ERR_RATE_LIMIT_EXCEEDED"))
     payload = anon.sse_first_data(f"/api/challenges/{cid}/leaderboard/live", timeout=10)
     check("anonymous SSE → 401", "__error__" in payload and "401" in str(payload.get("__error__")))

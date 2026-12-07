@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import api from './services/ApiService';
+import { takeHubLogoutUrl } from './utils/workspaceLaunch';
 
 const AuthContext = createContext(null);
 
@@ -28,6 +29,10 @@ export const AuthProvider = ({ children }) => {
     } catch {
       /* ignore network errors on logout */
     }
+    // A workspace opened in this browser keeps its Hub session; on a shared computer the next
+    // person could open it, so the logout goes through the Hub's own logout as well
+    const hubLogout = takeHubLogoutUrl();
+    if (hubLogout) window.location.assign(hubLogout);
   }, [clearSession]);
 
   // The session reached its end: the login page says why and returns to the same page

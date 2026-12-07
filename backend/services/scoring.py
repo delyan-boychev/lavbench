@@ -20,6 +20,8 @@ from datetime import datetime
 from typing import IO, TYPE_CHECKING, Any
 
 from celery.exceptions import SoftTimeLimitExceeded  # type: ignore[import-untyped]
+from redis.exceptions import RedisError
+from sqlalchemy.exc import OperationalError
 
 from config import Config
 from models import Submission, Task, db, metric_direction_from_config
@@ -49,11 +51,12 @@ from services.submission_status import (
 )
 from utils.cache_utils import (
     SCORE_QUEUE,
-    clear_attempt_pending,
+    LockUnavailableError,
+    count_score_resend,
     invalidate_leaderboard_cache,
     mark_attempt_ended,
-    mark_attempt_pending,
     record_attempt_claimed,
+    score_resends,
 )
 from utils.dates import utcnow
 from utils.error_utils import format_size
@@ -68,6 +71,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _ATTEMPT_RE = re.compile(r"^[a-z]+_(\d{16})_")
+# Re-sends of a lost score job before the run fails as a platform failure
+MAX_SCORE_RESENDS = 2
 # Labels kept per scoring process, keyed by their sha256, so a burst re-reads none
 _LABELS_CACHE_SIZE = 4
 
@@ -112,7 +117,6 @@ def send_score_job(submission: Submission) -> str | None:
     attempt_id = submission.celery_task_id
     soft, hard = score_time_limits(submission.task)
     try:
-        mark_attempt_pending(attempt_id)
         score_submission.apply_async(
             args=[str(submission.id)],
             queue=SCORE_QUEUE,
@@ -122,10 +126,49 @@ def send_score_job(submission: Submission) -> str | None:
             time_limit=hard,
         )
     except Exception as e:
-        clear_attempt_pending(attempt_id)
         logger.exception("Could not queue the score job of submission %s", submission.id)
         return str(e)
     return None
+
+
+def resend_score_job(submission_id: Any, attempt_id: str | None, status: str, why: str) -> bool:
+    """Send a lost score job again under a new attempt, MAX_SCORE_RESENDS times.
+
+    Scoring is deterministic and the file stays on the server, so the run is scored again
+    instead of failing. False when it has no stored file, used its re-sends, moved on or
+    Redis cannot count them; the caller then ends the run.
+    """
+    submission = db.session.get(Submission, submission_id)
+    path = submission.artifact_path if submission is not None else None
+    if not path or not os.path.isfile(path):
+        return False
+    try:
+        if score_resends(submission_id) >= MAX_SCORE_RESENDS:
+            return False
+    except (LockUnavailableError, RedisError) as e:
+        logger.warning("Could not read the re-sends of submission %s: %s", submission_id, e)
+        return False
+    new_attempt = new_attempt_id("score", submission_id)
+    if not transition(
+        submission_id,
+        status,
+        from_statuses=(status,),
+        attempt_id=attempt_id,
+        fields={"celery_task_id": new_attempt},
+    ):
+        db.session.rollback()
+        return False
+    submission = _row(submission_id)
+    submission.logs = _with_line(submission.logs, f"[WATCHDOG] Scoring sent again: {why}.")
+    db.session.commit()
+    count_score_resend(submission_id)
+    mark_attempt_ended(attempt_id)
+    problem = send_score_job(submission)
+    if problem is not None:
+        end_as_platform_failure(
+            submission_id, new_attempt, f"The scoring queue is unavailable: {problem}"
+        )
+    return True
 
 
 def accept_executed_output(
@@ -185,8 +228,9 @@ def receive_output(
 ) -> bool | None:
     """Copy a run's Parquet onto the upload volume and accept it (accept_executed_output).
 
-    None when the copy failed, exceeded MAX_PARQUET_FILE_BYTES or does not match
-    *expected* (size, sha256); otherwise whether this attempt still owned the run.
+    None when the copy exceeded MAX_PARQUET_FILE_BYTES or does not match *expected*
+    (size, sha256); otherwise whether this attempt still owned the run. Raises OSError when
+    the upload volume cannot take the file.
     """
     directory = incoming_dir()
     try:
@@ -194,8 +238,8 @@ def receive_output(
         try:
             with open(path, "wb") as target:
                 size, sha256 = copy_with_digest(source, target, Config.MAX_PARQUET_FILE_BYTES)
-        except (OSError, ValueError):
-            logger.exception("Could not receive the output of submission %s", submission_id)
+        except ValueError:
+            logger.warning("The output of submission %s exceeds the Parquet limit", submission_id)
             return None
         if expected != (size, sha256):
             return None
@@ -445,8 +489,8 @@ def run_score_step(submission_id: Any, attempt_id: str) -> str:
         if task is None:
             raise _PlatformFailureError("The task of this submission no longer exists.")
         outcome = _score(submission, task)
-    except SoftTimeLimitExceeded:
-        # The score task ends it as a timeout, not as a scoring error
+    except (SoftTimeLimitExceeded, OperationalError):
+        # The score task ends a timeout and retries a database outage; neither is a verdict
         raise
     except Exception as exc:
         from services.evaluation import EvaluationError

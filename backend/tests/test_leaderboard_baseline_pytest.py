@@ -12,7 +12,8 @@ from utils.cache_utils import invalidate_leaderboard_cache
 from utils.dates import utcnow
 
 PERSONAL_FIELDS = {"email", "username", "school", "city", "grade", "birth_date", "middle_name"}
-COMPETITOR_FIELDS = {"id", "alias_id", "is_anonymous", "manual_points"}
+# No user id: it would reveal the registration order behind the aliases
+COMPETITOR_FIELDS = {"alias_id", "is_anonymous", "manual_points"}
 NAME_FIELDS = {"name", "surname"}
 RMSE_CONFIG = {"rmse": {"weight": 1.0}}
 
@@ -150,7 +151,7 @@ class TestLeaderboardBaselineAndPrivacy:
         return [e for e in leaderboard if e.get("is_baseline_entry")]
 
     def _row(self, leaderboard, user):
-        return next(e for e in leaderboard if e["user"] and e["user"]["id"] == str(user.id))
+        return next(e for e in leaderboard if e["user"] and e["user"]["alias_id"] == user.alias_id)
 
     # ── Whitelist ──
 
@@ -296,7 +297,7 @@ class TestLeaderboardBaselineAndPrivacy:
             assert ranks == [(1, {tid: 1}), (2, {tid: 2}), (3, {tid: 3}), (None, {tid: None})]
             assert self._row(leaderboard, self.bob)["has_submitted"] is False
             # An unranked row is listed after every ranked one
-            assert leaderboard[-1]["user"]["id"] == str(dave.id)
+            assert leaderboard[-1]["user"]["alias_id"] == dave.alias_id
 
     def test_task_ranks_follow_the_normalized_score_on_a_lower_is_better_task(self, client):
         self.task.metrics_config = RMSE_CONFIG

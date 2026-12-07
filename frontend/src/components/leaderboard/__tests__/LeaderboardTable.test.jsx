@@ -121,19 +121,28 @@ describe('LeaderboardTable Component', () => {
         rank: 1,
         public_score: 0.9876,
         has_submitted: true,
-        user: { id: 2, username: 'user_two', alias_id: 'Alias-002', name: 'John', surname: 'Doe' },
+        user: { alias_id: 'Alias-002' },
         task_scores: { 1: { public_score: 0.9876 } },
       },
       {
         rank: 2,
         public_score: 0.8523,
         has_submitted: true,
-        user: { id: 1, username: 'user_one', alias_id: 'Alias-001', name: 'My', surname: 'Name' },
+        user: { alias_id: 'Alias-001', name: 'My', surname: 'Name' },
         task_scores: { 1: { public_score: 0.8523 } },
       },
     ];
 
-    renderWithProviders(<Board data={data} tasks={tasks} challenge={challenge} loading={false} />);
+    // Competitors get no user ids; the server's own_row marks their row
+    renderWithProviders(
+      <Board
+        data={data}
+        tasks={tasks}
+        challenge={challenge}
+        loading={false}
+        ownRow={{ entry: data[1], rank: 2, page: 1 }}
+      />,
+    );
 
     expect(screen.getByTitle('Rank 1')).toBeInTheDocument();
     expect(screen.getByTitle('Rank 2')).toBeInTheDocument();
@@ -167,7 +176,6 @@ describe('LeaderboardTable Component', () => {
         total_points: 95,
         has_submitted: true,
         user: {
-          id: 2,
           alias_id: 'Alias-002',
           name: 'John',
           surname: 'Doe',
@@ -924,7 +932,7 @@ describe('LeaderboardTable Component', () => {
       rank,
       public_score: 1 - rank / 100,
       has_submitted: true,
-      user: { id, alias_id: `Alias-${id}`, is_anonymous: false, manual_points: {} },
+      user: { alias_id: `Alias-${id}`, is_anonymous: false, manual_points: {} },
       task_ranks: { 10: rank },
       task_scores: { 10: { public_score: 1 - rank / 100 } },
     });

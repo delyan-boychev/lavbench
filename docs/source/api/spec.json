@@ -7288,20 +7288,6 @@
             "default": null,
             "title": "Alias Id"
           },
-          "id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Null in the jury's alias views",
-            "title": "Id"
-          },
           "is_anonymous": {
             "default": false,
             "title": "Is Anonymous",
@@ -20450,7 +20436,7 @@
             "description": "Unprocessable Content"
           }
         },
-        "summary": "Authenticate a user and receive a session cookie. Password must be sent as plaintext; the server hashes it. Sets httpOnly cookie `auth_token` on success. Only failures count: 5 per username in 60 seconds or 100 per address in 10 minutes lock that username or address (429 with Retry-After).",
+        "summary": "Authenticate a user and receive a session cookie. Password must be sent as plaintext; the server hashes it. Sets httpOnly cookie `auth_token` on success. Only failures count, and a locked login gets 429 with Retry-After before any hash: 10 failures for one username from any address in 10 minutes lock it for 5 minutes, and 500 from one address in 10 minutes lock the address until they leave the window.",
         "tags": [
           "Auth"
         ]
@@ -26585,6 +26571,16 @@
               }
             },
             "description": "Unprocessable Content"
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Insufficient Storage"
           }
         },
         "summary": "Take the Parquet a notebook run produced, keep it and queue its score job.",

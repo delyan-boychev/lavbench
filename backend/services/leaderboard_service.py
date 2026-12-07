@@ -688,7 +688,8 @@ def _compute_stage_ranks(
     return orders
 
 
-_COMPETITOR_USER_FIELDS = ("id", "alias_id", "is_anonymous")
+# No user id: it would order the rows by registration time, which can undo an alias
+_COMPETITOR_USER_FIELDS = ("alias_id", "is_anonymous")
 _NAME_FIELDS = ("name", "surname")
 
 
@@ -759,6 +760,8 @@ def _audience_rows(
             "total_points": round(sum(points.values()), 2),
             "has_submitted": bool(public),
             "user": None if is_baseline else _project_user(user, audience, challenge, points),
+            # Never serialised: maps each student to their own row for the per-request own_row
+            "owner_id": None if is_baseline else user.get("id"),
         }
         rows.append(row)
     return rows
@@ -871,9 +874,8 @@ def build_board(challenge: Challenge, version: int, audience: Audience) -> dict[
         board[f"v:{view}"] = json.dumps(meta, separators=(",", ":")).encode()
     if audience.role == "competitor":
         for i, row in enumerate(rows):
-            user_id = (row.get("user") or {}).get("id")
-            if user_id is not None and not row.get("is_baseline_entry"):
-                board[f"u:{user_id}"] = str(i).encode()
+            if row.get("owner_id") is not None:
+                board[f"u:{row['owner_id']}"] = str(i).encode()
     return board
 
 

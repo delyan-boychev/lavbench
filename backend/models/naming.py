@@ -1,7 +1,6 @@
 """Pseudonym generation and metric constants."""
 
 import secrets
-import time
 from typing import Any
 
 ADJECTIVES = [
@@ -126,20 +125,15 @@ def metric_direction_from_config(metric_name: str, cfg: Any) -> bool:
     return is_metric_lower_better(metric_name)
 
 
-def to_base36(num: int) -> str:
-    chars = "0123456789abcdefghijklmnopqrstuvwxyz"
-    result = ""
-    while num > 0:
-        num, d = divmod(num, 36)
-        result = chars[d] + result
-    return result or "0"
+_BASE36 = "0123456789abcdefghijklmnopqrstuvwxyz"
+
+
+def random_suffix() -> str:
+    """Four random base-36 characters: nothing about the account can be read back from them."""
+    return "".join(secrets.choice(_BASE36) for _ in range(4))
 
 
 def generate_pseudonym() -> str:
     adj = secrets.choice(ADJECTIVES)
     noun = secrets.choice(NOUNS)
-    ts_ms = int(time.time() * 1000)
-    raw_num = ts_ms % 1679616
-    scrambled = (raw_num * 7919 + 104729) % 1679616
-    suffix = to_base36(scrambled).zfill(4)
-    return f"{adj}-{noun}-{suffix}"
+    return f"{adj}-{noun}-{random_suffix()}"

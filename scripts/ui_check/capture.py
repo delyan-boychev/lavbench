@@ -1801,13 +1801,13 @@ def run_steps(page, context, net: Network, steps: list, lang: str, variant: str)
             for _ in range(step[2]):
                 page.keyboard.press(step[1])
         elif kind == "login_fail":
-            # One username per variant: five failures for one name within a minute return 429
+            # One username per variant: ten failures for one name within ten minutes lock it
             page.locator("input").nth(0).fill(f"no_such_user_{variant.replace('-', '_')}")
             page.locator("input[type=password]").fill("wrong-password")
             page.locator("button[type=submit]").click()
         elif kind == "login_lockout":
             # Failures past the limit for one name lock it; a name per variant keeps them apart
-            for _ in range(6):
+            for _ in range(11):
                 page.locator("input").nth(0).fill(f"locked_user_{variant.replace('-', '_')}")
                 page.locator("input[type=password]").fill("wrong-password")
                 page.locator("button[type=submit]").click()

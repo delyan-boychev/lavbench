@@ -1,5 +1,10 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { openWorkspaceWindow, postLaunchForm } from '../workspaceLaunch';
+import {
+  openWorkspaceWindow,
+  postLaunchForm,
+  rememberHubLogout,
+  takeHubLogoutUrl,
+} from '../workspaceLaunch';
 
 function blankTab() {
   return {
@@ -53,5 +58,42 @@ describe('postLaunchForm', () => {
     expect(input.type).toBe('hidden');
     expect(input.value).toBe('tok');
     expect(document.querySelector('form')).toBeNull();
+  });
+});
+
+describe('Hub logout', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  /** Keep localStorage in a Map for one test. */
+  function memoryStorage() {
+    const stored = new Map();
+    vi.mocked(localStorage.setItem).mockImplementation((key, value) => stored.set(key, value));
+    vi.mocked(localStorage.getItem).mockImplementation((key) => stored.get(key) ?? null);
+    vi.mocked(localStorage.removeItem).mockImplementation((key) => stored.delete(key));
+    return stored;
+  }
+
+  it.each(['https://hub.example/base/hub/launch', 'https://hub.example/base/hub/launch/'])(
+    'remembers the Hub logout of %s, for one logout',
+    (launchUrl) => {
+      memoryStorage();
+      vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => {});
+      expect(takeHubLogoutUrl()).toBeNull();
+      postLaunchForm(/** @type {any} */ (blankTab()), {
+        launch_url: launchUrl,
+        launch_token: 'tok',
+      });
+      expect(takeHubLogoutUrl()).toBe('https://hub.example/base/hub/logout');
+      expect(takeHubLogoutUrl()).toBeNull();
+    },
+  );
+
+  it('never follows a stored URL that is not http(s)', () => {
+    const stored = memoryStorage();
+    rememberHubLogout('javascript:alert(1)');
+    expect(stored.size).toBe(0);
+    stored.set('lavbench.hubLogoutUrl', 'javascript:alert(1)');
+    expect(takeHubLogoutUrl()).toBeNull();
+    expect(stored.size).toBe(0);
   });
 });

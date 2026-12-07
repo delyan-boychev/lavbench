@@ -130,16 +130,11 @@ def mark_attempt_ended(attempt_id: Any) -> None:
     if r is None:
         return
     try:
-        pipe = r.pipeline(transaction=False)
-        pipe.set(attempt_ended_key(attempt_id), "1", ex=ATTEMPT_ENDED_TTL_SECONDS)
-        pipe.srem(EVAL_PENDING_SET, str(attempt_id))
-        pipe.execute()
+        r.set(attempt_ended_key(attempt_id), "1", ex=ATTEMPT_ENDED_TTL_SECONDS)
     except Exception as e:
         logger.warning("Could not mark attempt %s as ended: %s", attempt_id, e)
 
 
-# Attempts sent to the broker and not yet claimed by a worker
-EVAL_PENDING_SET = "eval:pending"
 # Kept a day: a run claimed this long ago is over whatever its limits
 ATTEMPT_CLAIMED_TTL_SECONDS = 86400
 
@@ -148,35 +143,39 @@ def attempt_claimed_key(attempt_id: Any) -> str:
     return f"attempt:claimed:{attempt_id}"
 
 
-def mark_attempt_pending(attempt_id: Any) -> None:
-    r = get_coordination_client()
-    if r is not None and attempt_id:
-        with suppress(Exception):
-            r.sadd(EVAL_PENDING_SET, str(attempt_id))
-
-
-def clear_attempt_pending(attempt_id: Any) -> None:
-    r = get_coordination_client()
-    if r is not None and attempt_id:
-        with suppress(Exception):
-            r.srem(EVAL_PENDING_SET, str(attempt_id))
-
-
 def record_attempt_claimed(attempt_id: Any) -> None:
-    """A worker took the attempt: it leaves the pending set and its claim time is kept."""
+    """A worker took the attempt: each delivery, a retry included, restarts its claim time."""
     r = get_coordination_client()
     if r is None or not attempt_id:
         return
     with suppress(Exception):
-        pipe = r.pipeline(transaction=False)
-        pipe.srem(EVAL_PENDING_SET, str(attempt_id))
-        pipe.set(
-            attempt_claimed_key(attempt_id),
-            str(redis_time(r)),
-            ex=ATTEMPT_CLAIMED_TTL_SECONDS,
-            nx=True,
-        )
+        r.set(attempt_claimed_key(attempt_id), str(redis_time(r)), ex=ATTEMPT_CLAIMED_TTL_SECONDS)
+
+
+def _score_resends_key(submission_id: Any) -> str:
+    return f"score:resends:{submission_id}"
+
+
+def score_resends(submission_id: Any) -> int:
+    """How often a submission's score job was sent again; raises when Redis cannot answer."""
+    r = get_coordination_client()
+    if r is None:
+        raise LockUnavailableError("coordination")
+    return int(r.get(_score_resends_key(submission_id)) or 0)
+
+
+def count_score_resend(submission_id: Any) -> None:
+    """Count one more re-send of a submission's score job."""
+    r = get_coordination_client()
+    if r is None:
+        return
+    try:
+        pipe = r.pipeline(transaction=True)
+        pipe.incr(_score_resends_key(submission_id))
+        pipe.expire(_score_resends_key(submission_id), ATTEMPT_CLAIMED_TTL_SECONDS)
         pipe.execute()
+    except Exception as e:
+        logger.warning("Could not count the re-send of submission %s: %s", submission_id, e)
 
 
 def broker_message_ids(queue_names: Iterable[str]) -> set[str]:

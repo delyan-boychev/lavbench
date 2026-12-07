@@ -200,23 +200,6 @@ class TestNoRefusalForLoad:
         monkeypatch.setattr(tasks, "app", app)
         return tasks.watchdog_stuck_submissions
 
-    def test_a_pending_run_waits_however_long_the_queue_is(
-        self, task, sample_competitor, watchdog, redis_flush
-    ):
-        from utils.cache_utils import mark_attempt_pending
-
-        queued = _row(
-            sample_competitor,
-            task,
-            status="queued",
-            created_at=utcnow() - timedelta(hours=7),
-            celery_task_id="attempt-pending",
-        )
-        mark_attempt_pending("attempt-pending")
-        watchdog()
-        db.session.refresh(queued)
-        assert queued.status == "queued"
-
     def test_a_run_whose_message_is_in_the_broker_waits(
         self, task, sample_competitor, watchdog, redis_flush, monkeypatch
     ):
@@ -260,6 +243,25 @@ class TestNoRefusalForLoad:
         assert (lost.status, lost.detailed_status) == ("failed", "failed_infra")
         assert "lost" in lost.logs
 
+    def test_a_message_being_taken_is_not_lost(
+        self, task, sample_competitor, watchdog, redis_flush, monkeypatch
+    ):
+        import tasks
+
+        taken = _row(
+            sample_competitor,
+            task,
+            status="queued",
+            created_at=utcnow() - timedelta(seconds=tasks.LOST_MESSAGE_CHECK_SECONDS + 60),
+            celery_task_id="attempt-in-transit",
+        )
+        # Between its queue and the unacknowledged hash at the first look, reserved at the next
+        looks = iter([set(), {"attempt-in-transit"}])
+        monkeypatch.setattr("utils.cache_utils.broker_message_ids", lambda _queues: next(looks))
+        watchdog()
+        db.session.refresh(taken)
+        assert taken.status == "queued"
+
     def test_the_broker_scan_reads_queued_and_unacknowledged_messages(self, redis_flush):
         import json
 
@@ -275,23 +277,28 @@ class TestNoRefusalForLoad:
             r.delete("ptest_cpu", "ptest_cpu\x06\x163")
             r.hdel("unacked", "tag")
 
-    def test_dispatch_marks_the_attempt_pending_and_the_claim_clears_it(
-        self, client, auth_headers, tokens, task, enqueued, redis_flush
+    def test_a_dispatched_run_whose_message_is_gone_ends_after_the_cutoff(
+        self, client, auth_headers, tokens, task, enqueued, watchdog, redis_flush, monkeypatch
     ):
+        import tasks
+
+        # The message was taken and acknowledged without a claim (a failed delivery)
+        assert _submit(client, auth_headers(tokens.competitor), task).status_code == 202
+        attempt = enqueued.call_args.kwargs["task_id"]
+        monkeypatch.setattr(tasks, "LOST_MESSAGE_CHECK_SECONDS", -60)
+        watchdog()
+        run = Submission.query.filter_by(celery_task_id=attempt).one()
+        assert (run.status, run.detailed_status) == ("failed", "failed_infra")
+
+    def test_the_claim_records_its_time(self, redis_flush):
         from utils.cache_utils import (
-            EVAL_PENDING_SET,
             attempt_claimed_key,
             get_coordination_client,
             record_attempt_claimed,
         )
 
-        assert _submit(client, auth_headers(tokens.competitor), task).status_code == 202
-        attempt = enqueued.call_args.kwargs["task_id"]
-        r = get_coordination_client()
-        assert r.sismember(EVAL_PENDING_SET, attempt)
-        record_attempt_claimed(attempt)
-        assert not r.sismember(EVAL_PENDING_SET, attempt)
-        assert r.get(attempt_claimed_key(attempt))
+        record_attempt_claimed("attempt-claimed")
+        assert get_coordination_client().get(attempt_claimed_key("attempt-claimed"))
 
     def test_a_claimed_run_that_never_started_ends_after_its_hard_limit(
         self, task, sample_competitor, watchdog, redis_flush

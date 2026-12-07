@@ -218,7 +218,7 @@ export default function LeaderboardTable({
       entry={entry}
       rank={entry.rank}
       tasks={tasks}
-      isCurrentUser={isCompetitor && entry.user?.id != null && entry.user.id === currentUser?.id}
+      isCurrentUser={ownKey != null && competitorKey(entry.user) === ownKey}
       isFinalized={isFinalized}
       doubleBlind={challenge?.double_blind !== false}
       isExpanded={expandedUserIds.has(key)}

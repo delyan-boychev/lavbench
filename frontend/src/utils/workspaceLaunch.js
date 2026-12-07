@@ -23,6 +23,7 @@ export function openWorkspaceWindow(message = '') {
  * @param {{ launch_url: string, launch_token: string }} launch
  */
 export function postLaunchForm(win, launch) {
+  rememberHubLogout(launch.launch_url);
   const doc = win.document;
   const form = doc.createElement('form');
   form.method = 'POST';
@@ -35,4 +36,53 @@ export function postLaunchForm(win, launch) {
   form.appendChild(token);
   doc.body.appendChild(form);
   form.submit();
+}
+
+// The Hub this browser signed in to, so LavBench's logout can end that session too
+const HUB_LOGOUT_KEY = 'lavbench.hubLogoutUrl';
+
+/**
+ * The URL when it is http(s), so nothing else is ever navigated to.
+ * @param {string | null} value
+ * @returns {URL | null}
+ */
+function httpUrl(value) {
+  try {
+    const url = new URL(value ?? '');
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Keep JupyterHub's standard logout URL, `<hub>/hub/logout`, from the launch endpoint
+ * `<hub>/hub/launch`, with or without a trailing slash.
+ * @param {string} launchUrl
+ */
+export function rememberHubLogout(launchUrl) {
+  const url = httpUrl(launchUrl);
+  if (!url) return;
+  url.pathname = url.pathname.replace(/\/+$/, '').replace(/[^/]*$/, 'logout');
+  url.search = '';
+  url.hash = '';
+  try {
+    localStorage.setItem(HUB_LOGOUT_KEY, url.href);
+  } catch {
+    /* without storage the Hub session ends only with the browser */
+  }
+}
+
+/**
+ * The Hub logout URL this browser kept, removed so it is followed once; null when none.
+ * @returns {string | null}
+ */
+export function takeHubLogoutUrl() {
+  try {
+    const stored = localStorage.getItem(HUB_LOGOUT_KEY);
+    localStorage.removeItem(HUB_LOGOUT_KEY);
+    return httpUrl(stored)?.href ?? null;
+  } catch {
+    return null;
+  }
 }

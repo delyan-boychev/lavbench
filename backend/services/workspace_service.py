@@ -419,9 +419,10 @@ def workspace_list(env: Environment, owner: Owner, viewer_role: str) -> dict[str
     by_alias = viewer_role == "jury" and jury_sees_alias(owner.challenge)
     show_alias = shows_alias(viewer_role, owner.challenge)
     admin = viewer_role == "admin"
+    # Ordered by what the viewer is shown, so a row cannot be matched across the start
     students = (
         User.query.filter_by(role="competitor", challenge_id=owner.challenge.id)
-        .order_by(User.alias_id)
+        .order_by(User.alias_id if by_alias else User.username)
         .all()
     )
     workspaces = {str(w.user_id): w for w in Workspace.query.filter_by(environment_id=env.id)}

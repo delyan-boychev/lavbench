@@ -394,7 +394,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Authenticate a user and receive a session cookie. Password must be sent as plaintext; the server hashes it. Sets httpOnly cookie `auth_token` on success. Only failures count: 5 per username in 60 seconds or 100 per address in 10 minutes lock that username or address (429 with Retry-After). */
+        /** Authenticate a user and receive a session cookie. Password must be sent as plaintext; the server hashes it. Sets httpOnly cookie `auth_token` on success. Only failures count, and a locked login gets 429 with Retry-After before any hash: 10 failures for one username from any address in 10 minutes lock it for 5 minutes, and 500 from one address in 10 minutes lock the address until they leave the window. */
         post: operations["post__api_auth_login"];
         delete?: never;
         options?: never;
@@ -4988,12 +4988,6 @@ export interface components {
              * @default null
              */
             alias_id: string | null;
-            /**
-             * Id
-             * @description Null in the jury's alias views
-             * @default null
-             */
-            id: string | null;
             /**
              * Is Anonymous
              * @default false
@@ -15568,6 +15562,15 @@ export interface operations {
             };
             /** @description Unprocessable Content */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Insufficient Storage */
+            507: {
                 headers: {
                     [name: string]: unknown;
                 };

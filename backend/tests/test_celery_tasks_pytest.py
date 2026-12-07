@@ -174,6 +174,37 @@ class TestScoreSubmission:
         assert (ended.status, ended.detailed_status) == ("failed", "failed_infra")
         assert line in ended.logs
 
+    def test_a_database_outage_is_retried_not_ended(self, mocker, scoring):
+        from sqlalchemy.exc import OperationalError
+
+        outage = OperationalError("SELECT 1", {}, Exception("server closed the connection"))
+        step = mocker.patch("services.scoring.run_score_step", side_effect=outage)
+        tasks.score_submission.apply(args=[str(scoring.id)], task_id=self.ATTEMPT)
+        assert step.call_count == tasks.SCORE_DB_RETRIES + 1
+        ended = self._ended(scoring)
+        assert (ended.status, ended.detailed_status) == ("running", "evaluating")
+
+    def test_database_retries_cover_a_failover(self, mocker, scoring):
+        from sqlalchemy.exc import OperationalError
+
+        outage = OperationalError("SELECT 1", {}, Exception("server closed the connection"))
+        mocker.patch("services.scoring.run_score_step", side_effect=outage)
+        retry = mocker.spy(tasks.score_submission, "retry")
+        tasks.score_submission.apply(args=[str(scoring.id)], task_id=self.ATTEMPT)
+        countdowns = [call.kwargs["countdown"] for call in retry.call_args_list]
+        # The last call only finds the retries used up
+        assert countdowns[: tasks.SCORE_DB_RETRIES] == [15, 30, 60, 120]
+
+    def test_the_score_step_leaves_a_database_outage_to_the_task(self, mocker, scoring):
+        from sqlalchemy.exc import OperationalError
+
+        from services.scoring import run_score_step
+
+        outage = OperationalError("SELECT 1", {}, Exception("server closed the connection"))
+        mocker.patch("services.scoring._score", side_effect=outage)
+        with pytest.raises(OperationalError):
+            run_score_step(str(scoring.id), self.ATTEMPT)
+
     def test_past_the_delivery_bound_the_job_is_not_scored_again(self, mocker, scoring):
         from config import Config
         from utils.cache_utils import get_coordination_client

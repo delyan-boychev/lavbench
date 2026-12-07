@@ -13,17 +13,17 @@ import secrets
 import stat
 import string
 import tempfile
-import time
 import uuid
 import zipfile
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any, Literal, cast
 
 from flask import Blueprint, request
 from flask import Response as FlaskResponse
 from spectree import Response
-from sqlalchemy import or_
+from sqlalchemy import case, or_
 from sqlalchemy.orm import contains_eager
 from werkzeug.security import generate_password_hash
 
@@ -37,7 +37,7 @@ from models import (
     db,
     decrypt_field,
     generate_pseudonym,
-    to_base36,
+    random_suffix,
 )
 from schemas.admin import (
     CreateUserSchema,
@@ -128,16 +128,32 @@ def generate_unique_username(name: str, surname: str, role: str = "competitor") 
     if len(base) < len(prefix) + 4:
         base = f"{prefix}_user"
 
-    # 1. Get millisecond timestamp modulo 36^4 (1,679,616)
-    ts_ms = int(time.time() * 1000)
-    raw_num = ts_ms % 1679616
+    return f"{base}_{random_suffix()}"
 
-    # 2. Scramble using LCG-like bijective modular multiplication (7919 is coprime to 36)
-    scrambled = (raw_num * 7919 + 104729) % 1679616
 
-    # 3. Convert to exactly 4 characters of base36
-    suffix = to_base36(scrambled).zfill(4)
-    return f"{base}_{suffix}"
+# Four random characters rarely collide, so a few rounds always find free values
+NAME_ATTEMPTS = 5
+
+
+def _unused_values(column: Any, generators: list[Callable[[], str]]) -> list[str]:
+    """One value per generator that neither a row's *column* nor another value holds.
+
+    One query per round, so a bulk import checks all its names at once.
+    """
+    values = [make() for make in generators]
+    for _ in range(NAME_ATTEMPTS):
+        taken = {v for (v,) in db.session.query(column).filter(column.in_(set(values)))}
+        seen: set[str] = set()
+        clashes = []
+        for i, value in enumerate(values):
+            if value in taken or value in seen:
+                clashes.append(i)
+            seen.add(value)
+        if not clashes:
+            return values
+        for i in clashes:
+            values[i] = generators[i]()
+    raise RuntimeError(f"No unused {column.key} after {NAME_ATTEMPTS} attempts")
 
 
 def generate_random_password(length: int = 12) -> str:
@@ -182,14 +198,14 @@ def register_competitor(
     ):
         return err("ERR_COMPETITOR_ALREADY_REGISTERED", 400)
 
-    username = generate_unique_username(name, surname)
+    (username,) = _unused_values(User.username, [lambda: generate_unique_username(name, surname)])
     password = generate_random_password(12)
 
     user = User(
         username=username,
         password_hash=generate_password_hash(password, method="pbkdf2:sha256"),
         role="competitor",
-        alias_id=generate_pseudonym(),
+        alias_id=_unused_values(User.alias_id, [generate_pseudonym])[0],
         challenge_id=challenge_id,
         email=json.email,
     )
@@ -277,6 +293,18 @@ def get_users() -> dict[str, Any] | tuple[FlaskResponse, int]:
             query = query.filter_by(role=role_filter)
         if challenge_id_filter is not None:
             query = query.filter_by(challenge_id=challenge_id_filter)
+
+    # One fixed order by what the viewer is shown: the alias where the jury judges by alias,
+    # else the username; an unordered page could pair a row before and after the start
+    alias_ids = [
+        cid
+        for cid, challenge in challenge_cache.items()
+        if requester_role == "jury" and jury_sees_alias(challenge)
+    ]
+    shown = User.username
+    if alias_ids:
+        shown = case((User.challenge_id.in_(alias_ids), User.alias_id), else_=User.username)
+    query = query.order_by(shown)
 
     if not search_term:
         pagination = query.paginate(page=page, per_page=per_page, error_out=False)
@@ -472,7 +500,9 @@ def register_user(
         password = generate_random_password(12)
 
     if role in ["competitor", "jury"] and not username:
-        username = generate_unique_username(name, surname, role=role)
+        (username,) = _unused_values(
+            User.username, [lambda: generate_unique_username(name, surname, role=role)]
+        )
 
     if not username:
         return err("ERR_USERNAME_REQUIRED", 400)
@@ -487,7 +517,7 @@ def register_user(
         email=email,
         password_hash=generate_password_hash(password, method="pbkdf2:sha256"),
         role=role,
-        alias_id=generate_pseudonym(),
+        alias_id=_unused_values(User.alias_id, [generate_pseudonym])[0],
         challenge_id=challenge_id if role == "competitor" else None,
         is_anonymous=is_anon,
     )
@@ -647,7 +677,7 @@ def import_competitors_csv(
         for c in existing_competitors:
             seen_demographics.add(demographics_tuple(c, decrypt_field=decrypt_field))
 
-        imported = []
+        rows: list[dict[str, Any]] = []
         for row in csv_reader:
             # Map row keys to normalized keys
             mapped_row = {header_mapping[k]: v for k, v in row.items() if k in header_mapping}
@@ -687,9 +717,6 @@ def import_competitors_csv(
                 continue
             seen_demographics.add(demo_tuple)
 
-            username = generate_unique_username(name, surname)
-            password = generate_random_password(12)
-
             # Anonymity preference: accepts column names
             # 'anonymous' or 'is_anonymous'. Can be 1 or 0, default is 0.
 
@@ -703,29 +730,8 @@ def import_competitors_csv(
                 if is_anon_clean in ("1", "true", "yes"):
                     is_anon = True
 
-            user = User(
-                username=username,
-                password_hash=generate_password_hash(password, method="pbkdf2:sha256"),
-                role="competitor",
-                alias_id=generate_pseudonym(),
-                challenge_id=challenge_id,
-                is_anonymous=is_anon,
-                email=email,
-            )
-            user.set_demographics(
-                name,
-                surname,
-                grade,
-                school,
-                city,
-                middle_name=middle_name,
-                birth_date=birth_date,
-            )
-            db.session.add(user)
-            db.session.flush()
-            imported.append(
+            rows.append(
                 {
-                    "id": str(user.id),
                     "name": name,
                     "middle_name": middle_name,
                     "surname": surname,
@@ -734,11 +740,46 @@ def import_competitors_csv(
                     "grade": grade,
                     "school": school,
                     "city": city,
-                    "role": "competitor",
                     "is_anonymous": is_anon,
+                }
+            )
+
+        usernames = _unused_values(
+            User.username,
+            [partial(generate_unique_username, row["name"], row["surname"]) for row in rows],
+        )
+        aliases = _unused_values(User.alias_id, [generate_pseudonym] * len(rows))
+        imported = []
+        for row, username, alias_id in zip(rows, usernames, aliases, strict=True):
+            password = generate_random_password(12)
+            user = User(
+                username=username,
+                password_hash=generate_password_hash(password, method="pbkdf2:sha256"),
+                role="competitor",
+                alias_id=alias_id,
+                challenge_id=challenge_id,
+                is_anonymous=row["is_anonymous"],
+                email=row["email"],
+            )
+            user.set_demographics(
+                row["name"],
+                row["surname"],
+                row["grade"],
+                row["school"],
+                row["city"],
+                middle_name=row["middle_name"],
+                birth_date=row["birth_date"],
+            )
+            db.session.add(user)
+            db.session.flush()
+            imported.append(
+                {
+                    **row,
+                    "id": str(user.id),
+                    "role": "competitor",
                     "generated_username": username,
                     "generated_password": password,
-                    "alias_id": user.alias_id,
+                    "alias_id": alias_id,
                 }
             )
 

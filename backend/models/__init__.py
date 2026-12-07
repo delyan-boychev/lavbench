@@ -11,7 +11,7 @@ from models.naming import (
     generate_pseudonym,
     is_metric_lower_better,
     metric_direction_from_config,
-    to_base36,
+    random_suffix,
 )
 from models.result_snapshot import ResultSnapshot
 from models.stage import Stage
@@ -48,6 +48,6 @@ __all__ = [
     "is_metric_lower_better",
     "logger",
     "metric_direction_from_config",
-    "to_base36",
+    "random_suffix",
     "uuid7",
 ]

@@ -47,11 +47,13 @@ auth_bp = Blueprint("auth", __name__)
 _DUMMY_PASSWORD_HASH = generate_password_hash("lavbench-timing-equalizer")
 
 
-# Only failed logins count (OWASP, NIST SP 800-63B): a whole school behind one address logs
-# in at once, so successes are never limited per address
-LOGIN_USER_MAX_FAILURES = 5
-LOGIN_USER_FAILURE_WINDOW_SECONDS = 60
-LOGIN_IP_MAX_FAILURES = 100
+# Only failed logins count (OWASP, NIST SP 800-63B), so a whole school behind one address can
+# log in at once. Both locks are checked before the password hash, so a locked login costs no
+# hash; the address limit is sized for a school's NAT address
+LOGIN_USER_MAX_FAILURES = 10
+LOGIN_USER_FAILURE_WINDOW_SECONDS = 600
+LOGIN_USER_LOCK_SECONDS = 300
+LOGIN_IP_MAX_FAILURES = 500
 LOGIN_IP_FAILURE_WINDOW_SECONDS = 600
 
 
@@ -64,6 +66,10 @@ def _verify_password(user: User | None, password: str) -> bool:
 
 def _user_key(username: str) -> str:
     return f"login_failures:user:{username}"
+
+
+def _user_lock_key(username: str) -> str:
+    return f"login_locked:user:{username}"
 
 
 def _ip_key(ip: str) -> str:
@@ -81,7 +87,7 @@ def _seconds_until_unlocked(
 
 
 def _login_locked_for(username: str, ip: str) -> int | None:
-    """Seconds to wait when the username or the address has too many recent failures.
+    """Seconds to wait when the username or the address is locked, None when both are free.
 
     Raises when Redis cannot answer, so the caller refuses instead of skipping the limit.
     """
@@ -92,34 +98,27 @@ def _login_locked_for(username: str, ip: str) -> int | None:
         raise ConnectionError("Redis is unavailable")
     now = time.time()
     pipe = r.pipeline(transaction=False)
-    pipe.zremrangebyscore(_user_key(username), 0, now - LOGIN_USER_FAILURE_WINDOW_SECONDS)
+    pipe.ttl(_user_lock_key(username))
     pipe.zremrangebyscore(_ip_key(ip), 0, now - LOGIN_IP_FAILURE_WINDOW_SECONDS)
-    pipe.zcard(_user_key(username))
     pipe.zcard(_ip_key(ip))
-    _, _, user_failures, ip_failures = pipe.execute()
+    user_wait, _, ip_failures = pipe.execute()
+    waits = [user_wait] if user_wait > 0 else []
     if ip_failures >= LOGIN_IP_MAX_FAILURES:
-        return _seconds_until_unlocked(
-            r,
-            _ip_key(ip),
-            ip_failures,
-            LOGIN_IP_MAX_FAILURES,
-            LOGIN_IP_FAILURE_WINDOW_SECONDS,
-            now,
+        waits.append(
+            _seconds_until_unlocked(
+                r,
+                _ip_key(ip),
+                ip_failures,
+                LOGIN_IP_MAX_FAILURES,
+                LOGIN_IP_FAILURE_WINDOW_SECONDS,
+                now,
+            )
         )
-    if user_failures >= LOGIN_USER_MAX_FAILURES:
-        return _seconds_until_unlocked(
-            r,
-            _user_key(username),
-            user_failures,
-            LOGIN_USER_MAX_FAILURES,
-            LOGIN_USER_FAILURE_WINDOW_SECONDS,
-            now,
-        )
-    return None
+    return max(waits, default=None)
 
 
 def _record_login_failure(username: str, ip: str) -> None:
-    """Count a failed login against the username and the address."""
+    """Count a failed login against the username and the address; the tenth locks the name."""
     from utils.cache_utils import get_coordination_client
 
     r = get_coordination_client()
@@ -127,13 +126,22 @@ def _record_login_failure(username: str, ip: str) -> None:
         return
     now = time.time()
     member = f"{now}:{uuid.uuid4().hex[:8]}"
+    user_key = _user_key(username)
     try:
         pipe = r.pipeline(transaction=False)
-        pipe.zadd(_user_key(username), {member: now})
-        pipe.expire(_user_key(username), LOGIN_USER_FAILURE_WINDOW_SECONDS * 2)
+        pipe.zadd(user_key, {member: now})
+        pipe.zremrangebyscore(user_key, 0, now - LOGIN_USER_FAILURE_WINDOW_SECONDS)
+        pipe.zcard(user_key)
+        pipe.expire(user_key, LOGIN_USER_FAILURE_WINDOW_SECONDS * 2)
         pipe.zadd(_ip_key(ip), {member: now})
         pipe.expire(_ip_key(ip), LOGIN_IP_FAILURE_WINDOW_SECONDS * 2)
-        pipe.execute()
+        user_failures = pipe.execute()[2]
+        if user_failures >= LOGIN_USER_MAX_FAILURES:
+            # The lock starts a new count, so the next lock needs as many failures again
+            pipe = r.pipeline(transaction=False)
+            pipe.set(_user_lock_key(username), "1", ex=LOGIN_USER_LOCK_SECONDS)
+            pipe.delete(user_key)
+            pipe.execute()
     except Exception as e:
         logger.warning("Failed to record login failure for user %s: %s", username, e)
 
@@ -166,8 +174,9 @@ def login(json: LoginSchema) -> FlaskResponse | tuple[FlaskResponse, int]:
     Authenticate a user and receive a session cookie.
     Password must be sent as plaintext; the server hashes it.
     Sets httpOnly cookie `auth_token` on success.
-    Only failures count: 5 per username in 60 seconds or 100 per address in 10 minutes
-    lock that username or address (429 with Retry-After).
+    Only failures count, and a locked login gets 429 with Retry-After before any hash: 10
+    failures for one username from any address in 10 minutes lock it for 5 minutes, and 500
+    from one address in 10 minutes lock the address until they leave the window.
     """
     username = json.username
     password = json.password
