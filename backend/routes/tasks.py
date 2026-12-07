@@ -24,7 +24,6 @@ from werkzeug.utils import secure_filename
 from config import Config
 from models import Challenge, Stage, Submission, Task, db
 from models.submission import (
-    ORIGIN_EMERGENCY_UPLOAD,
     ORIGIN_UPLOAD,
     ORIGIN_WORKSPACE,
     remove_submission_files,
@@ -82,6 +81,7 @@ from services.submission_service import (
     run_cells,
     submission_gate,
     submit_paths,
+    upload_origin,
 )
 from services.submission_status import (
     ACTIVE_STATUSES,
@@ -1111,9 +1111,7 @@ def submit_task(
     task = db.get_or_404(Task, task_id)
     role = request.user["role"]
     env = environment_service.environment_for_task(task)
-    # A competitor's upload in a workspace round is the emergency path
-    in_workspace = role == "competitor" and environment_service.workspaces_on(env)
-    g.submit_origin = ORIGIN_EMERGENCY_UPLOAD if in_workspace else ORIGIN_UPLOAD
+    g.submit_origin = upload_origin(env, role)
     if not task.is_file_mode and UPLOAD_PATH not in submit_paths(task, env, role):
         return err("ERR_EMERGENCY_UPLOAD_DISABLED", 403)
     result = create_submission(
@@ -1242,9 +1240,7 @@ def submit_file(task_id: Any) -> tuple[SubmitResponse, int] | ErrorResult:
     task = db.get_or_404(Task, task_id)
     user_id, role = request.user["user_id"], request.user["role"]
     env = environment_service.environment_for_task(task)
-    # A competitor's upload in a workspace round is the emergency path
-    in_workspace = role == "competitor" and environment_service.workspaces_on(env)
-    g.submit_origin = ORIGIN_EMERGENCY_UPLOAD if in_workspace else ORIGIN_UPLOAD
+    g.submit_origin = upload_origin(env, role)
     if task.is_file_mode and UPLOAD_PATH not in submit_paths(task, env, role):
         return err("ERR_EMERGENCY_UPLOAD_DISABLED", 403)
     blocked = _file_task_gate(task)

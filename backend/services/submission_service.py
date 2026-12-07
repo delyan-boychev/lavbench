@@ -18,7 +18,12 @@ from sqlalchemy import and_, func, or_
 from config import Config
 from models import Challenge, Environment, Stage, Submission, Task, db
 from models.base import new_id
-from models.submission import ORIGINS, remove_stored_files
+from models.submission import (
+    ORIGIN_EMERGENCY_UPLOAD,
+    ORIGIN_UPLOAD,
+    ORIGINS,
+    remove_stored_files,
+)
 from services.contest_rules import CLOSED, FROZEN, NOT_STARTED, is_selectable, window_state
 from services.execution import notebook_runner
 from services.notebook_mode import (
@@ -613,6 +618,14 @@ def submit_paths(task: Task, env: Environment | None, role: str) -> list[str]:
     if role in ("admin", "jury") or task.emergency_upload_enabled:
         return [WORKSPACE_PATH, UPLOAD_PATH]
     return [WORKSPACE_PATH]
+
+
+def upload_origin(env: Environment | None, role: str) -> str:
+    """The origin of an upload: a competitor's in a workspace round is the emergency path."""
+    from services.environment_service import workspaces_on
+
+    in_workspace = role == "competitor" and workspaces_on(env)
+    return ORIGIN_EMERGENCY_UPLOAD if in_workspace else ORIGIN_UPLOAD
 
 
 def clear_emergency_uploads(challenge: Challenge, stage_ids: set[Any], actor_id: Any) -> None:

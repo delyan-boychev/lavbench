@@ -24,7 +24,7 @@ from models import (
 from services import environment_package, file_submission, nanocolab_client
 from services.environment_service import environment_for_task
 from services.notebook_mode import ExecutionEnvironment
-from services.submission_service import submit_paths
+from services.submission_service import submit_paths, upload_origin
 from services.submission_status import INFRA_FAILURE, QUEUED, RUNNING, transition
 from tests.helpers.nanocolab_fake import install
 from tests.helpers.task_files import LABELLED
@@ -1990,6 +1990,15 @@ def test_submit_paths_per_role(notebook_task, environment, db_session):
         for off in (env, None):
             for role in ("competitor", "admin", "jury"):
                 assert submit_paths(notebook_task, off, role) == ["upload"]
+
+
+def test_only_a_competitors_upload_in_a_workspace_round_is_an_emergency(environment):
+    assert upload_origin(environment, "competitor") == "emergency_upload"
+    for role in ("admin", "jury"):
+        assert upload_origin(environment, role) == "upload"
+    environment.enabled = False
+    assert upload_origin(environment, "competitor") == "upload"
+    assert upload_origin(None, "competitor") == "upload"
 
 
 def test_task_payload_carries_the_viewers_submit_paths(client, tokens, csrf_headers, notebook_task):
