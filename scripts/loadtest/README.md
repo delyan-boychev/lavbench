@@ -7,6 +7,7 @@ students' task pages open, plays nanoColab's export API, and checks the pass cri
 | File | What it does |
 |---|---|
 | `fake_nanocolab.py`, `fake.sh` | Fake nanoColab export API on the stack's network: `latest.json` and the run files by `run_id`, with Content-Length and Repr-Digest; latency, 32 export slots (503 `EXPORTS_BUSY`), a 503 window and `ARCHIVE_NOT_READY` switched at run time |
+| `forward.py` | Loopback relay from each stack container's 127.0.0.1:8099 to the fake, since LavBench allows plain http to nanoColab only on a local host; `fake.sh` starts it and puts it back after a container restart |
 | `shared.py` | Paths and the run files, derived from ids, so the generator's commitment and the fake's bytes always agree |
 | `seed.py` | `prepare`: throwaway API key and webhook secret, `.env`; `seed`: one competition, a file task, N students, the published workspaces, the emergency upload, the deadline |
 | `locustfile.py` | The students (one-click, button, upload) and their open task pages, in the deadline shape |
