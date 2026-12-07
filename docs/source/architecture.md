@@ -256,7 +256,8 @@ kernel talks to the driver over Unix sockets (`transport = "ipc"`) in `JUPYTER_R
 (`/tmp/jupyter-runtime`), never over TCP, which the sandbox has no network for anyway. `input()`
 raises `StdinNotImplementedError`, as in any headless run.
 
-- **The cells.** Every submission stores the ticked cells (`code_cells`) and the whole notebook.
+- **The cells.** Every submission stores the ticked cells (`code_cells`; every code cell for a
+  `.submission/` submit) and the whole notebook.
   The run executes exactly the ticked cells, in order, and never the stored notebook, which is kept
   for review; a notebook submission without cells is refused when it is sent
   (`ERR_INVALID_SELECTED_CELLS`). The worker fetches the cells, with the task's folder, from
