@@ -173,20 +173,19 @@ export default function NotebookSubmit({ task, challenge }) {
       </div>
     );
   }
-  if (fileTask) {
-    return <FileSubmit task={task} challenge={challenge} taskRow={taskRow} />;
-  }
-
   const paths = submitPaths(task, taskRow);
   const fromWorkspace = paths.includes('workspace');
   const canUpload = paths.includes('upload');
-  // The same words as "How this stage works", never an empty card
+  // The same words as "How this stage works", never an empty card, for both task modes
   if (!fromWorkspace && !canUpload) {
     return (
       <div className="surface" style={{ padding: '22px 26px' }} data-testid="no-submit-path">
         <Notice tone="warning">{t('challenge.howto.where_none')}</Notice>
       </div>
     );
+  }
+  if (fileTask) {
+    return <FileSubmit task={task} challenge={challenge} taskRow={taskRow} />;
   }
   const busy = parseMutation.isPending || workspaceMutation.isPending || submitMutation.isPending;
   // The Notice in RunsLeft says why; nothing picked now could be sent
