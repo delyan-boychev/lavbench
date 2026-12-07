@@ -73,7 +73,7 @@ Screen readers announce the state when it changes, and the 10-minute and 1-minut
 
 ### How This Stage Works
 
-On your first visit to each stage, the **How this stage works** panel opens above the competition overview. In a stage with workspaces it starts with **How to submit**, four numbered steps: open your workspace, work in `<folder>/solution.ipynb` so that it saves `submission.parquet`, press the green **Run and submit** button in the notebook (see [Run and Submit](#run-and-submit)), then submit on the task in LavBench. It then lists the rules of the stage with the values set for it:
+On your first visit to each stage, the **How this stage works** panel opens above the competition overview. In a stage with workspaces it starts with **How to submit**, four numbered steps: open your workspace, work in `<folder>/solution.ipynb` so that it saves `submission.parquet`, press the green **Run and submit** button in the notebook, which runs it and submits it (see [Run and Submit](#run-and-submit)), and, only if JupyterLab says "Prepared. Submit in LavBench", submit on the task here. It then lists the rules of the stage with the values set for it:
 
 - when the stage opens and ends, and how long the grace period lasts;
 - how many runs you have per task per day, and when the next day's runs start;
@@ -180,11 +180,11 @@ The **Submit Solution** panel sits right under the **Workspace** card, above the
 
 **From your workspace** (see [section 8](#8-your-workspace-nanocolab)):
 
-1. In JupyterLab, press the green **Run and submit: <folder>** button in `solution.ipynb` and wait for **Ready** (see [Run and Submit](#run-and-submit)).
-2. On the task page, click **Review solution.ipynb from your workspace**. The prepared notebook appears read-only, with the time it was prepared ("Prepared 14:05 by Run and submit"): its code cells and their saved outputs, collapsed; click a cell to open it.
+1. In JupyterLab, press the green **Run and submit: <folder>** button in `solution.ipynb` (see [Run and Submit](#run-and-submit)). When JupyterLab says "Submitted (N runs left today)", you are done: the run appears on the **Submissions** page.
+2. Only if JupyterLab says "Prepared. Submit in LavBench": on the task page, click **Review solution.ipynb from your workspace**. The prepared notebook appears read-only, with the time it was prepared ("Prepared 14:05 by Run and submit"): its code cells and their saved outputs, collapsed; click a cell to open it.
 3. Click **Submit this notebook for Evaluation**. Every code cell is sent; markdown cells never are. To leave a cell out, change the notebook and press **Run and submit** again.
 
-If you press **Run and submit** again after reviewing the notebook, the submit is refused with "solution.ipynb changed since you reviewed it; load it again." Click **Load solution.ipynb again**, check it and submit again.
+If you press **Run and submit** again after reviewing the notebook, the submit is refused with "Your prepared files changed since this run. Review them again, or press Run and submit again." Click **Load solution.ipynb again**, check it and submit again. A run is counted once, whichever place you submit it from: submitting it again in LavBench says "This run was already submitted, so no run was used."
 
 **By upload**:
 
@@ -359,7 +359,7 @@ When a stage closes, its state turns to **Results pending** while the jury check
 | "You have used all N runs for this task today. You can submit again from DATE, HH:MM (timezone)." / "... of this task's period ..." | The daily limit of the task, or its limit over a period of hours, is used up. | Wait until the date and time the message gives, in the competition's timezone. |
 | `ERR_TASK_NOT_READY` | The organisers' setup for this task has a recorded problem (for example, its reference solution failed). | Wait; the organisers fix the task and submissions open again. |
 | `ERR_TOO_MANY_ACTIVE_RUNS` | You already have 2 submissions waiting or running. No submission is created and nothing counts toward your limits. | Submit again when one of them finishes. |
-| "solution.ipynb changed since you reviewed it; load it again." | You pressed **Run and submit** again after reviewing the notebook. Nothing is submitted. | Click **Load solution.ipynb again**, check the cells, submit again. |
+| "Your prepared files changed since this run. Review them again, or press Run and submit again." | You pressed **Run and submit** again after reviewing the notebook. Nothing is submitted. | Click **Load solution.ipynb again**, check the cells, submit again. |
 | `ERR_QUEUE_FULL` | Too many evaluations are waiting. | Try again in a few minutes. |
 | `ERR_SERVICE_BUSY` | The server is busy for a moment. Nothing is created. | Try again in a few seconds. |
 | `ERR_STAGE_DEADLINE_PASSED` / `ERR_COMPETITION_ENDED` | The deadline and its grace period are over. | Submissions are closed for this stage or competition. The **Submit Solution** panel says so before you try. |
@@ -419,14 +419,14 @@ LavBench never reads the notebook you are editing. It reads the copy that the gr
 
 1. Open `<folder>/solution.ipynb` and press **Run and submit: <folder>**.
 2. The button saves the notebook, restarts the kernel and runs every cell from the top, as the graded run does.
-3. If every cell succeeds and the notebook wrote `submission.parquet` in this run, the button copies `solution.ipynb` and `submission.parquet` into the hidden folder `<folder>/.submission/` and shows **Ready**.
-4. Back on the task page in LavBench, submit as below.
+3. If every cell succeeds and the notebook wrote `submission.parquet` in this run, the button copies `solution.ipynb` and `submission.parquet` into the hidden folder `<folder>/.submission/` and submits them to LavBench. JupyterLab shows "Submitted (N runs left today)", or LavBench's reason for a refusal; your score appears in LavBench.
+4. If JupyterLab says "Prepared. Submit in LavBench", it could not reach LavBench: submit on the task page in LavBench as below. The same run never counts twice.
 
 A run that fails, that you stop or that loses its kernel changes nothing: the files of the last successful run stay in `.submission/`. Do not edit `.submission/` by hand: LavBench checks that its notebook and its Parquet come from the same run and otherwise refuses them, without using a run.
 
 How you submit depends on the task:
 
-- **Notebook task** (the task page shows **Review solution.ipynb from your workspace**): press **Run and submit** in JupyterLab, then on the task page click that button, check the prepared notebook and click **Submit this notebook for Evaluation**, as in [section 4](#4-notebook-submission-workflow-and-ast-rule-checks). An upload appears only while the organisers allow an emergency upload.
+- **Notebook task** (the task page shows **Review solution.ipynb from your workspace**): if JupyterLab says "Prepared. Submit in LavBench", click that button on the task page, check the prepared notebook and click **Submit this notebook for Evaluation**, as in [section 4](#4-notebook-submission-workflow-and-ast-rule-checks). An upload appears only while the organisers allow an emergency upload.
 - **File task** (the task page shows **Submit from workspace**): see [section 9](#9-file-tasks-submitting-from-the-workspace).
 
 ---
@@ -438,8 +438,8 @@ In a file task your notebook runs in your workspace, not on LavBench. You submit
 ### Step by Step
 
 1. On the task page, click **Open workspace** on the **Workspace** card.
-2. In JupyterLab, open `solution.ipynb` in the task folder and write your solution so that it saves `submission.parquet` next to the notebook. Then press **Run and submit: <folder>** and wait for **Ready**.
-3. Back on the LavBench tab, click **Submit from workspace** under **Submit Solution**. LavBench reads both files from your workspace; this takes a few seconds ("Reading your workspace...").
+2. In JupyterLab, open `solution.ipynb` in the task folder and write your solution so that it saves `submission.parquet` next to the notebook. Then press **Run and submit: <folder>**. When JupyterLab says "Submitted (N runs left today)", go to step 4.
+3. Only if JupyterLab says "Prepared. Submit in LavBench": back on the LavBench tab, click **Submit from workspace** under **Submit Solution**. LavBench reads both files from your workspace; this takes a few seconds ("Reading your workspace...").
 4. The **Submissions** page opens on your new submission. **Submitted files** is your receipt: the time, the size of `submission.parquet` and when **Run and submit** prepared the files. Below it, **Submitted Code** lists the prepared notebook's code cells; open a cell to see its saved output. The status moves from **Queued** to **Completed** with a score.
 
 ### When Submit Does Not Work
