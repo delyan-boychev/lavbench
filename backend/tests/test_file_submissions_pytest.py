@@ -847,7 +847,7 @@ def test_a_chunked_upload_past_the_body_limit_names_the_file_limit(
     client, tokens, csrf_headers, file_task, monkeypatch, enqueued
 ):
     monkeypatch.setattr(Config, "NANOCOLAB_EXPORT_MAX_BYTES", 64)
-    monkeypatch.setattr("app.MULTIPART_FRAMING_BYTES", 32)
+    monkeypatch.setattr(Config, "MULTIPART_FRAMING_BYTES", 32)
     body, boundary = _multipart({"submission": b"x" * 400, "notebook": NOTEBOOK})
     # No Content-Length: Werkzeug stops the body while the form is parsed
     response = client.post(

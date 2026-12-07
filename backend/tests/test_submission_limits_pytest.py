@@ -44,7 +44,7 @@ def test_file_submission_body_is_bounded_by_the_export_limit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(Config, "NANOCOLAB_EXPORT_MAX_BYTES", 16)
-    monkeypatch.setattr("app.MULTIPART_FRAMING_BYTES", 32)
+    monkeypatch.setattr(Config, "MULTIPART_FRAMING_BYTES", 32)
 
     response = client.post(
         "/api/tasks/00000000-0000-0000-0000-000000000001/submit-file",
