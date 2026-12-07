@@ -163,7 +163,8 @@ def seed(args: argparse.Namespace) -> None:
         {
             "title": f"Load test {stamp}",
             "description": "Submit load test (scripts/loadtest).",
-            "start_time": ui_seed.iso(-dt.timedelta(hours=1)),
+            # Not started yet: the times stay movable until the start (window_change_blocked)
+            "start_time": ui_seed.iso(dt.timedelta(hours=1)),
             "end_time": ui_seed.iso(dt.timedelta(days=1)),
             "timezone": "Europe/Sofia",
             "max_eval_requests": args.daily_limit,
@@ -192,12 +193,16 @@ def seed(args: argparse.Namespace) -> None:
     tid = task["id"]
     students = import_students(api, cid, args.students)
     ui_seed.wait_for_baseline(api, tid)
-    # Moved before the environment is published, which locks the competition's times
-    deadline = dt.datetime.now(dt.UTC).replace(microsecond=0) + dt.timedelta(
-        minutes=args.deadline_minutes
-    )
+    # Both times in one move, before the start and the publish lock them
+    now = dt.datetime.now(dt.UTC).replace(microsecond=0)
+    deadline = now + dt.timedelta(minutes=args.deadline_minutes)
     code, data = api.send(
-        "PUT", f"/api/challenges/{cid}", {"end_time": deadline.strftime("%Y-%m-%dT%H:%M:%SZ")}
+        "PUT",
+        f"/api/challenges/{cid}",
+        {
+            "start_time": (now - dt.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "end_time": deadline.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        },
     )
     if code != 200:
         raise SystemExit(f"deadline move failed: HTTP {code} {data}")
