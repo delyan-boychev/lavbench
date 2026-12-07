@@ -624,7 +624,6 @@
       "where_file_workspace": "Run your notebook in your workspace, then submit the submission.parquet it wrote and solution.ipynb from the task folder.",
       "where_file_upload": "Upload the submission.parquet your notebook wrote, together with solution.ipynb.",
       "where_file_workspace_and_upload": "Submit submission.parquet and solution.ipynb from your workspace; the organisers also allow an emergency upload.",
-      "where_none": "This task offers no way to submit right now. Ask the organisers.",
       "failed": "Failed and stopped runs count toward your limits; runs the platform fails do not.",
       "counted": "Your final submission counts; without one, your best public score counts. You can choose it until {{count}} minutes after {{time}}, when the grace period ends, or after your last run finishes, whichever is later.",
       "counted_one": "Your final submission counts; without one, your best public score counts. You can choose it until {{count}} minute after {{time}}, when the grace period ends, or after your last run finishes, whichever is later.",

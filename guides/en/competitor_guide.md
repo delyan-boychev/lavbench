@@ -79,7 +79,7 @@ On your first visit to each stage, the **How this stage works** panel opens abov
 - how many runs you have per task per day, and when the next day's runs start;
 - the task's own limit over a period of hours, if it has one;
 - how many of your runs can wait or run at the same time;
-- where you submit from (your workspace, an upload, or both) and what you send: code cells in a notebook task, `submission.parquet` with `solution.ipynb` in a file task. If a task says "This task offers no way to submit right now. Ask the organisers.", neither is open for it at the moment: ask the organisers;
+- where you submit from (your workspace, an upload, or both) and what you send: code cells in a notebook task, `submission.parquet` with `solution.ipynb` in a file task;
 - which runs count toward your limits, which submission counts for your result, and how ties are ranked;
 - when results appear.
 

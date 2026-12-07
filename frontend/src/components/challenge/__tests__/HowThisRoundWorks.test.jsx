@@ -140,12 +140,6 @@ describe('HowThisRoundWorks', () => {
     expect(screen.getByText(/Upload your notebook, choose its code cells/)).toBeVisible();
   });
 
-  it('says when a task offers no way to submit instead of describing the upload', () => {
-    renderPanel({ taskRow: { ...taskRow, submit_paths: [] } });
-    expect(screen.getByText(/offers no way to submit right now/)).toBeInTheDocument();
-    expect(screen.queryByText(/Upload your notebook/)).not.toBeInTheDocument();
-  });
-
   it('tells a file task to submit its Parquet, not to pick cells', () => {
     renderPanel({ task: { ...task, evaluation_mode: 'file' } });
     expect(screen.getByText(/submit the submission.parquet it wrote/)).toBeVisible();
