@@ -24,6 +24,13 @@ import { submitPaths, submittedToastKey } from '../../utils/submitPaths';
 // Large notebooks start collapsed so uploading does not syntax-highlight every cell at once
 const COLLAPSE_THRESHOLD = 20;
 const OPEN_STATES = new Set(['open', 'grace']);
+const HEADING_STYLE = {
+  fontSize: '0.8rem',
+  fontWeight: 700,
+  color: 'var(--text-secondary)',
+  textTransform: 'uppercase',
+  letterSpacing: '0.05em',
+};
 
 const codeCellIds = (cells) => cells.filter((c) => c.type === 'code').map((c) => c.id);
 
@@ -293,15 +300,7 @@ export default function NotebookSubmit({ task, challenge }) {
 
       {prepared && (
         <div data-testid="prepared-notebook">
-          <h4
-            style={{
-              fontSize: '0.8rem',
-              fontWeight: 700,
-              color: 'var(--text-secondary)',
-              textTransform: 'uppercase',
-              letterSpacing: '0.05em',
-            }}
-          >
+          <h4 style={HEADING_STYLE}>
             {t('challenge.notebook.prepared_title', { count: codeCount })}
           </h4>
           {notebook.preparedAt && (
@@ -323,15 +322,7 @@ export default function NotebookSubmit({ task, challenge }) {
       {notebook && !prepared && (
         <div>
           <div className="flex flex-wrap justify-between items-center gap-2 mb-2.5">
-            <h4
-              style={{
-                fontSize: '0.8rem',
-                fontWeight: 700,
-                color: 'var(--text-secondary)',
-                textTransform: 'uppercase',
-                letterSpacing: '0.05em',
-              }}
-            >
+            <h4 style={HEADING_STYLE}>
               {t('challenge.select_cells_count', { selected: selectedIds.size, total: codeCount })}
             </h4>
             <div className="flex gap-2">

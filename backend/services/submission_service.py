@@ -137,13 +137,18 @@ def file_precheck(
 ) -> tuple[Response, int] | None:
     """Quota, active-run and duplicate checks from a file's hash, before it is fetched.
 
-    ``create_submission`` repeats them under the submit lock and stays the final authority.
+    Ends the transaction, since the fetch and the Parquet check are slow. ``create_submission``
+    repeats the checks under the submit lock and stays the final authority.
     """
     from services.file_submission import is_duplicate
 
-    if is_duplicate(user_id, task, sha256):
-        return err("ERR_SUBMISSION_DUPLICATE", 409)
-    return _check_quotas(user_id, user_role, task, challenge)
+    refused = (
+        err("ERR_SUBMISSION_DUPLICATE", 409)
+        if is_duplicate(user_id, task, sha256)
+        else _check_quotas(user_id, user_role, task, challenge)
+    )
+    db.session.commit()
+    return refused
 
 
 def quota_counted(query: Any) -> Any:

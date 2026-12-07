@@ -320,7 +320,8 @@
     "ERR_BASELINE_SUBMISSION_MISMATCH": "The stored baseline_submission.parquet does not match the new labels.parquet: {{reason}} Upload a matching baseline.",
     "ERR_TASK_SCORING_LOCKED": "Scoring cannot change after competitors have submitted. {{reason}}",
     "ERR_WORKSPACE_NOTEBOOK_CHANGED": "Your prepared files changed since this run. Review them again, or press Run and submit again.",
-    "ERR_WORKSPACE_TASK_UNKNOWN": "This folder is not a task of your competition.",
+    "ERR_WORKSPACE_TASK_UNKNOWN": "This folder is not a task of your competition in this workspace.",
+    "ERR_NOTEBOOK_NO_CODE": "solution.ipynb has no code cells to submit.",
     "ERR_NANOCOLAB_SIGNATURE_INVALID": "The request is not signed by nanoColab, or too old.",
     "ERR_SUBMISSION_NOT_PREPARED": "Your prepared files changed or were not made by the Run and submit button. Press it again, then Submit.",
     "ERR_EMERGENCY_NOT_APPLICABLE": "Emergency upload does not apply to this task: it has no workspace to fall back from."

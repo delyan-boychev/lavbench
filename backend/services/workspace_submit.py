@@ -7,83 +7,38 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
-from flask import Response
 from pydantic import ValidationError
 
 from models import Submission, Task, User, db
-from models.environment import Workspace
 from models.submission import ORIGIN_WORKSPACE
+from schemas import schema_error
 from schemas.submission import SelectedCellsSchema
 from services import environment_service
 from services.environment_package import SOLUTION_NOTEBOOK, SUBMISSION_PARQUET
 from services.file_submission import (
-    ParquetRules,
+    SUBMIT_LOCK_TTL,
     Prepared,
     SubmissionFiles,
-    check_submission_parquet,
+    busy_lock,
     incoming_dir,
     parquet_rules,
+    parsed_notebook,
     prepared_by_run,
-    read_notebook,
+    submit_files,
+    submit_lock,
 )
 from services.submission_service import (
     create_submission,
     file_precheck,
+    quota_counted,
     runs_left,
     submission_gate,
 )
 from services.submission_status import INFRA_FAILURE
 from utils.cache_utils import LockUnavailableError, renewing_lock
 from utils.dates import iso_z, utcnow
-from utils.error_utils import err, service_busy, with_retry_after
+from utils.error_utils import ErrorResult, err, service_busy
 from utils.ipynb import notebook_cells, preview_cells
-
-ErrorResult = tuple[Response, int]
-
-# Renewed while the request works, so a crashed worker frees it within a minute
-SUBMIT_LOCK_TTL = 60
-SUBMIT_RETRY_SECONDS = 10
-
-
-def submit_lock(user_id: Any, task: Task) -> str:
-    """One submit at a time per user and task, so a run is checked and stored once."""
-    return f"submit:user_{user_id}:task_{task.id}"
-
-
-def busy_lock() -> ErrorResult:
-    return with_retry_after(err("ERR_SUBMIT_LOCKED", 429), SUBMIT_RETRY_SECONDS)
-
-
-def precheck(task: Task, user_id: Any, role: str, sha256: str) -> ErrorResult | None:
-    """Quota and duplicate from the hash, then end the transaction before the slow steps."""
-    refused = file_precheck(task, task.challenge, user_id, role, sha256)
-    db.session.commit()
-    return refused
-
-
-def parsed_notebook(path: str) -> dict[str, Any] | ErrorResult:
-    problem, notebook = read_notebook(path)
-    if notebook is None:
-        return err("ERR_PARSING_FAILED", 400, message=f"Invalid notebook file: {problem}")
-    return notebook
-
-
-def submit_files(
-    task: Task,
-    user_id: Any,
-    role: str,
-    files: SubmissionFiles,
-    rules: ParquetRules,
-    origin: str,
-    run_id: str | None = None,
-) -> Submission | ErrorResult:
-    """Check the Parquet with no transaction open, then queue through the one submission path."""
-    invalid = check_submission_parquet(files.artifact_path, rules)
-    if invalid:
-        return invalid
-    return create_submission(
-        task, task.challenge, user_id, role, [], files=files, origin=origin, run_id=run_id
-    )
 
 
 @dataclass(frozen=True)
@@ -126,17 +81,33 @@ class Submitted:
     replayed: bool
 
 
-def _earlier(user_id: Any, task: Task, run_id: str) -> Submitted | None:
-    """The submission this run already made; a platform failure frees the run for a new try."""
-    row: Submission | None = Submission.query.filter_by(
-        user_id=user_id, task_id=task.id, workspace_run_id=run_id
+def _accepted(user_id: Any, task: Task, run_id: str) -> Submission | None:
+    """The submission this run made, unless the platform failed it."""
+    row: Submission | None = quota_counted(
+        Submission.query.filter_by(user_id=user_id, task_id=task.id, workspace_run_id=run_id)
     ).first()
-    if row is not None and row.detailed_status == INFRA_FAILURE:
-        row.workspace_run_id = None
-        row = None
-    # No transaction stays open into the slow export and check
+    return row
+
+
+def _free_failed_run(user_id: Any, task: Task, run_id: str) -> None:
+    """A platform failure gives its run back for a new try; ends the transaction."""
+    Submission.query.filter_by(
+        user_id=user_id, task_id=task.id, workspace_run_id=run_id, detailed_status=INFRA_FAILURE
+    ).update({"workspace_run_id": None})
     db.session.commit()
-    return Submitted(row, replayed=True) if row is not None else None
+
+
+def _one_click_of(user_id: Any, task: Task, sha256: str) -> Submission | None:
+    """The run JupyterLab already submitted with this Parquet."""
+    row: Submission | None = quota_counted(
+        Submission.query.filter(
+            Submission.user_id == user_id,
+            Submission.task_id == task.id,
+            Submission.artifact_sha256 == sha256,
+            Submission.workspace_run_id.is_not(None),
+        )
+    ).first()
+    return row
 
 
 def _submit_notebook_task(
@@ -149,10 +120,14 @@ def _submit_notebook_task(
     if not isinstance(loaded, WorkspaceNotebook):
         return loaded
     chosen = [cell for cell in notebook_cells(loaded.notebook) if cell["type"] == "code"]
+    if not chosen:
+        return err("ERR_NOTEBOOK_NO_CODE", 422)
     try:
         cells = SelectedCellsSchema(selected_cells=chosen).selected_cells
-    except ValidationError:
-        return err("ERR_INVALID_SELECTED_CELLS", 400)
+    except ValidationError as exc:
+        # Too many cells or characters: the limit in words JupyterLab can show as they are
+        problem = schema_error(exc)
+        return err("ERR_PAYLOAD_TOO_LARGE", 413, message=problem.message if problem else None)
     result = create_submission(
         task, task.challenge, user_id, role, cells, origin=ORIGIN_WORKSPACE, run_id=run_id
     )
@@ -170,7 +145,12 @@ def _submit_file_task(
     metas = environment_service.export_describe(source, [SUBMISSION_PARQUET, SOLUTION_NOTEBOOK])
     if not isinstance(metas, list):
         return metas
-    refused = precheck(task, user_id, role, metas[0].sha256)
+    # LavBench's button names no run: a Parquet JupyterLab already submitted is that run
+    clicked = _one_click_of(user_id, task, metas[0].sha256) if run_id is None else None
+    if clicked is not None:
+        db.session.commit()
+        return Submitted(clicked, replayed=True)
+    refused = file_precheck(task, task.challenge, user_id, role, metas[0].sha256)
     if refused:
         return refused
     directory = incoming_dir()
@@ -186,10 +166,8 @@ def _submit_file_task(
         prepared = prepared_by_run(parsed, parquet.sha256, run_id)
         if not isinstance(prepared, Prepared):
             return prepared
-        # LavBench's button names no run: the exported one is the key
-        earlier = _earlier(user_id, task, prepared.run_id) if run_id is None else None
-        if earlier is not None:
-            return earlier
+        # Frees the exported run if a platform failure still holds it
+        _free_failed_run(user_id, task, prepared.run_id)
         files = SubmissionFiles(
             artifact_path=parquet.path,
             artifact_sha256=parquet.sha256,
@@ -218,6 +196,10 @@ def submit_from_workspace(
     task: Task, user_id: Any, role: str, run_id: str | None
 ) -> Submitted | ErrorResult:
     """Submit the task folder's prepared files once per run: a repeated run is replayed."""
+    # A resend of an accepted run gets its answer even after the window closed
+    accepted = _accepted(user_id, task, run_id) if run_id is not None else None
+    if accepted is not None:
+        return Submitted(accepted, replayed=True)
     blocked = submission_gate(task, task.challenge, user_id, role)
     if blocked:
         return blocked
@@ -225,10 +207,12 @@ def submit_from_workspace(
         with renewing_lock(submit_lock(user_id, task), ttl=SUBMIT_LOCK_TTL, strict=True) as got:
             if not got:
                 return busy_lock()
-            # A retry of a known run is answered before any export
-            earlier = _earlier(user_id, task, run_id) if run_id is not None else None
-            if earlier is not None:
-                return earlier
+            if run_id is not None:
+                _free_failed_run(user_id, task, run_id)
+                # A resend that raced the first one past the check above finds it stored now
+                accepted = _accepted(user_id, task, run_id)
+                if accepted is not None:
+                    return Submitted(accepted, replayed=True)
             submit = _submit_file_task if task.is_file_mode else _submit_notebook_task
             return submit(task, user_id, role, run_id)
     except LockUnavailableError:
@@ -237,8 +221,8 @@ def submit_from_workspace(
 
 def answer(
     submitted: Submitted, task: Task, user_id: Any, role: str
-) -> tuple[dict[str, Any], dict[str, str]]:
-    """The body and headers both submit routes send: the run, its queue and the runs left."""
+) -> tuple[dict[str, Any], int, dict[str, str]]:
+    """The body, status and headers both submit routes send: a replay is 200, a new run 202."""
     if submitted.replayed:
         message = "This run was already submitted."
     elif task.is_file_mode:
@@ -254,7 +238,9 @@ def answer(
         "runs_limit": left.limit if left else None,
         "resets_at": iso_z(left.resets_at) if left else None,
     }
-    return body, ({"Idempotent-Replayed": "true"} if submitted.replayed else {})
+    if submitted.replayed:
+        return body, 200, {"Idempotent-Replayed": "true"}
+    return body, 202, {}
 
 
 @dataclass(frozen=True)
@@ -284,10 +270,9 @@ def resolve(
     # Staff never submit from a student's workspace; nanoColab turns the button off for them
     if user.role != "competitor":
         return err("ERR_ACCESS_DENIED", 403)
-    env = environment_service.environment_for_task(task)
-    row: Workspace | None = (
-        Workspace.query.filter_by(environment_id=env.id, user_id=user.id).first() if env else None
-    )
-    if row is None or row.workspace_id != workspace_id:
-        return err("ERR_WORKSPACE_EXPORT_UNAVAILABLE", 409)
+    source = environment_service.workspace_source(task, user.id)
+    if not isinstance(source, environment_service.WorkspaceSource):
+        return source
+    if source.workspace_id != workspace_id:
+        return err("ERR_WORKSPACE_TASK_UNKNOWN", 404)
     return Student(task, user)

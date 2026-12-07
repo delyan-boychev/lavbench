@@ -16,14 +16,17 @@ from schemas.responses import ErrorResponse, SubmitResponse
 from schemas.submission import WorkspaceSubmissionSchema
 from services import workspace_submit
 from utils.auth_utils import rate_limit
-from utils.error_utils import err
+from utils.error_utils import ErrorResult, err, with_retry_after
 from utils.request_helpers import logs_refusals
 from utils.spec import api
 from utils.webhook_signature import read_secrets, verified
 
 nanocolab_hooks_bp = Blueprint("nanocolab_hooks", __name__)
 
-ErrorResult = tuple[Any, int]
+# The body is a handful of ids; app.py refuses a larger one before it is read
+MAX_BODY_BYTES = 4096
+# A missing secret is the operator's to fix; JupyterLab falls back to LavBench's button meanwhile
+UNCONFIGURED_RETRY_SECONDS = 60
 
 
 def signed_by_nanocolab(view: Callable[..., Any]) -> Callable[..., Any]:
@@ -31,9 +34,11 @@ def signed_by_nanocolab(view: Callable[..., Any]) -> Callable[..., Any]:
 
     @wraps(view)
     def wrapper(*args: Any, **kwargs: Any) -> Any:
-        if not Config.NANOCOLAB_WEBHOOK_SECRET_FILE:
-            return err("ERR_NANOCOLAB_DISABLED", 404)
         secrets = read_secrets(Config.NANOCOLAB_WEBHOOK_SECRET_FILE)
+        if not secrets:
+            return with_retry_after(
+                err("ERR_NANOCOLAB_UNAVAILABLE", 503), UNCONFIGURED_RETRY_SECONDS
+            )
         if not verified(secrets, request.headers, request.get_data(), time.time()):
             return err("ERR_NANOCOLAB_SIGNATURE_INVALID", 401)
         return view(*args, **kwargs)
@@ -54,6 +59,7 @@ def _signed_student() -> str:
 @api.validate(
     json=WorkspaceSubmissionSchema,
     resp=Response(
+        HTTP_200=SubmitResponse,
         HTTP_202=SubmitResponse,
         **{
             f"HTTP_{code}": ErrorResponse
@@ -78,5 +84,5 @@ def workspace_submission(
     result = workspace_submit.submit_from_workspace(task, user.id, user.role, json.run_id)
     if isinstance(result, tuple):
         return result
-    body, headers = workspace_submit.answer(result, task, user.id, user.role)
-    return SubmitResponse(**body), 202, headers
+    body, status, headers = workspace_submit.answer(result, task, user.id, user.role)
+    return SubmitResponse(**body), status, headers

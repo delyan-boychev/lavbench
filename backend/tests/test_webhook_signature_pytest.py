@@ -2,6 +2,7 @@
 
 import pytest
 
+from utils import webhook_signature
 from utils.webhook_signature import TOLERANCE_SECONDS, read_secrets, signature, verified
 
 # The test vector of the Standard Webhooks spec and its reference libraries
@@ -47,7 +48,9 @@ def test_a_missing_header_is_refused(missing):
     assert not verified([SECRET], headers, BODY, TIMESTAMP)
 
 
-@pytest.mark.parametrize("timestamp", ["soon", "\uff11\uff16\uff11\uff14", "-1614265330"])
+@pytest.mark.parametrize(
+    "timestamp", ["soon", "\uff11\uff16\uff11\uff14", "-1614265330", "1" * 5000]
+)
 def test_a_timestamp_that_is_not_ascii_seconds_is_refused(timestamp):
     headers = {**_headers(), "webhook-timestamp": timestamp}
     assert not verified([SECRET], headers, BODY, TIMESTAMP)
@@ -58,3 +61,10 @@ def test_the_secret_file_holds_one_secret_per_line(tmp_path):
     path.write_text(f"{SECRET}\n\nnot-a-secret\nwhsec_!!!\n{OTHER}\n")
     assert read_secrets(str(path)) == [SECRET, OTHER]
     assert read_secrets(str(tmp_path / "missing")) == []
+
+
+def test_a_broken_secret_file_is_logged_once_a_minute(tmp_path, monkeypatch, caplog):
+    monkeypatch.setitem(webhook_signature._last_logged, "at", -float("inf"))
+    for _ in range(3):
+        assert read_secrets(str(tmp_path / "missing")) == []
+    assert len(caplog.records) == 1

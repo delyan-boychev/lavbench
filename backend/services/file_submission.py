@@ -15,14 +15,12 @@ import threading
 from dataclasses import dataclass, field
 from typing import Any
 
-from flask import Response
-
 from config import Config
 from models import Submission, Task, db
 from models.submission import SUBMISSION_FILES_DIR, submission_files_dir
 from services.environment_package import SOLUTION_NOTEBOOK, SUBMISSION_PARQUET
 from services.evaluator_script import evaluator_submission_columns
-from utils.error_utils import err, with_retry_after
+from utils.error_utils import ErrorResult, err, with_retry_after
 from utils.files import (
     BASELINE_SUBMISSION_FILE,
     LABELS_FILE,
@@ -34,8 +32,6 @@ from utils.limited_process import Sandbox, run_limited
 from utils.threadpool import run_blocking
 
 logger = logging.getLogger(__name__)
-
-ErrorResult = tuple[Response, int]
 
 
 @dataclass
@@ -518,6 +514,13 @@ def check_baseline_file(path: str | None, rules: ParquetRules) -> ErrorResult | 
     )
 
 
+def parsed_notebook(path: str) -> dict[str, Any] | ErrorResult:
+    problem, notebook = read_notebook(path)
+    if notebook is None:
+        return err("ERR_PARSING_FAILED", 400, message=f"Invalid notebook file: {problem}")
+    return notebook
+
+
 def read_notebook(path: str) -> tuple[str | None, dict[str, Any] | None]:
     """Parse a notebook off the gevent hub: the problem, or the notebook."""
     from services.file_validation import validate_notebook_content
@@ -577,3 +580,37 @@ def is_duplicate(user_id: Any, task: Task, sha256: str) -> bool:
         )
     )
     return bool(query.first() is not None)
+
+
+# Renewed while the request works, so a crashed worker frees it within a minute
+SUBMIT_LOCK_TTL = 60
+SUBMIT_RETRY_SECONDS = 10
+
+
+def submit_lock(user_id: Any, task: Task) -> str:
+    """One submit at a time per user and task, so a file or a run is checked and stored once."""
+    return f"submit:user_{user_id}:task_{task.id}"
+
+
+def busy_lock() -> ErrorResult:
+    return with_retry_after(err("ERR_SUBMIT_LOCKED", 429), SUBMIT_RETRY_SECONDS)
+
+
+def submit_files(
+    task: Task,
+    user_id: Any,
+    role: str,
+    files: SubmissionFiles,
+    rules: ParquetRules,
+    origin: str,
+    run_id: str | None = None,
+) -> Submission | ErrorResult:
+    """Check the Parquet with no transaction open, then queue through the one submission path."""
+    from services.submission_service import create_submission
+
+    invalid = check_submission_parquet(files.artifact_path, rules)
+    if invalid:
+        return invalid
+    return create_submission(
+        task, task.challenge, user_id, role, [], files=files, origin=origin, run_id=run_id
+    )

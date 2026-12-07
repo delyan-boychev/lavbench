@@ -498,7 +498,7 @@ def test_oversized_parquet_is_refused_from_its_footer(
         ("failed", "failed", False),
     ],
 )
-def test_a_duplicate_parquet_is_refused_unless_the_first_failed_on_the_platform(
+def test_a_second_press_replays_the_run_unless_it_failed_on_the_platform(
     client,
     tokens,
     csrf_headers,
@@ -521,8 +521,8 @@ def test_a_duplicate_parquet_is_refused_unless_the_first_failed_on_the_platform(
         assert second.status_code == 202, second.get_json()
         assert Submission.query.count() == 2
     else:
-        assert second.status_code == 409
-        assert second.get_json()["code"] == "ERR_SUBMISSION_DUPLICATE"
+        assert (second.status_code, second.headers["Idempotent-Replayed"]) == (200, "true")
+        assert second.get_json()["submission_id"] == str(row.id)
         assert Submission.query.count() == 1
 
 
@@ -1027,10 +1027,13 @@ def test_every_route_states_its_origin(
 
 
 def test_a_duplicate_is_refused_from_metadata_before_any_content_moves(
-    client, tokens, csrf_headers, file_task, workspace, fake, enqueued
+    client, tokens, csrf_headers, file_task, workspace, fake, enqueued, db_session
 ):
     headers = _student(tokens, csrf_headers)
     assert _submit(client, headers, file_task).status_code == 202
+    # The same Parquet sent another way, as by the emergency upload, which has no run
+    Submission.query.one().workspace_run_id = None
+    db_session.commit()
     fake.export_requests.clear()
     fake.calls.clear()
     second = _submit(client, headers, file_task)
@@ -1678,7 +1681,19 @@ def test_a_prepared_notebook_without_code_is_refused(
     url = f"/api/tasks/{notebook_task.id}/submit-workspace"
     body = {"run_id": RUN_ID}
     response = _post(client, csrf_headers(tokens.competitor), url, body)
-    assert response.get_json()["code"] == "ERR_INVALID_SELECTED_CELLS"
+    assert (response.status_code, response.get_json()["code"]) == (422, "ERR_NOTEBOOK_NO_CODE")
+
+
+def test_a_notebook_over_the_cell_limit_names_the_limit(
+    client, tokens, csrf_headers, notebook_task, enqueued, monkeypatch
+):
+    # The prepared notebook has three code cells
+    monkeypatch.setattr(Config, "MAX_SELECTED_CELLS", 2)
+    url = f"/api/tasks/{notebook_task.id}/submit-workspace"
+    response = _post(client, csrf_headers(tokens.competitor), url, {"run_id": RUN_ID})
+    body = response.get_json()
+    assert (response.status_code, body["code"]) == (413, "ERR_PAYLOAD_TOO_LARGE")
+    assert body["error"] == "A submission may contain at most 2 cells."
 
 
 def test_the_window_gate_still_applies(
@@ -1816,7 +1831,7 @@ def test_a_repeated_run_is_replayed_without_a_second_run(
 ):
     first = _call(client, _body(file_task, sample_competitor)).get_json()
     again = _call(client, _body(file_task, sample_competitor))
-    assert again.status_code == 202
+    assert again.status_code == 200
     assert again.headers["Idempotent-Replayed"] == "true"
     assert again.get_json()["submission_id"] == first["submission_id"]
     assert Submission.query.count() == 1
@@ -1842,10 +1857,40 @@ def test_lavbench_button_replays_a_run_jupyterlab_submitted(
         headers=csrf_headers(tokens.competitor),
         json={"run_id": RUN_ID},
     )
-    assert button.status_code == 202
+    assert button.status_code == 200
     assert button.headers["Idempotent-Replayed"] == "true"
     assert button.get_json()["submission_id"] == first.get_json()["submission_id"]
     assert Submission.query.count() == 1
+
+
+def test_lavbench_button_replays_a_file_run_jupyterlab_submitted(
+    client, tokens, csrf_headers, file_task, workspace, enqueued, secret_file, sample_competitor
+):
+    first = _call(client, _body(file_task, sample_competitor))
+    assert first.status_code == 202, first.get_json()
+    button = _submit(client, _student(tokens, csrf_headers), file_task)
+    assert button.status_code == 200, button.get_json()
+    assert button.headers["Idempotent-Replayed"] == "true"
+    assert button.get_json()["submission_id"] == first.get_json()["submission_id"]
+    assert Submission.query.count() == 1
+
+
+def test_an_accepted_run_is_replayed_after_the_window_closed(
+    client,
+    file_task,
+    workspace,
+    enqueued,
+    secret_file,
+    sample_competitor,
+    sample_challenge,
+    db_session,
+):
+    first = _call(client, _body(file_task, sample_competitor)).get_json()
+    sample_challenge.end_time = utcnow() - timedelta(hours=1)
+    db_session.commit()
+    again = _call(client, _body(file_task, sample_competitor))
+    assert again.status_code == 200, again.get_json()
+    assert again.get_json()["submission_id"] == first["submission_id"]
 
 
 def test_a_file_run_submitted_from_lavbench_is_not_counted_again(
@@ -1857,7 +1902,7 @@ def test_a_file_run_submitted_from_lavbench_is_not_counted_again(
     assert button.status_code == 202
     assert Submission.query.one().workspace_run_id == RUN_ID
     again = _call(client, _body(file_task, sample_competitor))
-    assert again.headers["Idempotent-Replayed"] == "true"
+    assert (again.status_code, again.headers["Idempotent-Replayed"]) == (200, "true")
     assert Submission.query.count() == 1
 
 
@@ -1903,12 +1948,29 @@ def test_the_second_secret_of_a_rotation_is_accepted(
     assert _call(client, _body(file_task, sample_competitor)).status_code == 202
 
 
-def test_without_a_secret_the_call_is_off(
-    client, file_task, workspace, monkeypatch, sample_competitor
+@pytest.mark.parametrize("setting", ["unset", "missing", "no-secret"])
+def test_an_unconfigured_receiver_asks_to_retry(
+    client, file_task, workspace, monkeypatch, tmp_path, sample_competitor, setting
 ):
-    monkeypatch.setattr(Config, "NANOCOLAB_WEBHOOK_SECRET_FILE", "")
+    # A 503, not a 4xx, so JupyterLab sends the student to LavBench's button
+    path = tmp_path / "webhook_secret"
+    if setting == "no-secret":
+        path.write_text("not-a-secret\n")
+    monkeypatch.setattr(
+        Config, "NANOCOLAB_WEBHOOK_SECRET_FILE", "" if setting == "unset" else str(path)
+    )
     response = _call(client, _body(file_task, sample_competitor))
-    assert (response.status_code, response.get_json()["code"]) == (404, "ERR_NANOCOLAB_DISABLED")
+    assert (response.status_code, response.get_json()["code"]) == (503, "ERR_NANOCOLAB_UNAVAILABLE")
+    assert int(response.headers["Retry-After"]) > 0
+
+
+def test_a_large_body_is_refused_before_it_is_read(
+    client, file_task, workspace, enqueued, secret_file, sample_competitor
+):
+    body = _body(file_task, sample_competitor, padding="x" * 5000)
+    response = _call(client, body)
+    assert (response.status_code, response.get_json()["code"]) == (413, "ERR_PAYLOAD_TOO_LARGE")
+    assert Submission.query.count() == 0
 
 
 @pytest.mark.parametrize(
@@ -1918,7 +1980,7 @@ def test_without_a_secret_the_call_is_off(
         ({"event_external_id": f"challenge-{uuid.uuid4()}"}, (404, "ERR_WORKSPACE_TASK_UNKNOWN")),
         ({"event_external_id": "event-1"}, (404, "ERR_WORKSPACE_TASK_UNKNOWN")),
         ({"external_user_id": str(uuid.uuid4())}, (404, "ERR_WORKSPACE_TASK_UNKNOWN")),
-        ({"workspace_id": "ws-someone-else"}, (409, "ERR_WORKSPACE_EXPORT_UNAVAILABLE")),
+        ({"workspace_id": "ws-someone-else"}, (404, "ERR_WORKSPACE_TASK_UNKNOWN")),
     ],
     ids=["folder", "event", "event-format", "student", "workspace"],
 )

@@ -320,7 +320,8 @@
     "ERR_BASELINE_SUBMISSION_MISMATCH": "Съхраненият baseline_submission.parquet не съответства на новия labels.parquet: {{reason}} Качете съответстващо базово решение.",
     "ERR_TASK_SCORING_LOCKED": "Оценяването не може да се променя, след като състезателите са изпратили решения. {{reason}}",
     "ERR_WORKSPACE_NOTEBOOK_CHANGED": "Подготвените ви файлове са променени след това изпълнение. Прегледайте ги отново или натиснете „Run and submit“ отново.",
-    "ERR_WORKSPACE_TASK_UNKNOWN": "Тази папка не е задача от вашето състезание.",
+    "ERR_WORKSPACE_TASK_UNKNOWN": "Тази папка не е задача от вашето състезание в това работно пространство.",
+    "ERR_NOTEBOOK_NO_CODE": "solution.ipynb не съдържа клетки с код за изпращане.",
     "ERR_NANOCOLAB_SIGNATURE_INVALID": "Заявката не е подписана от nanoColab или е твърде стара.",
     "ERR_SUBMISSION_NOT_PREPARED": "Подготвените ви файлове са променени или не са създадени чрез бутона „Run and submit“. Натиснете го отново и след това изпратете решение.",
     "ERR_EMERGENCY_NOT_APPLICABLE": "Аварийното качване не се прилага за тази задача: тя няма работно пространство, което да бъде заместено."

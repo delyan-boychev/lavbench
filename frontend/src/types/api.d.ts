@@ -13468,6 +13468,15 @@ export interface operations {
             };
         };
         responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmitResponse.7ed3705"];
+                };
+            };
             /** @description Accepted */
             202: {
                 headers: {
@@ -14968,6 +14977,15 @@ export interface operations {
             };
         };
         responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmitResponse.7ed3705"];
+                };
+            };
             /** @description Accepted */
             202: {
                 headers: {

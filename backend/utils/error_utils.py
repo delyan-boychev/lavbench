@@ -8,6 +8,9 @@ from flask import Response, jsonify
 
 # ruff: noqa: E501
 
+# What err() returns, for helpers that answer with a result or a refusal
+ErrorResult = tuple[Response, int]
+
 DEFAULT_ERROR_MESSAGES = {
     # utils/auth_utils.py
     "ERR_TOKEN_INVALID": "Unauthorized access. Token is missing, expired, or invalid.",
@@ -245,7 +248,8 @@ DEFAULT_ERROR_MESSAGES = {
         "Your prepared files changed since this run. Review them again, "
         "or press Run and submit again."
     ),
-    "ERR_WORKSPACE_TASK_UNKNOWN": "This folder is not a task of your competition.",
+    "ERR_WORKSPACE_TASK_UNKNOWN": "This folder is not a task of your competition in this workspace.",
+    "ERR_NOTEBOOK_NO_CODE": "solution.ipynb has no code cells to submit.",
     "ERR_NANOCOLAB_SIGNATURE_INVALID": "The request is not signed by nanoColab, or too old.",
     "ERR_SUBMISSION_NOT_PREPARED": (
         "Your prepared files changed or were not made by the Run and submit button. "

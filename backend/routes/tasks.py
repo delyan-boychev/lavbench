@@ -56,13 +56,18 @@ from services.evaluator_check import self_test_refusal
 from services.evaluator_script import parse_evaluator_script
 from services.executed_notebook import receive_executed_notebook
 from services.file_submission import (
+    SUBMIT_LOCK_TTL,
     SubmissionFiles,
     baseline_unreadable,
+    busy_lock,
     check_baseline_parquet,
     incoming_dir,
     labels_sha256,
     parquet_rules,
+    parsed_notebook,
     prune_label_cache,
+    submit_files,
+    submit_lock,
     task_file_path,
 )
 from services.notebook_mode import notebook_mode_available, notebook_mode_unavailable
@@ -71,6 +76,7 @@ from services.stage_service import task_stage_refusal
 from services.submission_service import (
     UPLOAD_PATH,
     create_submission,
+    file_precheck,
     own_run_fields,
     queue_positions,
     run_cells,
@@ -1174,7 +1180,7 @@ def load_workspace_notebook(task_id: Any) -> ParseNotebookResponse | ErrorResult
 @rate_limit(max_requests=10, window_seconds=60)
 @api.validate(
     json=WorkspaceSubmitSchema,
-    resp=Response(HTTP_202=SubmitResponse, **_SUBMIT_FILE_ERRORS),
+    resp=Response(HTTP_200=SubmitResponse, HTTP_202=SubmitResponse, **_SUBMIT_FILE_ERRORS),
     tags=["Tasks"],
     security=[{"cookieAuth": []}],
 )
@@ -1187,8 +1193,8 @@ def submit_workspace(
     result = workspace_submit.submit_from_workspace(task, user_id, role, json.run_id)
     if isinstance(result, tuple):
         return result
-    body, headers = workspace_submit.answer(result, task, user_id, role)
-    return SubmitResponse(**body), 202, headers
+    body, status, headers = workspace_submit.answer(result, task, user_id, role)
+    return SubmitResponse(**body), status, headers
 
 
 @dataclass(frozen=True)
@@ -1240,11 +1246,10 @@ def submit_file(task_id: Any) -> tuple[SubmitResponse, int] | ErrorResult:
     blocked = _file_task_gate(task)
     if blocked:
         return blocked
-    lock = workspace_submit.submit_lock(user_id, task)
     try:
-        with renewing_lock(lock, ttl=workspace_submit.SUBMIT_LOCK_TTL, strict=True) as got:
+        with renewing_lock(submit_lock(user_id, task), ttl=SUBMIT_LOCK_TTL, strict=True) as got:
             if not got:
-                return workspace_submit.busy_lock()
+                return busy_lock()
             rules = parquet_rules(task)
             db.session.commit()
             directory = incoming_dir()
@@ -1255,10 +1260,10 @@ def submit_file(task_id: Any) -> tuple[SubmitResponse, int] | ErrorResult:
                 notebook = _save_upload("notebook", directory, SOLUTION_NOTEBOOK)
                 if not isinstance(notebook, _SavedUpload):
                     return notebook
-                parsed = workspace_submit.parsed_notebook(notebook.path)
+                parsed = parsed_notebook(notebook.path)
                 if not isinstance(parsed, dict):
                     return parsed
-                refused = workspace_submit.precheck(task, user_id, role, parquet.sha256)
+                refused = file_precheck(task, task.challenge, user_id, role, parquet.sha256)
                 if refused:
                     return refused
                 files = SubmissionFiles(
@@ -1269,9 +1274,7 @@ def submit_file(task_id: Any) -> tuple[SubmitResponse, int] | ErrorResult:
                     notebook_sha256=notebook.sha256,
                     directory=directory,
                 )
-                result = workspace_submit.submit_files(
-                    task, user_id, role, files, rules, ORIGIN_EMERGENCY_UPLOAD
-                )
+                result = submit_files(task, user_id, role, files, rules, ORIGIN_EMERGENCY_UPLOAD)
                 if isinstance(result, tuple):
                     return result
                 return SubmitResponse(

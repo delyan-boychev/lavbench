@@ -112,6 +112,7 @@ def create_app() -> Flask:
     from routes.docs import docs_bp
     from routes.environment import environment_bp
     from routes.leaderboard import leaderboard_bp
+    from routes.nanocolab_hooks import MAX_BODY_BYTES as WEBHOOK_MAX_BODY_BYTES
     from routes.nanocolab_hooks import nanocolab_hooks_bp
     from routes.status import status_bp
     from routes.submissions import submissions_bp
@@ -145,6 +146,8 @@ def create_app() -> Flask:
         if request.method == "POST" and request.path.endswith("/submit-file"):
             # Two exported files plus the framing; nginx caps a little above this
             limit = 2 * Config.NANOCOLAB_EXPORT_MAX_BYTES + MULTIPART_FRAMING_BYTES
+        elif request.path == "/api/nanocolab/workspace-submissions":
+            limit = WEBHOOK_MAX_BODY_BYTES
         elif request.path.startswith("/api/worker/report/"):
             limit = Config.MAX_WORKER_REPORT_BYTES
         elif request.path.startswith("/api/worker/capabilities/"):
