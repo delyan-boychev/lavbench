@@ -14,6 +14,7 @@ import { isPlatformFailure, platformFailureNoteKey } from '../../utils/submissio
 import { formatBytes, formatDuration } from '../../utils/formatUnits';
 import { formatLocalizedDate } from '../../utils/formatDate';
 import { downloadName, saveBlob } from '../../utils/download';
+import { reasonText } from '../../utils/apiReason';
 import TaskService from '../../services/TaskService';
 import { useApiError } from '../../hooks/useApiError';
 import Button from '../ui/Button';
@@ -277,6 +278,7 @@ function SubmissionViewer({
             <span data-testid="failure-verdict">
               {t(`submissions.verdict.${submission.failure_code}`, {
                 defaultValue: t('submissions.verdict.unknown'),
+                reason: reasonText(t, submission.refusal ?? {}),
               })}
             </span>
           </Notice>

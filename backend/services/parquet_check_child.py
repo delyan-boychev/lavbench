@@ -18,6 +18,9 @@ STRING_OVERHEAD = 4
 NUMBER_WIDTH = 8
 # Page headers, levels and statistics on top of an honest file's plain-encoded ids
 ID_BYTES_SLACK = 64 * 1024
+# What scoring spends per object it builds from a nested value: an array per list, a dict per
+# record and an object per record field, on top of the Arrow bytes
+NESTED_OBJECT_BYTES = 128
 
 
 class RefusedError(Exception):
@@ -42,6 +45,57 @@ def kind(arrow_type: Any) -> str | None:
     if pa.types.is_timestamp(arrow_type) or pa.types.is_date(arrow_type):
         return "time"
     return None
+
+
+def plain(arrow_type: Any) -> bool:
+    """A single value: a number, text, bytes, a boolean or a time."""
+    if pa.types.is_dictionary(arrow_type):
+        arrow_type = arrow_type.value_type
+    return bool(
+        pa.types.is_integer(arrow_type)
+        or pa.types.is_floating(arrow_type)
+        or pa.types.is_decimal(arrow_type)
+        or pa.types.is_string(arrow_type)
+        or pa.types.is_large_string(arrow_type)
+        or pa.types.is_binary(arrow_type)
+        or pa.types.is_large_binary(arrow_type)
+        or pa.types.is_boolean(arrow_type)
+        or pa.types.is_temporal(arrow_type)
+        or pa.types.is_null(arrow_type)
+    )
+
+
+def _is_list(arrow_type: Any) -> bool:
+    return bool(
+        pa.types.is_list(arrow_type)
+        or pa.types.is_large_list(arrow_type)
+        or pa.types.is_fixed_size_list(arrow_type)
+    )
+
+
+def allowed(arrow_type: Any) -> bool:
+    """The column types scoring takes: plain values, a list of them, or a list of records of
+    plain values; deeper nesting expands far past its size on disk."""
+    if plain(arrow_type):
+        return True
+    if not _is_list(arrow_type):
+        return False
+    item = arrow_type.value_type
+    if pa.types.is_struct(item):
+        return all(plain(item.field(index).type) for index in range(item.num_fields))
+    return plain(item)
+
+
+def expanded_bytes(batch: Any) -> int:
+    """The memory a batch takes once scoring turns its nested values into objects."""
+    total = int(batch.nbytes)
+    for column in batch.columns:
+        if not _is_list(column.type):
+            continue
+        items = column.flatten()
+        fields = items.type.num_fields if pa.types.is_struct(items.type) else -1
+        total += NESTED_OBJECT_BYTES * (len(column) + len(items) * (1 + fields))
+    return total
 
 
 def comparable(array: Any) -> Any:
@@ -180,13 +234,18 @@ def _cheap_checks(parquet: Any, path: str, columns: list[str], stats: dict[str, 
 
 
 def _read_bounded(parquet: Any, columns: list[str], limits: dict[str, int]) -> Any:
-    """Read every column in small batches under the decoded-bytes cap; keep only the ids."""
+    """Read every column in small batches under the decoded-bytes cap, and under the same cap
+    for the memory its nested values take in scoring; keep only the ids."""
     kept: list[Any] = []
     decoded = 0
+    expanded = 0
     for batch in parquet.iter_batches(batch_size=limits["batch_rows"]):
         decoded += batch.nbytes
         if decoded > limits["max_decoded_bytes"]:
             raise RefusedError("The file decodes to more than the size limit.", "decoded_too_large")
+        expanded += expanded_bytes(batch)
+        if expanded > limits["max_decoded_bytes"]:
+            raise RefusedError("The file is too large or too complex to check.", "too_complex")
         kept.append(batch.select(columns))
     schema = pa.schema([parquet.schema_arrow.field(name) for name in columns])
     return pa.Table.from_batches(kept, schema=schema)
@@ -229,6 +288,13 @@ def _check_file(config: dict[str, Any], stats: dict[str, Any], expected: Any) ->
         )
     if not required and not any(name not in ID_COLUMNS for name in names):
         raise RefusedError("There is no prediction column next to the ids.", "no_prediction")
+    for field in parquet.schema_arrow:
+        if not allowed(field.type):
+            raise RefusedError(
+                f"The column {field.name} holds nested values that cannot be scored.",
+                "nested_column",
+                column=field.name,
+            )
     for name in columns:
         if kind(parquet.schema_arrow.field(name).type) is None:
             raise RefusedError(

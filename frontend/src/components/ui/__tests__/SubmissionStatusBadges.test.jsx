@@ -2,7 +2,7 @@ import React from 'react';
 import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import SubmissionStatusBadges from '../SubmissionStatusBadges';
-import { isPlatformFailure } from '../../../utils/submissionStatus';
+import { isPlatformFailure, isRefused } from '../../../utils/submissionStatus';
 
 describe('SubmissionStatusBadges', () => {
   it('shows only the status for a submission whose code failed', () => {
@@ -17,6 +17,23 @@ describe('SubmissionStatusBadges', () => {
     );
     expect(screen.getByText('Failed')).toBeInTheDocument();
     expect(screen.getByText('Platform error')).toBeInTheDocument();
+  });
+
+  it('adds the refused badge when the files were refused before scoring', () => {
+    render(
+      <SubmissionStatusBadges submission={{ status: 'failed', detailed_status: 'refused' }} />,
+    );
+    expect(screen.getByText('Failed')).toBeInTheDocument();
+    expect(screen.getByText('Refused')).toBeInTheDocument();
+    expect(screen.queryByText('Platform error')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [{ detailed_status: 'refused' }, true],
+    [{ detailed_status: 'failed_infra' }, false],
+    [null, false],
+  ])('isRefused(%o) is %s', (submission, expected) => {
+    expect(isRefused(submission)).toBe(expected);
   });
 
   it('shows only the status for a completed submission', () => {

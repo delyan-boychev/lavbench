@@ -63,7 +63,7 @@ describe('useApiError', () => {
     ).toBe('The Hugging Face ZIP cannot be used: weights/a.bin is outside models/ and datasets/.');
     expect(
       result.current({
-        code: 'ERR_SUBMISSION_FILE_INVALID',
+        code: 'ERR_BASELINE_SUBMISSION_INVALID',
         error: 'x',
         detail: 'English',
         reason: 'ids_mismatch',
@@ -72,7 +72,7 @@ describe('useApiError', () => {
         unexpected_ids: 2,
       }),
     ).toBe(
-      'The submission file cannot be scored: 1 of the 4 expected ids are missing and 2 ids are not in the task.',
+      'baseline_submission.parquet cannot be scored: 1 of the 4 expected ids are missing and 2 ids are not in the task.',
     );
     expect(
       result.current({

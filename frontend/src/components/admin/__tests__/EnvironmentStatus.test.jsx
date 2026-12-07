@@ -84,12 +84,14 @@ describe('EnvironmentStatus', () => {
       <EnvironmentStatus
         status={status({
           state: 'problem',
-          code: 'ERR_SUBMISSION_FILE_INVALID',
+          code: 'ERR_BASELINE_SUBMISSION_INVALID',
           detail: '12.4 GB',
         })}
       />,
     );
-    expect(screen.getByText('The submission file cannot be scored: 12.4 GB')).toBeInTheDocument();
+    expect(
+      screen.getByText('baseline_submission.parquet cannot be scored: 12.4 GB'),
+    ).toBeInTheDocument();
   });
 
   it("keeps nanoColab's own message as details for admins", () => {

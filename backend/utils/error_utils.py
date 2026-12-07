@@ -231,11 +231,9 @@ DEFAULT_ERROR_MESSAGES = {
     "ERR_WORKSPACE_STOP_INCOMPLETE": "The workspace is kept closed, but its server has not stopped yet. Stop it again in a moment.",
     "ERR_BULK_CONFIRM_MISMATCH": "Type the number of selected workspaces ({count}) to confirm.",
     "ERR_TASK_NOT_WORKSPACE_BACKED": "This task has no published workspaces.",
-    "ERR_SUBMISSION_FILE_INVALID": "The submission file cannot be scored: {detail}",
     "ERR_SUBMISSION_DUPLICATE": "You already submitted this exact file for this task.",
     "ERR_LABELS_TOO_LARGE": "labels.parquet holds more ids than a submission can be checked against ({limit}).",
     "ERR_SUBMISSION_CHECK_FAILED": "The file could not be checked because of a platform problem. Please try again shortly.",
-    "ERR_SUBMISSION_CHECK_BUSY": "Too many files are being checked right now. Please try again in a few seconds.",
     "ERR_BASELINE_SUBMISSION_INVALID": "baseline_submission.parquet cannot be scored: {detail}",
     "ERR_EMERGENCY_UPLOAD_DISABLED": "The emergency upload is turned off for this task.",
     "ERR_TASK_SCORING_LOCKED": (

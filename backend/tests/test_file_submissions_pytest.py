@@ -20,11 +20,12 @@ from models import (
     Submission,
     Task,
     Workspace,
+    db,
 )
-from services import environment_package, file_submission, nanocolab_client
+from services import environment_package, file_submission, nanocolab_client, scoring
 from services.environment_service import environment_for_task
 from services.notebook_mode import ExecutionEnvironment
-from services.submission_service import submit_paths, upload_origin
+from services.submission_service import quota_counted, submit_paths, upload_origin
 from services.submission_status import INFRA_FAILURE, QUEUED, RUNNING, transition
 from tests.helpers.nanocolab_fake import install
 from tests.helpers.task_files import LABELLED
@@ -205,6 +206,24 @@ def _incoming_files():
     return [name for _dirs, _sub, names in os.walk(root) for name in names]
 
 
+def _scored(response):
+    """Run the score step of the submission a submit created and return its row."""
+    assert response.status_code == 202, response.get_json()
+    submission_id = response.get_json()["submission_id"]
+    attempt = db.session.get(Submission, submission_id).celery_task_id
+    scoring.run_score_step(submission_id, attempt)
+    db.session.expire_all()
+    return db.session.get(Submission, submission_id)
+
+
+def _assert_refused(row, code, reason=None):
+    assert (row.status, row.detailed_status, row.failure_code) == ("failed", "refused", code)
+    if reason is not None:
+        assert row.workspace_meta["refusal"]["reason"] == reason
+    # A refused file never uses a run
+    assert quota_counted(Submission.query.filter_by(id=row.id)).count() == 0
+
+
 # ── Workspace submit ──
 
 
@@ -233,10 +252,6 @@ def test_submit_workspace_uses_only_the_students_own_workspace(
     with open(submission.artifact_path, "rb") as handle:
         assert handle.read() == GOOD
     assert submission.notebook_path.endswith("solution.ipynb")
-    # The notebook's code cells are kept with it, unchecked by the AST rules: nothing runs them
-    assert json.loads(submission.code_cells) == [
-        {"id": 1, "type": "code", "source": "import pandas as pd\n!ls", "output": None}
-    ]
     assert {workspace_id for workspace_id, _body in fake.export_requests} == {"ws-competitor"}
     paths = [f"{SUBMITTED}/submission.parquet", f"{SUBMITTED}/solution.ipynb"]
     # One describe call for both files, then one raw read each
@@ -249,6 +264,12 @@ def test_submit_workspace_uses_only_the_students_own_workspace(
     assert enqueued.call_args.kwargs["task_id"] == submission.celery_task_id
     assert AuditLog.query.filter_by(action_type="export").count() == 2
     assert _incoming_files() == []
+    # The score step keeps the notebook's code cells, unchecked by the AST rules: nothing runs them
+    scored = _scored(response)
+    assert scored.status == "completed", scored.logs
+    assert json.loads(scored.code_cells) == [
+        {"id": 1, "type": "code", "source": "import pandas as pd\n!ls", "output": None}
+    ]
 
 
 def test_a_student_without_a_workspace_never_reads_anothers(
@@ -385,7 +406,7 @@ def test_a_pair_not_prepared_together_uses_no_run(
     assert _incoming_files() == []
 
 
-@pytest.mark.parametrize("refusal", ["not_prepared", "not_parquet"])
+@pytest.mark.parametrize("refusal", ["not_prepared", "invalid_notebook"])
 def test_a_refused_submit_is_logged_with_its_code(
     client,
     tokens,
@@ -401,7 +422,7 @@ def test_a_refused_submit_is_logged_with_its_code(
     if refusal == "not_prepared":
         fake.put_file(workspace, f"{SUBMITTED}/solution.ipynb", json.dumps(prepared(b"")).encode())
     else:
-        _put_prepared(fake, workspace, HOSTILE["not_parquet"])
+        fake.put_file(workspace, f"{SUBMITTED}/solution.ipynb", b"not json")
     with caplog.at_level(logging.INFO, logger="utils.request_helpers"):
         response = _submit(client, _student(tokens, csrf_headers), file_task)
     body = response.get_json()
@@ -429,7 +450,7 @@ def test_the_receipt_shows_the_prepared_time_and_notebook(
     notebook = json.dumps(prepared(GOOD, cells)).encode()
     fake.put_file(workspace, f"{SUBMITTED}/solution.ipynb", notebook)
     headers = _student(tokens, csrf_headers)
-    submission_id = _submit(client, headers, file_task).get_json()["submission_id"]
+    submission_id = _scored(_submit(client, headers, file_task)).id
 
     receipt = client.get(f"/api/submissions/{submission_id}", headers=headers).get_json()
     assert receipt["prepared_at"] == PREPARED_AT
@@ -466,9 +487,9 @@ def test_a_cell_source_that_is_not_text_is_refused_on_upload(
     client, tokens, csrf_headers, file_task, enqueued
 ):
     response = _upload(client, _student(tokens, csrf_headers), file_task, notebook=NOT_TEXT)
-    assert (response.status_code, response.get_json()["code"]) == (400, "ERR_PARSING_FAILED")
-    assert "list of strings" in response.get_json()["error"]
-    assert Submission.query.count() == 0
+    row = _scored(response)
+    _assert_refused(row, "invalid_file", "invalid_notebook")
+    assert "list of strings" in row.logs
 
 
 def _outputs(outputs: object) -> bytes:
@@ -495,10 +516,9 @@ def test_cell_outputs_that_are_not_objects_are_refused_on_upload(
     client, tokens, csrf_headers, file_task, enqueued, case
 ):
     student = _student(tokens, csrf_headers)
-    response = _upload(client, student, file_task, notebook=BAD_OUTPUTS[case])
-    assert (response.status_code, response.get_json()["code"]) == (400, "ERR_PARSING_FAILED")
-    assert "list of objects" in response.get_json()["error"]
-    assert Submission.query.count() == 0
+    row = _scored(_upload(client, student, file_task, notebook=BAD_OUTPUTS[case]))
+    _assert_refused(row, "invalid_file", "invalid_notebook")
+    assert "list of objects" in row.logs
 
 
 def _nested() -> bytes:
@@ -520,27 +540,84 @@ HOSTILE = {
 }
 
 
+@pytest.mark.parametrize("way", ["button", "jupyterlab"])
+def test_a_refused_run_submitted_again_is_answered_with_its_refusal(
+    client,
+    tokens,
+    csrf_headers,
+    file_task,
+    workspace,
+    fake,
+    enqueued,
+    secret_file,
+    sample_competitor,
+    way,
+):
+    _put_prepared(fake, workspace, HOSTILE["missing_ids"])
+    headers = _student(tokens, csrf_headers)
+    refused = _scored(_submit(client, headers, file_task))
+    _assert_refused(refused, "invalid_file", "row_count")
+    # Same run, same files, same verdict: nothing is checked or counted again
+    if way == "button":
+        again = _submit(client, headers, file_task)
+    else:
+        again = _call(client, _body(file_task, sample_competitor))
+    assert (again.status_code, again.headers["Idempotent-Replayed"]) == (200, "true")
+    assert again.get_json()["submission_id"] == refused.id
+    assert Submission.query.count() == 1
+    assert enqueued.call_count == 1
+
+
+@pytest.mark.parametrize("new_run", [True, False])
+def test_the_button_checks_a_new_run_of_a_refused_parquet_again(
+    client, tokens, csrf_headers, file_task, workspace, fake, enqueued, new_run
+):
+    data = HOSTILE["missing_ids"]
+    _put_prepared(fake, workspace, data)
+    headers = _student(tokens, csrf_headers)
+    refused = _scored(_submit(client, headers, file_task))
+    # The same Parquet with another notebook: a new run is checked, the same run answered
+    run_id = "fedcba9876543210fedcba9876543210" if new_run else RUN_ID
+    edited = prepared(data, cells=[*SOLUTION_CELLS, *SOLUTION_CELLS], run_id=run_id)
+    fake.put_file(workspace, f"{SUBMITTED}/solution.ipynb", json.dumps(edited).encode())
+    again = _submit(client, headers, file_task)
+    if new_run:
+        assert again.status_code == 202, again.get_json()
+        assert again.get_json()["submission_id"] != refused.id
+    else:
+        assert (again.status_code, again.get_json()["submission_id"]) == (200, refused.id)
+    assert Submission.query.count() == (2 if new_run else 1)
+
+
 @pytest.mark.parametrize("case", sorted(HOSTILE))
-def test_hostile_parquet_is_refused_before_any_row(
-    client, tokens, csrf_headers, file_task, workspace, fake, enqueued, case
+def test_hostile_parquet_is_refused_in_the_score_step_and_uses_no_run(
+    client, tokens, csrf_headers, file_task, workspace, fake, enqueued, sample_challenge, case
 ):
     _put_prepared(fake, workspace, HOSTILE[case])
     response = _submit(client, _student(tokens, csrf_headers), file_task)
-    assert response.status_code == 422, response.get_json()
-    assert response.get_json()["code"] == "ERR_SUBMISSION_FILE_INVALID"
-    assert Submission.query.count() == 0
-    enqueued.assert_not_called()
+    _assert_refused(_scored(response), "invalid_file")
+    status = client.get(
+        f"/api/challenges/{sample_challenge.id}/my-status", headers=_student(tokens, csrf_headers)
+    ).get_json()
+    assert status["tasks"][0]["runs_used_today"] == 0
 
 
 def test_id_mismatch_reports_counts_only(
     client, tokens, csrf_headers, file_task, workspace, fake, enqueued
 ):
-    swapped = parquet(pd.DataFrame({"id": [1, 2, 3, 99], "prediction": [0, 1, 0, 1]}))
+    swapped = parquet(pd.DataFrame({"id": [1, 2, 3, 987654321], "prediction": [0, 1, 0, 1]}))
     _put_prepared(fake, workspace, swapped)
-    body = _submit(client, _student(tokens, csrf_headers), file_task).get_json()
-    assert (body["missing_ids"], body["unexpected_ids"], body["expected_ids"]) == (1, 1, 4)
-    assert body["reason"] == "ids_mismatch"
-    assert "99" not in body["error"]
+    headers = _student(tokens, csrf_headers)
+    row = _scored(_submit(client, headers, file_task))
+    _assert_refused(row, "invalid_file", "ids_mismatch")
+    shown = client.get(f"/api/submissions/{row.id}", headers=headers).get_json()
+    assert shown["refusal"] == {
+        "reason": "ids_mismatch",
+        "missing_ids": 1,
+        "unexpected_ids": 1,
+        "expected_ids": 4,
+    }
+    assert "987654321" not in row.logs
 
 
 @pytest.mark.parametrize(
@@ -551,9 +628,8 @@ def test_oversized_parquet_is_refused_from_its_footer(
     client, tokens, csrf_headers, file_task, workspace, monkeypatch, enqueued, limit, value
 ):
     monkeypatch.setattr(Config, limit, value)
-    response = _submit(client, _student(tokens, csrf_headers), file_task)
-    assert response.status_code == 422
-    assert "size limits" in response.get_json()["detail"]
+    row = _scored(_submit(client, _student(tokens, csrf_headers), file_task))
+    _assert_refused(row, "invalid_file", "size_limits")
 
 
 @pytest.mark.parametrize(
@@ -831,7 +907,10 @@ def test_upload_is_the_way_in_without_workspaces(
     with open(row.notebook_path, "rb") as handle:
         assert handle.read() == NOTEBOOK
     assert row.notebook_sha256 == hashlib.sha256(NOTEBOOK).hexdigest()
-    assert [cell["source"] for cell in json.loads(row.code_cells)] == ["import pandas as pd\n!ls"]
+    scored = _scored(accepted)
+    assert [cell["source"] for cell in json.loads(scored.code_cells)] == [
+        "import pandas as pd\n!ls"
+    ]
     # Without workspaces the switch means nothing, so it cannot be turned on
     switched = _switch(client, csrf_headers(tokens.admin), file_task, enabled=True, reason="Outage")
     assert (switched.status_code, switched.get_json()["code"]) == (
@@ -874,7 +953,7 @@ def test_emergency_upload_in_a_workspace_round_is_off_by_default_and_admin_only(
     assert entry.reason == "nanoColab is down"
     accepted = _upload(client, student, file_task)
     assert accepted.status_code == 202, accepted.get_json()
-    row = db_session.get(Submission, accepted.get_json()["submission_id"])
+    row = _scored(accepted)
     assert row.origin == "emergency_upload"
     assert row.notebook_path and json.loads(row.code_cells)
 
@@ -893,7 +972,7 @@ def test_upload_is_capped(client, tokens, csrf_headers, file_task, monkeypatch, 
         [{"cell_type": "markdown", "source": "Only notes", "metadata": {}}],
     ],
 )
-def test_a_notebook_without_code_cells_is_refused_with_no_row_and_no_quota(
+def test_a_notebook_without_code_cells_is_refused_in_the_score_step_and_uses_no_run(
     client,
     tokens,
     csrf_headers,
@@ -917,10 +996,10 @@ def test_a_notebook_without_code_cells_is_refused_with_no_row_and_no_quota(
         },
         content_type="multipart/form-data",
     )
-    assert (response.status_code, response.get_json()["code"]) == (400, "ERR_NO_CODE_CELLS")
-    assert Submission.query.count() == 0
+    _assert_refused(_scored(response), "invalid_file", "no_code_cells")
     # Refused before the sandboxed Parquet check took a child process
     assert no_web_parquet == []
+    # The refused file used no run, so the one run of the day still takes the same Parquet
     assert _upload(client, student, file_task).status_code == 202
 
 
@@ -951,8 +1030,7 @@ def test_a_file_task_notebook_over_the_cell_limits_submits_and_keeps_its_cells(
         response = _submit(client, headers, file_task)
     else:
         response = _upload(client, headers, file_task, notebook=BIG_CYRILLIC)
-    assert response.status_code == 202, response.get_json()
-    row = db_session.get(Submission, response.get_json()["submission_id"])
+    row = _scored(response)
     stored = json.loads(row.code_cells)
     assert [cell["source"] for cell in stored] == [f"# {CYRILLIC_CODE}", "print(1)"]
     # Stored as UTF-8, the measure the cell limits use, not as ASCII escapes
@@ -982,10 +1060,13 @@ def test_cyrillic_cells_within_the_limits_store_as_measured(
 def test_a_failure_after_the_files_moved_leaves_no_files_behind(
     client, tokens, csrf_headers, file_task, enqueued, monkeypatch
 ):
-    def broken(_value):
+    attach = file_submission.SubmissionFiles.attach
+
+    def broken(self, submission):
+        attach(self, submission)
         raise RuntimeError("storage failed")
 
-    monkeypatch.setattr("services.submission_service.compact_json", broken)
+    monkeypatch.setattr(file_submission.SubmissionFiles, "attach", broken)
     with pytest.raises(RuntimeError, match="storage failed"):
         _upload(client, _student(tokens, csrf_headers), file_task)
     assert Submission.query.count() == 0
@@ -995,7 +1076,7 @@ def test_a_failure_after_the_files_moved_leaves_no_files_behind(
 
 
 def test_a_failed_code_write_leaves_no_row_and_no_files(
-    client, tokens, csrf_headers, file_task, enqueued, monkeypatch
+    client, tokens, csrf_headers, notebook_task, executed, monkeypatch
 ):
     import builtins
 
@@ -1009,12 +1090,13 @@ def test_a_failed_code_write_leaves_no_row_and_no_files(
 
     monkeypatch.setattr(submission_model, "open", full_disk, raising=False)
     with pytest.raises(OSError, match="No space left"):
-        _upload(client, _student(tokens, csrf_headers), file_task)
+        client.post(
+            f"/api/tasks/{notebook_task.id}/submit",
+            headers=csrf_headers(tokens.admin),
+            json={"selected_cells": [{"source": "print(1)"}]},
+        )
     assert Submission.query.count() == 0
     assert os.listdir(os.path.join(Config.UPLOAD_FOLDER, "submissions")) == []
-    root = os.path.join(Config.UPLOAD_FOLDER, "submission_files")
-    assert [name for name in os.listdir(root) if name != ".incoming"] == []
-    assert _incoming_files() == []
 
 
 # ── Readiness: missing labels ──
@@ -1368,19 +1450,17 @@ def test_a_file_submission_in_progress_blocks_only_the_same_task(
         assert different.get_json()["code"] != "ERR_SUBMIT_LOCKED"
 
 
-def test_no_transaction_is_open_while_the_file_is_checked(
-    client, tokens, csrf_headers, file_task, workspace, enqueued, monkeypatch, db_session
+def test_an_upload_checks_no_content_in_the_request(
+    client, tokens, csrf_headers, file_task, enqueued, no_web_parquet, monkeypatch
 ):
-    seen = []
-    original = file_submission._run_child
-
-    def watched(*args, **kwargs):
-        seen.append(db_session().in_transaction())
-        return original(*args, **kwargs)
-
-    monkeypatch.setattr(file_submission, "_run_child", watched)
-    assert _submit(client, _student(tokens, csrf_headers), file_task).status_code == 202
-    assert seen and not any(seen)
+    monkeypatch.setattr(Config, "MAX_ACTIVE_RUNS_PER_USER", 10)
+    # Nothing in the request waits for a check slot, so a burst of uploads is never refused
+    student = _student(tokens, csrf_headers)
+    for index in range(5):
+        data = parquet(pd.DataFrame({"id": IDS, "prediction": [index, 1, 0, 1]}))
+        notebook = json.dumps(prepared(data)).encode()
+        assert _upload(client, student, file_task, data, notebook).status_code == 202
+    assert no_web_parquet == []
 
 
 @pytest.fixture
@@ -1416,10 +1496,8 @@ def test_a_dictionary_bomb_is_refused_in_the_child(
     bomb = pd.DataFrame({"id": ["x" * 10_000] * 5_000, "prediction": [0] * 5_000})
     assert len(parquet(bomb)) < 100_000
     response = _bomb_submit(client, tokens, csrf_headers, file_task, workspace, fake, bomb)
-    assert response.status_code == 422
-    assert response.get_json()["code"] == "ERR_SUBMISSION_FILE_INVALID"
+    _assert_refused(_scored(response), "invalid_file")
     assert no_web_parquet
-    assert Submission.query.count() == 0
 
 
 def test_a_binary_id_bomb_is_refused_before_any_data_is_read(
@@ -1427,8 +1505,8 @@ def test_a_binary_id_bomb_is_refused_before_any_data_is_read(
 ):
     bomb = pd.DataFrame({"id": [b"y" * 100_000] * 4, "prediction": [0] * 4})
     response = _bomb_submit(client, tokens, csrf_headers, file_task, workspace, fake, bomb)
-    assert response.status_code == 422
-    assert "plain ids" in response.get_json()["detail"]
+    row = _scored(response)
+    _assert_refused(row, "invalid_file", "not_ids")
     assert no_web_parquet
 
 
@@ -1446,8 +1524,7 @@ def test_a_prediction_column_bomb_is_refused_under_the_decoded_cap(
     monkeypatch.setattr(Config, "MAX_PARQUET_DECODED_BYTES", 1024 * 1024)
     honest_ids = pd.DataFrame({"id": IDS, "prediction": ["p" * 1_000_000] * 4})
     response = _bomb_submit(client, tokens, csrf_headers, file_task, workspace, fake, honest_ids)
-    assert response.status_code == 422
-    assert "decodes" in response.get_json()["detail"]
+    _assert_refused(_scored(response), "invalid_file", "decoded_too_large")
 
 
 def _rules(tmp_path, labels: pd.DataFrame, **write) -> file_submission.ParquetRules:
@@ -1473,6 +1550,40 @@ def _check(tmp_path, rules, frame: pd.DataFrame):
 
 
 TEXT_LABELS = pd.DataFrame({"id": ["a1", "b22", "c333"], "label": [0, 1, 1]})
+RECORDS = [[{"label": 1, "score": 0.5}, {"label": 0, "score": 0.25}]] * 3
+
+
+@pytest.mark.parametrize(
+    ("prediction", "allowed"),
+    [
+        ([0.5, 0.25, 0.75], True),
+        ([[1, 2], [3], []], True),
+        (RECORDS, True),
+        ([{"label": 1}] * 3, False),
+        ([[[1]], [[2]], [[3]]], False),
+        ([[{"inner": [1]}]] * 3, False),
+    ],
+    ids=["plain", "list", "list_of_records", "record", "list_of_lists", "deeper_record"],
+)
+def test_only_plain_values_lists_and_lists_of_records_are_scored(tmp_path, prediction, allowed):
+    frame = pd.DataFrame({"id": ["a1", "b22", "c333"], "prediction": prediction})
+    problem = _check(tmp_path, _rules(tmp_path, TEXT_LABELS), frame)
+    if allowed:
+        assert problem is None
+    else:
+        assert problem is not None
+        assert problem[1] == {"reason": "nested_column", "column": "prediction"}
+
+
+def test_nested_values_are_bounded_by_the_memory_scoring_needs(tmp_path, monkeypatch):
+    # Small on disk and in Arrow, but every record becomes objects once scoring reads it
+    records = [[{"label": 1, "score": 0.5}] * 2_000] * 3
+    frame = pd.DataFrame({"id": ["a1", "b22", "c333"], "prediction": records})
+    rules = _rules(tmp_path, TEXT_LABELS)
+    assert _check(tmp_path, rules, frame) is None
+    monkeypatch.setattr(Config, "MAX_PARQUET_DECODED_BYTES", 1024 * 1024)
+    problem = _check(tmp_path, rules, frame)
+    assert problem is not None and problem[1] == {"reason": "too_complex"}
 
 
 @pytest.mark.parametrize(
@@ -1534,38 +1645,6 @@ def test_an_honest_retrieval_run_passes_and_duplicate_pairs_do_not(tmp_path):
     )
     problem = _check(tmp_path, rules, duplicated)
     assert problem is not None and "more than once" in problem[0]
-
-
-def test_a_full_check_pool_answers_busy(
-    client, tokens, csrf_headers, file_task, workspace, enqueued, monkeypatch
-):
-    import threading
-
-    monkeypatch.setattr(file_submission, "_CHECK_SLOTS", threading.BoundedSemaphore(1))
-    file_submission._CHECK_SLOTS.acquire()
-    response = _submit(client, _student(tokens, csrf_headers), file_task)
-    assert response.status_code == 503
-    assert response.get_json()["code"] == "ERR_SUBMISSION_CHECK_BUSY"
-    assert response.headers["Retry-After"]
-    assert Submission.query.count() == 0
-
-
-def test_a_failed_temp_folder_does_not_leak_a_check_slot(file_task, tmp_path, monkeypatch):
-    import threading
-
-    monkeypatch.setattr(file_submission, "_CHECK_SLOTS", threading.BoundedSemaphore(1))
-
-    def broken(*_args, **_kwargs):
-        raise OSError("disk full")
-
-    monkeypatch.setattr(file_submission.tempfile, "mkdtemp", broken)
-    good = tmp_path / "good.parquet"
-    good.write_bytes(GOOD)
-    rules = file_submission.parquet_rules(file_task)
-    # A broken disk is the platform's failure, never the student's file
-    with pytest.raises(file_submission.CheckFailedError):
-        file_submission.check_parquet(str(good), rules)
-    assert file_submission._CHECK_SLOTS.acquire(blocking=False)
 
 
 def test_label_ids_are_cached_by_the_labels_hash(file_task, tmp_path):
@@ -1818,8 +1897,7 @@ def test_an_old_label_cache_is_ignored_and_rebuilt(
         json.dump({"ids": 4, "id_bytes": 32, "longest": {}}, handle)
     with open(cache, "wb") as handle:
         handle.write(b"not arrow")
-    response = _submit(client, _student(tokens, csrf_headers), file_task)
-    assert response.status_code == 202, response.get_json()
+    assert _scored(_submit(client, _student(tokens, csrf_headers), file_task)).status == "completed"
     with open(stats_path, encoding="utf-8") as handle:
         rebuilt = json.load(handle)
     assert rebuilt["format"] == file_submission.LABEL_CACHE_FORMAT
@@ -1835,11 +1913,9 @@ def test_an_internal_check_failure_is_a_platform_error(
         return original("raise RuntimeError('bug in the check')\n", *args, **kwargs)
 
     monkeypatch.setattr(file_submission, "run_limited", broken)
-    response = _submit(client, _student(tokens, csrf_headers), file_task)
-    assert response.status_code == 503
-    assert response.get_json()["code"] == "ERR_SUBMISSION_CHECK_FAILED"
-    assert response.headers["Retry-After"]
-    assert Submission.query.count() == 0
+    row = _scored(_submit(client, _student(tokens, csrf_headers), file_task))
+    # A broken check is the platform's failure, never the student's file
+    assert (row.status, row.detailed_status) == ("failed", INFRA_FAILURE)
     assert any(r.levelname == "ERROR" and "bug in the check" in r.message for r in caplog.records)
 
 

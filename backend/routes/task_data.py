@@ -21,7 +21,6 @@ from services.audit_service import log_action
 from services.baseline_service import schedule_baseline, set_problems
 from services.environment_package import PackageError, check_projected, hf_source
 from services.file_submission import (
-    CheckBusyError,
     CheckFailedError,
     baseline_unreadable,
     check_baseline_file,
@@ -215,7 +214,7 @@ def _recheck_baseline(task: Task) -> None:
     db.session.commit()
     try:
         problem = check_parquet(baseline, rules)
-    except (CheckBusyError, CheckFailedError):
+    except CheckFailedError:
         # The debounced baseline run scores the file anyway and reports a failure
         logger.warning("The baseline of task %s was not re-checked against new labels", task.id)
         return

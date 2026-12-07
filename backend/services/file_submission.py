@@ -1,4 +1,4 @@
-"""File-mode submissions: check a Parquet before queueing and keep it with its notebook."""
+"""File-mode submissions: keep a Parquet with its notebook, and the checks the score step runs."""
 
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ import re
 import shutil
 import sys
 import tempfile
-import threading
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -27,7 +26,6 @@ from utils.files import (
     file_sha256,
     upload_root,
 )
-from utils.ipynb import preview_cells
 from utils.json_utils import safe_json_loads
 from utils.limited_process import Sandbox, run_limited
 from utils.threadpool import run_blocking
@@ -139,14 +137,13 @@ def parquet_rules(task: Task) -> ParquetRules:
     )
 
 
-_CHECK_SLOTS = threading.BoundedSemaphore(Config.SUBMISSION_CHECK_CONCURRENCY)
 _CHILD_SCRIPT = os.path.join(os.path.dirname(__file__), "parquet_check_child.py")
 _MIB = 1024 * 1024
 _MIN_FILE_BYTES = 64 * _MIB
 # Labels ids, the submitted ids, Arrow's hash tables and a margin, per id byte
 _ID_MEMORY_FACTOR = 4
 _BATCH_ROWS = 1024
-CHECK_BUSY_RETRY_SECONDS = 5
+CHECK_RETRY_SECONDS = 5
 TOO_COMPLEX = "The file is too large or too complex to check."
 # The English detail, and the reason and values its translated text fills in
 Problem = tuple[str, dict[str, Any]]
@@ -155,10 +152,6 @@ Problem = tuple[str, dict[str, Any]]
 # Bump when the cached label stats or ids change shape, so old caches are rebuilt
 LABEL_CACHE_FORMAT = 2
 _STATS_KEYS = frozenset({"format", "retrieval", "ids", "kind", "longest", "id_bytes"})
-
-
-class CheckBusyError(Exception):
-    """Every slot for a Parquet check is taken on this web worker."""
 
 
 class CheckFailedError(Exception):
@@ -242,8 +235,6 @@ def _run_child(
 
     A limit hit refuses the file; any other failure raises.
     """
-    if not _CHECK_SLOTS.acquire(blocking=False):
-        raise CheckBusyError
     workdir = None
     try:
         workdir = tempfile.mkdtemp(prefix="parquet_check_")
@@ -286,7 +277,6 @@ def _run_child(
     finally:
         if workdir:
             shutil.rmtree(workdir, ignore_errors=True)
-        _CHECK_SLOTS.release()
 
 
 def _staged_file(cache_path: str) -> str:
@@ -397,8 +387,6 @@ def check_labels(path: str, sha256: str | None) -> ErrorResult | None:
     rules = ParquetRules(labels_path=path, labels_sha256=sha256, required_columns=())
     try:
         built = build_label_stats(path, label_cache_path(rules))
-    except CheckBusyError:
-        return _busy()
     except CheckFailedError:
         return _failed()
     ceiling = _ceiling_mb()
@@ -436,32 +424,8 @@ def check_labels(path: str, sha256: str | None) -> ErrorResult | None:
     return None
 
 
-def _busy() -> ErrorResult:
-    return with_retry_after(err("ERR_SUBMISSION_CHECK_BUSY", 503), CHECK_BUSY_RETRY_SECONDS)
-
-
 def _failed() -> ErrorResult:
-    return with_retry_after(err("ERR_SUBMISSION_CHECK_FAILED", 503), CHECK_BUSY_RETRY_SECONDS)
-
-
-def check_submission_parquet(path: str, rules: ParquetRules) -> ErrorResult | None:
-    """Refuse a Parquet that would fail scoring; call it with no transaction open."""
-    try:
-        problem = check_parquet(path, rules)
-    except CheckBusyError:
-        return _busy()
-    except CheckFailedError:
-        return _failed()
-    if problem is None:
-        return None
-    detail, fields = problem
-    return err(
-        "ERR_SUBMISSION_FILE_INVALID",
-        422,
-        message=f"The submission file cannot be scored: {detail}",
-        detail=detail,
-        **fields,
-    )
+    return with_retry_after(err("ERR_SUBMISSION_CHECK_FAILED", 503), CHECK_RETRY_SECONDS)
 
 
 def check_baseline_parquet(task: Task) -> ErrorResult | None:
@@ -495,8 +459,6 @@ def check_baseline_file(path: str | None, rules: ParquetRules) -> ErrorResult | 
             if path is None
             else check_parquet(path, rules)
         )
-    except CheckBusyError:
-        return _busy()
     except CheckFailedError:
         return _failed()
     if problem is None:
@@ -540,31 +502,40 @@ class Prepared:
     """What Run and submit recorded: the staged run, the key a submit is made once by."""
 
     run_id: str
+    parquet_sha256: str
     prepared_at: str | None
+
+
+def prepared_record(notebook: dict[str, Any]) -> Prepared | None:
+    """The notebook's Run and submit record, or None when it has no valid one."""
+    metadata = notebook.get("metadata")
+    record = metadata.get(PREPARED_KEY) if isinstance(metadata, dict) else None
+    if not isinstance(record, dict):
+        return None
+    recorded, staged = record.get("parquet_sha256"), record.get("run_id")
+    if not isinstance(recorded, str) or not isinstance(staged, str):
+        return None
+    if not RUN_ID.fullmatch(staged):
+        return None
+    return Prepared(staged, recorded, str(record.get("prepared_at") or "") or None)
 
 
 def prepared_by_run(
     notebook: dict[str, Any], parquet_sha256: str | None, run_id: str | None
 ) -> Prepared | ErrorResult:
     """The notebook's Run and submit record; refused if missing, for another Parquet or run."""
-    metadata = notebook.get("metadata")
-    record = metadata.get(PREPARED_KEY) if isinstance(metadata, dict) else None
-    if not isinstance(record, dict):
+    prepared = prepared_record(notebook)
+    if prepared is None or parquet_sha256 not in (None, prepared.parquet_sha256):
         return err("ERR_SUBMISSION_NOT_PREPARED", 409)
-    recorded, staged = record.get("parquet_sha256"), record.get("run_id")
-    if not isinstance(recorded, str) or parquet_sha256 not in (None, recorded):
-        return err("ERR_SUBMISSION_NOT_PREPARED", 409)
-    if not isinstance(staged, str) or not RUN_ID.fullmatch(staged):
-        return err("ERR_SUBMISSION_NOT_PREPARED", 409)
-    if run_id not in (None, staged):
+    if run_id not in (None, prepared.run_id):
         return err("ERR_WORKSPACE_NOTEBOOK_CHANGED", 409)
-    return Prepared(staged, str(record.get("prepared_at") or "") or None)
+    return prepared
 
 
 def is_duplicate(user_id: Any, task: Task, sha256: str) -> bool:
     """Whether the user already sent this Parquet for the task.
 
-    Only a platform failure (failed_infra) lets the same file be sent again; any other
+    Only a platform failure or a refused file lets the same file be sent again; any other
     state, a scoring failure included, blocks it.
     """
     from services.submission_service import quota_counted
@@ -591,31 +562,3 @@ def submit_lock(user_id: Any, task: Task) -> str:
 
 def busy_lock() -> ErrorResult:
     return with_retry_after(err("ERR_SUBMIT_LOCKED", 429), SUBMIT_RETRY_SECONDS)
-
-
-def submit_files(
-    task: Task,
-    user_id: Any,
-    role: str,
-    files: SubmissionFiles,
-    notebook: dict[str, Any],
-    rules: ParquetRules,
-    origin: str,
-    run_id: str | None = None,
-) -> Submission | ErrorResult:
-    """Check the Parquet with no transaction open, then queue through the one submission path.
-
-    The notebook's code cells, with their saved outputs, are kept for the jury and the receipt.
-    """
-    from services.submission_service import create_submission
-
-    cells = preview_cells(notebook)
-    # Refused before the Parquet check, which takes a sandboxed child process
-    if not cells:
-        return err("ERR_NO_CODE_CELLS", 400)
-    invalid = check_submission_parquet(files.artifact_path, rules)
-    if invalid:
-        return invalid
-    return create_submission(
-        task, task.challenge, user_id, role, cells, files=files, origin=origin, run_id=run_id
-    )

@@ -2,6 +2,7 @@ import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNotifications } from '../context/NotificationsContext';
 import { formatDateTime } from '../utils/formatDate';
+import { reasonText } from '../utils/apiReason';
 
 // Response fields an `api.ERR_*` translation may interpolate (for example {{limit}} = "50 MB")
 const INTERPOLATED_FIELDS = [
@@ -43,14 +44,8 @@ export function useApiErrorText({ timeZone = undefined } = {}) {
       }
       if (body.available_at) options.available_at = formatDateTime(body.available_at, timeZone);
       if (body.resets_at) options.resets_at = formatDateTime(body.resets_at, timeZone);
-      // A machine reason has its own text, filled from the same fields; detail is English
-      if (body.reason) {
-        options.reason = t(`api_reasons.${body.reason}`, {
-          ...options,
-          defaultValue: body.detail ?? '',
-        });
-      } else if (body.detail != null) {
-        options.reason = body.detail;
+      if (body.reason || body.detail != null) {
+        options.reason = reasonText(t, { ...options, reason: body.reason, detail: body.detail });
       }
       return t(`api.${data.code}`, options);
     },

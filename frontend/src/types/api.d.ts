@@ -2374,7 +2374,7 @@ export interface components {
             execution_time_ms: number | null;
             /**
              * Failure Code
-             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, worker_capacity, killed or platform; null otherwise or unknown
+             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, worker_capacity, killed or platform; a refused file (detailed status refused, never counted): invalid_file or not_prepared; null otherwise or unknown
              * @default null
              */
             failure_code: string | null;
@@ -2471,6 +2471,14 @@ export interface components {
              * @default null
              */
             queue_position: number | null;
+            /**
+             * Refusal
+             * @description A refused file's machine reason and the values its text fills in, e.g. {'reason': 'row_count', 'rows': 3, 'ids': 5}; null otherwise
+             * @default null
+             */
+            refusal: {
+                [key: string]: unknown;
+            } | null;
             /**
              * Selectable
              * @description Own runs only: whether the final-selection switch may choose it
@@ -7104,7 +7112,7 @@ export interface components {
             execution_time_ms: number | null;
             /**
              * Failure Code
-             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, worker_capacity, killed or platform; null otherwise or unknown
+             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, worker_capacity, killed or platform; a refused file (detailed status refused, never counted): invalid_file or not_prepared; null otherwise or unknown
              * @default null
              */
             failure_code: string | null;
@@ -7201,6 +7209,14 @@ export interface components {
              * @default null
              */
             queue_position: number | null;
+            /**
+             * Refusal
+             * @description A refused file's machine reason and the values its text fills in, e.g. {'reason': 'row_count', 'rows': 3, 'ids': 5}; null otherwise
+             * @default null
+             */
+            refusal: {
+                [key: string]: unknown;
+            } | null;
             /**
              * Selectable
              * @description Own runs only: whether the final-selection switch may choose it
@@ -7771,7 +7787,7 @@ export interface components {
             execution_time_ms: number | null;
             /**
              * Failure Code
-             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, worker_capacity, killed or platform; null otherwise or unknown
+             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, worker_capacity, killed or platform; a refused file (detailed status refused, never counted): invalid_file or not_prepared; null otherwise or unknown
              * @default null
              */
             failure_code: string | null;
@@ -7868,6 +7884,14 @@ export interface components {
              * @default null
              */
             queue_position: number | null;
+            /**
+             * Refusal
+             * @description A refused file's machine reason and the values its text fills in, e.g. {'reason': 'row_count', 'rows': 3, 'ids': 5}; null otherwise
+             * @default null
+             */
+            refusal: {
+                [key: string]: unknown;
+            } | null;
             /**
              * Selectable
              * @description Own runs only: whether the final-selection switch may choose it
@@ -8109,7 +8133,7 @@ export interface components {
             execution_time_ms: number | null;
             /**
              * Failure Code
-             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, worker_capacity, killed or platform; null otherwise or unknown
+             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, worker_capacity, killed or platform; a refused file (detailed status refused, never counted): invalid_file or not_prepared; null otherwise or unknown
              * @default null
              */
             failure_code: string | null;
@@ -8206,6 +8230,14 @@ export interface components {
              * @default null
              */
             queue_position: number | null;
+            /**
+             * Refusal
+             * @description A refused file's machine reason and the values its text fills in, e.g. {'reason': 'row_count', 'rows': 3, 'ids': 5}; null otherwise
+             * @default null
+             */
+            refusal: {
+                [key: string]: unknown;
+            } | null;
             /**
              * Selectable
              * @description Own runs only: whether the final-selection switch may choose it
@@ -9169,7 +9201,7 @@ export interface components {
             execution_time_ms: number | null;
             /**
              * Failure Code
-             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, worker_capacity, killed or platform; null otherwise or unknown
+             * @description Why a failed run failed: timeout, memory, runtime_error, missing_output, invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable, worker_capacity, killed or platform; a refused file (detailed status refused, never counted): invalid_file or not_prepared; null otherwise or unknown
              * @default null
              */
             failure_code: string | null;
@@ -9266,6 +9298,14 @@ export interface components {
              * @default null
              */
             queue_position: number | null;
+            /**
+             * Refusal
+             * @description A refused file's machine reason and the values its text fills in, e.g. {'reason': 'row_count', 'rows': 3, 'ids': 5}; null otherwise
+             * @default null
+             */
+            refusal: {
+                [key: string]: unknown;
+            } | null;
             /**
              * Selectable
              * @description Own runs only: whether the final-selection switch may choose it

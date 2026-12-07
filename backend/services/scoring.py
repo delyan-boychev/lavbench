@@ -1,7 +1,8 @@
 """The score step of every submission: built-in metrics and the custom evaluator, on the server.
 
-File submissions come here straight from the upload; notebook submissions come here once
-their run's Parquet is stored with the submission. Labels never leave the server.
+File submissions come here straight from the upload, and their content is checked here first;
+notebook submissions come here once their run's Parquet is stored with the submission. Labels
+never leave the server.
 """
 
 from __future__ import annotations
@@ -25,16 +26,17 @@ from sqlalchemy.exc import OperationalError
 
 from config import Config
 from models import Submission, Task, db, metric_direction_from_config
-from models.submission import submission_files_dir
+from models.submission import ORIGIN_WORKSPACE, submission_files_dir
 from services.environment_package import SUBMISSION_PARQUET
 from services.file_submission import (
-    CheckBusyError,
     CheckFailedError,
     check_parquet,
     incoming_dir,
     labels_sha256,
     parquet_read_limits,
     parquet_rules,
+    prepared_record,
+    read_notebook,
     task_file_path,
 )
 from services.submission_status import (
@@ -44,7 +46,10 @@ from services.submission_status import (
     EVALUATOR_ERROR,
     FAILED,
     INFRA_FAILURE,
+    INVALID_FILE,
+    NOT_PREPARED,
     QUEUED,
+    REFUSED,
     RUNNING,
     SCORING_ERROR,
     transition,
@@ -61,7 +66,8 @@ from utils.cache_utils import (
 from utils.dates import utcnow
 from utils.error_utils import format_size
 from utils.files import LABELS_FILE, copy_with_digest
-from utils.json_utils import safe_json_loads
+from utils.ipynb import preview_cells
+from utils.json_utils import compact_json, safe_json_loads
 from utils.metadata import scoring_time_budget
 from utils.sse_utils import clear_submission_logs, publish_queue_update, publish_submission_status
 
@@ -297,6 +303,8 @@ class ScoreOutcome:
     detailed_status: str
     lines: list[str] = field(default_factory=list)
     fields: dict[str, Any] = field(default_factory=dict)
+    # A refusal's machine reason and the values its translated text fills in
+    refusal: dict[str, Any] | None = None
 
 
 class _InvalidSubmissionError(Exception):
@@ -309,6 +317,15 @@ class _InvalidSubmissionError(Exception):
 
 class _PlatformFailureError(Exception):
     """Scoring could not run on the server; the run does not count."""
+
+
+class _RefusedError(Exception):
+    """A file task's files failed a content check before scoring; the run does not count."""
+
+    def __init__(self, message: str, code: str, fields: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+        self.fields = fields or {}
 
 
 # The web process imports this module too, so pandas loads only when a score step runs
@@ -346,14 +363,47 @@ def evaluator_sha256(code: str | None) -> str | None:
 
 
 def _check_executed_output(task: Task, path: str) -> None:
-    """A notebook's Parquet gets the check file submissions get at upload."""
+    """A notebook's Parquet gets the check file submissions get; its failure counts."""
     try:
         problem = check_parquet(path, parquet_rules(task))
-    except (CheckBusyError, CheckFailedError) as exc:
+    except CheckFailedError as exc:
         raise _PlatformFailureError("The produced file could not be checked.") from exc
     if problem is not None:
         detail = problem[0]
         raise _InvalidSubmissionError(f"The produced submission.parquet cannot be scored: {detail}")
+
+
+def _checked_cells(submission: Submission, task: Task) -> list[dict[str, Any]]:
+    """Check a file task's notebook, its Run and submit record and its Parquet; returns the
+    notebook's code cells. A failure is the student's file, refused without using a run."""
+    notebook_path = submission.notebook_path
+    if not notebook_path or not os.path.isfile(notebook_path):
+        raise _PlatformFailureError("The submitted notebook is missing on the server.")
+    problem, notebook = read_notebook(notebook_path)
+    if notebook is None:
+        reason = {"reason": "invalid_notebook"}
+        raise _RefusedError(f"The notebook cannot be read: {problem}", INVALID_FILE, reason)
+    cells = preview_cells(notebook)
+    if not cells:
+        reason = {"reason": "no_code_cells"}
+        raise _RefusedError("The notebook has no code cells.", INVALID_FILE, reason)
+    if submission.origin == ORIGIN_WORKSPACE:
+        prepared = prepared_record(notebook)
+        if prepared is None or (prepared.run_id, prepared.parquet_sha256) != (
+            submission.workspace_run_id,
+            submission.artifact_sha256,
+        ):
+            raise _RefusedError(
+                "The notebook does not record Run and submit preparing this file.", NOT_PREPARED
+            )
+    try:
+        checked = check_parquet(str(submission.artifact_path), parquet_rules(task))
+    except CheckFailedError as exc:
+        raise _PlatformFailureError("The submitted file could not be checked.") from exc
+    if checked is not None:
+        detail, fields = checked
+        raise _RefusedError(f"The submission file cannot be scored: {detail}", INVALID_FILE, fields)
+    return cells
 
 
 def score_frames(
@@ -395,6 +445,10 @@ def _score(submission: Submission, task: Task) -> ScoreOutcome:
         raise _PlatformFailureError("The task's labels.parquet is missing on the server.")
     if not task.is_file_mode:
         _check_executed_output(task, path)
+    elif not submission.is_baseline:
+        # Kept for the jury and the receipt; the hidden baseline has no notebook
+        submission.code_cells = compact_json(_checked_cells(submission, task))
+        db.session.commit()
     started = time.monotonic()
     df_sub = read_parquet_bounded(path, **parquet_read_limits())
     valid, problem = validate_parquet_schema(df_sub, is_submission=True)
@@ -428,6 +482,18 @@ def classify(exc: Exception) -> ScoreOutcome:
 
     if isinstance(exc, _InvalidSubmissionError):
         return ScoreOutcome(FAILED, FAILED, [f"Error: {exc}"], {"failure_code": exc.code})
+    if isinstance(exc, _RefusedError):
+        return ScoreOutcome(
+            FAILED,
+            REFUSED,
+            [
+                f"Error: {exc}",
+                "The file was refused before scoring and does not count toward your "
+                "submission limit.",
+            ],
+            {"failure_code": exc.code},
+            refusal=exc.fields or None,
+        )
     if isinstance(exc, _PlatformFailureError):
         return _platform_outcome(str(exc))
     if isinstance(exc, EvaluationError):
@@ -495,17 +561,24 @@ def run_score_step(submission_id: Any, attempt_id: str) -> str:
     except Exception as exc:
         from services.evaluation import EvaluationError
 
-        if not isinstance(exc, (_InvalidSubmissionError, _PlatformFailureError, EvaluationError)):
+        expected = (_InvalidSubmissionError, _PlatformFailureError, _RefusedError, EvaluationError)
+        if not isinstance(exc, expected):
             logger.exception("Scoring of submission %s failed", submission_id)
         db.session.rollback()
         outcome = classify(exc)
+    fields = outcome.fields
+    if outcome.refusal is not None:
+        fields = {
+            **fields,
+            "workspace_meta": {**(submission.workspace_meta or {}), "refusal": outcome.refusal},
+        }
     applied = transition(
         submission_id,
         outcome.status,
         from_statuses=(RUNNING,),
         detailed_status=outcome.detailed_status,
         attempt_id=attempt_id,
-        fields=outcome.fields,
+        fields=fields,
     )
     if not applied:
         db.session.rollback()

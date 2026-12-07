@@ -149,6 +149,19 @@ class TestPriorityAtDispatch:
             _row(sample_competitor, task, created_at=utcnow() - timedelta(days=2))
         assert self._priority(client, auth_headers(tokens.competitor), task, enqueued) == 1
 
+    def test_refused_files_age_the_priority_but_use_no_run(
+        self, client, auth_headers, tokens, task, sample_competitor, enqueued, redis_flush
+    ):
+        for _ in range(3):
+            _row(sample_competitor, task, status="failed", detailed_status="refused")
+        assert self._priority(client, auth_headers(tokens.competitor), task, enqueued) == 3
+        status = client.get(
+            f"/api/challenges/{task.challenge_id}/my-status",
+            headers=auth_headers(tokens.competitor),
+        ).get_json()
+        # Only the run just sent uses the daily allowance
+        assert status["tasks"][0]["runs_used_today"] == 1
+
     def test_dispatch_stores_the_queue_and_priority(
         self, client, auth_headers, tokens, task, sample_competitor, enqueued, redis_flush
     ):
