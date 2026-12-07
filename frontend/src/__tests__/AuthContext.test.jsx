@@ -127,6 +127,39 @@ describe('AuthContext', () => {
     expect(queryClient.getQueryData(['submissions'])).toBeUndefined();
   });
 
+  it('ends the Hub session of a workspace opened in this browser after logging out', async () => {
+    mockGet.mockResolvedValue({
+      ok: true,
+      data: { user: { id: 1, username: 'testuser', role: 'competitor' } },
+    });
+    mockPost.mockResolvedValue({ ok: true, data: {} });
+    const stored = new Map([['lavbench.hubLogoutUrl', 'https://hub.example/hub/logout']]);
+    vi.stubGlobal('localStorage', {
+      getItem: (key) => stored.get(key) ?? null,
+      setItem: (key, value) => stored.set(key, value),
+      removeItem: (key) => stored.delete(key),
+    });
+    const assign = vi.fn();
+    const location = vi.spyOn(window, 'location', 'get');
+    location.mockReturnValue(/** @type {any} */ ({ ...window.location, assign }));
+    try {
+      renderAuth(new QueryClient());
+      await waitFor(() => {
+        expect(screen.getByTestId('has-user').textContent).toBe('true');
+      });
+      act(() => {
+        screen.getByTestId('logout-btn').click();
+      });
+      await waitFor(() => {
+        expect(assign).toHaveBeenCalledWith('https://hub.example/hub/logout');
+      });
+      expect(mockPost).toHaveBeenCalledWith('/auth/logout');
+      expect(stored.has('lavbench.hubLogoutUrl')).toBe(false);
+    } finally {
+      location.mockRestore();
+    }
+  });
+
   it('clears the local session and query cache on a global 401 event', async () => {
     mockGet.mockResolvedValue({
       ok: true,

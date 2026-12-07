@@ -23,6 +23,7 @@ export function openWorkspaceWindow(message = '') {
  * @param {{ launch_url: string, launch_token: string }} launch
  */
 export function postLaunchForm(win, launch) {
+  rememberHubLogout(launch.launch_url);
   const doc = win.document;
   const form = doc.createElement('form');
   form.method = 'POST';
@@ -35,4 +36,33 @@ export function postLaunchForm(win, launch) {
   form.appendChild(token);
   doc.body.appendChild(form);
   form.submit();
+}
+
+// The Hub this browser signed in to, so LavBench's logout can end that session too
+const HUB_LOGOUT_KEY = 'lavbench.hubLogoutUrl';
+
+/**
+ * Keep JupyterHub's standard logout URL, next to the launch endpoint (`<hub>/hub/launch`).
+ * @param {string} launchUrl
+ */
+export function rememberHubLogout(launchUrl) {
+  try {
+    localStorage.setItem(HUB_LOGOUT_KEY, new URL('logout', launchUrl).href);
+  } catch {
+    /* without storage the Hub session ends only with the browser */
+  }
+}
+
+/**
+ * The Hub logout URL this browser kept, removed so it is followed once; null when none.
+ * @returns {string | null}
+ */
+export function takeHubLogoutUrl() {
+  try {
+    const url = localStorage.getItem(HUB_LOGOUT_KEY);
+    localStorage.removeItem(HUB_LOGOUT_KEY);
+    return url;
+  } catch {
+    return null;
+  }
 }
