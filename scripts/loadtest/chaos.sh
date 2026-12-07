@@ -35,7 +35,7 @@ case "${1:-}" in
     # A prefork pool process is a child of the celery main process
     pid=$(child_of lavbench_fetch '^[^ ]*python[^ ]* [^ ]*celery .*-Q fetch')
     [ -n "$pid" ] || { echo "no fetch pool process found" >&2; exit 1; }
-    docker exec lavbench_fetch kill -9 "$pid"; note "kill-fetch killed pool process $pid"
+    docker exec lavbench_fetch sh -c "kill -9 $pid"; note "kill-fetch killed pool process $pid"
     ;;
   restart-broker)
     note "restart-broker start"; docker restart lavbench_redis >/dev/null; note "restart-broker done"
@@ -43,7 +43,7 @@ case "${1:-}" in
   restart-web)
     worker=$(child_of lavbench_backend '^[^ ]*python[^ ]* [^ ]*gunicorn')
     [ -n "$worker" ] || { echo "no gunicorn worker found" >&2; exit 1; }
-    docker exec lavbench_backend kill -9 "$worker"; note "restart-web killed gunicorn worker $worker"
+    docker exec lavbench_backend sh -c "kill -9 $worker"; note "restart-web killed gunicorn worker $worker"
     ;;
   nanocolab-503)
     seconds="${2:-60}"
