@@ -303,6 +303,19 @@ describe('TaskForm', () => {
       },
     );
 
+    it('stays visible while still on without workspaces, so it can be turned off', () => {
+      const onToggleEmergency = vi.fn();
+      renderTaskForm({
+        editingTask: { ...fileTask, emergency_upload_enabled: true, submit_paths: ['upload'] },
+        isCreatingTask: false,
+        isAdmin: true,
+        onToggleEmergency,
+      });
+      expect(screen.getByText(/the switch has no effect/)).toBeInTheDocument();
+      fireEvent.click(screen.getByLabelText('Allow the emergency upload (nanoColab outage)'));
+      expect(onToggleEmergency).toHaveBeenCalledWith(false);
+    });
+
     it('is not shown to the jury', () => {
       renderTaskForm({ taskForm: fileForm, editingTask: fileTask, isCreatingTask: false });
       expect(screen.queryByTestId('emergency-upload')).not.toBeInTheDocument();

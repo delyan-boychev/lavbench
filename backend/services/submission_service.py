@@ -628,6 +628,15 @@ def upload_origin(env: Environment | None, role: str) -> str:
     return ORIGIN_EMERGENCY_UPLOAD if in_workspace else ORIGIN_UPLOAD
 
 
+def clear_emergency_upload_without_workspaces(task: Task, actor_id: Any, reason: str) -> None:
+    """Turn off, audited, the task's emergency upload when its owner has no workspaces; the
+    caller commits."""
+    from services.environment_service import environment_for_task, workspaces_on
+
+    if task.emergency_upload_enabled and not workspaces_on(environment_for_task(task)):
+        clear_emergency_uploads(task.challenge, {task.stage_id}, actor_id, reason)
+
+
 def clear_emergency_uploads(
     challenge: Challenge, stage_ids: set[Any], actor_id: Any, reason: str
 ) -> None:

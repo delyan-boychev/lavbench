@@ -1027,7 +1027,7 @@ In a competition with workspaces, competitors submit from their workspace only: 
 3. Students then also see an upload area: `submission.parquet` and `solution.ipynb` for a file task, a notebook for a notebook task. The same checks and limits apply, and the submission is marked **Emergency upload**.
 4. When the outage is over, turn the switch off and confirm with **Stop uploads**.
 
-The switch exists only in competitions with workspaces, for file and notebook tasks alike. In a competition without workspaces (or on a platform without nanoColab) every task already takes uploads, so the task editor does not show the switch and turning it on is refused ("Emergency upload does not apply to this task: it has no workspace to fall back from.", `ERR_EMERGENCY_NOT_APPLICABLE`). Turning it off is always allowed.
+The switch exists only in competitions with workspaces, for file and notebook tasks alike. In a competition without workspaces (or on a platform without nanoColab) every task already takes uploads, so the task editor does not show the switch and turning it on is refused ("Emergency upload does not apply to this task: it has no workspace to fall back from.", `ERR_EMERGENCY_NOT_APPLICABLE`). Turning workspaces off, or moving a task to a stage without them, turns its switch off, with an audit log entry naming you and the change. A switch still on where there are no workspaces, for example after nanoColab was removed from the platform, has no effect; the task editor keeps showing it, with "This task has no workspaces now, so its students upload anyway and the switch has no effect. Turn it off.", so you can turn it off.
 
 ### Reviewing Submissions
 

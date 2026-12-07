@@ -991,8 +991,8 @@ export default function TaskForm({
               />
             </div>
 
-            {/* Without workspaces every task takes uploads, so the switch is for workspace rounds */}
-            {editingTask && isAdmin && workspacesOn && (
+            {/* A switch for workspace rounds; one still on elsewhere stays visible to turn off */}
+            {editingTask && isAdmin && (workspacesOn || editingTask.emergency_upload_enabled) && (
               <div
                 className="bg-slate-900/50 p-4 rounded-xl border border-white/5"
                 data-testid="emergency-upload"
@@ -1004,7 +1004,11 @@ export default function TaskForm({
                   disabled={emergencyBusy}
                   onChange={(e) => onToggleEmergency(e.target.checked)}
                 />
-                <p className="text-[11px] text-slate-500 mt-2">{t('admin.tasks.emergency.hint')}</p>
+                <p className="text-[11px] text-slate-500 mt-2">
+                  {t(
+                    workspacesOn ? 'admin.tasks.emergency.hint' : 'admin.tasks.emergency.no_effect',
+                  )}
+                </p>
               </div>
             )}
           </div>

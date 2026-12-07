@@ -1117,6 +1117,7 @@
       "emergency": {
         "label": "Allow the emergency upload (nanoColab outage)",
         "hint": "Applied at once. While on, competitors can upload their solution instead of submitting from the workspace: submission.parquet and solution.ipynb for a file task, the notebook for a notebook task.",
+        "no_effect": "This task has no workspaces now, so its students upload anyway and the switch has no effect. Turn it off.",
         "on_title": "Allow the emergency upload?",
         "on_message": "Competitors of this task can then upload their solution by hand. Use it only while workspaces are unavailable. Give a reason for the audit log.",
         "on_confirm": "Allow uploads",

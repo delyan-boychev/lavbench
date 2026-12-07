@@ -74,6 +74,7 @@ from services.scoring import end_as_too_large, receive_output
 from services.stage_service import task_stage_refusal
 from services.submission_service import (
     UPLOAD_PATH,
+    clear_emergency_upload_without_workspaces,
     create_submission,
     file_precheck,
     own_run_fields,
@@ -918,6 +919,10 @@ def _update_task(
                 with contextlib.suppress(OSError):
                     os.rmdir(os.path.dirname(old_path))
 
+    if task.stage_id != before_update["stage_id"]:
+        clear_emergency_upload_without_workspaces(
+            task, request.user["user_id"], "Task moved to a stage without workspaces"
+        )
     log_action(
         admin_id=request.user["user_id"],
         action_type="update",
