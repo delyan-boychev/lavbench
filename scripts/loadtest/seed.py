@@ -36,7 +36,8 @@ from ui_check import seed as ui_seed
 API_KEY_NAME = "loadtest_nanocolab_api_key"
 WEBHOOK_NAME = "loadtest_nanocolab_webhook_secret"
 ENV_LINES = {
-    "NANOCOLAB_API_URL": "http://fake-nanocolab:8099",
+    # Plain http only to a local host: fake.sh relays it to the fake on the stack's network
+    "NANOCOLAB_API_URL": "http://127.0.0.1:8099",
     "NANOCOLAB_ALLOW_INSECURE_HTTP": "true",
     "NANOCOLAB_API_KEY_FILE": f"/run/secrets/lavbench/{API_KEY_NAME}",
     "NANOCOLAB_WEBHOOK_SECRET_FILE": f"/run/secrets/lavbench/{WEBHOOK_NAME}",
