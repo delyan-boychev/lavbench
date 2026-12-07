@@ -540,6 +540,55 @@ HOSTILE = {
 }
 
 
+@pytest.mark.parametrize("way", ["button", "jupyterlab"])
+def test_a_refused_run_submitted_again_is_answered_with_its_refusal(
+    client,
+    tokens,
+    csrf_headers,
+    file_task,
+    workspace,
+    fake,
+    enqueued,
+    secret_file,
+    sample_competitor,
+    way,
+):
+    _put_prepared(fake, workspace, HOSTILE["missing_ids"])
+    headers = _student(tokens, csrf_headers)
+    refused = _scored(_submit(client, headers, file_task))
+    _assert_refused(refused, "invalid_file", "row_count")
+    # Same run, same files, same verdict: nothing is checked or counted again
+    if way == "button":
+        again = _submit(client, headers, file_task)
+    else:
+        again = _call(client, _body(file_task, sample_competitor))
+    assert (again.status_code, again.headers["Idempotent-Replayed"]) == (200, "true")
+    assert again.get_json()["submission_id"] == refused.id
+    assert Submission.query.count() == 1
+    assert enqueued.call_count == 1
+
+
+@pytest.mark.parametrize("new_run", [True, False])
+def test_the_button_checks_a_new_run_of_a_refused_parquet_again(
+    client, tokens, csrf_headers, file_task, workspace, fake, enqueued, new_run
+):
+    data = HOSTILE["missing_ids"]
+    _put_prepared(fake, workspace, data)
+    headers = _student(tokens, csrf_headers)
+    refused = _scored(_submit(client, headers, file_task))
+    # The same Parquet with another notebook: a new run is checked, the same run answered
+    run_id = "fedcba9876543210fedcba9876543210" if new_run else RUN_ID
+    edited = prepared(data, cells=[*SOLUTION_CELLS, *SOLUTION_CELLS], run_id=run_id)
+    fake.put_file(workspace, f"{SUBMITTED}/solution.ipynb", json.dumps(edited).encode())
+    again = _submit(client, headers, file_task)
+    if new_run:
+        assert again.status_code == 202, again.get_json()
+        assert again.get_json()["submission_id"] != refused.id
+    else:
+        assert (again.status_code, again.get_json()["submission_id"]) == (200, refused.id)
+    assert Submission.query.count() == (2 if new_run else 1)
+
+
 @pytest.mark.parametrize("case", sorted(HOSTILE))
 def test_hostile_parquet_is_refused_in_the_score_step_and_uses_no_run(
     client, tokens, csrf_headers, file_task, workspace, fake, enqueued, sample_challenge, case

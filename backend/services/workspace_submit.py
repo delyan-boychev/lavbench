@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from pydantic import ValidationError
+from sqlalchemy import or_
 
 from models import Submission, Task, User, db
 from models.submission import ORIGIN_WORKSPACE
@@ -28,11 +29,10 @@ from services.file_submission import (
 from services.submission_service import (
     create_submission,
     file_precheck,
-    quota_counted,
     runs_left,
     submission_gate,
 )
-from services.submission_status import INFRA_FAILURE
+from services.submission_status import INFRA_FAILURE, REFUSED
 from utils.cache_utils import LockUnavailableError, renewing_lock
 from utils.dates import iso_z, utcnow
 from utils.error_utils import ErrorResult, err, service_busy
@@ -79,9 +79,16 @@ class Submitted:
     replayed: bool
 
 
+def _not_platform_failed(query: Any) -> Any:
+    # Same run, same files, same verdict: a refused run is answered too, never checked again
+    return query.filter(
+        or_(Submission.detailed_status.is_(None), Submission.detailed_status != INFRA_FAILURE)
+    )
+
+
 def _accepted(user_id: Any, task: Task, run_id: str) -> Submission | None:
     """The submission this run made, unless the platform failed it."""
-    row: Submission | None = quota_counted(
+    row: Submission | None = _not_platform_failed(
         Submission.query.filter_by(user_id=user_id, task_id=task.id, workspace_run_id=run_id)
     ).first()
     return row
@@ -95,14 +102,20 @@ def _free_failed_run(user_id: Any, task: Task, run_id: str) -> None:
     db.session.commit()
 
 
-def _one_click_of(user_id: Any, task: Task, sha256: str) -> Submission | None:
-    """The run JupyterLab already submitted with this Parquet."""
-    row: Submission | None = quota_counted(
+def _one_click_of(user_id: Any, task: Task, parquet: str, notebook: str) -> Submission | None:
+    """The run already submitted with this Parquet; a refused one only with this notebook too."""
+    row: Submission | None = _not_platform_failed(
         Submission.query.filter(
             Submission.user_id == user_id,
             Submission.task_id == task.id,
-            Submission.artifact_sha256 == sha256,
+            Submission.artifact_sha256 == parquet,
             Submission.workspace_run_id.is_not(None),
+            # A new run with the same Parquet may pass where the old notebook was refused
+            or_(
+                Submission.detailed_status.is_(None),
+                Submission.detailed_status != REFUSED,
+                Submission.notebook_sha256 == notebook,
+            ),
         )
     ).first()
     return row
@@ -142,7 +155,9 @@ def _submit_file_task(
     if not isinstance(metas, list):
         return metas
     # LavBench's button names no run: a Parquet JupyterLab already submitted is that run
-    clicked = _one_click_of(user_id, task, metas[0].sha256) if run_id is None else None
+    clicked = None
+    if run_id is None:
+        clicked = _one_click_of(user_id, task, metas[0].sha256, metas[1].sha256)
     if clicked is not None:
         db.session.commit()
         return Submitted(clicked, replayed=True)
@@ -164,6 +179,10 @@ def _submit_file_task(
             return prepared
         # Frees the exported run if a platform failure still holds it
         _free_failed_run(user_id, task, prepared.run_id)
+        # The button names no run: one already submitted is answered, never inserted twice
+        accepted = _accepted(user_id, task, prepared.run_id)
+        if accepted is not None:
+            return Submitted(accepted, replayed=True)
         files = SubmissionFiles(
             artifact_path=parquet.path,
             artifact_sha256=parquet.sha256,
