@@ -280,6 +280,11 @@ def _queue(
         },
     ):
         db.session.rollback()
+        ended = db.session.get(Submission, submission_id)
+        # Ended while its files moved in (staff or the student stopped it): nothing reads them.
+        # A row another attempt still fetches or already queued keeps them
+        if ended is None or (ended.status != RECEIVED and ended.artifact_path is None):
+            shutil.rmtree(target, ignore_errors=True)
         return "stale"
     db.session.commit()
     queued = db.session.get(Submission, submission_id)

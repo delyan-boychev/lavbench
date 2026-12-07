@@ -22,9 +22,11 @@ from models import (
     Workspace,
     db,
 )
+from models.submission import submission_files_dir
 from routes import nanocolab_hooks
 from services import (
     environment_package,
+    environment_service,
     file_submission,
     nanocolab_client,
     scoring,
@@ -2617,6 +2619,24 @@ def test_a_second_delivery_of_a_fetched_row_changes_nothing(
     assert submission_fetch.run_fetch_step(str(row.id), attempt) == "queued"
     assert submission_fetch.run_fetch_step(str(row.id), attempt) == "stale"
     assert enqueued.call_count == 1
+
+
+def test_files_of_a_row_ended_during_its_fetch_are_removed(
+    client, tokens, csrf_headers, file_task, workspace, fake, enqueued, monkeypatch
+):
+    row = _received(client, tokens, csrf_headers, file_task)
+    audit = environment_service.audit_exports
+
+    def ended_meanwhile(source, files):
+        # Staff end the row while its files are being collected
+        transition(row.id, "failed", from_statuses=("received",), detailed_status=INFRA_FAILURE)
+        db.session.commit()
+        audit(source, files)
+
+    monkeypatch.setattr(environment_service, "audit_exports", ended_meanwhile)
+    assert submission_fetch.run_fetch_step(str(row.id), row.celery_task_id) == "stale"
+    assert not os.path.exists(submission_files_dir(row.id))
+    assert enqueued.call_count == 0
 
 
 def test_a_folder_without_latest_json_is_not_prepared(
