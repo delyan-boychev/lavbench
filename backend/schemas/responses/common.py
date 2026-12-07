@@ -51,6 +51,7 @@ class CellResponse(BaseModel):
     id: int
     type: str = Field(..., pattern=r"^(code|markdown)$")
     source: str
+    output: str | None = Field(None, description="Prepared notebooks: the saved output's text")
 
     model_config = RESPONSE_CONFIG
 

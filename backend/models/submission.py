@@ -56,6 +56,10 @@ class Submission(db.Model):  # type: ignore[misc, name-defined]
         db.Index(
             "ix_submissions_queue_order", "status", "queue_name", "queue_priority", "created_at"
         ),
+        # A run Run and submit staged is submitted once, from JupyterLab or LavBench
+        db.UniqueConstraint(
+            "user_id", "task_id", "workspace_run_id", name="uq_submission_workspace_run"
+        ),
     )
 
     id = db.Column(GUID, primary_key=True, default=new_id)
@@ -82,6 +86,8 @@ class Submission(db.Model):  # type: ignore[misc, name-defined]
     executed_notebook_path = db.Column(db.String(512), nullable=True)
     # The workspace export: source (LIVE or ARCHIVE), sizes and exported_at
     workspace_meta = db.Column(db.JSON, nullable=True)
+    # The run_id of the Run and submit staging this submission came from
+    workspace_run_id = db.Column(db.String(32), nullable=True)
     time_limit_snapshot = db.Column(db.Integer, nullable=True)
     # The task's Hugging Face ZIP at dispatch; a run fetches this one even after a replace
     hf_zip_sha256 = db.Column(db.String(64), nullable=True)
@@ -278,6 +284,7 @@ class Submission(db.Model):  # type: ignore[misc, name-defined]
             "artifact_sha256": self.artifact_sha256 if staff else None,
             "notebook_sha256": self.notebook_sha256 if staff else None,
             "workspace_meta": self.workspace_meta if staff else None,
+            "prepared_at": (self.workspace_meta or {}).get("prepared_at"),
             "evaluation_time_ms": self.evaluation_time_ms if staff else None,
             "evaluator_env_sha256": self.evaluator_env_sha256 if staff else None,
             "evaluator_sha256": self.evaluator_sha256 if staff else None,

@@ -10,6 +10,15 @@ from schemas.exceptions import SchemaError
 from utils.error_utils import err
 
 
+def schema_error(e: ValidationError) -> SchemaError | None:
+    """The first SchemaError a validator raised: its specific code and message."""
+    for item in e.errors():
+        error = item.get("ctx", {}).get("error")
+        if isinstance(error, SchemaError):
+            return error
+    return None
+
+
 def _format_validation_error_for_response(resp: Any, e: ValidationError) -> None:
     """Modify a Flask Response in-place to reformat validation errors.
 

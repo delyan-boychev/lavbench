@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json as jsonlib
 from typing import Any
+from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
 
 from config import Config
 from schemas.exceptions import SchemaError
+from utils.text import FOLDER_NAME_MAX_LENGTH, FOLDER_NAME_RE
 
 
 class SelectedCellsSchema(BaseModel):
@@ -57,10 +59,20 @@ class SelectedCellsSchema(BaseModel):
         return v
 
 
-class WorkspaceSubmitSchema(BaseModel):
-    """Notebook tasks name the reviewed solution.ipynb and the code cells left out."""
+RUN_ID_PATTERN = r"^[0-9a-f]{32}$"
 
-    notebook_sha256: str | None = Field(None, pattern=r"^[0-9a-f]{64}$")
-    excluded_cell_indexes: list[int] = Field(
-        default_factory=list, max_length=Config.MAX_SELECTED_CELLS
-    )
+
+class WorkspaceSubmitSchema(BaseModel):
+    """Notebook tasks name the reviewed run, whose code cells all run; file tasks need none."""
+
+    run_id: str | None = Field(None, pattern=RUN_ID_PATTERN)
+
+
+class WorkspaceSubmissionSchema(BaseModel):
+    """nanoColab's signed call when a student presses Run and submit in JupyterLab."""
+
+    event_external_id: str = Field(max_length=64)
+    external_user_id: UUID
+    workspace_id: str = Field(min_length=1, max_length=64)
+    folder: str = Field(max_length=FOLDER_NAME_MAX_LENGTH, pattern=FOLDER_NAME_RE.pattern)
+    run_id: str = Field(pattern=RUN_ID_PATTERN)

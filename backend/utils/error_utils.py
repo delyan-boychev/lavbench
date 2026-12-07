@@ -8,6 +8,9 @@ from flask import Response, jsonify
 
 # ruff: noqa: E501
 
+# What err() returns, for helpers that answer with a result or a refusal
+ErrorResult = tuple[Response, int]
+
 DEFAULT_ERROR_MESSAGES = {
     # utils/auth_utils.py
     "ERR_TOKEN_INVALID": "Unauthorized access. Token is missing, expired, or invalid.",
@@ -212,8 +215,8 @@ DEFAULT_ERROR_MESSAGES = {
     "ERR_TASK_MODE_LOCKED": "The evaluation mode cannot change once a competitor has submitted.",
     "ERR_NOTEBOOK_RUNS_UNAVAILABLE": "This platform has no evaluation workers, so notebook tasks cannot run; only file tasks are available.",
     "ERR_TASK_MODE_MISMATCH": "This task does not accept this kind of submission.",
-    "ERR_WORKSPACE_FILE_MISSING": "No {file} in {folder}/ of your workspace. Save it from solution.ipynb, then Submit again.",
-    "ERR_WORKSPACE_NOTEBOOK_MISSING": "No solution.ipynb in {folder}/ of your workspace.",
+    "ERR_WORKSPACE_FILE_MISSING": "{file} of {folder}/ is not ready to submit yet. In JupyterLab, press Run and submit: {folder}, wait for Ready, then Submit again.",
+    "ERR_WORKSPACE_NOTEBOOK_MISSING": "solution.ipynb of {folder}/ is not ready to submit yet. In JupyterLab, press Run and submit: {folder}, wait for Ready, then Submit again.",
     "ERR_WORKSPACE_FILE_TOO_LARGE": "The file exceeds the {limit} limit.",
     "ERR_WORKSPACE_EXPORT_UNAVAILABLE": "Your workspace files cannot be read right now. Please try again shortly.",
     "ERR_WORKSPACE_EXPORT_INTEGRITY": "The file changed or was damaged while it was read. Please try again.",
@@ -242,7 +245,15 @@ DEFAULT_ERROR_MESSAGES = {
         "this task takes uploads anyway."
     ),
     "ERR_WORKSPACE_NOTEBOOK_CHANGED": (
-        "solution.ipynb changed since you reviewed it; load it again."
+        "Your prepared files changed since this run. Review them again, "
+        "or press Run and submit again."
+    ),
+    "ERR_WORKSPACE_TASK_UNKNOWN": "This folder is not a task of your competition in this workspace.",
+    "ERR_NOTEBOOK_NO_CODE": "solution.ipynb has no code cells to submit.",
+    "ERR_NANOCOLAB_SIGNATURE_INVALID": "The request is not signed by nanoColab, or too old.",
+    "ERR_SUBMISSION_NOT_PREPARED": (
+        "Your prepared files changed or were not made by the Run and submit button. "
+        "Press it again, then Submit."
     ),
     # app.py
     "ERR_INTERNAL": "Internal server error.",

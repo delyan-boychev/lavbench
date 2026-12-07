@@ -7,6 +7,7 @@ import json
 import logging
 import math
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -14,14 +15,12 @@ import threading
 from dataclasses import dataclass, field
 from typing import Any
 
-from flask import Response
-
 from config import Config
 from models import Submission, Task, db
 from models.submission import SUBMISSION_FILES_DIR, submission_files_dir
 from services.environment_package import SOLUTION_NOTEBOOK, SUBMISSION_PARQUET
 from services.evaluator_script import evaluator_submission_columns
-from utils.error_utils import err, with_retry_after
+from utils.error_utils import ErrorResult, err, with_retry_after
 from utils.files import (
     BASELINE_SUBMISSION_FILE,
     LABELS_FILE,
@@ -34,8 +33,6 @@ from utils.threadpool import run_blocking
 
 logger = logging.getLogger(__name__)
 
-ErrorResult = tuple[Response, int]
-
 
 @dataclass
 class SubmissionFiles:
@@ -47,6 +44,8 @@ class SubmissionFiles:
     notebook_path: str | None = None
     notebook_sha256: str | None = None
     workspace_meta: dict[str, Any] | None = None
+    # Workspace submits: the prepared notebook's code cells and outputs, for the receipt
+    cells: list[dict[str, Any]] = field(default_factory=list)
     # False for a baseline, whose Parquet is the task's own hidden file
     owned: bool = True
     directory: str | None = field(default=None, repr=False)
@@ -69,6 +68,8 @@ class SubmissionFiles:
         submission.notebook_path = notebook
         submission.notebook_sha256 = self.notebook_sha256
         submission.workspace_meta = self.workspace_meta
+        if self.cells:
+            submission.code_cells = json.dumps(self.cells)
 
     def discard(self) -> None:
         if self.owned and self.directory:
@@ -513,6 +514,13 @@ def check_baseline_file(path: str | None, rules: ParquetRules) -> ErrorResult | 
     )
 
 
+def parsed_notebook(path: str) -> dict[str, Any] | ErrorResult:
+    problem, notebook = read_notebook(path)
+    if notebook is None:
+        return err("ERR_PARSING_FAILED", 400, message=f"Invalid notebook file: {problem}")
+    return notebook
+
+
 def read_notebook(path: str) -> tuple[str | None, dict[str, Any] | None]:
     """Parse a notebook off the gevent hub: the problem, or the notebook."""
     from services.file_validation import validate_notebook_content
@@ -525,9 +533,35 @@ def read_notebook(path: str) -> tuple[str | None, dict[str, Any] | None]:
     return (None, notebook) if valid else (problem or "Invalid notebook.", None)
 
 
-def notebook_problem(path: str) -> str | None:
-    """Why the file at *path* is not a Jupyter notebook, or None."""
-    return read_notebook(path)[0]
+# The Run and submit button records the pair it prepared in the notebook's metadata
+PREPARED_KEY = "lavbench_submission"
+RUN_ID = re.compile(r"[0-9a-f]{32}")
+
+
+@dataclass(frozen=True)
+class Prepared:
+    """What Run and submit recorded: the staged run, the key a submit is made once by."""
+
+    run_id: str
+    prepared_at: str | None
+
+
+def prepared_by_run(
+    notebook: dict[str, Any], parquet_sha256: str | None, run_id: str | None
+) -> Prepared | ErrorResult:
+    """The notebook's Run and submit record; refused if missing, for another Parquet or run."""
+    metadata = notebook.get("metadata")
+    record = metadata.get(PREPARED_KEY) if isinstance(metadata, dict) else None
+    if not isinstance(record, dict):
+        return err("ERR_SUBMISSION_NOT_PREPARED", 409)
+    recorded, staged = record.get("parquet_sha256"), record.get("run_id")
+    if not isinstance(recorded, str) or parquet_sha256 not in (None, recorded):
+        return err("ERR_SUBMISSION_NOT_PREPARED", 409)
+    if not isinstance(staged, str) or not RUN_ID.fullmatch(staged):
+        return err("ERR_SUBMISSION_NOT_PREPARED", 409)
+    if run_id not in (None, staged):
+        return err("ERR_WORKSPACE_NOTEBOOK_CHANGED", 409)
+    return Prepared(staged, str(record.get("prepared_at") or "") or None)
 
 
 def is_duplicate(user_id: Any, task: Task, sha256: str) -> bool:
@@ -546,3 +580,37 @@ def is_duplicate(user_id: Any, task: Task, sha256: str) -> bool:
         )
     )
     return bool(query.first() is not None)
+
+
+# Renewed while the request works, so a crashed worker frees it within a minute
+SUBMIT_LOCK_TTL = 60
+SUBMIT_RETRY_SECONDS = 10
+
+
+def submit_lock(user_id: Any, task: Task) -> str:
+    """One submit at a time per user and task, so a file or a run is checked and stored once."""
+    return f"submit:user_{user_id}:task_{task.id}"
+
+
+def busy_lock() -> ErrorResult:
+    return with_retry_after(err("ERR_SUBMIT_LOCKED", 429), SUBMIT_RETRY_SECONDS)
+
+
+def submit_files(
+    task: Task,
+    user_id: Any,
+    role: str,
+    files: SubmissionFiles,
+    rules: ParquetRules,
+    origin: str,
+    run_id: str | None = None,
+) -> Submission | ErrorResult:
+    """Check the Parquet with no transaction open, then queue through the one submission path."""
+    from services.submission_service import create_submission
+
+    invalid = check_submission_parquet(files.artifact_path, rules)
+    if invalid:
+        return invalid
+    return create_submission(
+        task, task.challenge, user_id, role, [], files=files, origin=origin, run_id=run_id
+    )

@@ -79,7 +79,7 @@ describe('EnvironmentStatus', () => {
         })}
       />,
     );
-    expect(screen.getByText(/in sentiment\/ of your workspace/)).toBeInTheDocument();
+    expect(screen.getByText(/of sentiment\/ is not ready to submit yet/)).toBeInTheDocument();
     rerender(
       <EnvironmentStatus
         status={status({

@@ -154,7 +154,7 @@ Workers, queues, checks and backups are for administrators; tell an administrato
 
 A file task scores the `submission.parquet` a student submits from the workspace, together with the `solution.ipynb` that made it. In the submission's details, **Submitted files** shows:
 
-1. the time, the size of `submission.parquet` and the SHA-256 of both files, to check that a file is the one the student sent;
+1. the time, the size of `submission.parquet`, when the student's **Run and submit** button prepared the files, and the SHA-256 of both files, to check that a file is the one the student sent;
 2. **Download Parquet** and **Download notebook**. While the competition is double-blind, the files are named after the student's alias, for example `Quiet-Owl_image-classification_sub_<id>.parquet`.
 
 A notebook run offers **Download executed notebook** next to the submitted code: the notebook as it ran, with each cell's output, also when the run failed. Open it in Jupyter to see what the student's code printed; the page never shows it.
@@ -308,7 +308,7 @@ Extend works until the stage's end plus the grace period ("The end and its grace
 
 ## 10. Task Evaluation Modes
 
-Jury members create and edit tasks like administrators. The task editor starts with **Evaluation mode**: **Notebook** (the student's selected cells run in the sandbox) or **File** (the student's `submission.parquet` is scored directly). The steps are in the administrator guide, section 11; in short:
+Jury members create and edit tasks like administrators. The task editor starts with **Evaluation mode**: **Notebook** (the student's submitted cells run in the sandbox) or **File** (the student's `submission.parquet` is scored directly). The steps are in the administrator guide, section 11; in short:
 
 - A file task needs `labels.parquet` and `baseline_submission.parquet` in **Hidden: labels, baseline submission**; a notebook task needs `labels.parquet` there and a baseline notebook in **Students get these**. A missing file shows under **Task Problems** until it is uploaded; until then the task refuses every submission, your test runs included.
 - Saving sends the settings and notebooks first; the **Uploads** list at the top of the editor then removes the files marked for deletion and uploads the data files and the Hugging Face ZIP, one at a time, with progress, **Cancel** and **Retry** per row (administrator guide, "The Upload List").

@@ -3301,6 +3301,137 @@
         ],
         "title": "WorkspaceStopResponse",
         "type": "object"
+      },
+      "WorkspaceSubmission": {
+        "description": "A student's one-click submit, which nano-colab sends to LavBench signed with Standard Webhooks.",
+        "properties": {
+          "event_external_id": {
+            "description": "The event, as in PUT /v1/events/{external_id}.",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+            "title": "Event External Id",
+            "type": "string"
+          },
+          "external_user_id": {
+            "description": "The student, as in the roster.",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+            "title": "External User Id",
+            "type": "string"
+          },
+          "folder": {
+            "description": "The task folder, a top folder of the event's export_paths. The prepared files are <folder>/.submission/solution.ipynb and <folder>/.submission/submission.parquet; export them as usual.",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Folder",
+            "type": "string"
+          },
+          "run_id": {
+            "description": "The run that prepared the files, also metadata.lavbench_submission.run_id of the prepared notebook. The idempotency key: the same run_id must answer with the same submission and use no second run.",
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Run Id",
+            "type": "string"
+          },
+          "workspace_id": {
+            "description": "The workspace the files were prepared in; LavBench checks that it is this student's workspace of the event.",
+            "title": "Workspace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event_external_id",
+          "external_user_id",
+          "workspace_id",
+          "folder",
+          "run_id"
+        ],
+        "title": "WorkspaceSubmission",
+        "type": "object"
+      },
+      "WorkspaceSubmissionAccepted": {
+        "additionalProperties": true,
+        "description": "LavBench took the submission; JupyterLab shows runs_left.",
+        "properties": {
+          "message": {
+            "description": "LavBench's own text about the submission.",
+            "title": "Message",
+            "type": "string"
+          },
+          "resets_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When runs_left resets; null when unlimited.",
+            "title": "Resets At"
+          },
+          "runs_left": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Runs the student has left today; null when unlimited.",
+            "title": "Runs Left"
+          },
+          "runs_limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runs Limit"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "submission_id": {
+            "title": "Submission Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message",
+          "submission_id",
+          "status",
+          "runs_left",
+          "runs_limit",
+          "resets_at"
+        ],
+        "title": "WorkspaceSubmissionAccepted",
+        "type": "object"
+      },
+      "WorkspaceSubmissionRefused": {
+        "additionalProperties": true,
+        "description": "LavBench refused the submission; JupyterLab shows error to the student as it is.",
+        "properties": {
+          "code": {
+            "description": "LavBench's stable code for the refusal.",
+            "title": "Code",
+            "type": "string"
+          },
+          "error": {
+            "description": "The refusal in words for the student, shown in JupyterLab unchanged.",
+            "title": "Error",
+            "type": "string"
+          }
+        },
+        "required": [
+          "error",
+          "code"
+        ],
+        "title": "WorkspaceSubmissionRefused",
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -3313,9 +3444,9 @@
     }
   },
   "info": {
-    "description": "Server-to-server API that LavBench uses to run competition workspaces on nano-colab.\n\n## Authentication\nEvery call except the signed storage links sends `Authorization: Bearer <api key>`. Keys look like\n`ncak_<key id>_<secret>`, are issued per client and live only in the LavBench backend. nano-colab stores\nonly their SHA-256. Each operation lists the scope it needs in `x-required-scope`. A missing or unknown key\ngets 401 `UNAUTHENTICATED`; a key without the scope gets 403 `INSUFFICIENT_SCOPE`. Both send the RFC 6750\n`WWW-Authenticate: Bearer` challenge. Browsers never call this API.\n\n## Typical flow\n0. `GET /v1/limits` for the bounds every later call is checked against; cache it by its `ETag`.\n1. `GET /v1/images` to choose an `image_id`. For a competition's own environment, take a `kind=python` base,\n   resolve the requirements plus its `required_packages` into a hashed lock, `POST /v1/images` with the base\n   and the lock, then poll `GET /v1/images/{image_id}` until `READY`.\n2. Upload the task package: `POST /v1/assets/{version}/uploads`, PUT the ZIP to the returned URL,\n   `POST /v1/assets/{version}/complete`, then poll `GET /v1/assets/{version}` until `READY`.\n3. `PUT /v1/events/{external_id}` with the stage's schedule and profile. Repeat it with `published: true` to\n   publish, and repeat it again whenever LavBench changes the stage. LavBench timing is the source of truth.\n4. Poll `GET /v1/events/{external_id}/readiness` until `READY`.\n5. Before the start, `POST /v1/events/{external_id}/workspaces` creates the registered competitors'\n   workspace records in batches of up to `limits.roster.users_per_request_max`; repeat it for late\n   registrations. When a competitor opens their environment: `PUT /v1/events/{external_id}/workspaces/{external_user_id}`,\n   then `POST /v1/workspaces/{workspace_id}/launch`, and hand the token to that competitor's browser.\n6. To collect submissions: `POST /v1/workspaces/{workspace_id}/export/describe` gives the declared files'\n   sizes and SHA-256 in one call, and `POST /v1/workspaces/{workspace_id}/export/raw` streams one of them.\n7. `GET /v1/events/{external_id}/workspaces` lists every workspace with its server state, last exit,\n   problem, usage, disk, block and staff sessions; poll it, its sources are at most seconds old.\n8. `POST /v1/workspaces/{workspace_id}/stop` stops a competitor's notebook server and keeps the disk; with\n   `block` (scope `workspaces:manage`) it also keeps the workspace closed until\n   `POST /v1/workspaces/{workspace_id}/release`. `POST /v1/workspaces/{workspace_id}/restart` restarts a\n   running server as an operation and needs an `Idempotency-Key`.\n9. `POST /v1/workspaces/{workspace_id}/staff-sessions` gives staff a time-limited launch into a running\n   workspace (scope `workspaces:staff-access`); `.../staff-sessions/{session_id}/end` ends it early.\n10. `POST /v1/events/{external_id}/cancel` stops every server of an event and blocks new launches;\n   `GET /v1/events` lists the client's own events, for finding events to cancel.\n\n## Conventions\n- IDs are deterministic. Every PUT and the roster call are idempotent, so a timed-out request can be\n  repeated as-is. Other actions that are not naturally idempotent take an `Idempotency-Key` header (an\n  RFC 9651 sf-string); the first final response is replayed with `Idempotent-Replayed: true`.\n- Operations that accept several scopes list them in `x-accepted-scopes`.\n- Times are ISO 8601 and must include a timezone.\n- Every refusal is an RFC 9457 problem (`application/problem+json`) with a stable `code`; switch on `code`,\n  never on `detail`, which is English for people. Each operation lists its codes in `x-problem-codes` per\n  status, and `ProblemCode` lists them all. Retryable problems send `Retry-After` and `retry_after_seconds`;\n  wait at least that long. Other refusals will not succeed if repeated unchanged. Any operation can answer\n  503 `SERVICE_UNAVAILABLE` while nano-colab's database is unreachable, and a request body above the\n  deployment's limit gets 413 `REQUEST_TOO_LARGE` before it is read.\n- Launch tokens, upload URLs and exported file contents are secrets or student data: do not log them.\n\n## Versioning\n`info.version` follows semantic versioning: a minor release only adds paths, optional request fields,\nresponse members, enum values and problem codes, so ignore members you do not know. Operations and fields\nthat 3.0 removes are marked `deprecated`; deprecated operations also send `Deprecation` and `Sunset` headers.\nIn 1.1 these are the base64 JSON export, `.../export/metadata` (use `.../export/describe`),\n`GET /v1/workspaces/{workspace_id}`, `profiles` in `GET /v1/images` (use `GET /v1/limits`) and\n`capacity` in readiness (always null).\n",
+    "description": "Server-to-server API that LavBench uses to run competition workspaces on nano-colab.\n\n## Authentication\nEvery call except the signed storage links sends `Authorization: Bearer <api key>`. Keys look like\n`ncak_<key id>_<secret>`, are issued per client and live only in the LavBench backend. nano-colab stores\nonly their SHA-256. Each operation lists the scope it needs in `x-required-scope`. A missing or unknown key\ngets 401 `UNAUTHENTICATED`; a key without the scope gets 403 `INSUFFICIENT_SCOPE`. Both send the RFC 6750\n`WWW-Authenticate: Bearer` challenge. Browsers never call this API.\n\n## Typical flow\n0. `GET /v1/limits` for the bounds every later call is checked against; cache it by its `ETag`.\n1. `GET /v1/images` to choose an `image_id`. For a competition's own environment, take a `kind=python` base,\n   resolve the requirements plus its `required_packages` into a hashed lock, `POST /v1/images` with the base\n   and the lock, then poll `GET /v1/images/{image_id}` until `READY`.\n2. Upload the task package: `POST /v1/assets/{version}/uploads`, PUT the ZIP to the returned URL,\n   `POST /v1/assets/{version}/complete`, then poll `GET /v1/assets/{version}` until `READY`.\n3. `PUT /v1/events/{external_id}` with the stage's schedule and profile. Repeat it with `published: true` to\n   publish, and repeat it again whenever LavBench changes the stage. LavBench timing is the source of truth.\n4. Poll `GET /v1/events/{external_id}/readiness` until `READY`.\n5. Before the start, `POST /v1/events/{external_id}/workspaces` creates the registered competitors'\n   workspace records in batches of up to `limits.roster.users_per_request_max`; repeat it for late\n   registrations. When a competitor opens their environment: `PUT /v1/events/{external_id}/workspaces/{external_user_id}`,\n   then `POST /v1/workspaces/{workspace_id}/launch`, and hand the token to that competitor's browser.\n6. To collect submissions: `POST /v1/workspaces/{workspace_id}/export/describe` gives the declared files'\n   sizes and SHA-256 in one call, and `POST /v1/workspaces/{workspace_id}/export/raw` streams one of them.\n7. `GET /v1/events/{external_id}/workspaces` lists every workspace with its server state, last exit,\n   problem, usage, disk, block and staff sessions; poll it, its sources are at most seconds old.\n8. `POST /v1/workspaces/{workspace_id}/stop` stops a competitor's notebook server and keeps the disk; with\n   `block` (scope `workspaces:manage`) it also keeps the workspace closed until\n   `POST /v1/workspaces/{workspace_id}/release`. `POST /v1/workspaces/{workspace_id}/restart` restarts a\n   running server as an operation and needs an `Idempotency-Key`.\n9. `POST /v1/workspaces/{workspace_id}/staff-sessions` gives staff a time-limited launch into a running\n   workspace (scope `workspaces:staff-access`); `.../staff-sessions/{session_id}/end` ends it early.\n10. `POST /v1/events/{external_id}/cancel` stops every server of an event and blocks new launches;\n   `GET /v1/events` lists the client's own events, for finding events to cancel.\n\n## Conventions\n- IDs are deterministic. Every PUT and the roster call are idempotent, so a timed-out request can be\n  repeated as-is. Other actions that are not naturally idempotent take an `Idempotency-Key` header (an\n  RFC 9651 sf-string); the first final response is replayed with `Idempotent-Replayed: true`.\n- Operations that accept several scopes list them in `x-accepted-scopes`.\n- Times are ISO 8601 and must include a timezone.\n- Every refusal is an RFC 9457 problem (`application/problem+json`) with a stable `code`; switch on `code`,\n  never on `detail`, which is English for people. Each operation lists its codes in `x-problem-codes` per\n  status, and `ProblemCode` lists them all. Retryable problems send `Retry-After` and `retry_after_seconds`;\n  wait at least that long. Other refusals will not succeed if repeated unchanged. Any operation can answer\n  503 `SERVICE_UNAVAILABLE` while nano-colab's database is unreachable, and a request body above the\n  deployment's limit gets 413 `REQUEST_TOO_LARGE` before it is read.\n- Launch tokens, upload URLs and exported file contents are secrets or student data: do not log them.\n\n## Workspace submissions: the one call nano-colab makes to LavBench\nLavBench calls nano-colab, with this single exception. When a student presses Run and submit in JupyterLab and\nthe run prepares the task's files, nano-colab sends `webhooks.workspaceSubmission` to the client's configured\n`workspace_submissions.url`: a JSON body that names the event, the student, the workspace, the task folder and\nthe `run_id`, signed with Standard Webhooks v1. The signature is HMAC-SHA256 over `webhook-id`, `.`,\n`webhook-timestamp`, `.` and the raw body, with the base64-decoded `whsec_` secret. `webhook-signature` holds\n`v1,<base64>` for each configured secret, separated by spaces, so a secret can be rotated without downtime.\n`webhook-id` is `msg_<run_id>`.\n- Verify the signature over the raw body before parsing it, in constant time, and refuse a `webhook-timestamp`\n  more than 5 minutes from your clock.\n- `run_id` is the idempotency key: answer a repeated `run_id` with the first submission, using no second run.\n  nano-colab sends each submit once; the student's browser resends it once if it was not delivered, a few\n  seconds later (at most 10).\n- Answer 202 (200 for a replay) with `WorkspaceSubmissionAccepted`, or a 4xx with\n  `WorkspaceSubmissionRefused`, whose `error` JupyterLab shows the student unchanged. A 5xx, a timeout or\n  no answer is not delivered: after the resend, JupyterLab tells the student to submit in LavBench.\n  nano-colab waits 60 seconds, follows no redirects and needs https, except to a cluster Service or\n  localhost.\n- A client without `workspace_submissions` gets no call; its students submit from LavBench.\n- nano-colab audits every forward with its outcome: your status, `timeout`, `unreachable`, or `refused:<code>`\n  when nano-colab itself refused it before calling you.\n\n## Versioning\n`info.version` follows semantic versioning: a minor release only adds paths, optional request fields,\nresponse members, enum values and problem codes, so ignore members you do not know. Operations and fields\nthat 3.0 removes are marked `deprecated`; deprecated operations also send `Deprecation` and `Sunset` headers.\nIn 1.1 these are the base64 JSON export, `.../export/metadata` (use `.../export/describe`),\n`GET /v1/workspaces/{workspace_id}`, `profiles` in `GET /v1/images` (use `GET /v1/limits`) and\n`capacity` in readiness (always null).\n",
     "title": "nano-colab compute API (v1)",
-    "version": "2.1.0"
+    "version": "2.2.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -7181,5 +7312,91 @@
       "description": "Per-competitor workspaces, launch and export.",
       "name": "Workspaces"
     }
-  ]
+  ],
+  "webhooks": {
+    "workspaceSubmission": {
+      "post": {
+        "description": "Documentation only: LavBench implements it, nano-colab calls it.",
+        "operationId": "workspace_submissionworkspaceSubmission_post",
+        "parameters": [
+          {
+            "description": "msg_<run_id>.",
+            "in": "header",
+            "name": "webhook-id",
+            "required": true,
+            "schema": {
+              "description": "msg_<run_id>.",
+              "title": "Webhook-Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Unix seconds when nano-colab signed the request.",
+            "in": "header",
+            "name": "webhook-timestamp",
+            "required": true,
+            "schema": {
+              "description": "Unix seconds when nano-colab signed the request.",
+              "title": "Webhook-Timestamp",
+              "type": "string"
+            }
+          },
+          {
+            "description": "v1,<base64> per secret, separated by spaces.",
+            "in": "header",
+            "name": "webhook-signature",
+            "required": true,
+            "schema": {
+              "description": "v1,<base64> per secret, separated by spaces.",
+              "title": "Webhook-Signature",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceSubmission"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceSubmissionAccepted"
+                }
+              }
+            },
+            "description": "A replay of the run_id's first answer."
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceSubmissionAccepted"
+                }
+              }
+            },
+            "description": "LavBench took the submission."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceSubmissionRefused"
+                }
+              }
+            },
+            "description": "A 4xx: LavBench refused the submission."
+          }
+        },
+        "summary": "A student's one-click submit (nano-colab calls LavBench)"
+      }
+    }
+  }
 }

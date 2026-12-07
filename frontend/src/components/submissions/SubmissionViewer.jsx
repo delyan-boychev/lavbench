@@ -331,6 +331,13 @@ function SubmissionViewer({
                 <strong>{t('submissions.file_size')}</strong>{' '}
                 {formatBytes(submission.artifact_size, locale)}
               </div>
+              {submission.prepared_at && (
+                <div className="sm:col-span-2" data-testid="prepared-at">
+                  {t('challenge.notebook.prepared_at', {
+                    time: formatLocalizedDate(submission.prepared_at, timeZone ? { timeZone } : {}),
+                  })}
+                </div>
+              )}
               {isAdminOrJury && submission.artifact_sha256 && (
                 <HashRow
                   label={t('submissions.parquet_sha256')}

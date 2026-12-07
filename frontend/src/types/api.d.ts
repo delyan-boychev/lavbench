@@ -1146,6 +1146,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/nanocolab/workspace-submissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit the run a student staged with Run and submit; a repeated run is replayed. */
+        post: operations["post__api_nanocolab_workspace-submissions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/status": {
         parameters: {
             query?: never;
@@ -1448,7 +1465,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Submit from the task folder of the workspace: the reviewed solution.ipynb of a notebook task, or submission.parquet and solution.ipynb of a file task. */
+        /** Submit the files Run and submit prepared in the task folder of the workspace. */
         post: operations["post__api_tasks_{task_id}_submit-workspace"];
         delete?: never;
         options?: never;
@@ -1465,7 +1482,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Read solution.ipynb from the student's workspace into the cell picker. */
+        /** Read the prepared solution.ipynb from the student's workspace for a read-only preview. */
         post: operations["post__api_tasks_{task_id}_workspace-notebook"];
         delete?: never;
         options?: never;
@@ -2432,6 +2449,12 @@ export interface components {
              * @default null
              */
             origin: string | null;
+            /**
+             * Prepared At
+             * @description Workspace file submits: when the Run and submit button prepared them
+             * @default null
+             */
+            prepared_at: string | null;
             /**
              * Private Score
              * @default null
@@ -6324,16 +6347,28 @@ export interface components {
             /** Filename */
             filename: string;
             /**
-             * Notebook Sha256
-             * @description Workspace notebooks: send it back to submit the reviewed version
+             * Prepared At
+             * @description Workspace notebooks: when the Run and submit button prepared it
              * @default null
              */
-            notebook_sha256: string | null;
+            prepared_at: string | null;
+            /**
+             * Run Id
+             * @description Workspace notebooks: send it back to submit the reviewed run
+             * @default null
+             */
+            run_id: string | null;
         };
         /** CellResponse */
         "ParseNotebookResponse.7ed3705.CellResponse": {
             /** Id */
             id: number;
+            /**
+             * Output
+             * @description Prepared notebooks: the saved output's text
+             * @default null
+             */
+            output: string | null;
             /** Source */
             source: string;
             /** Type */
@@ -7151,6 +7186,12 @@ export interface components {
              */
             origin: string | null;
             /**
+             * Prepared At
+             * @description Workspace file submits: when the Run and submit button prepared them
+             * @default null
+             */
+            prepared_at: string | null;
+            /**
              * Private Score
              * @default null
              */
@@ -7812,6 +7853,12 @@ export interface components {
              */
             origin: string | null;
             /**
+             * Prepared At
+             * @description Workspace file submits: when the Run and submit button prepared them
+             * @default null
+             */
+            prepared_at: string | null;
+            /**
              * Private Score
              * @default null
              */
@@ -8144,6 +8191,12 @@ export interface components {
              */
             origin: string | null;
             /**
+             * Prepared At
+             * @description Workspace file submits: when the Run and submit button prepared them
+             * @default null
+             */
+            prepared_at: string | null;
+            /**
              * Private Score
              * @default null
              */
@@ -8311,6 +8364,22 @@ export interface components {
         "SubmitResponse.7ed3705": {
             /** Message */
             message: string;
+            /**
+             * Resets At
+             * @default null
+             */
+            resets_at: string | null;
+            /**
+             * Runs Left
+             * @description Workspace submits by a competitor: runs left under the tighter limit
+             * @default null
+             */
+            runs_left: number | null;
+            /**
+             * Runs Limit
+             * @default null
+             */
+            runs_limit: number | null;
             /**
              * Status
              * @default queued
@@ -9181,6 +9250,12 @@ export interface components {
              * @default null
              */
             origin: string | null;
+            /**
+             * Prepared At
+             * @description Workspace file submits: when the Run and submit button prepared them
+             * @default null
+             */
+            prepared_at: string | null;
             /**
              * Private Score
              * @default null
@@ -10266,17 +10341,34 @@ export interface components {
             reason: string | null;
         };
         /**
+         * WorkspaceSubmissionSchema
+         * @description nanoColab's signed call when a student presses Run and submit in JupyterLab.
+         */
+        "WorkspaceSubmissionSchema.59fcbab": {
+            /** Event External Id */
+            event_external_id: string;
+            /**
+             * External User Id
+             * Format: uuid
+             */
+            external_user_id: string;
+            /** Folder */
+            folder: string;
+            /** Run Id */
+            run_id: string;
+            /** Workspace Id */
+            workspace_id: string;
+        };
+        /**
          * WorkspaceSubmitSchema
-         * @description Notebook tasks name the reviewed solution.ipynb and the code cells left out.
+         * @description Notebook tasks name the reviewed run, whose code cells all run; file tasks need none.
          */
         "WorkspaceSubmitSchema.59fcbab": {
-            /** Excluded Cell Indexes */
-            excluded_cell_indexes?: number[];
             /**
-             * Notebook Sha256
+             * Run Id
              * @default null
              */
-            notebook_sha256: string | null;
+            run_id: string | null;
         };
     };
     responses: never;
@@ -13363,6 +13455,138 @@ export interface operations {
             };
         };
     };
+    "post__api_nanocolab_workspace-submissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspaceSubmissionSchema.59fcbab"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmitResponse.7ed3705"];
+                };
+            };
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmitResponse.7ed3705"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Gone */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+        };
+    };
     get__api_status: {
         parameters: {
             query?: never;
@@ -14753,6 +14977,15 @@ export interface operations {
             };
         };
         responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmitResponse.7ed3705"];
+                };
+            };
             /** @description Accepted */
             202: {
                 headers: {

@@ -88,3 +88,39 @@ def notebook_cells(notebook: dict[str, Any]) -> list[dict[str, Any]]:
             }
         )
     return cells
+
+
+# A preview shows enough of a cell's saved output to recognise it, never a whole log
+OUTPUT_PREVIEW_CHARS = 2000
+
+
+def _text(value: Any) -> str:
+    return "".join(map(str, value)) if isinstance(value, list) else str(value or "")
+
+
+def output_text(cell: dict[str, Any]) -> str:
+    """The text of a code cell's saved outputs (streams, plain results and errors), shortened."""
+    parts = []
+    for output in cell.get("outputs") or []:
+        if not isinstance(output, dict):
+            continue
+        if output.get("output_type") == "stream":
+            parts.append(_text(output.get("text")))
+        elif output.get("output_type") == "error":
+            parts.append(f"{output.get('ename', '')}: {output.get('evalue', '')}\n")
+        elif isinstance(output.get("data"), dict) and "text/plain" in output["data"]:
+            parts.append(_text(output["data"]["text/plain"]) + "\n")
+    text = "".join(parts).rstrip("\n")
+    if len(text) > OUTPUT_PREVIEW_CHARS:
+        return text[:OUTPUT_PREVIEW_CHARS] + "\n..."
+    return text
+
+
+def preview_cells(notebook: dict[str, Any]) -> list[dict[str, Any]]:
+    """The code cells of a notebook with their saved outputs, for a read-only preview."""
+    cells = notebook.get("cells", [])
+    return [
+        {**cell, "output": output_text(cells[cell["id"]]) or None}
+        for cell in notebook_cells(notebook)
+        if cell["type"] == "code"
+    ]

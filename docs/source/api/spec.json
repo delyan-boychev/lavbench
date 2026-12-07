@@ -1683,6 +1683,19 @@
             "description": "How the submission arrived: cells, workspace, emergency_upload or baseline; null on rows created before origins were recorded.",
             "title": "Origin"
           },
+          "prepared_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Workspace file submits: when the Run and submit button prepared them",
+            "title": "Prepared At"
+          },
           "private_score": {
             "anyOf": [
               {
@@ -10236,7 +10249,7 @@
             "title": "Filename",
             "type": "string"
           },
-          "notebook_sha256": {
+          "prepared_at": {
             "anyOf": [
               {
                 "type": "string"
@@ -10246,8 +10259,21 @@
               }
             ],
             "default": null,
-            "description": "Workspace notebooks: send it back to submit the reviewed version",
-            "title": "Notebook Sha256"
+            "description": "Workspace notebooks: when the Run and submit button prepared it",
+            "title": "Prepared At"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Workspace notebooks: send it back to submit the reviewed run",
+            "title": "Run Id"
           }
         },
         "required": [
@@ -10262,6 +10288,19 @@
           "id": {
             "title": "Id",
             "type": "integer"
+          },
+          "output": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Prepared notebooks: the saved output's text",
+            "title": "Output"
           },
           "source": {
             "title": "Source",
@@ -12064,6 +12103,19 @@
             "description": "How the submission arrived: cells, workspace, emergency_upload or baseline; null on rows created before origins were recorded.",
             "title": "Origin"
           },
+          "prepared_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Workspace file submits: when the Run and submit button prepared them",
+            "title": "Prepared At"
+          },
           "private_score": {
             "anyOf": [
               {
@@ -13552,6 +13604,19 @@
             "description": "How the submission arrived: cells, workspace, emergency_upload or baseline; null on rows created before origins were recorded.",
             "title": "Origin"
           },
+          "prepared_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Workspace file submits: when the Run and submit button prepared them",
+            "title": "Prepared At"
+          },
           "private_score": {
             "anyOf": [
               {
@@ -14299,6 +14364,19 @@
             "description": "How the submission arrived: cells, workspace, emergency_upload or baseline; null on rows created before origins were recorded.",
             "title": "Origin"
           },
+          "prepared_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Workspace file submits: when the Run and submit button prepared them",
+            "title": "Prepared At"
+          },
           "private_score": {
             "anyOf": [
               {
@@ -14709,6 +14787,43 @@
           "message": {
             "title": "Message",
             "type": "string"
+          },
+          "resets_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Resets At"
+          },
+          "runs_left": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Workspace submits by a competitor: runs left under the tighter limit",
+            "title": "Runs Left"
+          },
+          "runs_limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Runs Limit"
           },
           "status": {
             "default": "queued",
@@ -16580,6 +16695,19 @@
             "default": null,
             "description": "How the submission arrived: cells, workspace, emergency_upload or baseline; null on rows created before origins were recorded.",
             "title": "Origin"
+          },
+          "prepared_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Workspace file submits: when the Run and submit button prepared them",
+            "title": "Prepared At"
           },
           "private_score": {
             "anyOf": [
@@ -19137,21 +19265,54 @@
         "title": "WorkspaceReasonSchema",
         "type": "object"
       },
-      "WorkspaceSubmitSchema.59fcbab": {
-        "description": "Notebook tasks name the reviewed solution.ipynb and the code cells left out.",
+      "WorkspaceSubmissionSchema.59fcbab": {
+        "description": "nanoColab's signed call when a student presses Run and submit in JupyterLab.",
         "properties": {
-          "excluded_cell_indexes": {
-            "items": {
-              "type": "integer"
-            },
-            "maxItems": 500,
-            "title": "Excluded Cell Indexes",
-            "type": "array"
+          "event_external_id": {
+            "maxLength": 64,
+            "title": "Event External Id",
+            "type": "string"
           },
-          "notebook_sha256": {
+          "external_user_id": {
+            "format": "uuid",
+            "title": "External User Id",
+            "type": "string"
+          },
+          "folder": {
+            "maxLength": 40,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "title": "Folder",
+            "type": "string"
+          },
+          "run_id": {
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Run Id",
+            "type": "string"
+          },
+          "workspace_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Workspace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event_external_id",
+          "external_user_id",
+          "workspace_id",
+          "folder",
+          "run_id"
+        ],
+        "title": "WorkspaceSubmissionSchema",
+        "type": "object"
+      },
+      "WorkspaceSubmitSchema.59fcbab": {
+        "description": "Notebook tasks name the reviewed run, whose code cells all run; file tasks need none.",
+        "properties": {
+          "run_id": {
             "anyOf": [
               {
-                "pattern": "^[0-9a-f]{64}$",
+                "pattern": "^[0-9a-f]{32}$",
                 "type": "string"
               },
               {
@@ -19159,7 +19320,7 @@
               }
             ],
             "default": null,
-            "title": "Notebook Sha256"
+            "title": "Run Id"
           }
         },
         "title": "WorkspaceSubmitSchema",
@@ -23630,6 +23791,159 @@
         ]
       }
     },
+    "/api/nanocolab/workspace-submissions": {
+      "post": {
+        "description": "",
+        "operationId": "post__api_nanocolab_workspace-submissions",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceSubmissionSchema.59fcbab"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmitResponse.7ed3705"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmitResponse.7ed3705"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Gone"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Submit the run a student staged with Run and submit; a repeated run is replayed.",
+        "tags": [
+          "nanoColab"
+        ]
+      }
+    },
     "/api/status": {
       "get": {
         "description": "",
@@ -25550,6 +25864,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmitResponse.7ed3705"
+                }
+              }
+            },
+            "description": "OK"
+          },
           "202": {
             "content": {
               "application/json": {
@@ -25666,7 +25990,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Submit from the task folder of the workspace: the reviewed solution.ipynb of a notebook task, or submission.parquet and solution.ipynb of a file task.",
+        "summary": "Submit the files Run and submit prepared in the task folder of the workspace.",
         "tags": [
           "Tasks"
         ]
@@ -25805,7 +26129,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Read solution.ipynb from the student's workspace into the cell picker.",
+        "summary": "Read the prepared solution.ipynb from the student's workspace for a read-only preview.",
         "tags": [
           "Tasks"
         ]
@@ -26562,6 +26886,9 @@
     },
     {
       "name": "Environment"
+    },
+    {
+      "name": "nanoColab"
     },
     {
       "name": "Status"

@@ -66,6 +66,7 @@ export default function HowThisRoundWorks({ storageKey, challenge, task, myStatu
     closeHowto();
   };
 
+  const mode = task?.evaluation_mode === 'file' ? 'file' : 'notebook';
   const rules = [
     stageWindow?.opens_at &&
       t('challenge.howto.times', {
@@ -81,8 +82,7 @@ export default function HowThisRoundWorks({ storageKey, challenge, task, myStatu
       }),
     taskRow?.period_limit != null && t('challenge.howto.period', { count: taskRow.period_limit }),
     myStatus && t('challenge.howto.active', { count: myStatus.max_active_runs }),
-    where &&
-      t(`challenge.howto.where_${task?.evaluation_mode === 'file' ? 'file' : 'notebook'}_${where}`),
+    where && t(`challenge.howto.where_${mode}_${where}`),
     t('challenge.howto.failed'),
     // The server closes the choice this long after the end plus the grace, or after the last run
     stageWindow?.closes_at
@@ -94,6 +94,14 @@ export default function HowThisRoundWorks({ storageKey, challenge, task, myStatu
     t('challenge.howto.ties'),
     t('challenge.howto.results'),
   ].filter(Boolean);
+  const steps = paths.includes('workspace')
+    ? [
+        t('challenge.howto.step_open'),
+        t('challenge.howto.step_work', { folder: task.folder_name }),
+        t('challenge.howto.step_run'),
+        t(`challenge.howto.step_submit_${mode}`),
+      ]
+    : [];
 
   return (
     <section
@@ -116,6 +124,18 @@ export default function HowThisRoundWorks({ storageKey, challenge, task, myStatu
         </button>
       </div>
       {noWay && <Notice tone="warning">{t('challenge.howto.where_none')}</Notice>}
+      {steps.length > 0 && (
+        <div className="flex flex-col gap-1.5" data-testid="howto-steps">
+          <h3 className="text-xs font-semibold text-slate-200">
+            {t('challenge.howto.steps_title')}
+          </h3>
+          <ol className="list-decimal pl-5 flex flex-col gap-1.5 text-xs text-slate-300">
+            {steps.map((step) => (
+              <li key={step}>{step}</li>
+            ))}
+          </ol>
+        </div>
+      )}
       <ul className="list-disc pl-5 flex flex-col gap-1.5 text-xs text-slate-300">
         {rules.map((rule) => (
           <li key={rule}>{rule}</li>

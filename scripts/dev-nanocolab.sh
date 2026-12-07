@@ -79,6 +79,11 @@ fi
 wait_healthy 30 || fail "the nanoColab API does not answer, see $state/logs/nanocolab-up.log"
 nanocolab_url="$(nanocolab_var NANOCOLAB_API_URL)"
 (umask 077; nanocolab_var NANOCOLAB_API_KEY > "$state/nanocolab_api_key")
+# The secret nanoColab signs JupyterLab's Run and submit with; empty before nanoColab has one-click
+webhook_secret_file="$(nanocolab_var NANOCOLAB_WEBHOOK_SECRET_FILE)"
+# nanoColab's lavbench Service points at the kind network's gateway, which is this host
+kind_gateway="$(docker network inspect kind --format '{{range .IPAM.Config}}{{.Gateway}} {{end}}' 2>/dev/null \
+  | tr ' ' '\n' | grep -m1 -E '^[0-9.]+$' || true)"
 
 # ── LavBench secrets, Postgres and Redis ──
 env_file="$state/env"
@@ -115,6 +120,7 @@ export WORKER_PUBLIC_KEYS_JSON="$worker_public"
 export NANOCOLAB_API_URL="$nanocolab_url"
 export NANOCOLAB_API_KEY_FILE="$state/nanocolab_api_key"
 export NANOCOLAB_ALLOW_INSECURE_HTTP=true
+if [[ -n "$webhook_secret_file" ]]; then export NANOCOLAB_WEBHOOK_SECRET_FILE="$webhook_secret_file"; fi
 # Tools such as scripts/dev-nanocolab-python.sh reuse this environment
 (umask 077; export -p | grep -E ' (POSTGRES_PASSWORD|SECRET_KEY|ENCRYPTION_KEY|WORKER_CAPABILITY_SECRET|EVALUATION_SPLIT_SECRET|DATABASE_URL|CELERY_BROKER_URL|CACHE_REDIS_URL|UPLOAD_FOLDER|LOG_DIR|MAIN_SERVER_URL|WORKER_PUBLIC_KEYS_JSON|NANOCOLAB_[A-Z_]+)=' > "$state/backend.env")
 
@@ -138,8 +144,11 @@ start() {
   echo $! >> "$state/pids"
 }
 # Served like production (backend/Dockerfile): the threaded Flask server crashes in pyarrow
+# Also on the kind gateway (never 0.0.0.0), so nanoColab's pods can deliver one-click submits
+binds=(-b 127.0.0.1:5001)
+if [[ -n "$kind_gateway" ]]; then binds+=(-b "$kind_gateway:5001"); fi
 start gunicorn micromamba run -n lavbench_backend \
-  gunicorn -k gevent -w 2 --timeout 300 -b 127.0.0.1:5001 utils.wsgi:app
+  gunicorn -k gevent -w 2 --timeout 300 "${binds[@]}" utils.wsgi:app
 start celery-internal env WORKER_ROLE=internal micromamba run -n lavbench_backend \
   celery -A tasks.celery worker -Q celery,internal,internal_long -c 2 --loglevel=info -n "internal@%h"
 # Every score is computed here; custom evaluators use their fixed environment (backend/Dockerfile)

@@ -357,10 +357,12 @@ describe('NotebookSubmit', () => {
   });
 
   describe('workspace', () => {
+    // The server previews only code cells, with their saved outputs
     const workspaceNotebook = result(200, {
       filename: 'solution.ipynb',
-      cells,
-      notebook_sha256: 'abc123',
+      cells: [cells[1], { ...cells[2], output: '1' }],
+      run_id: 'abc123',
+      prepared_at: '2026-12-07T14:05:00Z',
     });
 
     beforeEach(() => {
@@ -373,39 +375,45 @@ describe('NotebookSubmit', () => {
         'Review solution.ipynb from your workspace',
       );
       expect(
-        screen.getByText('Reads solution.ipynb from task-a/ in your workspace.'),
+        screen.getByText(
+          'Normally Run and submit: task-a in JupyterLab submits for you. If JupyterLab says Prepared. Submit in LavBench, review the solution.ipynb it prepared here.',
+        ),
       ).toBeInTheDocument();
       expect(screen.queryByText('Upload Jupyter Notebook (.ipynb)')).toBeNull();
     });
 
-    it('loads solution.ipynb with every code cell selected', async () => {
+    it('previews the prepared notebook read-only, with its time and outputs', async () => {
       TaskService.loadWorkspaceNotebook.mockResolvedValue(workspaceNotebook);
       renderWithProviders(<NotebookSubmit task={task} challenge={challenge} />);
       fireEvent.click(screen.getByTestId('load-workspace-notebook'));
 
-      expect(await screen.findByText('Select Cells (2/2 code cells)')).toBeInTheDocument();
+      expect(await screen.findByText('Prepared notebook (2 code cells)')).toBeInTheDocument();
+      expect(screen.getByText(/^Prepared .*14:05.* by Run and submit$/)).toBeInTheDocument();
       expect(TaskService.loadWorkspaceNotebook).toHaveBeenCalledWith(1);
-      expect(screen.getByTestId('submit-cells')).toHaveTextContent('Submit 2 cells for Evaluation');
+      expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
+      expect(screen.queryByText(/Select Cells/)).toBeNull();
+      expect(screen.queryByTestId('cell-output')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: /Cell \[1\]/ }));
+      expect(screen.getByTestId('cell-output')).toHaveTextContent('1');
+      expect(screen.getByTestId('submit-cells')).toHaveTextContent(
+        'Submit this notebook for Evaluation',
+      );
       expect(screen.getByTestId('load-workspace-notebook')).toHaveTextContent(
         'Load solution.ipynb again',
       );
     });
 
-    it('sends the hash and the excluded code cells', async () => {
+    it('sends the reviewed run of the whole notebook, with no cell selection', async () => {
       TaskService.loadWorkspaceNotebook.mockResolvedValue(workspaceNotebook);
       TaskService.submitWorkspace.mockResolvedValue(result(202, { submission_id: 's2' }));
       renderWithProviders(<NotebookSubmit task={task} challenge={challenge} />);
       fireEvent.click(screen.getByTestId('load-workspace-notebook'));
-      await screen.findByText('Select Cells (2/2 code cells)');
+      await screen.findByText('Prepared notebook (2 code cells)');
 
-      fireEvent.click(screen.getAllByRole('checkbox')[0]);
       fireEvent.click(screen.getByTestId('submit-cells'));
 
       await waitFor(() =>
-        expect(TaskService.submitWorkspace).toHaveBeenCalledWith(1, {
-          notebook_sha256: 'abc123',
-          excluded_cell_indexes: [1],
-        }),
+        expect(TaskService.submitWorkspace).toHaveBeenCalledWith(1, { run_id: 'abc123' }),
       );
       expect(TaskService.submit).not.toHaveBeenCalled();
       await waitFor(() =>
@@ -415,7 +423,7 @@ describe('NotebookSubmit', () => {
       );
     });
 
-    it('offers a reload when solution.ipynb changed since the review', async () => {
+    it('offers a reload when a newer run was prepared since the review', async () => {
       TaskService.loadWorkspaceNotebook.mockResolvedValue(workspaceNotebook);
       TaskService.submitWorkspace.mockResolvedValue(
         result(409, {
@@ -425,11 +433,11 @@ describe('NotebookSubmit', () => {
       );
       renderWithProviders(<NotebookSubmit task={task} challenge={challenge} />);
       fireEvent.click(screen.getByTestId('load-workspace-notebook'));
-      await screen.findByText('Select Cells (2/2 code cells)');
+      await screen.findByText('Prepared notebook (2 code cells)');
       fireEvent.click(screen.getByTestId('submit-cells'));
 
       const alert = await screen.findByRole('alert');
-      expect(alert).toHaveTextContent('solution.ipynb changed since you reviewed it');
+      expect(alert).toHaveTextContent('Your prepared files changed since this run');
       const reload = screen.getAllByRole('button', { name: /Load solution.ipynb again/ });
       expect(reload).toHaveLength(2);
       await act(async () => {
@@ -450,7 +458,7 @@ describe('NotebookSubmit', () => {
       renderWithProviders(<NotebookSubmit task={task} challenge={challenge} />);
       fireEvent.click(screen.getByTestId('load-workspace-notebook'));
       expect(await screen.findByRole('alert')).toHaveTextContent(
-        'No solution.ipynb in task-a/ of your workspace.',
+        'solution.ipynb of task-a/ is not ready to submit yet. In JupyterLab, press Run and submit: task-a, wait for Ready, then Submit again.',
       );
     });
 

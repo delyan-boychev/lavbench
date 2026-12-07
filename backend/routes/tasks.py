@@ -14,9 +14,8 @@ from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from typing import Any
 
-from flask import Blueprint, current_app, request
+from flask import Blueprint, current_app, g, request
 from flask import Response as FlaskResponse
-from pydantic import ValidationError
 from spectree import Response
 from sqlalchemy import func
 from sqlalchemy import inspect as sa_inspect
@@ -44,7 +43,7 @@ from schemas.responses import (
 )
 from schemas.submission import SelectedCellsSchema, WorkspaceSubmitSchema
 from schemas.task import CreateTaskMetaSchema, EmergencyUploadSchema, UpdateTaskMetaSchema
-from services import contest_rules, environment_service, hf_zip
+from services import contest_rules, environment_service, hf_zip, workspace_submit
 from services.audit_service import log_action
 from services.baseline_service import apply_baseline_outcome, schedule_baseline, set_problems
 from services.environment_package import (
@@ -57,17 +56,18 @@ from services.evaluator_check import self_test_refusal
 from services.evaluator_script import parse_evaluator_script
 from services.executed_notebook import receive_executed_notebook
 from services.file_submission import (
-    ParquetRules,
+    SUBMIT_LOCK_TTL,
     SubmissionFiles,
     baseline_unreadable,
+    busy_lock,
     check_baseline_parquet,
-    check_submission_parquet,
     incoming_dir,
     labels_sha256,
-    notebook_problem,
     parquet_rules,
+    parsed_notebook,
     prune_label_cache,
-    read_notebook,
+    submit_files,
+    submit_lock,
     task_file_path,
 )
 from services.notebook_mode import notebook_mode_available, notebook_mode_unavailable
@@ -118,7 +118,7 @@ from utils.cache_utils import (
     renewing_lock,
 )
 from utils.dates import utcnow
-from utils.error_utils import err, format_size, service_busy, with_retry_after
+from utils.error_utils import err, format_size, service_busy
 from utils.files import (
     BASELINE_SUBMISSION_FILE,
     copy_with_digest,
@@ -126,9 +126,9 @@ from utils.files import (
     unique_saved_name,
 )
 from utils.identity import resolve_competitor
-from utils.ipynb import notebook_cells
+from utils.ipynb import preview_cells
 from utils.json_utils import safe_json_loads
-from utils.request_helpers import end_db_transaction, release_db_before_body
+from utils.request_helpers import end_db_transaction, logs_refusals, release_db_before_body
 from utils.spec import api
 from utils.sse_utils import publish_queue_update
 from utils.streaming import stream_file_response
@@ -1087,6 +1087,7 @@ def download_task_file(
 
 # ── TASK SUBMISSIONS & EVALUATIONS ──
 @tasks_bp.route("/tasks/<uuid:task_id>/submit", methods=["POST"])
+@logs_refusals(ORIGIN_CELLS)
 @login_required
 @jury_access_required
 @rate_limit(max_requests=10, window_seconds=60)
@@ -1110,17 +1111,18 @@ def submit_task(
     task = db.get_or_404(Task, task_id)
     role = request.user["role"]
     env = environment_service.environment_for_task(task)
-    if not task.is_file_mode and UPLOAD_PATH not in submit_paths(task, env, role):
-        return err("ERR_EMERGENCY_UPLOAD_DISABLED", 403)
     # A competitor's upload in a workspace round is the emergency path
     in_workspace = role == "competitor" and environment_service.workspaces_on(env)
+    g.submit_origin = ORIGIN_EMERGENCY_UPLOAD if in_workspace else ORIGIN_CELLS
+    if not task.is_file_mode and UPLOAD_PATH not in submit_paths(task, env, role):
+        return err("ERR_EMERGENCY_UPLOAD_DISABLED", 403)
     result = create_submission(
         task,
         task.challenge,
         request.user["user_id"],
         role,
         json.selected_cells,
-        origin=ORIGIN_EMERGENCY_UPLOAD if in_workspace else ORIGIN_CELLS,
+        origin=g.submit_origin,
     )
     if isinstance(result, tuple):
         return result
@@ -1130,58 +1132,6 @@ def submit_task(
         message="Submission received and queued for execution.",
         submission_id=submission.id,
         status=submission.status,
-    ), 202
-
-
-# Renewed while the request works, so a crashed worker frees it within a minute
-FILE_SUBMIT_LOCK_TTL = 60
-FILE_SUBMIT_RETRY_SECONDS = 10
-
-
-def _file_submit_lock(task: Task) -> str:
-    """One file submission at a time per user and task; other tasks are not blocked."""
-    return f"file_submit:user_{request.user['user_id']}:task_{task.id}"
-
-
-def _busy_lock() -> ErrorResult:
-    return with_retry_after(err("ERR_SUBMIT_LOCKED", 429), FILE_SUBMIT_RETRY_SECONDS)
-
-
-def _precheck(task: Task, sha256: str) -> ErrorResult | None:
-    """Quota and duplicate from the hash, then end the transaction before the slow steps."""
-    refused = file_precheck(
-        task, task.challenge, request.user["user_id"], request.user["role"], sha256
-    )
-    db.session.commit()
-    return refused
-
-
-def _submit_files(
-    task_id: Any, files: SubmissionFiles, rules: ParquetRules, origin: str
-) -> tuple[SubmitResponse, int] | ErrorResult:
-    """Check the content with no transaction open, then queue through the one submission path."""
-    invalid = check_submission_parquet(files.artifact_path, rules)
-    if invalid:
-        return invalid
-    problem = notebook_problem(str(files.notebook_path))
-    if problem:
-        return err("ERR_PARSING_FAILED", 400, message=f"Invalid notebook file: {problem}")
-    task = db.get_or_404(Task, task_id)
-    result = create_submission(
-        task,
-        task.challenge,
-        request.user["user_id"],
-        request.user["role"],
-        [],
-        files=files,
-        origin=origin,
-    )
-    if isinstance(result, tuple):
-        return result
-    return SubmitResponse(
-        message="Submission received and queued for scoring.",
-        submission_id=result.id,
-        status=result.status,
     ), 202
 
 
@@ -1196,40 +1146,6 @@ _SUBMIT_FILE_ERRORS = {
 }
 
 
-@dataclass(frozen=True)
-class _WorkspaceNotebook:
-    sha256: str
-    cells: list[dict[str, Any]]
-
-
-def _workspace_notebook(
-    task: Task, expected_sha256: str | None = None
-) -> _WorkspaceNotebook | ErrorResult:
-    """The workspace solution.ipynb's sha256 and cells; refused if not ``expected_sha256``."""
-    source = environment_service.workspace_source(task, request.user["user_id"])
-    if not isinstance(source, environment_service.WorkspaceSource):
-        return source
-    db.session.commit()
-    described = environment_service.export_describe(source, [SOLUTION_NOTEBOOK])
-    if not isinstance(described, list):
-        return described
-    [meta] = described
-    if expected_sha256 is not None and meta.sha256 != expected_sha256:
-        return err("ERR_WORKSPACE_NOTEBOOK_CHANGED", 409)
-    directory = incoming_dir()
-    try:
-        fetched = environment_service.fetch_exports(source, [meta], directory)
-        if not isinstance(fetched, list):
-            return fetched
-        environment_service.audit_exports(source, fetched)
-        problem, notebook = read_notebook(fetched[0].path)
-    finally:
-        shutil.rmtree(directory, ignore_errors=True)
-    if notebook is None:
-        return err("ERR_PARSING_FAILED", 400, message=f"Invalid notebook file: {problem}")
-    return _WorkspaceNotebook(meta.sha256, notebook_cells(notebook))
-
-
 @tasks_bp.route("/tasks/<uuid:task_id>/workspace-notebook", methods=["POST"])
 @login_required
 @jury_access_required
@@ -1240,117 +1156,45 @@ def _workspace_notebook(
     security=[{"cookieAuth": []}],
 )
 def load_workspace_notebook(task_id: Any) -> ParseNotebookResponse | ErrorResult:
-    """Read solution.ipynb from the student's workspace into the cell picker."""
+    """Read the prepared solution.ipynb from the student's workspace for a read-only preview."""
     task = db.get_or_404(Task, task_id)
     if task.is_file_mode:
         return err("ERR_TASK_MODE_MISMATCH", 409)
     if not check_task_started(task, request.user["role"], request.user["user_id"]):
         return err("ERR_NOT_AVAILABLE", 403)
-    loaded = _workspace_notebook(task)
-    if not isinstance(loaded, _WorkspaceNotebook):
+    loaded = workspace_submit.workspace_notebook(task, request.user["user_id"])
+    if not isinstance(loaded, workspace_submit.WorkspaceNotebook):
         return loaded
     return ParseNotebookResponse(
-        filename=SOLUTION_NOTEBOOK, cells=loaded.cells, notebook_sha256=loaded.sha256
+        filename=SOLUTION_NOTEBOOK,
+        cells=preview_cells(loaded.notebook),
+        run_id=loaded.prepared.run_id,
+        prepared_at=loaded.prepared.prepared_at,
     )
 
 
-def _submit_workspace_notebook(
-    task: Task, body: WorkspaceSubmitSchema
-) -> tuple[SubmitResponse, int] | ErrorResult:
-    """Queue the code cells of the reviewed solution.ipynb, read from the workspace itself."""
-    user_id, role = request.user["user_id"], request.user["role"]
-    blocked = submission_gate(task, task.challenge, user_id, role)
-    if blocked:
-        return blocked
-    if body.notebook_sha256 is None:
-        return err("ERR_WORKSPACE_NOTEBOOK_CHANGED", 409)
-    loaded = _workspace_notebook(task, body.notebook_sha256)
-    if not isinstance(loaded, _WorkspaceNotebook):
-        return loaded
-    excluded = set(body.excluded_cell_indexes)
-    chosen = [
-        cell for cell in loaded.cells if cell["type"] == "code" and cell["id"] not in excluded
-    ]
-    try:
-        cells = SelectedCellsSchema(selected_cells=chosen).selected_cells
-    except ValidationError:
-        return err("ERR_INVALID_SELECTED_CELLS", 400)
-    result = create_submission(task, task.challenge, user_id, role, cells, origin=ORIGIN_WORKSPACE)
-    if isinstance(result, tuple):
-        return result
-    return SubmitResponse(
-        message="Submission received and queued for execution.",
-        submission_id=result.id,
-        status=result.status,
-    ), 202
-
-
 @tasks_bp.route("/tasks/<uuid:task_id>/submit-workspace", methods=["POST"])
+@logs_refusals(ORIGIN_WORKSPACE)
 @login_required
 @jury_access_required
 @rate_limit(max_requests=10, window_seconds=60)
 @api.validate(
     json=WorkspaceSubmitSchema,
-    resp=Response(HTTP_202=SubmitResponse, **_SUBMIT_FILE_ERRORS),
+    resp=Response(HTTP_200=SubmitResponse, HTTP_202=SubmitResponse, **_SUBMIT_FILE_ERRORS),
     tags=["Tasks"],
     security=[{"cookieAuth": []}],
 )
 def submit_workspace(
     task_id: Any, json: WorkspaceSubmitSchema
-) -> tuple[SubmitResponse, int] | ErrorResult:
-    """Submit from the task folder of the workspace: the reviewed solution.ipynb of a notebook
-    task, or submission.parquet and solution.ipynb of a file task."""
+) -> tuple[SubmitResponse, int, dict[str, str]] | ErrorResult:
+    """Submit the files Run and submit prepared in the task folder of the workspace."""
     task = db.get_or_404(Task, task_id)
-    if not task.is_file_mode:
-        return _submit_workspace_notebook(task, json)
-    blocked = _file_task_gate(task)
-    if blocked:
-        return blocked
-    try:
-        with renewing_lock(_file_submit_lock(task), ttl=FILE_SUBMIT_LOCK_TTL, strict=True) as got:
-            if not got:
-                return _busy_lock()
-            source = environment_service.workspace_source(task, request.user["user_id"])
-            if not isinstance(source, environment_service.WorkspaceSource):
-                return source
-            rules = parquet_rules(task)
-            db.session.commit()
-            metas = environment_service.export_describe(
-                source, [SUBMISSION_PARQUET, SOLUTION_NOTEBOOK]
-            )
-            if not isinstance(metas, list):
-                return metas
-            refused = _precheck(task, metas[0].sha256)
-            if refused:
-                return refused
-            directory = incoming_dir()
-            try:
-                fetched = environment_service.fetch_exports(source, metas, directory)
-                if not isinstance(fetched, list):
-                    return fetched
-                environment_service.audit_exports(source, fetched)
-                parquet, notebook = fetched
-                files = SubmissionFiles(
-                    artifact_path=parquet.path,
-                    artifact_sha256=parquet.sha256,
-                    artifact_size=parquet.size,
-                    notebook_path=notebook.path,
-                    notebook_sha256=notebook.sha256,
-                    workspace_meta={
-                        "source": parquet.source,
-                        "exported_at": utcnow().isoformat() + "Z",
-                        "artifact_size": parquet.size,
-                        "artifact_modified_at": parquet.modified_at,
-                        "notebook_size": notebook.size,
-                        "notebook_modified_at": notebook.modified_at,
-                    },
-                    directory=directory,
-                )
-                return _submit_files(task_id, files, rules, ORIGIN_WORKSPACE)
-            finally:
-                shutil.rmtree(directory, ignore_errors=True)
-    except LockUnavailableError:
-        return service_busy()
+    user_id, role = request.user["user_id"], request.user["role"]
+    result = workspace_submit.submit_from_workspace(task, user_id, role, json.run_id)
+    if isinstance(result, tuple):
+        return result
+    body, status, headers = workspace_submit.answer(result, task, user_id, role)
+    return SubmitResponse(**body), status, headers
 
 
 @dataclass(frozen=True)
@@ -1382,6 +1226,7 @@ def _save_upload(field: str, directory: str, name: str) -> _SavedUpload | ErrorR
 
 
 @tasks_bp.route("/tasks/<uuid:task_id>/submit-file", methods=["POST"])
+@logs_refusals(ORIGIN_EMERGENCY_UPLOAD)
 @login_required
 @jury_access_required
 @rate_limit(max_requests=10, window_seconds=60)
@@ -1394,16 +1239,17 @@ def _save_upload(field: str, directory: str, name: str) -> _SavedUpload | ErrorR
 def submit_file(task_id: Any) -> tuple[SubmitResponse, int] | ErrorResult:
     """Emergency path: upload submission.parquet and solution.ipynb while the admin allows it."""
     task = db.get_or_404(Task, task_id)
+    user_id, role = request.user["user_id"], request.user["role"]
     env = environment_service.environment_for_task(task)
-    if task.is_file_mode and UPLOAD_PATH not in submit_paths(task, env, request.user["role"]):
+    if task.is_file_mode and UPLOAD_PATH not in submit_paths(task, env, role):
         return err("ERR_EMERGENCY_UPLOAD_DISABLED", 403)
     blocked = _file_task_gate(task)
     if blocked:
         return blocked
     try:
-        with renewing_lock(_file_submit_lock(task), ttl=FILE_SUBMIT_LOCK_TTL, strict=True) as got:
+        with renewing_lock(submit_lock(user_id, task), ttl=SUBMIT_LOCK_TTL, strict=True) as got:
             if not got:
-                return _busy_lock()
+                return busy_lock()
             rules = parquet_rules(task)
             db.session.commit()
             directory = incoming_dir()
@@ -1414,7 +1260,10 @@ def submit_file(task_id: Any) -> tuple[SubmitResponse, int] | ErrorResult:
                 notebook = _save_upload("notebook", directory, SOLUTION_NOTEBOOK)
                 if not isinstance(notebook, _SavedUpload):
                     return notebook
-                refused = _precheck(task, parquet.sha256)
+                parsed = parsed_notebook(notebook.path)
+                if not isinstance(parsed, dict):
+                    return parsed
+                refused = file_precheck(task, task.challenge, user_id, role, parquet.sha256)
                 if refused:
                     return refused
                 files = SubmissionFiles(
@@ -1425,7 +1274,14 @@ def submit_file(task_id: Any) -> tuple[SubmitResponse, int] | ErrorResult:
                     notebook_sha256=notebook.sha256,
                     directory=directory,
                 )
-                return _submit_files(task_id, files, rules, ORIGIN_EMERGENCY_UPLOAD)
+                result = submit_files(task, user_id, role, files, rules, ORIGIN_EMERGENCY_UPLOAD)
+                if isinstance(result, tuple):
+                    return result
+                return SubmitResponse(
+                    message="Submission received and queued for scoring.",
+                    submission_id=result.id,
+                    status=result.status,
+                ), 202
             finally:
                 shutil.rmtree(directory, ignore_errors=True)
     except LockUnavailableError:

@@ -83,7 +83,7 @@ export default function Home() {
               />
             </div>
 
-            {/* Task Detail and Notebook submission */}
+            {/* Workspace, submission and task detail */}
             <div
               ref={detailRef}
               key={selectedTask?.id || 'no-task'}
@@ -99,8 +99,8 @@ export default function Home() {
                       timezone={selectedChallenge.timezone || 'UTC'}
                     />
                   )}
-                  <TaskDetail task={selectedTask} />
                   <NotebookSubmit task={selectedTask} challenge={selectedChallenge} />
+                  <TaskDetail task={selectedTask} />
                 </>
               ) : (
                 <EmptyState

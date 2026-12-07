@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { submitPaths } from '../submitPaths';
+import { submitPaths, submittedToastKey } from '../submitPaths';
 
 describe('submitPaths', () => {
   it('prefers the status row, then the task, and offers nothing without either', () => {
@@ -8,5 +8,16 @@ describe('submitPaths', () => {
     expect(submitPaths(task, null)).toEqual(['upload']);
     expect(submitPaths(task)).toEqual(['upload']);
     expect(submitPaths(undefined, undefined)).toEqual([]);
+  });
+});
+
+describe('submittedToastKey', () => {
+  it('says a run already submitted from JupyterLab was not queued again', () => {
+    const answer = (headers) => ({ res: { headers: new Headers(headers) } });
+    expect(submittedToastKey(answer({ 'Idempotent-Replayed': 'true' }))).toBe(
+      'challenge.already_submitted',
+    );
+    expect(submittedToastKey(answer({}))).toBe('challenge.submission_queued');
+    expect(submittedToastKey(null)).toBe('challenge.submission_queued');
   });
 });

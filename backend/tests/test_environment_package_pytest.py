@@ -63,7 +63,7 @@ def test_layout_folder_per_task_without_hidden_files(db_session, sample_challeng
     )
     names = [entry.arcname for entry in package_entries([task])[0]]
     assert names == ["image-classification/solution.ipynb", "image-classification/train.csv"]
-    assert export_paths([task]) == ["image-classification/solution.ipynb"]
+    assert export_paths([task]) == ["image-classification/.submission/solution.ipynb"]
 
 
 def test_zip_is_stored_with_fixed_times_and_modes(db_session, sample_challenge, uploads):

@@ -4,11 +4,10 @@ const TaskService = {
   /** @type {(...args: any[]) => Promise<{ ok: boolean, data: import('../types/api').paths['/api/tasks/{task_id}/submit']['post']['responses']['202']['content']['application/json'] }>} */
   submit: (id, cells) => api.post(`/tasks/${id}/submit`, { selected_cells: cells }),
   /**
-   * Submit from the task folder of the workspace: submission.parquet and solution.ipynb of a
-   * file task, or the reviewed solution.ipynb of a notebook task (its hash and the code
-   * cells left out).
+   * Submit what Run and submit prepared in the workspace: submission.parquet and
+   * solution.ipynb of a file task, or the reviewed run of a notebook task (its run_id).
    * @param {string} id
-   * @param {{ notebook_sha256?: string, excluded_cell_indexes?: number[] }} [body]
+   * @param {{ run_id?: string }} [body]
    */
   submitWorkspace: (id, body = {}) => api.post(`/tasks/${id}/submit-workspace`, body),
   /** The emergency path: the same two files, uploaded by hand while the admin allows it. */
