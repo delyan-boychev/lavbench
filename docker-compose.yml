@@ -459,7 +459,8 @@ services:
     container_name: lavbench_fetch
     # A restart lets a running fetch reach its 300 s hard limit instead of cutting it
     stop_grace_period: 330s
-    mem_limit: ${FETCH_WORKER_MEMORY:-2g}
+    # 16 prefork processes of about 150 MB each, plus their files in flight
+    mem_limit: ${FETCH_WORKER_MEMORY:-3g}
     # The internal workers' allowlist already holds the nanoColab client's settings
     environment:
       <<: *internal-env
