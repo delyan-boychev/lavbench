@@ -30,6 +30,8 @@ from flask import Response as FlaskResponse  # noqa: E402
 from flask.json.provider import DefaultJSONProvider  # noqa: E402
 from flask_cors import CORS  # noqa: E402
 from spectree import Response  # noqa: E402
+from sqlalchemy.exc import OperationalError  # noqa: E402
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError  # noqa: E402
 from werkzeug.datastructures import FileStorage  # noqa: E402
 from werkzeug.middleware.proxy_fix import ProxyFix  # noqa: E402
 from werkzeug.wsgi import LimitedStream  # noqa: E402
@@ -38,7 +40,7 @@ from config import Config  # noqa: E402
 from config.log_config import setup_logging  # noqa: E402
 from models import db  # noqa: E402
 from schemas.responses import HealthResponse  # noqa: E402
-from utils.error_utils import err, format_size  # noqa: E402
+from utils.error_utils import err, format_size, service_busy  # noqa: E402
 from utils.migrations import verify_database_revision  # noqa: E402
 from utils.spec import api  # noqa: E402
 from utils.version import __version__  # noqa: E402
@@ -46,6 +48,17 @@ from utils.version import __version__  # noqa: E402
 
 def _is_file_upload() -> bool:
     return request.method == "POST" and request.path.endswith("/submit-file")
+
+
+# The PostgreSQL errors a lock or statement timeout raises, by SQLSTATE
+_BUSY_PGCODES = {"55P03": "lock_timeout", "57014": "statement_timeout"}
+
+
+def _database_busy(reason: str) -> tuple[FlaskResponse, int]:
+    """A pool, lock or statement wait ran out: nothing was done, the client retries soon."""
+    db.session.rollback()
+    logger.warning("Database busy on %s %s: %s", request.method, request.path, reason)
+    return service_busy()
 
 
 def _file_too_large() -> tuple[FlaskResponse, int]:
@@ -248,6 +261,17 @@ def create_app() -> Flask:
     @app.errorhandler(500)
     def handle_internal_error(e: Exception) -> tuple[FlaskResponse, int]:
         return err("ERR_INTERNAL", 500)
+
+    @app.errorhandler(PoolTimeoutError)
+    def handle_pool_timeout(e: PoolTimeoutError) -> tuple[FlaskResponse, int]:
+        return _database_busy("pool_timeout")
+
+    @app.errorhandler(OperationalError)
+    def handle_database_timeout(e: OperationalError) -> tuple[FlaskResponse, int]:
+        timeout = _BUSY_PGCODES.get(getattr(e.orig, "pgcode", None) or "")
+        if timeout is None:
+            raise e
+        return _database_busy(timeout)
 
     @app.errorhandler(413)
     def handle_payload_too_large(e: Exception) -> tuple[FlaskResponse, int]:

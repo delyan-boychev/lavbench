@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from datetime import timedelta
 from functools import wraps
 from typing import Any
 
@@ -16,6 +17,7 @@ from schemas.responses import ErrorResponse, SubmitResponse
 from schemas.submission import WorkspaceSubmissionSchema
 from services import workspace_submit
 from services.file_submission import Commitment
+from services.submission_service import bound_statements
 from utils.auth_utils import rate_limited
 from utils.dates import utcnow
 from utils.error_utils import ErrorResult, err, with_retry_after
@@ -71,6 +73,9 @@ def workspace_submission(
 ) -> tuple[SubmitResponse, int, dict[str, str]] | ErrorResult:
     """Record the run a student staged with Run and submit; a repeated run is replayed."""
     received_at = utcnow()
+    # nanoColab stops waiting for the answer; the browser behind the button does not
+    deadline = received_at + timedelta(seconds=Config.WORKSPACE_SUBMIT_BUDGET_SECONDS)
+    bound_statements(deadline)
     student = workspace_submit.resolve(
         json.event_external_id, json.folder, json.external_user_id, json.workspace_id
     )
@@ -95,6 +100,7 @@ def workspace_submission(
             user.role,
             json.run_id,
             received_at=received_at,
+            deadline=deadline,
             commitment=commitment,
             source=student.source,
         )

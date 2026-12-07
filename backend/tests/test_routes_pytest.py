@@ -234,10 +234,12 @@ class TestRouteLevelLogic:
             patch("utils.cache_utils.invalidate_leaderboard_cache") as invalidate,
             patch("utils.sse_utils.publish_queue_update") as queue_update,
         ):
+            # Buffered, the client closes the response, which sends the signal after the answer
             res = self.client.post(
                 f"/api/tasks/{self.task.id}/submit",
                 headers=self.get_auth_header(self.competitor_token),
                 json={"selected_cells": [{"source": "# SUBMIT\nprint(1)"}]},
+                buffered=True,
             )
         assert res.status_code == 202
         queue_update.assert_called_once_with()

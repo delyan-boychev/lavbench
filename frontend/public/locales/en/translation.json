@@ -4,6 +4,7 @@
     "failed": "Failed",
     "failed_infra": "Platform error",
     "refused": "Refused",
+    "already_submitted": "Already submitted",
     "received": "Received",
     "running": "Running",
     "queued": "Queued",
@@ -501,6 +502,9 @@
       "files_changed": "Refused: the files Run and submit prepared changed after they were submitted. Press Run and submit again, then submit. A refused file does not count toward your limits.",
       "file_too_large": "Refused: a file Run and submit prepared is larger than the limit. A refused file does not count toward your limits.",
       "duplicate": "Refused: this run or this exact file was already submitted for the task. A refused file does not count toward your limits.",
+      "already_submitted": "Already submitted: this run is your submission #{{submission_id}} ({{status}}). Nothing more is needed, and this entry does not count toward your limits.",
+      "already_submitted_failed": "Already submitted: this run is your submission #{{submission_id}}, which failed. Press Run and submit again to send a new run. This entry does not count toward your limits.",
+      "already_submitted_status_unknown": "Already submitted: this run is your submission #{{submission_id}}. This entry does not count toward your limits.",
       "killed": "Stopped. A stopped run counts toward your limits.",
       "withdrawn": "Stopped before LavBench collected your files. It does not count toward your limits.",
       "unknown": "The run failed; the log below shows why."

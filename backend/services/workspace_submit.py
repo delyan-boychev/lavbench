@@ -82,7 +82,12 @@ def workspace_notebook(
 
 
 def _submit_notebook_task(
-    task: Task, user_id: Any, role: str, run_id: str | None, received_at: datetime
+    task: Task,
+    user_id: Any,
+    role: str,
+    run_id: str | None,
+    received_at: datetime,
+    deadline: datetime | None,
 ) -> Accepted | ErrorResult:
     # A notebook task submits the run the student reviewed or JupyterLab names, never a newer one
     if run_id is None:
@@ -115,6 +120,7 @@ def _submit_notebook_task(
                 origin=ORIGIN_WORKSPACE,
                 run_id=run_id,
                 received_at=received_at,
+                deadline=deadline,
             )
     except LockUnavailableError:
         return service_busy()
@@ -134,6 +140,7 @@ def _submit_file_task(
     run_id: str | None,
     commitment: Commitment | None,
     received_at: datetime,
+    deadline: datetime | None,
     source: environment_service.WorkspaceSource | None,
 ) -> Accepted | ErrorResult:
     # Refused now rather than accepted and then refused by the fetch
@@ -155,6 +162,7 @@ def _submit_file_task(
         origin=ORIGIN_WORKSPACE,
         run_id=run_id if commitment is not None else None,
         received_at=received_at,
+        deadline=deadline,
     )
 
 
@@ -171,17 +179,21 @@ def submit_new_run(
     run_id: str | None,
     *,
     received_at: datetime,
+    deadline: datetime | None = None,
     commitment: Commitment | None = None,
     source: environment_service.WorkspaceSource | None = None,
 ) -> Accepted | ErrorResult:
     """Submit a run that is not stored yet; the caller answered a stored one first.
 
-    JupyterLab's call brings a file task's ``commitment`` and the ``source`` it resolved;
-    LavBench's button has neither, and the fetch reads the newest run from latest.json.
+    JupyterLab's call brings the ``deadline`` nanoColab stops waiting at, a file task's
+    ``commitment`` and the ``source`` it resolved; LavBench's button has none of them, and the
+    fetch reads the newest run from latest.json.
     """
     if task.is_file_mode:
-        return _submit_file_task(task, user_id, role, run_id, commitment, received_at, source)
-    return _submit_notebook_task(task, user_id, role, run_id, received_at)
+        return _submit_file_task(
+            task, user_id, role, run_id, commitment, received_at, deadline, source
+        )
+    return _submit_notebook_task(task, user_id, role, run_id, received_at, deadline)
 
 
 def submit_from_workspace(
@@ -207,7 +219,8 @@ def answer(
         message = "Submission received and queued for execution."
     left = None
     if role == "competitor":
-        left = runs_left(user_id, task, task.challenge, utcnow(), accepted.used_today)
+        # A new run's count was taken before its commit; only a replay reads it now
+        left = accepted.runs_left or runs_left(user_id, task, task.challenge, utcnow())
     body = {
         "message": message,
         "submission_id": accepted.submission.id,

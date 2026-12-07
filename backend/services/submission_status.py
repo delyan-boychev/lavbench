@@ -60,11 +60,13 @@ WORKER_FAILURE_CODES: tuple[str, ...] = ("timeout", "memory", "runtime_error", "
 INVALID_FILE = "invalid_file"
 NOT_PREPARED = "not_prepared"
 # Why the fetch refused a workspace submission: the run's files are gone, differ from what was
-# committed or exceed the limit, or the run (or its Parquet) was already submitted
+# committed or exceed the limit, the Parquet of another run was already submitted, or LavBench
+# already accepted this very run (nothing more to do)
 FILES_MISSING = "files_missing"
 FILES_CHANGED = "files_changed"
 FILE_TOO_LARGE = "file_too_large"
 DUPLICATE = "duplicate"
+ALREADY_SUBMITTED = "already_submitted"
 # A student stopped a received submission before its files were collected: nothing was scored
 WITHDRAWN = "withdrawn"
 # What a worker may report with failed_infra: a platform failure, which uses no quota

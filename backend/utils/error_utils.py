@@ -286,10 +286,10 @@ def with_retry_after(result: tuple[Response, int], seconds: int) -> tuple[Respon
     return result
 
 
-# A client refused because Redis could not answer in time retries after this
+# A client refused because Redis or the database could not answer in time retries after this
 SERVICE_BUSY_RETRY_SECONDS = 5
 
 
 def service_busy() -> tuple[Response, int]:
-    """Redis could not answer a lock or a limit in time: nothing was done, retry soon."""
+    """Redis or the database could not answer in time: nothing was done, retry soon."""
     return with_retry_after(err("ERR_SERVICE_BUSY", 503), SERVICE_BUSY_RETRY_SECONDS)

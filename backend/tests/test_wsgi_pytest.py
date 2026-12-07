@@ -53,22 +53,33 @@ class TestEngineOptions:
             == {}
         )
 
-    def test_default_options_never_carry_the_idle_timeout(self):
+    def test_workers_keep_their_long_waits(self):
         # Celery processes use these defaults; only utils/wsgi.py switches to web options
-        options = Config.SQLALCHEMY_ENGINE_OPTIONS.get("connect_args", {}).get("options", "")
-        assert "idle_in_transaction_session_timeout" not in options
+        options = _postgres_engine_options(
+            "postgresql://u:p@db/lavbench", pool_size=1, max_overflow=1, statement_timeout_ms=100
+        )
+        assert options["pool_timeout"] == 30
+        assert options["connect_args"]["options"] == "-c statement_timeout=100"
 
-    def test_web_process_switch_adds_the_idle_timeout(self, monkeypatch):
+    def test_web_process_switch_bounds_every_wait(self, monkeypatch):
         monkeypatch.setattr(Config, "SQLALCHEMY_DATABASE_URI", "postgresql://u:p@db/lavbench")
         monkeypatch.setattr(Config, "SQLALCHEMY_ENGINE_OPTIONS", {})
-        Config.use_web_process_engine_options()
+        before = dict(Config.CELERY_BROKER_TRANSPORT_OPTIONS)
+        monkeypatch.setattr(Config, "CELERY_BROKER_TRANSPORT_OPTIONS", before)
+        Config.use_web_process_options()
         options = Config.SQLALCHEMY_ENGINE_OPTIONS
         assert options["pool_size"] == Config.DB_POOL_SIZE
         assert options["max_overflow"] == Config.DB_MAX_OVERFLOW
-        assert (
-            f"idle_in_transaction_session_timeout={Config.PG_IDLE_IN_TRANSACTION_TIMEOUT_MS}"
-            in options["connect_args"]["options"]
-        )
+        assert options["pool_timeout"] == Config.DB_POOL_TIMEOUT_SECONDS == 3
+        assert options["connect_args"]["options"].split(" -c ")[1:] == [
+            f"lock_timeout={Config.PG_LOCK_TIMEOUT_MS}",
+            f"idle_in_transaction_session_timeout={Config.PG_IDLE_IN_TRANSACTION_TIMEOUT_MS}",
+        ]
+        # A lock wait ends before the statement that waits for it does (PostgreSQL docs)
+        assert Config.PG_LOCK_TIMEOUT_MS < Config.PG_STATEMENT_TIMEOUT_MS
+        broker = Config.CELERY_BROKER_TRANSPORT_OPTIONS
+        assert broker["socket_timeout"] == broker["socket_connect_timeout"] == 1
+        assert broker["visibility_timeout"] == before["visibility_timeout"]
 
 
 @pytest.mark.timeout(120)
@@ -87,6 +98,15 @@ class TestWebProcessImports:
             "cb = e.get_wait_callback(); print(cb.__module__ if cb else None)"
         )
         assert out.splitlines()[-1] == "psycogreen.gevent"
+
+    def test_the_web_process_celery_app_gives_up_on_a_hung_broker(self):
+        # Imported as gunicorn does, so the real app is built after the web switch
+        out = _run_python(
+            "import utils.wsgi; from tasks import celery; "
+            "o = celery.conf.broker_transport_options; "
+            "print(o['socket_timeout'], o['socket_connect_timeout'])"
+        )
+        assert out.splitlines()[-1] == "1 1"
 
     def test_web_app_import_loads_no_heavy_data_libraries(self):
         out = _run_python(

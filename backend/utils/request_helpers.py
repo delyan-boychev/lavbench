@@ -1,4 +1,4 @@
-"""Request helpers for route handlers: transactions around request bodies and refusal logs."""
+"""Request helpers: transactions around request bodies, work after the response, refusal logs."""
 
 from __future__ import annotations
 
@@ -7,7 +7,15 @@ from collections.abc import Callable
 from functools import wraps
 from typing import Any, cast
 
-from flask import Response, g, make_response, request
+from flask import (
+    Response,
+    after_this_request,
+    current_app,
+    g,
+    has_request_context,
+    make_response,
+    request,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +29,27 @@ def end_db_transaction() -> None:
     from models import db
 
     db.session.commit()
+
+
+def after_response(work: Callable[[], object]) -> None:
+    """Run ``work`` once the response has been sent, or at once outside a request."""
+    if not has_request_context():
+        work()
+        return
+    app = current_app._get_current_object()  # type: ignore[attr-defined]
+
+    def run() -> None:
+        # Werkzeug runs the close callbacks in turn, so one that raised would skip the rest
+        try:
+            with app.app_context():
+                work()
+        except Exception:
+            logger.exception("Work after the response failed")
+
+    @after_this_request
+    def register(response: Response) -> Response:
+        response.call_on_close(run)
+        return response
 
 
 def release_db_before_body[T: Callable[..., Any]](f: T) -> T:

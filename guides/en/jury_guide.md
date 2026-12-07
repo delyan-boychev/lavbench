@@ -133,7 +133,9 @@ The platform enforces double-blind privacy controls during active competition:
    platform while scoring (`scoring_error`) also shows **Platform error** and does not count: the
    competitor sees "The platform could not score this submission."
    A file the score step could not score (wrong ids or columns, nested values, a notebook without
-   code) shows a **Refused** badge with the reason, and does not count either.
+   code) shows only a **Refused** badge, not **Failed**, with the reason, and does not count either.
+   A press of LavBench's button for a run already submitted shows a blue **Already submitted**
+   badge naming the earlier submission; it does not count either.
 3. Click any submission entry to show it in the submission viewer, which scrolls into view when it is below the list (on narrow screens):
    - The code cells executed in the container (**Submitted Code**).
    - The **Execution Log**: stdout and stderr streaming live from the worker sandbox while it runs, the stored log once it has finished.
@@ -147,7 +149,7 @@ The platform enforces double-blind privacy controls during active competition:
 
 - the overall status and the components **Website and API**, **Scoring** and **Workspaces (nanoColab)**, each **Operational**, **Degraded performance**, **Partial outage** or **Major outage**, with the reasons;
 - the scoring alerts ("The scoring worker is down", "No evaluation worker is online.", "Scoring is stuck", "Scoring is delayed", runs that failed for platform reasons) and the workspace, task, failing-evaluator and "No live evaluation worker can run the notebooks of ..." alerts of your own competitions, with **Open the submission queue** or **Open the competition** where there is something to look at;
-- the **Submissions** counts: queued, running, the oldest wait, and completions, failures and platform failures in the last 15 minutes;
+- the **Submissions** counts: queued, running, the oldest wait, and completions, failures (refused files not included) and platform failures in the last 15 minutes;
 - the **Workspaces** of your own competitions.
 
 Workers, queues, checks and backups are for administrators; tell an administrator about an alert you cannot act on.

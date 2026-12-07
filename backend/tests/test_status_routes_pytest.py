@@ -494,6 +494,8 @@ class TestSystemStatus:
             ("completed", None),
             ("failed", "failed"),
             ("failed", "failed_infra"),
+            # A refused file is no failure (decision 20): it shows only Refused
+            ("failed", "refused"),
         ):
             db_session.add(
                 Submission(

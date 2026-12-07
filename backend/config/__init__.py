@@ -82,6 +82,8 @@ def _postgres_engine_options(
     pool_size: int,
     max_overflow: int,
     statement_timeout_ms: int,
+    pool_timeout_seconds: int = 30,
+    lock_timeout_ms: int | None = None,
     idle_in_transaction_timeout_ms: int | None = None,
 ) -> dict[str, Any]:
     """Build the SQLAlchemy engine options for PostgreSQL; empty for other databases."""
@@ -89,16 +91,22 @@ def _postgres_engine_options(
         return {}
     # Abort runaway statements (leaderboard rebuilds, unindexed scans)
     options = f"-c statement_timeout={statement_timeout_ms}"
+    if lock_timeout_ms is not None:
+        options += f" -c lock_timeout={lock_timeout_ms}"
     if idle_in_transaction_timeout_ms is not None:
         options += f" -c idle_in_transaction_session_timeout={idle_in_transaction_timeout_ms}"
     return {
         "pool_size": pool_size,
-        "pool_timeout": 30,
+        "pool_timeout": pool_timeout_seconds,
         "max_overflow": max_overflow,
         "pool_pre_ping": True,
         "pool_recycle": 600,
         "connect_args": {"options": options},
     }
+
+
+# The web process's broker timeouts; with one publish retry a hung broker costs about 3 s
+WEB_BROKER_TIMEOUT_SECONDS = 1
 
 
 def _require_env(key: str, message: str | None = None) -> str:
@@ -178,6 +186,13 @@ class Config:
     )
     DB_POOL_SIZE = int(os.environ.get("DB_POOL_SIZE", 10))
     DB_MAX_OVERFLOW = int(os.environ.get("DB_MAX_OVERFLOW", 10))
+    # Web process only: a request waits this long for a free connection or a row lock, then
+    # answers 503 ERR_SERVICE_BUSY; the workers keep 30 s and no lock timeout
+    DB_POOL_TIMEOUT_SECONDS = int(os.environ.get("DB_POOL_TIMEOUT_SECONDS", 3))
+    PG_LOCK_TIMEOUT_MS = int(os.environ.get("PG_LOCK_TIMEOUT_MS", 2000))
+    # nanoColab's submit call not committed this long after LavBench received it gives up with
+    # 503 and no row, inside nanoColab's 10 s wait for the call (it bounds its own reads before)
+    WORKSPACE_SUBMIT_BUDGET_SECONDS = int(os.environ.get("WORKSPACE_SUBMIT_BUDGET_SECONDS", 8))
 
     # SSE (Server-Sent Events) connection limits
     SSE_MAX_PER_USER = int(os.environ.get("SSE_MAX_PER_USER", 15))
@@ -255,19 +270,28 @@ class Config:
     )
 
     @classmethod
-    def use_web_process_engine_options(cls) -> None:
-        """Add the web-only idle transaction timeout; call before ``create_app``.
+    def use_web_process_options(cls) -> None:
+        """Switch to the web process's short waits; call before ``create_app``.
 
-        Celery processes never call this: their tasks may legitimately keep a
-        transaction open across slow non-SQL work.
+        A request waits briefly for a connection, a row lock or the broker and then answers
+        503, and an idle transaction is ended. Celery processes never call this: their tasks
+        may legitimately keep a transaction open across slow non-SQL work.
         """
         cls.SQLALCHEMY_ENGINE_OPTIONS = _postgres_engine_options(
             cls.SQLALCHEMY_DATABASE_URI,
             pool_size=cls.DB_POOL_SIZE,
             max_overflow=cls.DB_MAX_OVERFLOW,
             statement_timeout_ms=cls.PG_STATEMENT_TIMEOUT_MS,
+            pool_timeout_seconds=cls.DB_POOL_TIMEOUT_SECONDS,
+            lock_timeout_ms=cls.PG_LOCK_TIMEOUT_MS,
             idle_in_transaction_timeout_ms=cls.PG_IDLE_IN_TRANSACTION_TIMEOUT_MS,
         )
+        # The web process only publishes: a hung broker costs about 1 s per attempt
+        cls.CELERY_BROKER_TRANSPORT_OPTIONS = {
+            **cls.CELERY_BROKER_TRANSPORT_OPTIONS,
+            "socket_timeout": WEB_BROKER_TIMEOUT_SECONDS,
+            "socket_connect_timeout": WEB_BROKER_TIMEOUT_SECONDS,
+        }
 
     # Pagination defaults
     DEFAULT_PER_PAGE = int(os.environ.get("DEFAULT_PER_PAGE", 10))

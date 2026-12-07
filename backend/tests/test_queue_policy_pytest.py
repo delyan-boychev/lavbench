@@ -115,7 +115,7 @@ class TestActiveRunLimit:
         _row(sample_competitor, task, status="running")
         # And full notebook slots never refuse a file
         refused = _quota_refusal(
-            files, files.challenge, sample_competitor.id, "competitor", None, "fetch", 0
+            files, files.challenge, sample_competitor.id, "competitor", None, "fetch", 0, None
         )
         assert refused is None
 

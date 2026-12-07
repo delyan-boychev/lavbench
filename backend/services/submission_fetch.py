@@ -40,6 +40,7 @@ from services.nanocolab_client import (
 )
 from services.scoring import new_attempt_id, send_score_job
 from services.submission_status import (
+    ALREADY_SUBMITTED,
     DUPLICATE,
     FAILED,
     FILE_TOO_LARGE,
@@ -82,6 +83,8 @@ _MESSAGES = {
     NOT_PREPARED: "The task folder has no run prepared by Run and submit.",
     DUPLICATE: "This run or this exact file was already submitted for the task.",
 }
+# One immediate resend on a broker error: the watchdog sends a lost fetch again later
+_PUBLISH_RETRY_POLICY = {"max_retries": 1, "interval_start": 0, "interval_step": 0}
 
 
 class FetchRetryError(Exception):
@@ -97,9 +100,38 @@ class FetchPlatformError(Exception):
 
 
 class _RefusedError(Exception):
-    def __init__(self, code: str) -> None:
-        super().__init__(_MESSAGES[code])
-        self.code = code
+    """A refusal of the row: its failure code, its log line and the values its text fills in."""
+
+    def __init__(
+        self, code: str, line: str | None = None, refusal: dict[str, Any] | None = None
+    ) -> None:
+        line = line or f"Error: {_MESSAGES[code]} It does not count toward your submission limit."
+        super().__init__(line)
+        self.code, self.line, self.refusal = code, line, refusal
+
+
+def _already_submitted(earlier: Submission) -> _RefusedError:
+    """A button press for a run LavBench already accepted, naming that submission."""
+    return _RefusedError(
+        ALREADY_SUBMITTED,
+        f"This run was already submitted as submission {earlier.id}."
+        " This entry does not count toward your submission limit.",
+        {"submission_id": str(earlier.id)},
+    )
+
+
+def current_refusal(submission: Submission) -> dict[str, Any] | None:
+    """A refusal as shown now: an already-submitted run names its submission's status today,
+    which only the detail reads, so a list never shows a stale one."""
+    refusal: dict[str, Any] | None = (submission.workspace_meta or {}).get("refusal")
+    if submission.failure_code != ALREADY_SUBMITTED or not refusal:
+        return refusal
+    status = (
+        db.session.query(Submission.status)
+        .filter(Submission.id == refusal["submission_id"])
+        .scalar()
+    )
+    return {**refusal, "status": status}
 
 
 def send_fetch_job(submission: Submission) -> bool:
@@ -112,9 +144,13 @@ def send_fetch_job(submission: Submission) -> bool:
             queue=FETCH_QUEUE,
             priority=submission.queue_priority or 0,
             task_id=submission.celery_task_id,
+            retry_policy=_PUBLISH_RETRY_POLICY,
         )
     except Exception:
-        logger.exception("Could not queue the fetch of submission %s", submission.id)
+        logger.exception(
+            "Could not queue the fetch of submission %s; the watchdog sends it again",
+            submission.id,
+        )
         return False
     return True
 
@@ -212,39 +248,58 @@ def _claim_run(
 
     Under the user's row lock, like the accept, so a run or Parquet is never counted twice.
     """
-    from services.submission_service import lock_user, run_submission
+    from services.submission_service import lock_user
 
     lock_user(user_id)
     sha256 = latest.commitment.parquet_sha256
-    if run_submission(user_id, task, latest.run_id) or is_duplicate(user_id, task, sha256):
+    _refuse_taken_run(user_id, task, latest.run_id)
+    if is_duplicate(user_id, task, sha256):
         db.session.rollback()
         raise _RefusedError(DUPLICATE)
-    applied = transition(
-        submission_id,
-        RECEIVED,
-        from_statuses=(RECEIVED,),
-        attempt_id=attempt_id,
-        fields={
-            "workspace_run_id": latest.run_id,
-            "artifact_sha256": sha256,
-            "artifact_size": latest.commitment.parquet_size,
-            "notebook_sha256": latest.commitment.notebook_sha256,
-            "workspace_meta": {
-                "notebook_size": latest.commitment.notebook_size,
-                "prepared_at": latest.prepared_at,
+    try:
+        applied = transition(
+            submission_id,
+            RECEIVED,
+            from_statuses=(RECEIVED,),
+            attempt_id=attempt_id,
+            fields={
+                "workspace_run_id": latest.run_id,
+                "artifact_sha256": sha256,
+                "artifact_size": latest.commitment.parquet_size,
+                "notebook_sha256": latest.commitment.notebook_sha256,
+                "workspace_meta": {
+                    "notebook_size": latest.commitment.notebook_size,
+                    "prepared_at": latest.prepared_at,
+                },
             },
-        },
-    )
+        )
+    except IntegrityError:
+        # The unique index refuses the update when another submission stored the run meanwhile
+        db.session.rollback()
+        _refuse_taken_run(user_id, task, latest.run_id)
+        raise _RefusedError(DUPLICATE) from None
     if not applied:
         db.session.rollback()
         return False
-    try:
-        db.session.commit()
-    except IntegrityError:
-        # The same run committed by another submission in the meantime
-        db.session.rollback()
-        raise _RefusedError(DUPLICATE) from None
+    db.session.commit()
     return True
+
+
+def _refuse_taken_run(user_id: Any, task: Task, run_id: str) -> None:
+    """Refuse a run another submission holds: an accepted one as already submitted, naming it,
+    a refused one as a duplicate."""
+    from services.submission_service import run_submission
+
+    earlier = run_submission(user_id, task, run_id)
+    if earlier is None:
+        return
+    refused = (
+        _already_submitted(earlier)
+        if earlier.detailed_status != REFUSED
+        else _RefusedError(DUPLICATE)
+    )
+    db.session.rollback()
+    raise refused
 
 
 def _queue(
@@ -298,24 +353,27 @@ def _queue(
     return QUEUED
 
 
-def _refuse(submission_id: Any, attempt_id: str, code: str) -> str:
+def _refuse(submission_id: Any, attempt_id: str, refused: _RefusedError) -> str:
+    fields: dict[str, Any] = {"failure_code": refused.code}
+    if refused.refusal is not None:
+        fields["workspace_meta"] = {"refusal": refused.refusal}
     if not transition(
         submission_id,
         FAILED,
         from_statuses=(RECEIVED,),
         detailed_status=REFUSED,
         attempt_id=attempt_id,
-        fields={"failure_code": code},
+        fields=fields,
     ):
         db.session.rollback()
         return "stale"
     submission = db.session.get(Submission, submission_id)
     if submission is not None:
-        line = f"Error: {_MESSAGES[code]} It does not count toward your submission limit."
+        line = refused.line
         submission.logs = f"{submission.logs}\n{line}" if submission.logs else line
     db.session.commit()
     # A burst of missing files points at a platform bug, so each one is logged
-    logger.warning("Fetch refused submission %s: %s", submission_id, code)
+    logger.warning("Fetch refused submission %s: %s", submission_id, refused.code)
     publish_submission_status(submission_id, FAILED)
     publish_queue_update()
     return FAILED
@@ -389,7 +447,7 @@ def run_fetch_step(submission_id: Any, attempt_id: str) -> str:
         environment_service.audit_exports(source, [parquet, notebook])
         return _queue(submission_id, attempt_id, parquet, notebook)
     except _RefusedError as exc:
-        return _refuse(submission_id, attempt_id, exc.code)
+        return _refuse(submission_id, attempt_id, exc)
     finally:
         shutil.rmtree(directory, ignore_errors=True)
 

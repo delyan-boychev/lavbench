@@ -45,6 +45,7 @@ from services.submission_status import (
     INFRA_FAILURE,
     QUEUED,
     RECEIVED,
+    REFUSED,
     RUNNING,
     TERMINAL_STATUSES,
 )
@@ -295,7 +296,8 @@ def _submission_counts(now: datetime, slots: int) -> dict[str, Any]:
     )
 
     def recent_count(status: str) -> int:
-        return sum(int(n) for s, _, _, n in recent if s == status)
+        # A refused file is shown as Refused, not Failed, and counts as neither
+        return sum(int(n) for s, d, _, n in recent if s == status and d != REFUSED)
 
     # A failing evaluator is its task's problem (EVALUATOR_FAILING), not the platform's
     platform_failures = sum(
