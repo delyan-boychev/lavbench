@@ -41,9 +41,9 @@ from tests.helpers.nanocolab_fake import (
 )
 from utils import cache_utils
 
-# docs/api/nanocolab-v1.openapi.json of nano-colab dev after the catalogue images were removed
-PINNED_COMMIT = "ee30ad771b50aaa276d85bc07bdf23b4d906a8cb"
-PINNED_SHA256 = "1cbf0be2eba45917caf36bb2cba510a345ab5589e90cc73419119f02b373e235"
+# docs/api/nanocolab-v1.openapi.json of nano-colab PR #29 (one-click Run and submit)
+PINNED_COMMIT = "6383a54b97ae764cc670e893dda6b0387a80c08f"
+PINNED_SHA256 = "960dd62d9117906c6c319123465da8ab009fde69a31690ccc0f8a74e8f9d77c2"
 USER = "0192aaaa-bbbb-7ccc-8ddd-eeeeffff0000"
 READINESS = "/v1/events/{external_id}/readiness"
 LAUNCH = "/v1/workspaces/{workspace_id}/launch"
@@ -64,7 +64,7 @@ def client(fake):
 
 def test_vendored_spec_is_the_pinned_file():
     assert hashlib.sha256(SPEC_PATH.read_bytes()).hexdigest() == PINNED_SHA256
-    assert SPEC["info"]["version"] == "2.1.0"
+    assert SPEC["info"]["version"] == "2.2.0"
 
 
 def test_every_route_the_fake_serves_is_in_the_spec_and_current():
