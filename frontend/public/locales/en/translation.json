@@ -502,6 +502,7 @@
       "file_too_large": "Refused: a file Run and submit prepared is larger than the limit. A refused file does not count toward your limits.",
       "duplicate": "Refused: this run or this exact file was already submitted for the task. A refused file does not count toward your limits.",
       "killed": "Stopped. A stopped run counts toward your limits.",
+      "withdrawn": "Stopped before LavBench collected your files. It does not count toward your limits.",
       "unknown": "The run failed; the log below shows why."
     }
   },

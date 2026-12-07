@@ -165,7 +165,7 @@ The JupyterLab **Run and submit: <folder>** button (the nanoColab add-on, contra
   | no answer, a 5xx or 429, a broken transfer, a problem with `Retry-After`, `EXPORTS_BUSY`, `ARCHIVE_NOT_READY` and the other retryable codes | retried with full-jitter backoff from 5 s to 120 s, never sooner than the `Retry-After`, 6 times (about 4.5 minutes); the row stays `received` |
   | a refusal only an operator can fix (authentication, scope, an undeclared export path) | not retried; the row stays `received` and **System status** flags it |
 
-  A refused submission uses no run. A `received` row is never failed by the fetch itself: the watchdog sends its fetch again once per cycle when its message was lost, its retries ran out or an operator had to act, and staff ending such a row record it as `failed_infra`.
+  A refused submission uses no run. A `received` row is never failed by the fetch itself: the watchdog sends its fetch again once per cycle when its message was lost, its retries ran out or an operator had to act, and ending such a row never counts: staff record it as `failed_infra`, the student's own stop as `refused` / `withdrawn`.
 - **The right workspace.** LavBench derives the workspace from its own record of the student's workspace for the task's environment, and the paths from the task's folder; nothing comes from the browser. nanoColab checks that the running server belongs to that workspace (request 17).
 - **After the round,** reads come from the archive (`source: ARCHIVE`), which needs `internal_app` deployed (request 2). LavBench keeps its own copy of every submitted file, and the jury reads only those, under aliases, never the archives. nanoColab keeps the archives until the admin's date.
 

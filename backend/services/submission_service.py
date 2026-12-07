@@ -44,6 +44,7 @@ from services.submission_status import (
     RECEIVED,
     REFUSED,
     UNCOUNTED_DETAILS,
+    WITHDRAWN,
     transition,
 )
 from services.task_data import problem_fields, readiness_by_task, readiness_problems
@@ -192,7 +193,7 @@ def refused_today(
 ) -> int:
     """Refused files sent to a task today: they use no run, but age the sender's priority.
 
-    A run sent again is answered as a duplicate and ages nothing.
+    A run sent again (a duplicate) or stopped before its files arrived ages nothing.
     """
     count: int = (
         db.session.query(func.count(Submission.id))
@@ -202,7 +203,10 @@ def refused_today(
             Submission.task_id == task_id,
             Submission.is_baseline.is_(False),
             Submission.detailed_status == REFUSED,
-            Submission.failure_code.is_distinct_from(DUPLICATE),
+            or_(
+                Submission.failure_code.is_(None),
+                Submission.failure_code.not_in((DUPLICATE, WITHDRAWN)),
+            ),
             Submission.created_at >= local_day_start_utc(challenge.timezone, now),
         )
         .scalar()

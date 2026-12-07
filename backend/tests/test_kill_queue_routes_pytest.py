@@ -11,6 +11,7 @@ from utils.dates import utcnow
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from models import Challenge, JuryChallenge, Submission, Task, User, db
+from services.submission_service import quota_counted
 from utils.auth_utils import generate_token
 
 
@@ -146,8 +147,11 @@ class TestKillSubmission:
         assert sub.status == "failed"
         assert sub.detailed_status == "killed"
 
-    @pytest.mark.parametrize(("role", "detailed"), [("admin", "failed_infra"), ("comp", "killed")])
-    def test_a_received_row_ended_by_staff_is_a_platform_failure(self, role, detailed):
+    @pytest.mark.parametrize(
+        ("role", "detailed", "code"),
+        [("admin", "failed_infra", None), ("comp", "refused", "withdrawn")],
+    )
+    def test_a_received_row_ended_by_anyone_uses_no_run(self, role, detailed, code):
         received = Submission(
             user_id=self.competitor.id,
             challenge_id=self.challenge.id,
@@ -161,9 +165,10 @@ class TestKillSubmission:
         token = self.admin_token if role == "admin" else self.comp_token
         resp = self.client.post(f"/api/submissions/{received.id}/kill", headers=self._auth(token))
         assert resp.status_code == 200
-        # Files that never arrived are not the student's fault; their own stop counts as one
+        # Nothing was collected or scored: a platform failure for staff, withdrawn for the student
         sub = db.session.get(Submission, received.id)
-        assert (sub.status, sub.detailed_status) == ("failed", detailed)
+        assert (sub.status, sub.detailed_status, sub.failure_code) == ("failed", detailed, code)
+        assert quota_counted(Submission.query.filter_by(id=received.id)).count() == 0
 
     def test_admin_cannot_kill_completed(self):
         resp = self.client.post(

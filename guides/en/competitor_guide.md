@@ -253,7 +253,7 @@ Track your submission progress on the **Submissions** tab:
 | **Evaluating** | `submission.parquet` generated; server evaluating public & private metrics against ground-truth labels. |
 | **Completed** | Pipeline finished successfully; public score calculated and displayed. |
 | **Failed** | The run failed. The viewer shows a one-line verdict above the log (see below). |
-| **Stopped** | You or an organiser stopped the run with **Stop run**. It counts toward your limits. |
+| **Stopped** | You or an organiser stopped the run with **Stop run**. It counts toward your limits, unless it was still **Received**: a submission stopped before its files were collected does not count. |
 | **Refused** | Your file could not be scored, for example wrong ids or columns, or a notebook without code. The verdict says why. It is shown as failed but does not count toward your submission limits; fix the file and submit again. |
 | **Platform error** | The platform could not run or score the submission (for example, no worker took it, the environment could not be prepared, the task's scoring script failed, or the platform could not score it). It is shown as failed but does not count toward your submission limits; submit again. |
 
@@ -280,7 +280,7 @@ When the task's scoring script finds a problem in your file, the log below gives
 
 ### Stopping a Run
 
-While your run waits or runs, **Stop run** in the viewer ends it. A stopped run still counts toward your limits.
+While your run waits or runs, **Stop run** in the viewer ends it. A stopped run still counts toward your limits, except one still **Received**, whose files were never collected.
 
 ### Live Streaming Logs
 
