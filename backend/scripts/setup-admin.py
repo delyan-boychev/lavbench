@@ -13,12 +13,11 @@ os.umask(0o077)
 # sys.path when it is invoked by path (python /app/scripts/setup-admin.py)
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from werkzeug.security import generate_password_hash  # noqa: E402
-
 from config import Config  # noqa: E402
 from models import User, db  # noqa: E402
 from utils.dates import utcnow  # noqa: E402
 from utils.migrations import migrate_database  # noqa: E402
+from utils.passwords import hash_password  # noqa: E402
 
 CONFIRM_PHRASE = "drop everything"
 CREDENTIALS_PATH = "/app/admin_credentials.txt"
@@ -62,7 +61,7 @@ def provision_admin():
     """
     admin_username = f"admin_{secrets.token_hex(4)}"
     raw_key = f"admin_key_{secrets.token_hex(24)}"
-    hashed_key = generate_password_hash(raw_key, method="pbkdf2:sha256")
+    hashed_key = hash_password(raw_key)
 
     admins = User.query.filter_by(role="admin").all()
     if len(admins) > 1:

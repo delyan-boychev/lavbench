@@ -49,7 +49,7 @@ ENV_LINES = {
 PHASES = ("deadline", "start")
 # A start-phase competition stays open this long after its start
 START_PHASE_HOURS = 4
-# Rows per CSV import: each password hash takes about 0.3 s on the server
+# Rows per CSV import: each password hash takes about 20 ms on the server
 CSV_ROWS = 50
 CSV_ATTEMPTS = 20
 

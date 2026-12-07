@@ -28,7 +28,6 @@ import contextlib  # noqa: E402
 from unittest.mock import patch  # noqa: E402
 
 import pytest  # noqa: E402
-from werkzeug.security import generate_password_hash  # noqa: E402
 
 from app import create_app  # noqa: E402
 from models import Challenge, JuryChallenge, Stage, Submission, Task, User, db  # noqa: E402
@@ -38,6 +37,7 @@ from tests.helpers.environment import (  # noqa: E402
     fake_lock,
 )
 from utils.auth_utils import generate_token  # noqa: E402
+from utils.passwords import hash_password  # noqa: E402
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -280,7 +280,7 @@ def create_user(db_session):
     ):
         if alias_id is None:
             alias_id = f"{role}-{username}-{uuid.uuid4().hex[:6]}"
-        pw_hash = generate_password_hash(password, method="pbkdf2:sha256")
+        pw_hash = hash_password(password)
         user = User(
             username=username,
             password_hash=pw_hash,

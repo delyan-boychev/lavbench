@@ -9,12 +9,12 @@ from unittest.mock import MagicMock
 
 import pytest
 from sqlalchemy.exc import IntegrityError
-from werkzeug.security import check_password_hash
 
 import routes.auth as auth_routes
 from models import Challenge, Stage, Submission, Task, User, db
 from utils.auth_utils import generate_token, jury_access_required
 from utils.dates import utcnow
+from utils.passwords import verify_password
 
 ADMIN_PASSWORD = "admin-pass-123"
 
@@ -125,7 +125,7 @@ def test_jury_resets_its_own_competitor_before_the_start(client, world, csrf_hea
         headers=csrf_headers(world.jury_token),
     )
     assert res.status_code == 200
-    assert check_password_hash(_hash_of(world.comp_a.id), res.get_json()["password"])
+    assert verify_password(_hash_of(world.comp_a.id), res.get_json()["password"])
 
 
 def test_jury_cannot_reset_after_the_start(client, world, csrf_headers, db_session):
@@ -419,8 +419,8 @@ def test_failed_logins_lock_the_address(client, db_session, create_user, redis_f
     ip = "198.51.100.7"
     for i in range(auth_routes.LOGIN_IP_MAX_FAILURES):
         auth_routes._record_login_failure(f"guess{i}", ip)
-    hashed = MagicMock(side_effect=auth_routes.check_password_hash)
-    monkeypatch.setattr(auth_routes, "check_password_hash", hashed)
+    hashed = MagicMock(side_effect=auth_routes.verify_password)
+    monkeypatch.setattr(auth_routes, "verify_password", hashed)
     res = client.post(
         "/api/auth/login",
         json={"username": "student2", "password": "Correct-horse-2"},
@@ -488,7 +488,7 @@ def test_password_checks_run_off_the_gevent_hub(client, db_session, create_user,
     db_session.commit()
     client.post("/api/auth/login", json={"username": "student3", "password": "Correct-horse-3"})
     client.post("/api/auth/login", json={"username": "nobody", "password": "x"})
-    assert [f.__name__ for f in calls] == ["check_password_hash", "check_password_hash"]
+    assert [f.__name__ for f in calls] == ["verify_password", "verify_password"]
 
 
 # ── H3: finalising and revealing only through their own routes ──
@@ -606,8 +606,8 @@ def test_setup_admin_replaces_the_existing_admin_in_place(db_session, sample_cha
     admin = User.query.filter_by(role="admin").one()
     assert admin.id == admin_id
     assert admin.username == second_name != first_name
-    assert check_password_hash(admin.password_hash, second_key)
-    assert not check_password_hash(admin.password_hash, first_key)
+    assert verify_password(admin.password_hash, second_key)
+    assert not verify_password(admin.password_hash, first_key)
     assert db.session.get(Challenge, sample_challenge.id) is not None
 
 

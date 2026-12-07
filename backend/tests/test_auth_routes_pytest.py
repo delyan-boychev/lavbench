@@ -4,11 +4,13 @@ from datetime import datetime, timedelta
 from unittest.mock import patch
 
 import pytest
+from argon2 import PasswordHasher
 from werkzeug.security import generate_password_hash
 
 from models import Challenge, User, db
 from utils.auth_utils import AuthenticationUnavailableError, generate_token
 from utils.dates import utcnow
+from utils.passwords import DUMMY_HASH, hash_password, needs_rehash, verify_password
 
 
 class TestAuthLogin:
@@ -59,7 +61,7 @@ class TestAuthLogin:
         db.session.commit()
 
     def _create_user(self, username, password, role="competitor", alias_id=None, challenge_id=None):
-        pw_hash = generate_password_hash(password, method="pbkdf2:sha256")
+        pw_hash = hash_password(password)
         user = User(
             username=username,
             password_hash=pw_hash,
@@ -144,6 +146,60 @@ class TestAuthLogin:
             json={"username": "no_challenge_comp", "password": self.password},
         )
         assert res.status_code == 200
+
+    def test_a_new_password_hash_is_argon2id_at_the_owasp_settings(self):
+        assert hash_password(self.password).startswith("$argon2id$v=19$m=19456,t=2,p=1$")
+
+    @pytest.mark.parametrize(
+        "older",
+        [
+            lambda password: generate_password_hash(password, method="pbkdf2:sha256"),
+            lambda password: generate_password_hash(password, method="scrypt"),
+            lambda password: PasswordHasher(time_cost=1, memory_cost=8192).hash(password),
+        ],
+        ids=["pbkdf2", "scrypt", "argon2id-weaker"],
+    )
+    def test_an_older_hash_verifies_and_is_upgraded_on_login(self, client, older):
+        self.user.password_hash = older(self.password)
+        db.session.commit()
+        wrong = client.post(
+            "/api/auth/login", json={"username": "test_competitor", "password": "wrongpassword"}
+        )
+        assert wrong.status_code == 401
+        db.session.refresh(self.user)
+        assert needs_rehash(self.user.password_hash)
+
+        res = client.post(
+            "/api/auth/login", json={"username": "test_competitor", "password": self.password}
+        )
+        assert res.status_code == 200
+        db.session.refresh(self.user)
+        assert self.user.password_hash.startswith("$argon2id$v=19$m=19456,t=2,p=1$")
+        assert not needs_rehash(self.user.password_hash)
+        # The session the login set carries the new hash's fingerprint
+        assert client.get("/api/auth/me").status_code == 200
+
+    def test_an_unknown_username_costs_the_same_hash_as_a_real_one(self, client, monkeypatch):
+        import routes.auth as auth_routes
+
+        checked = []
+
+        def recording(stored, password):
+            checked.append(stored)
+            return verify_password(stored, password)
+
+        monkeypatch.setattr(auth_routes, "verify_password", recording)
+        client.post("/api/auth/login", json={"username": "nobody", "password": self.password})
+        client.post(
+            "/api/auth/login", json={"username": "test_competitor", "password": "wrongpassword"}
+        )
+        dummy, real = checked
+
+        def method_and_cost(stored):
+            return stored.rsplit("$", 2)[0]
+
+        assert dummy == DUMMY_HASH
+        assert method_and_cost(dummy) == method_and_cost(real) == "$argon2id$v=19$m=19456,t=2,p=1"
 
 
 class TestAuthLogout:

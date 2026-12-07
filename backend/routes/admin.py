@@ -25,7 +25,6 @@ from flask import Response as FlaskResponse
 from spectree import Response
 from sqlalchemy import case, or_
 from sqlalchemy.orm import contains_eager
-from werkzeug.security import generate_password_hash
 
 from config import Config
 from models import (
@@ -93,6 +92,7 @@ from utils.files import path_under
 from utils.identity import ALIAS, identity_view, jury_sees_alias, shows_alias
 from utils.ipynb import cells_to_ipynb_json, wrap_raw_code_cells
 from utils.pagination import extract_pagination, paginated_response
+from utils.passwords import hash_password
 from utils.request_helpers import release_db_before_body
 from utils.spec import api
 from utils.sse import signal_stream, sse_response
@@ -211,7 +211,7 @@ def register_competitor(
 
     user = User(
         username=username,
-        password_hash=generate_password_hash(password, method="pbkdf2:sha256"),
+        password_hash=hash_password(password),
         role="competitor",
         alias_id=_unused_values(User.alias_id, [generate_pseudonym])[0],
         challenge_id=challenge_id,
@@ -523,7 +523,7 @@ def register_user(
     user = User(
         username=username,
         email=email,
-        password_hash=generate_password_hash(password, method="pbkdf2:sha256"),
+        password_hash=hash_password(password),
         role=role,
         alias_id=_unused_values(User.alias_id, [generate_pseudonym])[0],
         challenge_id=challenge_id if role == "competitor" else None,
@@ -762,7 +762,7 @@ def import_competitors_csv(
             password = generate_random_password(12)
             user = User(
                 username=username,
-                password_hash=generate_password_hash(password, method="pbkdf2:sha256"),
+                password_hash=hash_password(password),
                 role="competitor",
                 alias_id=alias_id,
                 challenge_id=challenge_id,
@@ -1129,7 +1129,7 @@ def update_user(
         user.username = username
 
     if password:
-        user.password_hash = generate_password_hash(password, method="pbkdf2:sha256")
+        user.password_hash = hash_password(password)
 
     db.session.commit()
 
@@ -1175,7 +1175,7 @@ def reset_user_password(user_id: Any) -> ResetPasswordResponse | tuple[FlaskResp
         return err("ERR_ACCESS_DENIED", 403)
 
     new_password = generate_random_password(12)
-    user.password_hash = generate_password_hash(new_password, method="pbkdf2:sha256")
+    user.password_hash = hash_password(new_password)
     db.session.commit()
 
     log_audit(
@@ -1213,7 +1213,7 @@ def reset_all_challenge_passwords(
     accounts: list[ResetAccountItem] = []
     for user in competitors:
         new_password = generate_random_password(12)
-        user.password_hash = generate_password_hash(new_password, method="pbkdf2:sha256")
+        user.password_hash = hash_password(new_password)
         item = ResetAccountItem(
             id=user.id,
             username=user.username,
