@@ -275,6 +275,7 @@ def _queue(
             "artifact_path": artifact,
             "notebook_path": notebook_path,
             "workspace_meta": meta,
+            "queued_at": utcnow(),
             "celery_task_id": score_attempt,
             "queue_name": SCORE_QUEUE,
         },

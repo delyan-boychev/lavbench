@@ -2639,6 +2639,20 @@ def test_files_of_a_row_ended_during_its_fetch_are_removed(
     assert enqueued.call_count == 0
 
 
+def test_a_fetched_row_waits_in_the_queue_from_its_files_arrival(
+    client, tokens, csrf_headers, file_task, workspace, fake, enqueued, db_session
+):
+    from services.status_service import _submission_counts
+
+    row = _received(client, tokens, csrf_headers, file_task)
+    row.created_at = utcnow() - timedelta(minutes=20)
+    db_session.commit()
+    assert _fetched(row.id).status == "queued"
+    # The collection time is the oldest-received alert's, not the scoring queue's
+    counts = _submission_counts(utcnow(), 1)
+    assert counts["oldest_queued_seconds"] < 60
+
+
 def test_a_folder_without_latest_json_is_not_prepared(
     client, tokens, csrf_headers, file_task, workspace, fake, enqueued
 ):

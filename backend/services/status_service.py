@@ -269,8 +269,10 @@ def _queue_entries(client: Any | None, workers: list[dict[str, Any]]) -> list[di
 
 
 def _submission_counts(now: datetime, slots: int) -> dict[str, Any]:
+    # A fetched row waits in the queue from its files' arrival, not from its postmark
+    waiting_since = func.coalesce(Submission.queued_at, Submission.created_at)
     grouped = (
-        db.session.query(Submission.status, func.count(), func.min(Submission.created_at))
+        db.session.query(Submission.status, func.count(), func.min(waiting_since))
         .filter(Submission.status.in_(ACTIVE_STATUSES))
         .group_by(Submission.status)
         .all()

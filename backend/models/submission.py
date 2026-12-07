@@ -117,6 +117,9 @@ class Submission(db.Model):  # type: ignore[misc, name-defined]
     evaluation_time_ms = db.Column(db.Integer, nullable=True)
 
     created_at = db.Column(db.DateTime, default=lambda: utcnow(), index=True)
+    # When a received workspace submission's files arrived; its queue wait starts here, while
+    # created_at stays the postmark. Null for a row queued at creation
+    queued_at = db.Column(db.DateTime, nullable=True)
     executed_at = db.Column(db.DateTime, nullable=True)
     # When the run reached a terminal status, set only by services.submission_status
     finished_at = db.Column(db.DateTime, nullable=True)
