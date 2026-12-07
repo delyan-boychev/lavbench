@@ -64,8 +64,8 @@ from services.file_submission import (
     check_submission_parquet,
     incoming_dir,
     labels_sha256,
-    notebook_problem,
     parquet_rules,
+    prepared_by_run,
     prune_label_cache,
     read_notebook,
     task_file_path,
@@ -126,7 +126,7 @@ from utils.files import (
     unique_saved_name,
 )
 from utils.identity import resolve_competitor
-from utils.ipynb import notebook_cells
+from utils.ipynb import notebook_cells, preview_cells
 from utils.json_utils import safe_json_loads
 from utils.request_helpers import end_db_transaction, release_db_before_body
 from utils.spec import api
@@ -1156,16 +1156,20 @@ def _precheck(task: Task, sha256: str) -> ErrorResult | None:
     return refused
 
 
+def _parsed_notebook(path: str) -> dict[str, Any] | ErrorResult:
+    problem, notebook = read_notebook(path)
+    if notebook is None:
+        return err("ERR_PARSING_FAILED", 400, message=f"Invalid notebook file: {problem}")
+    return notebook
+
+
 def _submit_files(
     task_id: Any, files: SubmissionFiles, rules: ParquetRules, origin: str
 ) -> tuple[SubmitResponse, int] | ErrorResult:
-    """Check the content with no transaction open, then queue through the one submission path."""
+    """Check the Parquet with no transaction open, then queue through the one submission path."""
     invalid = check_submission_parquet(files.artifact_path, rules)
     if invalid:
         return invalid
-    problem = notebook_problem(str(files.notebook_path))
-    if problem:
-        return err("ERR_PARSING_FAILED", 400, message=f"Invalid notebook file: {problem}")
     task = db.get_or_404(Task, task_id)
     result = create_submission(
         task,
@@ -1199,7 +1203,8 @@ _SUBMIT_FILE_ERRORS = {
 @dataclass(frozen=True)
 class _WorkspaceNotebook:
     sha256: str
-    cells: list[dict[str, Any]]
+    notebook: dict[str, Any]
+    prepared_at: str
 
 
 def _workspace_notebook(
@@ -1222,12 +1227,15 @@ def _workspace_notebook(
         if not isinstance(fetched, list):
             return fetched
         environment_service.audit_exports(source, fetched)
-        problem, notebook = read_notebook(fetched[0].path)
+        notebook = _parsed_notebook(fetched[0].path)
     finally:
         shutil.rmtree(directory, ignore_errors=True)
-    if notebook is None:
-        return err("ERR_PARSING_FAILED", 400, message=f"Invalid notebook file: {problem}")
-    return _WorkspaceNotebook(meta.sha256, notebook_cells(notebook))
+    if not isinstance(notebook, dict):
+        return notebook
+    prepared_at = prepared_by_run(notebook, None)
+    if not isinstance(prepared_at, str):
+        return prepared_at
+    return _WorkspaceNotebook(meta.sha256, notebook, prepared_at)
 
 
 @tasks_bp.route("/tasks/<uuid:task_id>/workspace-notebook", methods=["POST"])
@@ -1240,7 +1248,7 @@ def _workspace_notebook(
     security=[{"cookieAuth": []}],
 )
 def load_workspace_notebook(task_id: Any) -> ParseNotebookResponse | ErrorResult:
-    """Read solution.ipynb from the student's workspace into the cell picker."""
+    """Read the prepared solution.ipynb from the student's workspace for a read-only preview."""
     task = db.get_or_404(Task, task_id)
     if task.is_file_mode:
         return err("ERR_TASK_MODE_MISMATCH", 409)
@@ -1250,14 +1258,17 @@ def load_workspace_notebook(task_id: Any) -> ParseNotebookResponse | ErrorResult
     if not isinstance(loaded, _WorkspaceNotebook):
         return loaded
     return ParseNotebookResponse(
-        filename=SOLUTION_NOTEBOOK, cells=loaded.cells, notebook_sha256=loaded.sha256
+        filename=SOLUTION_NOTEBOOK,
+        cells=preview_cells(loaded.notebook),
+        notebook_sha256=loaded.sha256,
+        prepared_at=loaded.prepared_at or None,
     )
 
 
 def _submit_workspace_notebook(
     task: Task, body: WorkspaceSubmitSchema
 ) -> tuple[SubmitResponse, int] | ErrorResult:
-    """Queue the code cells of the reviewed solution.ipynb, read from the workspace itself."""
+    """Queue every code cell of the reviewed solution.ipynb, read from the workspace itself."""
     user_id, role = request.user["user_id"], request.user["role"]
     blocked = submission_gate(task, task.challenge, user_id, role)
     if blocked:
@@ -1267,10 +1278,7 @@ def _submit_workspace_notebook(
     loaded = _workspace_notebook(task, body.notebook_sha256)
     if not isinstance(loaded, _WorkspaceNotebook):
         return loaded
-    excluded = set(body.excluded_cell_indexes)
-    chosen = [
-        cell for cell in loaded.cells if cell["type"] == "code" and cell["id"] not in excluded
-    ]
+    chosen = [cell for cell in notebook_cells(loaded.notebook) if cell["type"] == "code"]
     try:
         cells = SelectedCellsSchema(selected_cells=chosen).selected_cells
     except ValidationError:
@@ -1330,6 +1338,12 @@ def submit_workspace(
                     return fetched
                 environment_service.audit_exports(source, fetched)
                 parquet, notebook = fetched
+                parsed = _parsed_notebook(notebook.path)
+                if not isinstance(parsed, dict):
+                    return parsed
+                prepared_at = prepared_by_run(parsed, parquet.sha256)
+                if not isinstance(prepared_at, str):
+                    return prepared_at
                 files = SubmissionFiles(
                     artifact_path=parquet.path,
                     artifact_sha256=parquet.sha256,
@@ -1343,6 +1357,7 @@ def submit_workspace(
                         "artifact_modified_at": parquet.modified_at,
                         "notebook_size": notebook.size,
                         "notebook_modified_at": notebook.modified_at,
+                        "prepared_at": prepared_at or None,
                     },
                     directory=directory,
                 )
@@ -1414,6 +1429,9 @@ def submit_file(task_id: Any) -> tuple[SubmitResponse, int] | ErrorResult:
                 notebook = _save_upload("notebook", directory, SOLUTION_NOTEBOOK)
                 if not isinstance(notebook, _SavedUpload):
                     return notebook
+                parsed = _parsed_notebook(notebook.path)
+                if not isinstance(parsed, dict):
+                    return parsed
                 refused = _precheck(task, parquet.sha256)
                 if refused:
                     return refused

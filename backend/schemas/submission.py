@@ -58,9 +58,6 @@ class SelectedCellsSchema(BaseModel):
 
 
 class WorkspaceSubmitSchema(BaseModel):
-    """Notebook tasks name the reviewed solution.ipynb and the code cells left out."""
+    """Notebook tasks name the reviewed solution.ipynb, whose code cells all run."""
 
     notebook_sha256: str | None = Field(None, pattern=r"^[0-9a-f]{64}$")
-    excluded_cell_indexes: list[int] = Field(
-        default_factory=list, max_length=Config.MAX_SELECTED_CELLS
-    )

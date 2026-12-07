@@ -763,7 +763,7 @@ def test_sync_uploads_the_package_and_puts_the_event_with_grace(
     assert ends_at == stage.end_time + timedelta(seconds=Config.DEADLINE_GRACE_PERIOD_SECONDS)
     assert payload["published"] is False
     assert payload["max_attendance"] == 2 + 2
-    assert payload["export_paths"] == ["image-classification/solution.ipynb"]
+    assert payload["export_paths"] == ["image-classification/.submission/solution.ipynb"]
     assert (payload["actor"], payload["actor_role"]) == ("lavbench:job:sync", "SYSTEM")
     names = sorted(_zip_names(fake.uploads[env.asset_version]))
     assert names == ["image-classification/solution.ipynb", "image-classification/train.csv"]
@@ -1884,7 +1884,7 @@ def test_competition_without_stages_owns_its_environment(
     assert body["stage_id"] is None
     assert environment_service.sync_environment(body["id"]) == "ok"
     event = fake.events[f"challenge-{sample_challenge.id}"]
-    assert event["export_paths"] == ["spam-filter/solution.ipynb"]
+    assert event["export_paths"] == ["spam-filter/.submission/solution.ipynb"]
     assert _publish(client, admin, sample_challenge, body["id"]).status_code == 200
     stage = client.post(
         f"/api/challenges/{sample_challenge.id}/stages",

@@ -49,9 +49,9 @@ function ClosedPanel({ window, timeZone }) {
 
 /**
  * The competitor's submit card for a notebook task. In a workspace competition one button
- * reads solution.ipynb from the workspace for review; otherwise, or while the organisers
- * allow an emergency upload, the student uploads the notebook. Either way every code cell
- * starts selected, and the server's `submit_paths` decides which ways are offered.
+ * reads the solution.ipynb that Run and submit prepared, shown read-only and sent whole;
+ * otherwise, or while the organisers allow an emergency upload, the student uploads the
+ * notebook and picks its code cells. The server's `submit_paths` decides which ways are offered.
  */
 export default function NotebookSubmit({ task, challenge }) {
   const { currentUser } = useAuth();
@@ -82,7 +82,13 @@ export default function NotebookSubmit({ task, challenge }) {
   };
   const showNotebook = (data, source) => {
     const cells = data.cells || [];
-    setNotebook({ cells, source, filename: data.filename, sha256: data.notebook_sha256 });
+    setNotebook({
+      cells,
+      source,
+      filename: data.filename,
+      sha256: data.notebook_sha256,
+      preparedAt: data.prepared_at,
+    });
     setSelectedIds(new Set(codeCellIds(cells)));
     setError(null);
   };
@@ -101,12 +107,8 @@ export default function NotebookSubmit({ task, challenge }) {
   const submitMutation = useMutation({
     mutationFn: async () => {
       if (notebook.source === 'workspace') {
-        const excluded = codeCellIds(notebook.cells).filter((id) => !selectedIds.has(id));
         return requireOk(
-          await TaskService.submitWorkspace(task.id, {
-            notebook_sha256: notebook.sha256,
-            excluded_cell_indexes: excluded,
-          }),
+          await TaskService.submitWorkspace(task.id, { notebook_sha256: notebook.sha256 }),
         );
       }
       const selected = notebook.cells.filter((c) => selectedIds.has(c.id));
@@ -185,6 +187,8 @@ export default function NotebookSubmit({ task, challenge }) {
   // The Notice in RunsLeft says why; nothing picked now could be sent
   const blocked = taskRow?.can_submit === false;
   const codeCount = notebook ? codeCellIds(notebook.cells).length : 0;
+  // A notebook prepared by Run and submit is sent whole, so it has no cell picker
+  const prepared = notebook?.source === 'workspace';
 
   const handleUpload = ([file]) => {
     if (!file) return;
@@ -289,7 +293,36 @@ export default function NotebookSubmit({ task, challenge }) {
         </div>
       )}
 
-      {notebook && (
+      {prepared && (
+        <div data-testid="prepared-notebook">
+          <h4
+            style={{
+              fontSize: '0.8rem',
+              fontWeight: 700,
+              color: 'var(--text-secondary)',
+              textTransform: 'uppercase',
+              letterSpacing: '0.05em',
+            }}
+          >
+            {t('challenge.notebook.prepared_title', { count: codeCount })}
+          </h4>
+          {notebook.preparedAt && (
+            <p className="text-xs text-slate-300 mt-1">
+              {t('challenge.notebook.prepared_at', {
+                time: formatDateTime(notebook.preparedAt, challenge?.timezone),
+              })}
+            </p>
+          )}
+          <p className="text-xs text-slate-400 mt-1 mb-2.5">
+            {t('challenge.notebook.prepared_hint')}
+          </p>
+          <div style={{ maxHeight: 500, overflowY: 'auto' }}>
+            <CodePreview cells={notebook.cells} maxHeight="300px" />
+          </div>
+        </div>
+      )}
+
+      {notebook && !prepared && (
         <div>
           <div className="flex flex-wrap justify-between items-center gap-2 mb-2.5">
             <h4
@@ -355,14 +388,16 @@ export default function NotebookSubmit({ task, challenge }) {
         <Button
           onClick={() => submitMutation.mutate()}
           isLoading={submitMutation.isPending}
-          disabled={busy || waiting || blocked || selectedIds.size === 0}
+          disabled={busy || waiting || blocked || (!prepared && selectedIds.size === 0)}
           size="lg"
           className="w-full"
           data-testid="submit-cells"
         >
           {submitMutation.isPending
             ? t('challenge.submitting')
-            : t('challenge.submit_cells_for_evaluation', { count: selectedIds.size })}
+            : prepared
+              ? t('challenge.notebook.submit_prepared')
+              : t('challenge.submit_cells_for_evaluation', { count: selectedIds.size })}
         </Button>
       )}
     </div>

@@ -525,9 +525,20 @@ def read_notebook(path: str) -> tuple[str | None, dict[str, Any] | None]:
     return (None, notebook) if valid else (problem or "Invalid notebook.", None)
 
 
-def notebook_problem(path: str) -> str | None:
-    """Why the file at *path* is not a Jupyter notebook, or None."""
-    return read_notebook(path)[0]
+# The Run and submit button records the pair it prepared in the notebook's metadata
+PREPARED_KEY = "lavbench_submission"
+
+
+def prepared_by_run(notebook: dict[str, Any], parquet_sha256: str | None) -> str | ErrorResult:
+    """When Run and submit prepared the notebook; refused if it did not, or for another Parquet."""
+    metadata = notebook.get("metadata")
+    prepared = metadata.get(PREPARED_KEY) if isinstance(metadata, dict) else None
+    if not isinstance(prepared, dict):
+        return err("ERR_SUBMISSION_NOT_PREPARED", 409)
+    recorded = prepared.get("parquet_sha256")
+    if not isinstance(recorded, str) or parquet_sha256 not in (None, recorded):
+        return err("ERR_SUBMISSION_NOT_PREPARED", 409)
+    return str(prepared.get("prepared_at") or "")
 
 
 def is_duplicate(user_id: Any, task: Task, sha256: str) -> bool:

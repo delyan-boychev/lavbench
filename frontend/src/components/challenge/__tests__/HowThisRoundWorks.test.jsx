@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, within } from '@testing-library/react';
 import HowThisRoundWorks, { howtoKey } from '../HowThisRoundWorks';
 
 const guide = vi.hoisted(() => ({
@@ -23,6 +23,7 @@ const challenge = {
 const task = {
   id: 't1',
   stage_id: 's1',
+  folder_name: 'image-classification',
   window: {
     state: 'open',
     opens_at: '2026-06-13T09:00:00Z',
@@ -102,6 +103,36 @@ describe('HowThisRoundWorks', () => {
     });
     expect(screen.getByText('This task also allows at most 3 runs per period.')).toBeVisible();
     expect(screen.getByText(/the organisers also allow an emergency upload/)).toBeVisible();
+  });
+
+  it('numbers the submit steps of a workspace task, with its folder', () => {
+    renderPanel({ task: { ...task, evaluation_mode: 'file' } });
+    const steps = screen.getByTestId('howto-steps');
+    expect(within(steps).getByRole('heading', { name: 'How to submit' })).toBeVisible();
+    expect(
+      within(steps)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual([
+      'Open your workspace from the task.',
+      'Work in image-classification/solution.ipynb; it must save submission.parquet.',
+      'Press the green Run and submit button in the notebook. It runs every cell from the top and prepares your files; if a cell fails, nothing changes.',
+      'Click Submit from workspace on the task in LavBench.',
+    ]);
+  });
+
+  it('ends the steps of a notebook task with its review', () => {
+    renderPanel();
+    expect(
+      within(screen.getByTestId('howto-steps')).getByText(
+        'Click Review solution.ipynb from your workspace on the task in LavBench, then Submit this notebook for Evaluation.',
+      ),
+    ).toBeVisible();
+  });
+
+  it('numbers no workspace steps when the task takes only uploads', () => {
+    renderPanel({ taskRow: { ...taskRow, submit_paths: ['upload'] } });
+    expect(screen.queryByTestId('howto-steps')).toBeNull();
   });
 
   it('explains the upload when the task has no workspace', () => {

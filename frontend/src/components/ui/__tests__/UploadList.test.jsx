@@ -169,7 +169,7 @@ describe('UploadList', () => {
       row('b.parquet', 'failed', { error: detailed }),
     ]);
     expect(screen.getByTestId('upload-row-a.zip')).toHaveTextContent(
-      'No submission.parquet in sentiment/ of your workspace.',
+      'submission.parquet of sentiment/ is not ready to submit yet.',
     );
     expect(screen.getByTestId('upload-row-b.parquet')).toHaveTextContent(
       'The submission file cannot be scored: The column(s) id are missing.',

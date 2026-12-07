@@ -154,6 +154,25 @@ function CodeCellView({
           maxHeight={maxHeight}
         />
       )}
+      {!collapsed && cell.output && (
+        <pre
+          data-testid="cell-output"
+          style={{
+            margin: 0,
+            padding: '8px 12px',
+            borderTop: '1px solid var(--border)',
+            color: 'var(--text-secondary)',
+            fontFamily: 'var(--font-mono)',
+            fontSize: '11px',
+            whiteSpace: 'pre-wrap',
+            wordBreak: 'break-word',
+            maxHeight,
+            overflowY: 'auto',
+          }}
+        >
+          {cell.output}
+        </pre>
+      )}
     </div>
   );
 }

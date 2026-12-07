@@ -28,6 +28,8 @@ logger = logging.getLogger(__name__)
 BUILDER_VERSION = 1
 SOLUTION_NOTEBOOK = "solution.ipynb"
 SUBMISSION_PARQUET = "submission.parquet"
+# JupyterLab's Run and submit button copies the files it ran here; LavBench reads only these
+SUBMIT_FOLDER = ".submission"
 FIXED_TIME = (1980, 1, 1, 0, 0, 0)
 FILE_MODE = 0o100644 << 16
 CHUNK = 1024 * 1024
@@ -78,14 +80,17 @@ def solution_path(task: Task) -> str:
     return f"{task.folder_name}/{SOLUTION_NOTEBOOK}"
 
 
-def submission_path(task: Task) -> str:
-    return f"{task.folder_name}/{SUBMISSION_PARQUET}"
+def export_path(folder: str, filename: str) -> str:
+    """Where LavBench reads a submitted file in a workspace: the task folder's submit folder."""
+    return f"{folder}/{SUBMIT_FOLDER}/{filename}"
 
 
 def export_paths(tasks: list[Task]) -> list[str]:
     """The files LavBench reads back: every task's notebook, plus the Parquet of file tasks."""
-    paths = [solution_path(task) for task in tasks]
-    paths.extend(submission_path(task) for task in tasks if task.is_file_mode)
+    paths = [export_path(task.folder_name, SOLUTION_NOTEBOOK) for task in tasks]
+    paths.extend(
+        export_path(task.folder_name, SUBMISSION_PARQUET) for task in tasks if task.is_file_mode
+    )
     return sorted(paths)
 
 

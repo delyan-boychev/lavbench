@@ -39,6 +39,7 @@ from services.environment_package import (
     build,
     content_version,
     data_gib,
+    export_path,
     export_paths,
     fingerprint,
     package_contents,
@@ -1724,20 +1725,18 @@ class ExportedFile:
 
 
 def _missing(filename: str, folder: str) -> ErrorResult:
+    run_first = f"In JupyterLab, press Run and submit: {folder}, wait for Ready, then Submit again."
     if filename == "solution.ipynb":
         return err(
             "ERR_WORKSPACE_NOTEBOOK_MISSING",
             404,
-            message=f"No solution.ipynb in {folder}/ of your workspace.",
+            message=f"solution.ipynb of {folder}/ is not ready to submit yet. {run_first}",
             folder=folder,
         )
     return err(
         "ERR_WORKSPACE_FILE_MISSING",
         404,
-        message=(
-            f"No {filename} in {folder}/ of your workspace. "
-            "Save it from solution.ipynb, then Submit again."
-        ),
+        message=f"{filename} of {folder}/ is not ready to submit yet. {run_first}",
         file=filename,
         folder=folder,
     )
@@ -1814,7 +1813,7 @@ def export_describe(
     client = _client()
     if not isinstance(client, NanoColabClient):
         return client
-    remotes = [f"{source.folder}/{filename}" for filename in filenames]
+    remotes = [export_path(source.folder, filename) for filename in filenames]
     try:
         described = client.export_describe(source.workspace_id, source.subject, remotes)
     except NanoColabError as exc:
@@ -1901,7 +1900,7 @@ def audit_exports(source: WorkspaceSource, files: list[ExportedFile]) -> None:
             target_id=source.env_id,
             details={
                 "task_id": source.task_id,
-                "path": f"{source.folder}/{os.path.basename(exported.path)}",
+                "path": export_path(source.folder, os.path.basename(exported.path)),
                 "size": exported.size,
                 "sha256": exported.sha256,
                 "source": exported.source,

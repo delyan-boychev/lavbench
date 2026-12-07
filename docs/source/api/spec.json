@@ -10248,6 +10248,19 @@
             "default": null,
             "description": "Workspace notebooks: send it back to submit the reviewed version",
             "title": "Notebook Sha256"
+          },
+          "prepared_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Workspace notebooks: when the Run and submit button prepared it",
+            "title": "Prepared At"
           }
         },
         "required": [
@@ -10262,6 +10275,19 @@
           "id": {
             "title": "Id",
             "type": "integer"
+          },
+          "output": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Prepared notebooks: the saved output's text",
+            "title": "Output"
           },
           "source": {
             "title": "Source",
@@ -19138,16 +19164,8 @@
         "type": "object"
       },
       "WorkspaceSubmitSchema.59fcbab": {
-        "description": "Notebook tasks name the reviewed solution.ipynb and the code cells left out.",
+        "description": "Notebook tasks name the reviewed solution.ipynb, whose code cells all run.",
         "properties": {
-          "excluded_cell_indexes": {
-            "items": {
-              "type": "integer"
-            },
-            "maxItems": 500,
-            "title": "Excluded Cell Indexes",
-            "type": "array"
-          },
           "notebook_sha256": {
             "anyOf": [
               {
@@ -25805,7 +25823,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Read solution.ipynb from the student's workspace into the cell picker.",
+        "summary": "Read the prepared solution.ipynb from the student's workspace for a read-only preview.",
         "tags": [
           "Tasks"
         ]

@@ -65,7 +65,9 @@ describe('FileSubmit', () => {
 
   it('names the two files and the folder', () => {
     renderWithProviders(<FileSubmit task={task} challenge={challenge} />);
-    expect(screen.getByText(/image-classification\/ folder of your workspace/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Run and submit: image-classification last prepared/),
+    ).toBeInTheDocument();
     expect(screen.queryByTestId('emergency-upload-form')).not.toBeInTheDocument();
   });
 
@@ -98,7 +100,7 @@ describe('FileSubmit', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Submit from workspace' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'No submission.parquet in image-classification/ of your workspace. Save it from solution.ipynb, then Submit again.',
+      'submission.parquet of image-classification/ is not ready to submit yet. In JupyterLab, press Run and submit: image-classification, wait for Ready, then Submit again.',
     );
     expect(mockNavigate).not.toHaveBeenCalled();
     expect(mockShowToast).not.toHaveBeenCalled();

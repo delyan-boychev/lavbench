@@ -138,6 +138,9 @@ class ParseNotebookResponse(BaseModel):
     notebook_sha256: str | None = Field(
         None, description="Workspace notebooks: send it back to submit the reviewed version"
     )
+    prepared_at: str | None = Field(
+        None, description="Workspace notebooks: when the Run and submit button prepared it"
+    )
 
     model_config = RESPONSE_CONFIG
 

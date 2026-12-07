@@ -1465,7 +1465,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Read solution.ipynb from the student's workspace into the cell picker. */
+        /** Read the prepared solution.ipynb from the student's workspace for a read-only preview. */
         post: operations["post__api_tasks_{task_id}_workspace-notebook"];
         delete?: never;
         options?: never;
@@ -6329,11 +6329,23 @@ export interface components {
              * @default null
              */
             notebook_sha256: string | null;
+            /**
+             * Prepared At
+             * @description Workspace notebooks: when the Run and submit button prepared it
+             * @default null
+             */
+            prepared_at: string | null;
         };
         /** CellResponse */
         "ParseNotebookResponse.7ed3705.CellResponse": {
             /** Id */
             id: number;
+            /**
+             * Output
+             * @description Prepared notebooks: the saved output's text
+             * @default null
+             */
+            output: string | null;
             /** Source */
             source: string;
             /** Type */
@@ -10267,11 +10279,9 @@ export interface components {
         };
         /**
          * WorkspaceSubmitSchema
-         * @description Notebook tasks name the reviewed solution.ipynb and the code cells left out.
+         * @description Notebook tasks name the reviewed solution.ipynb, whose code cells all run.
          */
         "WorkspaceSubmitSchema.59fcbab": {
-            /** Excluded Cell Indexes */
-            excluded_cell_indexes?: number[];
             /**
              * Notebook Sha256
              * @default null

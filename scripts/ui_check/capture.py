@@ -608,6 +608,14 @@ def workspace_scenarios() -> list[tuple]:
             WORKSPACES_VIEW,
         ),
         ("ws_competitor", "challenge-task", wc, [("text", tasks["live"])], {}),
+        # A stage with workspaces opens its panel with the numbered submit steps
+        (
+            "ws_competitor",
+            "howto-steps",
+            wc,
+            [("text", tasks["live"])],
+            {"element": "[data-testid=howto-panel]"},
+        ),
         (
             "ws_competitor",
             "workspace-card-ready",
@@ -622,7 +630,7 @@ def workspace_scenarios() -> list[tuple]:
             [("text", tasks["closed"])],
             WORKSPACE_CARD,
         ),
-        # Notebook task: one button fills the cell picker from solution.ipynb, all code selected
+        # Notebook task: one button previews the solution.ipynb that Run and submit prepared
         (
             "ws_competitor",
             "notebook-load-from-workspace",
@@ -638,7 +646,7 @@ def workspace_scenarios() -> list[tuple]:
             [
                 ("text", tasks["live"]),
                 ("button", "challenge.notebook.load_workspace"),
-                ("button_key_prefix", "challenge.submit_cells_for_evaluation"),
+                ("button", "challenge.notebook.submit_prepared"),
                 ("wait", 1500),
             ],
             {"variants": ONE},
