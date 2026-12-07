@@ -360,12 +360,28 @@ def test_a_pair_not_prepared_together_uses_no_run(
     assert _incoming_files() == []
 
 
-def test_the_prepared_time_is_kept_with_the_submission(
-    client, tokens, csrf_headers, file_task, workspace, enqueued, db_session
+def test_the_receipt_shows_the_prepared_time_and_notebook(
+    client, tokens, csrf_headers, file_task, workspace, fake, enqueued
 ):
-    response = _submit(client, _student(tokens, csrf_headers), file_task)
-    submission = db_session.get(Submission, response.get_json()["submission_id"])
-    assert submission.workspace_meta["prepared_at"] == PREPARED_AT
+    cells = [
+        {"cell_type": "markdown", "source": "# Notes", "metadata": {}},
+        {
+            "cell_type": "code",
+            "source": "print(42)",
+            "metadata": {},
+            "execution_count": 1,
+            "outputs": [{"output_type": "stream", "name": "stdout", "text": "42\n"}],
+        },
+    ]
+    notebook = json.dumps(prepared(GOOD, cells)).encode()
+    fake.put_file(workspace, f"{SUBMITTED}/solution.ipynb", notebook)
+    headers = _student(tokens, csrf_headers)
+    submission_id = _submit(client, headers, file_task).get_json()["submission_id"]
+
+    receipt = client.get(f"/api/submissions/{submission_id}", headers=headers).get_json()
+    assert receipt["prepared_at"] == PREPARED_AT
+    shown = json.loads(receipt["code_cells"])
+    assert [(cell["source"], cell["output"]) for cell in shown] == [("print(42)", "42")]
 
 
 def test_an_invalid_notebook_is_refused(

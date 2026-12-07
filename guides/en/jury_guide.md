@@ -154,7 +154,7 @@ Workers, queues, checks and backups are for administrators; tell an administrato
 
 A file task scores the `submission.parquet` a student submits from the workspace, together with the `solution.ipynb` that made it. In the submission's details, **Submitted files** shows:
 
-1. the time, the size of `submission.parquet` and the SHA-256 of both files, to check that a file is the one the student sent;
+1. the time, the size of `submission.parquet`, when the student's **Run and submit** button prepared the files, and the SHA-256 of both files, to check that a file is the one the student sent;
 2. **Download Parquet** and **Download notebook**. While the competition is double-blind, the files are named after the student's alias, for example `Quiet-Owl_image-classification_sub_<id>.parquet`.
 
 A notebook run offers **Download executed notebook** next to the submitted code: the notebook as it ran, with each cell's output, also when the run failed. Open it in Jupyter to see what the student's code printed; the page never shows it.

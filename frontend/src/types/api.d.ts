@@ -2433,6 +2433,12 @@ export interface components {
              */
             origin: string | null;
             /**
+             * Prepared At
+             * @description Workspace file submits: when the Run and submit button prepared them
+             * @default null
+             */
+            prepared_at: string | null;
+            /**
              * Private Score
              * @default null
              */
@@ -7163,6 +7169,12 @@ export interface components {
              */
             origin: string | null;
             /**
+             * Prepared At
+             * @description Workspace file submits: when the Run and submit button prepared them
+             * @default null
+             */
+            prepared_at: string | null;
+            /**
              * Private Score
              * @default null
              */
@@ -7824,6 +7836,12 @@ export interface components {
              */
             origin: string | null;
             /**
+             * Prepared At
+             * @description Workspace file submits: when the Run and submit button prepared them
+             * @default null
+             */
+            prepared_at: string | null;
+            /**
              * Private Score
              * @default null
              */
@@ -8155,6 +8173,12 @@ export interface components {
              * @default null
              */
             origin: string | null;
+            /**
+             * Prepared At
+             * @description Workspace file submits: when the Run and submit button prepared them
+             * @default null
+             */
+            prepared_at: string | null;
             /**
              * Private Score
              * @default null
@@ -9193,6 +9217,12 @@ export interface components {
              * @default null
              */
             origin: string | null;
+            /**
+             * Prepared At
+             * @description Workspace file submits: when the Run and submit button prepared them
+             * @default null
+             */
+            prepared_at: string | null;
             /**
              * Private Score
              * @default null

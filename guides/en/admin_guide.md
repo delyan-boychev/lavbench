@@ -1034,7 +1034,7 @@ The switch applies to file tasks and to notebook tasks of competitions with work
 In a submission's details, administrators and the jury see:
 
 - a badge with how it arrived: **Cells** (notebook task), **Workspace** or **Emergency upload**;
-- for a file submission, **Submitted files**: the time, the size of `submission.parquet` and the SHA-256 of both files, with **Download Parquet** and **Download notebook**. The files are named after the alias while the competition is double-blind;
+- for a file submission, **Submitted files**: the time, the size of `submission.parquet`, when **Run and submit** prepared the files and the SHA-256 of both files, with **Download Parquet** and **Download notebook**. The files are named after the alias while the competition is double-blind;
 - for a notebook run, **Download executed notebook** next to the submitted code: the notebook as it ran, with each cell's output, also when the run failed. It holds the student's output, so it is only downloaded, never shown in the page. Outputs that would make it larger than 5 MiB (`EXECUTED_NOTEBOOK_MAX_BYTES`) are replaced by a note, largest first;
 - **Timing**: **Execution** (the sandbox run, for notebook tasks only) and **Evaluation** (the scoring). Competitors see only the execution time; neither time affects the ranking.
 

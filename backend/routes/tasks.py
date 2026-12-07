@@ -1359,6 +1359,7 @@ def submit_workspace(
                         "notebook_modified_at": notebook.modified_at,
                         "prepared_at": prepared_at or None,
                     },
+                    cells=preview_cells(parsed),
                     directory=directory,
                 )
                 return _submit_files(task_id, files, rules, ORIGIN_WORKSPACE)

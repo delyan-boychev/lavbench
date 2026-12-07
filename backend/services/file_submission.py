@@ -47,6 +47,8 @@ class SubmissionFiles:
     notebook_path: str | None = None
     notebook_sha256: str | None = None
     workspace_meta: dict[str, Any] | None = None
+    # Workspace submits: the prepared notebook's code cells and outputs, for the receipt
+    cells: list[dict[str, Any]] = field(default_factory=list)
     # False for a baseline, whose Parquet is the task's own hidden file
     owned: bool = True
     directory: str | None = field(default=None, repr=False)
@@ -69,6 +71,8 @@ class SubmissionFiles:
         submission.notebook_path = notebook
         submission.notebook_sha256 = self.notebook_sha256
         submission.workspace_meta = self.workspace_meta
+        if self.cells:
+            submission.code_cells = json.dumps(self.cells)
 
     def discard(self) -> None:
         if self.owned and self.directory:

@@ -1683,6 +1683,19 @@
             "description": "How the submission arrived: cells, workspace, emergency_upload or baseline; null on rows created before origins were recorded.",
             "title": "Origin"
           },
+          "prepared_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Workspace file submits: when the Run and submit button prepared them",
+            "title": "Prepared At"
+          },
           "private_score": {
             "anyOf": [
               {
@@ -12090,6 +12103,19 @@
             "description": "How the submission arrived: cells, workspace, emergency_upload or baseline; null on rows created before origins were recorded.",
             "title": "Origin"
           },
+          "prepared_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Workspace file submits: when the Run and submit button prepared them",
+            "title": "Prepared At"
+          },
           "private_score": {
             "anyOf": [
               {
@@ -13578,6 +13604,19 @@
             "description": "How the submission arrived: cells, workspace, emergency_upload or baseline; null on rows created before origins were recorded.",
             "title": "Origin"
           },
+          "prepared_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Workspace file submits: when the Run and submit button prepared them",
+            "title": "Prepared At"
+          },
           "private_score": {
             "anyOf": [
               {
@@ -14324,6 +14363,19 @@
             "default": null,
             "description": "How the submission arrived: cells, workspace, emergency_upload or baseline; null on rows created before origins were recorded.",
             "title": "Origin"
+          },
+          "prepared_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Workspace file submits: when the Run and submit button prepared them",
+            "title": "Prepared At"
           },
           "private_score": {
             "anyOf": [
@@ -16606,6 +16658,19 @@
             "default": null,
             "description": "How the submission arrived: cells, workspace, emergency_upload or baseline; null on rows created before origins were recorded.",
             "title": "Origin"
+          },
+          "prepared_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Workspace file submits: when the Run and submit button prepared them",
+            "title": "Prepared At"
           },
           "private_score": {
             "anyOf": [

@@ -440,7 +440,7 @@ In a file task your notebook runs in your workspace, not on LavBench. You submit
 1. On the task page, click **Open workspace** on the **Workspace** card.
 2. In JupyterLab, open `solution.ipynb` in the task folder and write your solution so that it saves `submission.parquet` next to the notebook. Then press **Run and submit: <folder>** and wait for **Ready**.
 3. Back on the LavBench tab, click **Submit from workspace** under **Submit Solution**. LavBench reads both files from your workspace; this takes a few seconds ("Reading your workspace...").
-4. The **Submissions** page opens on your new submission. **Submitted files** is your receipt: the time and the size of `submission.parquet`. The status moves from **Queued** to **Completed** with a score.
+4. The **Submissions** page opens on your new submission. **Submitted files** is your receipt: the time, the size of `submission.parquet` and when **Run and submit** prepared the files. Below it, **Submitted Code** lists the prepared notebook's code cells; open a cell to see its saved output. The status moves from **Queued** to **Completed** with a score.
 
 ### When Submit Does Not Work
 

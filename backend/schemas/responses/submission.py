@@ -57,6 +57,9 @@ class SubmissionResponse(BaseModel):
     artifact_sha256: str | None = None
     notebook_sha256: str | None = None
     workspace_meta: dict[str, Any] | None = None
+    prepared_at: str | None = Field(
+        None, description="Workspace file submits: when the Run and submit button prepared them"
+    )
     code_cells: str | None = None
     public_score: float | None = None
     private_score: float | None = None

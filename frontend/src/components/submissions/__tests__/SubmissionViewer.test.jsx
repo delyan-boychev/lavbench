@@ -505,6 +505,27 @@ describe('SubmissionViewer Component', () => {
       expect(screen.queryByRole('button', { name: /Download/ })).toBeNull();
     });
 
+    it('shows a competitor when Run and submit prepared the files, and their notebook', () => {
+      const prepared = {
+        ...fileRun,
+        prepared_at: '2026-06-13T11:45:00Z',
+        code_cells: JSON.stringify([{ id: 1, type: 'code', source: 'print(42)', output: '42' }]),
+      };
+      render(
+        <SubmissionViewer
+          submission={prepared}
+          currentUser={{ role: 'competitor' }}
+          timeZone="UTC"
+        />,
+      );
+      expect(screen.getByTestId('prepared-at')).toHaveTextContent(
+        /^Prepared .+ by Run and submit$/,
+      );
+      expect(screen.queryByTestId('cell-output')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: /Cell \[0\]/ }));
+      expect(screen.getByTestId('cell-output')).toHaveTextContent('42');
+    });
+
     it('lets the jury download the Parquet under the name the server gives', async () => {
       TaskService.downloadSubmissionFile.mockResolvedValue({
         ok: true,

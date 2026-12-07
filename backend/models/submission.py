@@ -278,6 +278,7 @@ class Submission(db.Model):  # type: ignore[misc, name-defined]
             "artifact_sha256": self.artifact_sha256 if staff else None,
             "notebook_sha256": self.notebook_sha256 if staff else None,
             "workspace_meta": self.workspace_meta if staff else None,
+            "prepared_at": (self.workspace_meta or {}).get("prepared_at"),
             "evaluation_time_ms": self.evaluation_time_ms if staff else None,
             "evaluator_env_sha256": self.evaluator_env_sha256 if staff else None,
             "evaluator_sha256": self.evaluator_sha256 if staff else None,
