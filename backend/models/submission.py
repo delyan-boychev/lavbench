@@ -144,24 +144,22 @@ class Submission(db.Model):  # type: ignore[misc, name-defined]
     @code_cells.setter
     def code_cells(self, value: str) -> None:
         # Bounded where it comes in: the cell limits for a notebook task, the file size for a file
+        # A failed write raises, so the caller never commits a row without its code
+        from flask import current_app
+
+        if current_app:
+            upload_folder = current_app.config.get("UPLOAD_FOLDER")
+        else:
+            upload_folder = Config.UPLOAD_FOLDER
+
+        submissions_dir = os.path.join(upload_folder, "submissions")  # type: ignore[arg-type]
+        os.makedirs(submissions_dir, exist_ok=True)
+        if not self.code_storage_path:
+            filename = f"submission_{uuid.uuid4().hex}.json"
+            self.code_storage_path = os.path.join(submissions_dir, filename)
+        with open(self.code_storage_path, "w", encoding="utf-8") as f:
+            f.write(value)
         self._cached_code_cells = value
-        try:
-            from flask import current_app
-
-            if current_app:
-                upload_folder = current_app.config.get("UPLOAD_FOLDER")
-            else:
-                upload_folder = Config.UPLOAD_FOLDER
-
-            submissions_dir = os.path.join(upload_folder, "submissions")  # type: ignore[arg-type]
-            os.makedirs(submissions_dir, exist_ok=True)
-            if not self.code_storage_path:
-                filename = f"submission_{uuid.uuid4().hex}.json"
-                self.code_storage_path = os.path.join(submissions_dir, filename)
-            with open(self.code_storage_path, "w", encoding="utf-8") as f:
-                f.write(value)
-        except Exception:
-            logger.exception("Error saving code_cells to file")
 
     @property
     def logs(self) -> str:

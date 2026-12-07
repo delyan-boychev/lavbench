@@ -994,6 +994,29 @@ def test_a_failure_after_the_files_moved_leaves_no_files_behind(
     assert _incoming_files() == []
 
 
+def test_a_failed_code_write_leaves_no_row_and_no_files(
+    client, tokens, csrf_headers, file_task, enqueued, monkeypatch
+):
+    import builtins
+
+    from models import submission as submission_model
+
+    def full_disk(path, mode, *args, **kwargs):
+        # The code file exists by then, as after a write that ran out of space
+        with builtins.open(path, mode, *args, **kwargs):
+            pass
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(submission_model, "open", full_disk, raising=False)
+    with pytest.raises(OSError, match="No space left"):
+        _upload(client, _student(tokens, csrf_headers), file_task)
+    assert Submission.query.count() == 0
+    assert os.listdir(os.path.join(Config.UPLOAD_FOLDER, "submissions")) == []
+    root = os.path.join(Config.UPLOAD_FOLDER, "submission_files")
+    assert [name for name in os.listdir(root) if name != ".incoming"] == []
+    assert _incoming_files() == []
+
+
 # ── Readiness: missing labels ──
 
 
