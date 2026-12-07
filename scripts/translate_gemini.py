@@ -184,6 +184,7 @@ KEEP EXACTLY AS IN THE SOURCE (never translate or transliterate):
 - the word "traceback"
 - product and technology names (never transliterate, never write ЛавБенч): LavBench, nanoColab, JupyterHub, Jupyter, Docker, Docker Compose, Redis, PostgreSQL, Celery, Flask, nginx, Gemini, Hugging Face, Statuspage, GitHub, GCP, GPU, CPU, RAM, SSE, JWT, OIDC, ZIP, Parquet, parquet
 - placeholders such as {{count}}, {name}, %s, <id>, and HTML or Markdown markup
+- the labels of the English JupyterLab Run and submit button, which students see in English: Run and submit (also "Run and submit: <folder>"), Ready
 
 STYLE:
 - Formal, clear technical Bulgarian with natural Bulgarian word order. Avoid calques and English sentence structure; restructure the sentence when a literal rendering sounds foreign.
@@ -1235,6 +1236,8 @@ BANNED_TERMS = {
     r"шифрова\w*": "криптиран",
     r"[Дд]иректн\w* качван\w*": "аварийно качване",
     r"[Бб]азов\w* бележни\w*": "базово решение",
+    # The JupyterLab button's label stays in English
+    r"[Ии]зпълни и изпрати": "Run and submit",
 }
 ENGLISH_RUN = re.compile(r"(?:\b[A-Za-z][a-z'-]+\b[\s,]+){4,}")
 
