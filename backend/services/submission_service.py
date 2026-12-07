@@ -18,7 +18,7 @@ from sqlalchemy import and_, func, or_
 from config import Config
 from models import Challenge, Environment, Stage, Submission, Task, db
 from models.base import new_id
-from models.submission import ORIGINS
+from models.submission import ORIGINS, remove_stored_files
 from services.contest_rules import CLOSED, FROZEN, NOT_STARTED, is_selectable, window_state
 from services.execution import notebook_runner
 from services.notebook_mode import (
@@ -47,7 +47,7 @@ from utils.error_utils import (
     service_busy,
     with_retry_after,
 )
-from utils.json_utils import safe_json_loads
+from utils.json_utils import compact_json, safe_json_loads
 from utils.task_visibility import competitor_task_access
 
 logger = logging.getLogger(__name__)
@@ -394,13 +394,19 @@ def _add_queued_submission(
         is_baseline=is_baseline,
         infra_retry_count=infra_retry_count,
     )
-    if files is not None:
-        files.attach(submission)
-    # A file task keeps its notebook's code cells too, for the jury to re-run
-    if cells:
-        submission.code_cells = json.dumps(cells)
-    db.session.add(submission)
-    db.session.commit()
+    try:
+        if files is not None:
+            files.attach(submission)
+        # A file task keeps its notebook's code cells too, for the jury to re-run
+        if cells:
+            submission.code_cells = compact_json(cells)
+        db.session.add(submission)
+        db.session.commit()
+    except BaseException:
+        # A row that was never written leaves no files behind; a gevent timeout included
+        db.session.rollback()
+        remove_stored_files(submission)
+        raise
     return submission
 
 

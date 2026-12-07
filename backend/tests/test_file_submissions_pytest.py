@@ -825,6 +825,76 @@ def test_a_notebook_without_code_cells_is_refused_with_no_row_and_no_quota(
     assert _upload(client, student, file_task).status_code == 202
 
 
+# Over the per-cell (1 MiB) and total (5 MB) cell limits, six times over once escaped as ASCII
+CYRILLIC_CODE = "ж" * (1024 * 1024)
+BIG_CYRILLIC = json.dumps(
+    prepared(
+        GOOD,
+        [
+            {"cell_type": "code", "source": f"# {CYRILLIC_CODE}", "metadata": {}, "outputs": []},
+            {"cell_type": "code", "source": "print(1)", "metadata": {}, "outputs": []},
+        ],
+    ),
+    ensure_ascii=False,
+).encode()
+
+
+@pytest.mark.parametrize("way", ["workspace", "upload"])
+def test_a_file_task_notebook_over_the_cell_limits_submits_and_keeps_its_cells(
+    client, tokens, csrf_headers, file_task, fake, enqueued, db_session, monkeypatch, request, way
+):
+    # A file task is bounded by the notebook's size alone; nothing selects or runs its cells
+    monkeypatch.setattr(Config, "MAX_SELECTED_CELLS", 1)
+    headers = _student(tokens, csrf_headers)
+    if way == "workspace":
+        workspace = request.getfixturevalue("workspace")
+        fake.put_file(workspace, f"{SUBMITTED}/solution.ipynb", BIG_CYRILLIC)
+        response = _submit(client, headers, file_task)
+    else:
+        response = _upload(client, headers, file_task, notebook=BIG_CYRILLIC)
+    assert response.status_code == 202, response.get_json()
+    row = db_session.get(Submission, response.get_json()["submission_id"])
+    stored = json.loads(row.code_cells)
+    assert [cell["source"] for cell in stored] == [f"# {CYRILLIC_CODE}", "print(1)"]
+    # Stored as UTF-8, the measure the cell limits use, not as ASCII escapes
+    with open(row.code_storage_path, "rb") as handle:
+        assert len(handle.read()) < 2 * len(CYRILLIC_CODE) + 1024
+
+
+def test_cyrillic_cells_within_the_limits_store_as_measured(
+    client, tokens, csrf_headers, notebook_task, executed, db_session
+):
+    # 1.8 MB as UTF-8, within the 5 MB total; as ASCII escapes it would be 5.4 MB
+    cells = [{"source": "ж" * 300_000} for _ in range(3)]
+    body = json.dumps({"selected_cells": cells}, ensure_ascii=False).encode()
+    response = client.post(
+        f"/api/tasks/{notebook_task.id}/submit",
+        headers={**csrf_headers(tokens.admin), "Content-Type": "application/json"},
+        data=body,
+    )
+    assert response.status_code == 202, response.get_json()
+    row = db_session.get(Submission, response.get_json()["submission_id"])
+    with open(row.code_storage_path, "rb") as handle:
+        stored = handle.read()
+    assert json.loads(stored) == cells
+    assert len(stored) < Config.MAX_CODE_CELLS_CHARS
+
+
+def test_a_failure_after_the_files_moved_leaves_no_files_behind(
+    client, tokens, csrf_headers, file_task, enqueued, monkeypatch
+):
+    def broken(_value):
+        raise RuntimeError("storage failed")
+
+    monkeypatch.setattr("services.submission_service.compact_json", broken)
+    with pytest.raises(RuntimeError, match="storage failed"):
+        _upload(client, _student(tokens, csrf_headers), file_task)
+    assert Submission.query.count() == 0
+    root = os.path.join(Config.UPLOAD_FOLDER, "submission_files")
+    assert [name for name in os.listdir(root) if name != ".incoming"] == []
+    assert _incoming_files() == []
+
+
 # ── Readiness: missing labels ──
 
 

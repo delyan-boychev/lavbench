@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-import json
-
 import pytest
 from pydantic import ValidationError
 
 from config import Config
-from models import Submission
 from schemas.submission import SelectedCellsSchema
 from utils.error_utils import format_size
 
@@ -25,16 +22,6 @@ def test_selected_cells_rejects_oversized_source(monkeypatch: pytest.MonkeyPatch
 
     with pytest.raises(ValidationError, match="single cell"):
         SelectedCellsSchema(selected_cells=[{"source": "x" * 9}])
-
-
-def test_submission_model_rejects_oversized_serialized_code(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(Config, "MAX_CODE_CELLS_CHARS", 8)
-    submission = Submission()
-
-    with pytest.raises(ValueError, match="maximum is 8"):
-        submission.code_cells = json.dumps([{"source": "too large"}])
 
 
 def test_submission_endpoint_rejects_body_before_authentication(

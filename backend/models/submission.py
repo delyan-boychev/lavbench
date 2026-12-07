@@ -134,16 +134,6 @@ class Submission(db.Model):  # type: ignore[misc, name-defined]
             return cached
         if self.code_storage_path and os.path.exists(self.code_storage_path):
             try:
-                size = os.path.getsize(self.code_storage_path)
-                from config import Config
-
-                if size > Config.MAX_CODE_CELLS_CHARS:
-                    logger.warning(
-                        "Reading large code_cells file for submission %s: %d bytes (limit: %d)",
-                        self.id,
-                        size,
-                        Config.MAX_CODE_CELLS_CHARS,
-                    )
                 with open(self.code_storage_path, encoding="utf-8") as f:
                     self._cached_code_cells = f.read()
                     return self._cached_code_cells
@@ -153,14 +143,7 @@ class Submission(db.Model):  # type: ignore[misc, name-defined]
 
     @code_cells.setter
     def code_cells(self, value: str) -> None:
-        from config import Config
-
-        encoded_size = len(value.encode("utf-8"))
-        if encoded_size > Config.MAX_CODE_CELLS_CHARS:
-            msg = (
-                f"Submission code is {encoded_size} bytes; maximum is {Config.MAX_CODE_CELLS_CHARS}"
-            )
-            raise ValueError(msg)
+        # Bounded where it comes in: the cell limits for a notebook task, the file size for a file
         self._cached_code_cells = value
         try:
             from flask import current_app
@@ -324,12 +307,15 @@ class Submission(db.Model):  # type: ignore[misc, name-defined]
         return res
 
 
+def remove_stored_files(submission: Submission) -> None:
+    """Delete everything the submission keeps on disk: its code, its log and its files."""
+    for path in (submission.code_storage_path, submission.log_storage_path):
+        if path:
+            with contextlib.suppress(OSError):
+                os.remove(path)
+    remove_submission_files(submission.id)
+
+
 @db.event.listens_for(Submission, "after_delete")  # type: ignore[untyped-decorator]
 def _delete_submission_files(mapper: Any, connection: Any, target: Submission) -> None:
-    if target.code_storage_path and os.path.exists(target.code_storage_path):
-        with contextlib.suppress(OSError):
-            os.remove(target.code_storage_path)
-    if target.log_storage_path and os.path.exists(target.log_storage_path):
-        with contextlib.suppress(OSError):
-            os.remove(target.log_storage_path)
-    remove_submission_files(target.id)
+    remove_stored_files(target)

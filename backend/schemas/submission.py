@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json as jsonlib
 from typing import Any
 from uuid import UUID
 
@@ -10,6 +9,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from config import Config
 from schemas.exceptions import SchemaError
+from utils.json_utils import compact_json
 from utils.text import FOLDER_NAME_MAX_LENGTH, FOLDER_NAME_RE
 
 
@@ -42,9 +42,7 @@ class SelectedCellsSchema(BaseModel):
                     "ERR_PAYLOAD_TOO_LARGE",
                     f"A single cell may contain at most {Config.MAX_CODE_CELL_CHARS} characters.",
                 )
-            cell_bytes = len(
-                jsonlib.dumps(cell, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-            )
+            cell_bytes = len(compact_json(cell).encode("utf-8"))
             if cell_bytes > Config.MAX_CODE_CELL_CHARS:
                 raise SchemaError(
                     "ERR_PAYLOAD_TOO_LARGE",
