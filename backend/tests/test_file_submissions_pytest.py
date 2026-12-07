@@ -471,6 +471,36 @@ def test_a_cell_source_that_is_not_text_is_refused_on_upload(
     assert Submission.query.count() == 0
 
 
+def _outputs(outputs: object) -> bytes:
+    cell = {"cell_type": "code", "source": "x = 1", "metadata": {}, "outputs": outputs}
+    return json.dumps(prepared(GOOD, [cell])).encode()
+
+
+# Outputs must be a list of objects: previewing any other value used to answer 500
+BAD_OUTPUTS = {"number": _outputs(5), "text_items": _outputs(["1"])}
+
+
+@pytest.mark.parametrize("case", sorted(BAD_OUTPUTS))
+def test_cell_outputs_that_are_not_objects_are_refused_from_the_workspace(
+    client, tokens, csrf_headers, file_task, workspace, fake, enqueued, case
+):
+    fake.put_file(workspace, f"{SUBMITTED}/solution.ipynb", BAD_OUTPUTS[case])
+    response = _submit(client, _student(tokens, csrf_headers), file_task)
+    assert (response.status_code, response.get_json()["code"]) == (400, "ERR_PARSING_FAILED")
+    assert Submission.query.count() == 0
+
+
+@pytest.mark.parametrize("case", sorted(BAD_OUTPUTS))
+def test_cell_outputs_that_are_not_objects_are_refused_on_upload(
+    client, tokens, csrf_headers, file_task, enqueued, case
+):
+    student = _student(tokens, csrf_headers)
+    response = _upload(client, student, file_task, notebook=BAD_OUTPUTS[case])
+    assert (response.status_code, response.get_json()["code"]) == (400, "ERR_PARSING_FAILED")
+    assert "list of objects" in response.get_json()["error"]
+    assert Submission.query.count() == 0
+
+
 def _nested() -> bytes:
     return parquet(pd.DataFrame({"id": [[1], [2], [3], [4]], "prediction": [0, 1, 0, 1]}))
 

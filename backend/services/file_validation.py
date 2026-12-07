@@ -77,6 +77,10 @@ def validate_notebook_content(
             isinstance(source, list) and all(isinstance(line, str) for line in source)
         ):
             return False, f"Cell at index {i} source must be a string or a list of strings.", None
+        # A list of output objects, as nbformat allows; the output previews read each one
+        outputs = cell.get("outputs") or []
+        if not isinstance(outputs, list) or not all(isinstance(out, dict) for out in outputs):
+            return False, f"Cell at index {i} outputs must be a list of objects.", None
     return True, None, notebook
 
 
