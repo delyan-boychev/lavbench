@@ -156,7 +156,7 @@ def send_fetch_job(submission: Submission) -> bool:
 
 
 def _classify(exc: NanoColabError, missing: str, too_large: str) -> Exception:
-    """The fetch's reading of a failed export (contract 2.3.0, section 3)."""
+    """The fetch's reading of a failed export (contract 2.3, section 3)."""
     if isinstance(exc, CommitmentMismatchError):
         return _RefusedError(FILES_CHANGED)
     if exc.code == "FILE_NOT_FOUND":
