@@ -284,7 +284,7 @@ Click any submission to show it in the submission viewer, with its log. The page
 - A finished submission shows its stored log.
 - The Submissions list refreshes by itself every 15 to 30 seconds while one of your submissions is queued or running; the open submission's status updates as soon as its run ends.
 - You can have at most 2 submissions queued or running at once, across all tasks. Submit the next one when one of them finishes. **Runs left** in the **Submit Solution** panel updates as your runs start and end.
-- Students who have used fewer runs today on a task are scored first, so your first tries of the day wait less than later ones.
+- Students who have sent fewer submissions today to a task are scored first, so your first tries of the day wait less than later ones. Refused files count here too, although they do not count toward your limits.
 - Your submissions, their logs and their results stay viewable until the competition is finalised, including submissions sent during the grace period.
 
 ---
