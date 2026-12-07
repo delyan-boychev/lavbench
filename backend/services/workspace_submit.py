@@ -27,6 +27,7 @@ from services.file_submission import (
     prepared_by_run,
     submit_lock,
 )
+from services.nanocolab_problems import file_too_large
 from services.submission_service import (
     Accepted,
     accept_submission,
@@ -126,6 +127,9 @@ def _submit_file_task(
     commitment: Commitment | None,
     received_at: datetime,
 ) -> Accepted | ErrorResult:
+    # Refused now rather than accepted and then refused by the fetch
+    if commitment is not None and commitment.too_large():
+        return file_too_large()
     # No nanoColab call here: the fetch collects the files after the accept
     source = environment_service.workspace_source(task, user_id)
     if not isinstance(source, environment_service.WorkspaceSource):

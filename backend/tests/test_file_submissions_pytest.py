@@ -2270,6 +2270,18 @@ def test_the_commitment_is_required_and_checked(
     assert Submission.query.count() == 0
 
 
+@pytest.mark.parametrize("field", ["parquet_size", "notebook_size"])
+def test_a_committed_file_over_the_limit_is_refused_at_once(
+    client, file_task, workspace, enqueued, secret_file, sample_competitor, field
+):
+    over = Config.NANOCOLAB_EXPORT_MAX_BYTES + 1
+    response = _call(client, _body(file_task, sample_competitor, **{field: over}))
+    assert response.status_code == 413
+    assert response.get_json()["code"] == "ERR_WORKSPACE_FILE_TOO_LARGE"
+    assert response.get_json()["limit"] == "20 MB"
+    assert Submission.query.count() == 0
+
+
 def test_the_postmark_is_the_moment_the_call_arrived(
     client,
     file_task,

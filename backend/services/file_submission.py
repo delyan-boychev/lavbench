@@ -80,6 +80,10 @@ class Commitment:
     notebook_sha256: str
     notebook_size: int
 
+    def too_large(self) -> bool:
+        """Whether a committed file is over the export limit, so the fetch could never take it."""
+        return max(self.parquet_size, self.notebook_size) > Config.NANOCOLAB_EXPORT_MAX_BYTES
+
 
 @dataclass(frozen=True)
 class Pending:
