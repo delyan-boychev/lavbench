@@ -231,6 +231,25 @@ describe('SubmissionViewer Component', () => {
       expect(screen.getByText(/platform could not score this submission/)).toBeInTheDocument();
     });
 
+    it('explains a refused file with its reason, and that it does not count', () => {
+      render(
+        <SubmissionViewer
+          submission={{
+            ...failed,
+            detailed_status: 'refused',
+            failure_code: 'invalid_file',
+            refusal: { reason: 'row_count', rows: 3, ids: 5 },
+          }}
+          currentUser={{ role: 'competitor' }}
+        />,
+      );
+      expect(screen.getByTestId('failure-verdict')).toHaveTextContent(
+        'Refused: the file cannot be scored. The file has 3 rows; the task has 5 ids. ' +
+          'A refused file does not count toward your limits.',
+      );
+      expect(screen.getByText('Refused')).toBeInTheDocument();
+    });
+
     it('shows nothing for a run without a failure code', () => {
       render(<SubmissionViewer submission={failed} currentUser={{ role: 'competitor' }} />);
       expect(screen.queryByTestId('failure-verdict')).toBeNull();

@@ -8,6 +8,15 @@ export function isPlatformFailure(submission) {
   return submission?.detailed_status === 'failed_infra';
 }
 
+/**
+ * Whether the submitted files were refused before scoring (an invalid file, or a notebook
+ * that does not record the prepared run). Like a platform failure it does not count.
+ * @param {{ detailed_status?: string | null } | null | undefined} submission
+ */
+export function isRefused(submission) {
+  return submission?.detailed_status === 'refused';
+}
+
 // Platform failures whose verdict has its own note
 const NOTED_PLATFORM_VERDICTS = new Set(['evaluator_error', 'scoring_error', 'worker_capacity']);
 

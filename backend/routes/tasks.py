@@ -57,18 +57,12 @@ from services.evaluator_check import self_test_refusal
 from services.evaluator_script import parse_evaluator_script
 from services.executed_notebook import receive_executed_notebook
 from services.file_submission import (
-    SUBMIT_LOCK_TTL,
     SubmissionFiles,
     baseline_unreadable,
-    busy_lock,
     check_baseline_parquet,
     incoming_dir,
     labels_sha256,
-    parquet_rules,
-    parsed_notebook,
     prune_label_cache,
-    submit_files,
-    submit_lock,
     task_file_path,
 )
 from services.notebook_mode import notebook_mode_available, notebook_mode_unavailable
@@ -78,7 +72,6 @@ from services.submission_service import (
     UPLOAD_PATH,
     clear_emergency_upload_without_workspaces,
     create_submission,
-    file_precheck,
     own_run_fields,
     queue_positions,
     run_cells,
@@ -115,13 +108,11 @@ from utils.auth_utils import (
 from utils.cache import invalidate_entity_cache
 from utils.cache_utils import (
     SCORE_QUEUE,
-    LockUnavailableError,
     get_coordination_client,
     record_attempt_claimed,
-    renewing_lock,
 )
 from utils.dates import utcnow
-from utils.error_utils import err, format_size, service_busy
+from utils.error_utils import err, format_size
 from utils.files import (
     BASELINE_SUBMISSION_FILE,
     copy_with_digest,
@@ -1253,46 +1244,36 @@ def submit_file(task_id: Any) -> tuple[SubmitResponse, int] | ErrorResult:
     blocked = _file_task_gate(task)
     if blocked:
         return blocked
+    end_db_transaction()
+    # Only the transport is checked here; the score step checks the content
+    directory = incoming_dir()
     try:
-        with renewing_lock(submit_lock(user_id, task), ttl=SUBMIT_LOCK_TTL, strict=True) as got:
-            if not got:
-                return busy_lock()
-            rules = parquet_rules(task)
-            db.session.commit()
-            directory = incoming_dir()
-            try:
-                parquet = _save_upload("submission", directory, SUBMISSION_PARQUET)
-                if not isinstance(parquet, _SavedUpload):
-                    return parquet
-                notebook = _save_upload("notebook", directory, SOLUTION_NOTEBOOK)
-                if not isinstance(notebook, _SavedUpload):
-                    return notebook
-                parsed = parsed_notebook(notebook.path)
-                if not isinstance(parsed, dict):
-                    return parsed
-                refused = file_precheck(task, task.challenge, user_id, role, parquet.sha256)
-                if refused:
-                    return refused
-                files = SubmissionFiles(
-                    artifact_path=parquet.path,
-                    artifact_sha256=parquet.sha256,
-                    artifact_size=parquet.size,
-                    notebook_path=notebook.path,
-                    notebook_sha256=notebook.sha256,
-                    directory=directory,
-                )
-                result = submit_files(task, user_id, role, files, parsed, rules, g.submit_origin)
-                if isinstance(result, tuple):
-                    return result
-                return SubmitResponse(
-                    message="Submission received and queued for scoring.",
-                    submission_id=result.id,
-                    status=result.status,
-                ), 202
-            finally:
-                shutil.rmtree(directory, ignore_errors=True)
-    except LockUnavailableError:
-        return service_busy()
+        parquet = _save_upload("submission", directory, SUBMISSION_PARQUET)
+        if not isinstance(parquet, _SavedUpload):
+            return parquet
+        notebook = _save_upload("notebook", directory, SOLUTION_NOTEBOOK)
+        if not isinstance(notebook, _SavedUpload):
+            return notebook
+        files = SubmissionFiles(
+            artifact_path=parquet.path,
+            artifact_sha256=parquet.sha256,
+            artifact_size=parquet.size,
+            notebook_path=notebook.path,
+            notebook_sha256=notebook.sha256,
+            directory=directory,
+        )
+        result = create_submission(
+            task, task.challenge, user_id, role, [], files=files, origin=g.submit_origin
+        )
+        if isinstance(result, tuple):
+            return result
+        return SubmitResponse(
+            message="Submission received and queued for scoring.",
+            submission_id=result.id,
+            status=result.status,
+        ), 202
+    finally:
+        shutil.rmtree(directory, ignore_errors=True)
 
 
 @tasks_bp.route("/tasks/<uuid:task_id>/emergency-upload", methods=["PUT"])

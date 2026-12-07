@@ -79,7 +79,15 @@ class SubmissionResponse(BaseModel):
         description=(
             "Why a failed run failed: timeout, memory, runtime_error, missing_output,"
             " invalid_output, metric_missing, evaluator_error, scoring_error, gpu_unavailable,"
-            " worker_capacity, killed or platform; null otherwise or unknown"
+            " worker_capacity, killed or platform; a refused file (detailed status refused,"
+            " never counted): invalid_file or not_prepared; null otherwise or unknown"
+        ),
+    )
+    refusal: dict[str, Any] | None = Field(
+        None,
+        description=(
+            "A refused file's machine reason and the values its text fills in, e.g."
+            " {'reason': 'row_count', 'rows': 3, 'ids': 5}; null otherwise"
         ),
     )
     selectable: bool | None = Field(

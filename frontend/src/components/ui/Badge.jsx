@@ -26,6 +26,7 @@ import {
   CircleHelp,
   Laptop,
   Star,
+  Ban,
 } from 'lucide-react';
 
 const ICON = {
@@ -84,6 +85,7 @@ const ICON = {
   results_final: Lock,
   results_published: Eye,
   killed: CircleX,
+  refused: Ban,
   final_selection: Star,
 };
 
@@ -303,6 +305,10 @@ const CONFIG = {
     key: 'badge.results_published',
   },
   killed: { style: 'border-rose-500/30 bg-rose-500/10 text-rose-400', key: 'badge.killed' },
+  refused: {
+    style: 'border-orange-500/30 bg-orange-500/10 text-orange-400',
+    key: 'badge.refused',
+  },
   admin: { style: 'border-rose-500/30 bg-rose-500/10 text-rose-400', key: 'badge.admin' },
   jury: { style: 'border-amber-500/30 bg-amber-500/10 text-amber-400', key: 'badge.jury' },
   competitor: { style: 'border-blue-500/30 bg-blue-500/10 text-blue-400', key: 'badge.competitor' },

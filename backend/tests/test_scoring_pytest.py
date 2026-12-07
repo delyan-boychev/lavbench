@@ -26,6 +26,7 @@ from services.submission_status import (
     FAILED,
     INFRA_FAILURE,
     QUEUED,
+    REFUSED,
     RUNNING,
     RUNNING_INFERENCE,
     failure_code,
@@ -38,6 +39,12 @@ LABELS = pd.DataFrame({"id": IDS, "label": [i % 2 for i in IDS]})
 # Every fourth prediction is wrong, so both halves get a score below 1
 PREDICTIONS = pd.DataFrame({"id": IDS, "prediction": [(i + (i % 4 == 0)) % 2 for i in IDS]})
 EVALUATOR = "def evaluate(submission, labels, options):\n    return {'score': 0.5}\n"
+NOTEBOOK = {
+    "nbformat": 4,
+    "nbformat_minor": 5,
+    "metadata": {},
+    "cells": [{"cell_type": "code", "source": "print(1)", "metadata": {}, "outputs": []}],
+}
 
 
 @pytest.fixture(autouse=True)
@@ -112,6 +119,11 @@ def make_row(db_session, sample_competitor):
             sub.artifact_sha256 = hashlib.sha256(f.read()).hexdigest()
         sub.artifact_path = path
         sub.artifact_size = os.path.getsize(path)
+        if not executed:
+            # A file submission keeps the notebook that made it, checked by the score step
+            sub.notebook_path = os.path.join(folder, "solution.ipynb")
+            with open(sub.notebook_path, "w", encoding="utf-8") as f:
+                json.dump(NOTEBOOK, f)
         sub.celery_task_id = scoring.new_attempt_id("score" if executed else "submission", sub.id)
         db_session.commit()
         return sub
@@ -165,8 +177,41 @@ def test_a_file_submission_is_scored_on_both_splits(make_task, make_row):
     assert isinstance(sub.evaluation_time_ms, int) and sub.evaluation_time_ms >= 0
     assert (sub.evaluator_sha256, sub.evaluator_env_sha256) == (None, None)
     assert "Evaluation completed successfully." in sub.logs
-    # A file submission got its check at upload
-    spy.assert_not_called()
+    # The score step checks a file submission's content first and keeps its notebook's cells
+    spy.assert_called_once()
+    assert [cell["source"] for cell in json.loads(sub.code_cells)] == ["print(1)"]
+
+
+def test_a_file_that_fails_its_check_is_refused_and_uses_no_run(make_task, make_row):
+    outcome, sub = _score(make_row(make_task(), frame=PREDICTIONS.iloc[:5]))
+    assert outcome == FAILED
+    assert (sub.status, sub.detailed_status, sub.failure_code) == (FAILED, REFUSED, "invalid_file")
+    assert sub.workspace_meta["refusal"] == {"reason": "row_count", "rows": 5, "ids": 20}
+    assert failure_code(sub.status, sub.detailed_status, sub.failure_code) == "invalid_file"
+    assert "does not count" in sub.logs
+    assert not _counted(sub)
+
+
+RUN_ID = "0123456789abcdef0123456789abcdef"
+
+
+@pytest.mark.parametrize(("recorded", "applies"), [("other", False), ("own", True)])
+def test_a_workspace_notebook_must_record_the_run_of_its_parquet(
+    make_task, make_row, db_session, recorded, applies
+):
+    sub = make_row(make_task())
+    sub.origin, sub.workspace_run_id = "workspace", RUN_ID
+    sha = sub.artifact_sha256 if recorded == "own" else "0" * 64
+    record = {"run_id": RUN_ID, "parquet_sha256": sha, "prepared_at": None}
+    with open(sub.notebook_path, "w", encoding="utf-8") as f:
+        json.dump({**NOTEBOOK, "metadata": {"lavbench_submission": record}}, f)
+    db_session.commit()
+    outcome, sub = _score(sub)
+    if applies:
+        assert outcome == COMPLETED
+    else:
+        assert (sub.detailed_status, sub.failure_code) == (REFUSED, "not_prepared")
+        assert not _counted(sub)
 
 
 def test_a_notebook_output_gets_the_upload_check_before_scoring(make_task, make_row):

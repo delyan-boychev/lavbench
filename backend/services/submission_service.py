@@ -39,6 +39,7 @@ from services.submission_status import (
     INFRA_FAILURE,
     KILLED,
     QUEUED,
+    UNCOUNTED_DETAILS,
     transition,
 )
 from services.task_data import problem_fields, readiness_by_task, readiness_problems
@@ -159,12 +160,15 @@ def file_precheck(
 def quota_counted(query: Any) -> Any:
     """Restrict a Submission query to rows that count toward a quota.
 
-    Baselines are system runs, and infrastructure failures are the platform's fault,
-    so neither uses a competitor's daily or per-task allowance (Q22).
+    Baselines are system runs, infrastructure failures are the platform's fault and a refused
+    file was never scored, so none uses a competitor's daily or per-task allowance (Q22).
     """
     return query.filter(
         Submission.is_baseline.is_(False),
-        or_(Submission.detailed_status.is_(None), Submission.detailed_status != INFRA_FAILURE),
+        or_(
+            Submission.detailed_status.is_(None),
+            Submission.detailed_status.not_in(UNCOUNTED_DETAILS),
+        ),
     )
 
 
@@ -463,10 +467,10 @@ def create_submission(
     (Q21); only the broker's safety ceiling refuses for load. Baselines skip those checks
     and the ceiling: they are the system's own run that settles the task's readiness, so
     dropping one would leave the task blocked with no signal. ``infra_retry_count``
-    numbers a baseline rerun after a platform failure. File tasks also take checked
-    ``files``; a Parquet the user already submitted to the task is refused. Every
-    submission but a file task's baseline needs at least one code cell, and the AST rules
-    apply only to the cells a notebook task runs.
+    numbers a baseline rerun after a platform failure. File tasks take ``files`` instead
+    of cells, whose content the score step checks; a Parquet the user already submitted to
+    the task is refused. A notebook task needs at least one code cell, and the AST rules
+    apply only to the cells it runs.
     ``origin`` (one of ``models.submission.ORIGINS``) records which route sent it, and
     ``run_id`` the Run and submit staging a workspace submission came from.
     """
@@ -478,9 +482,9 @@ def create_submission(
 
     if task.is_file_mode != (files is not None):
         return err("ERR_TASK_MODE_MISMATCH", 409)
-    # A run executes only its cells, and an upload keeps the code that made its file;
-    # only a file task's baseline is the hidden Parquet alone
-    if not cells and not (is_baseline and files is not None):
+    # A notebook run executes only its cells; a file task's cells come from its notebook,
+    # which the score step reads
+    if files is None and not cells:
         return err("ERR_NO_CODE_CELLS", 400)
     if not is_baseline:
         blocked = submission_gate(task, challenge, user_id, user_role)

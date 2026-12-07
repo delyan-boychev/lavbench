@@ -33,7 +33,12 @@ EVALUATING = "evaluating"
 # platform failure never counts toward a quota (R16, R60, Q22)
 KILLED = "killed"
 INFRA_FAILURE = "failed_infra"
-FAILURE_DETAILS: tuple[str, ...] = (KILLED, INFRA_FAILURE)
+# The submitted files failed a content check before scoring; like a platform failure it uses
+# no quota, and its failure code says which check
+REFUSED = "refused"
+FAILURE_DETAILS: tuple[str, ...] = (KILLED, INFRA_FAILURE, REFUSED)
+# Failures that never count toward a quota
+UNCOUNTED_DETAILS: tuple[str, ...] = (INFRA_FAILURE, REFUSED)
 
 # ── Failure codes ──
 # Why a failed run failed, for a one-line verdict: a worker reports WORKER_FAILURE_CODES,
@@ -46,6 +51,10 @@ GPU_UNAVAILABLE = "gpu_unavailable"
 WORKER_CAPACITY = "worker_capacity"
 # What a worker may report: never a scoring verdict, which only the server reaches
 WORKER_FAILURE_CODES: tuple[str, ...] = ("timeout", "memory", "runtime_error", "missing_output")
+# Why a file task's submission was refused: a file failed its check, or the notebook does not
+# record the prepared run of this Parquet
+INVALID_FILE = "invalid_file"
+NOT_PREPARED = "not_prepared"
 # What a worker may report with failed_infra: a platform failure, which uses no quota
 _WORKER_PLATFORM_CODES = frozenset({GPU_UNAVAILABLE, WORKER_CAPACITY})
 # Platform failures of the server's scoring: a new run of the same output fails the same way

@@ -21,10 +21,8 @@ from services.file_submission import (
     SubmissionFiles,
     busy_lock,
     incoming_dir,
-    parquet_rules,
     parsed_notebook,
     prepared_by_run,
-    submit_files,
     submit_lock,
 )
 from services.submission_service import (
@@ -139,7 +137,6 @@ def _submit_file_task(
     source = environment_service.workspace_source(task, user_id)
     if not isinstance(source, environment_service.WorkspaceSource):
         return source
-    rules = parquet_rules(task)
     db.session.commit()
     metas = environment_service.export_describe(source, [SUBMISSION_PARQUET, SOLUTION_NOTEBOOK])
     if not isinstance(metas, list):
@@ -184,8 +181,16 @@ def _submit_file_task(
             },
             directory=directory,
         )
-        result = submit_files(
-            task, user_id, role, files, parsed, rules, ORIGIN_WORKSPACE, prepared.run_id
+        # The score step checks the files; the record here only names the run
+        result = create_submission(
+            task,
+            task.challenge,
+            user_id,
+            role,
+            [],
+            files=files,
+            origin=ORIGIN_WORKSPACE,
+            run_id=prepared.run_id,
         )
         return result if isinstance(result, tuple) else Submitted(result, replayed=False)
     finally:

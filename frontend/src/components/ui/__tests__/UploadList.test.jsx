@@ -157,7 +157,7 @@ describe('UploadList', () => {
     const detailed = new ApiRequestError({
       status: 422,
       data: {
-        code: 'ERR_SUBMISSION_FILE_INVALID',
+        code: 'ERR_BASELINE_SUBMISSION_INVALID',
         error: 'bad',
         detail: 'The column(s) id are missing.',
         reason: 'columns_missing',
@@ -172,7 +172,7 @@ describe('UploadList', () => {
       'submission.parquet of sentiment/ is not ready to submit yet.',
     );
     expect(screen.getByTestId('upload-row-b.parquet')).toHaveTextContent(
-      'The submission file cannot be scored: The column(s) id are missing.',
+      'baseline_submission.parquet cannot be scored: The column(s) id are missing.',
     );
   });
 

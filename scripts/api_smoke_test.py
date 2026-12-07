@@ -1381,19 +1381,27 @@ def main() -> int:
                                       {"enabled": True, "reason": "smoke outage drill"})
                 check("file: emergency switch without workspaces → 409 ERR_EMERGENCY_NOT_APPLICABLE",
                       code == 409 and expect_error(data, "ERR_EMERGENCY_NOT_APPLICABLE"))
-                code, data = ecomp.multipart(
-                    "POST", f"/api/tasks/{file_tid}/submit-file", {},
-                    {"submission": ("submission.parquet", wrong_pq),
-                     "notebook": ("solution.ipynb", nb_no_code)})
-                check("file: notebook without code cells → 400 ERR_NO_CODE_CELLS",
-                      code == 400 and expect_error(data, "ERR_NO_CODE_CELLS"))
-                code, data = ecomp.multipart(
-                    "POST", f"/api/tasks/{file_tid}/submit-file", {},
-                    {"submission": ("submission.parquet", bad_pq),
-                     "notebook": ("solution.ipynb", nb_bytes_file)})
-                check("file: wrong ids → 422 ERR_SUBMISSION_FILE_INVALID",
-                      code == 422 and expect_error(data, "ERR_SUBMISSION_FILE_INVALID")
-                      and isinstance(data, dict) and data.get("missing_ids") == 1)
+                # The upload checks only the transport; the score step refuses a bad file,
+                # which then uses no run
+                refusals = (
+                    ("notebook without code cells", wrong_pq, nb_no_code, "no_code_cells"),
+                    ("wrong ids", bad_pq, nb_bytes_file, "ids_mismatch"),
+                )
+                for label, parquet_bytes, notebook_bytes, reason in refusals:
+                    code, data = ecomp.multipart(
+                        "POST", f"/api/tasks/{file_tid}/submit-file", {},
+                        {"submission": ("submission.parquet", parquet_bytes),
+                         "notebook": ("solution.ipynb", notebook_bytes)})
+                    accepted = code == 202 and isinstance(data, dict)
+                    refused_sid = data.get("submission_id", "") if accepted else ""
+                    check(f"file: {label} → 202", bool(refused_sid), f"status={code}")
+                    if refused_sid:
+                        reached, sub = poll_submission(api, refused_sid, poll_timeout=300)
+                        check(f"file: {label} → refused ({reason}), not counted",
+                              reached and sub.get("detailed_status") == "refused"
+                              and sub.get("failure_code") == "invalid_file"
+                              and (sub.get("refusal") or {}).get("reason") == reason,
+                              f"status={sub.get('detailed_status')} refusal={sub.get('refusal')}")
                 code, data = ecomp.multipart(
                     "POST", f"/api/tasks/{file_tid}/submit-file", {}, files)
                 file_sid = data.get("submission_id", "") if code == 202 and isinstance(data, dict) else ""

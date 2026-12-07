@@ -277,6 +277,12 @@ function SubmissionViewer({
             <span data-testid="failure-verdict">
               {t(`submissions.verdict.${submission.failure_code}`, {
                 defaultValue: t('submissions.verdict.unknown'),
+                reason: submission.refusal?.reason
+                  ? t(`api_reasons.${submission.refusal.reason}`, {
+                      ...submission.refusal,
+                      defaultValue: '',
+                    })
+                  : '',
               })}
             </span>
           </Notice>

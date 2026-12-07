@@ -132,6 +132,8 @@ The platform enforces double-blind privacy controls during active competition:
    alert. Tell an administrator, who reads the cause in the server log. An unexpected error of the
    platform while scoring (`scoring_error`) also shows **Platform error** and does not count: the
    competitor sees "The platform could not score this submission."
+   A file the score step could not score (wrong ids or columns, nested values, a notebook without
+   code) shows a **Refused** badge with the reason, and does not count either.
 3. Click any submission entry to show it in the submission viewer, which scrolls into view when it is below the list (on narrow screens):
    - The code cells executed in the container (**Submitted Code**).
    - The **Execution Log**: stdout and stderr streaming live from the worker sandbox while it runs, the stored log once it has finished.

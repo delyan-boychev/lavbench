@@ -253,6 +253,7 @@ Track your submission progress on the **Submissions** tab:
 | **Completed** | Pipeline finished successfully; public score calculated and displayed. |
 | **Failed** | The run failed. The viewer shows a one-line verdict above the log (see below). |
 | **Stopped** | You or an organiser stopped the run with **Stop run**. It counts toward your limits. |
+| **Refused** | Your file could not be scored, for example wrong ids or columns, or a notebook without code. The verdict says why. It is shown as failed but does not count toward your submission limits; fix the file and submit again. |
 | **Platform error** | The platform could not run or score the submission (for example, no worker took it, the environment could not be prepared, the task's scoring script failed, or the platform could not score it). It is shown as failed but does not count toward your submission limits; submit again. |
 
 ### Why a Run Failed
@@ -267,6 +268,8 @@ A failed run shows one line that says why:
 | Your code did not write submission.parquet | Save `submission.parquet` in the task folder at the end of the selected cells. |
 | The output file does not have the expected format | Compare its columns and ids with the task description. |
 | A required metric could not be computed | Check the prediction columns the task asks for. |
+| Refused: the file cannot be scored | The verdict says what is wrong, for example how many ids are missing or unexpected, a column with nested values, or a notebook without code cells. Fix the file and submit again; a refused file does not count. |
+| Refused: the notebook does not record Run and submit preparing this file | Press **Run and submit** again, then submit. A refused file does not count. |
 
 When the task's scoring script finds a problem in your file, the log below gives its message. A platform failure has its own notice and does not count. If the task's own scoring script failed, the notice says so: "The task's scoring script failed on this submission. This is not a problem with your submission, and it does not count toward your submission limits." Tell an organiser. If the platform itself could not score the file, the notice says "The platform could not score this submission." and the run does not count either. If the worker that took the run cannot give it the stage's machine, the notice says "The worker that took this submission cannot give it the stage's memory, CPU cores or GPU. This is not a problem with your submission, and it does not count toward your submission limits." Submit again later, and tell an organiser if it repeats.
 
@@ -464,12 +467,9 @@ The reason appears next to the button. Nothing is submitted and no attempt is us
 | "solution.ipynb of image-classification/ is not ready to submit yet. In JupyterLab, press Run and submit: image-classification, wait for Ready, then Submit again." | As above. Keep the notebook's name and place; rename it back if you changed it. |
 | "Your prepared files changed or were not made by the Run and submit button. Press it again, then Submit." | The prepared files were changed after **Run and submit** made them. Press the button again, then submit. |
 | "The workspace is not running. Open it first." | Click **Open workspace** on the **Workspace** card and wait until JupyterLab opens, then press **Submit from workspace** again. |
-| "The submission file cannot be scored: ..." | The columns or ids do not match the task; the message says how many ids are missing or unexpected. Fix the file and submit again. |
 | "You already submitted this exact file for this task." | Change your solution first; the same file is not scored twice. |
 | "The file exceeds the 20 MB limit." | Write a smaller file, for example without extra columns. |
-| "The notebook has no code cells to submit." | Put the code that writes `submission.parquet` in `solution.ipynb`, save it and submit again. |
 | "Your workspace files cannot be read right now. Please try again shortly." | The button is disabled with a countdown ("Try again in N seconds."); press it again when it ends. |
-| "The file could not be checked because of a platform problem. Please try again shortly." | Not your file's fault. Wait for the countdown, then press the button again; tell an organiser if it keeps failing. |
 | "The workspace service is unavailable. Please try again shortly." | Try again after the countdown; tell an organiser if it keeps failing. |
 
 ### Emergency Upload During an Outage
