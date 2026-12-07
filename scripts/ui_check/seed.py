@@ -60,8 +60,9 @@ WORKSPACE_TASKS = {
     "next": "Text classification",
 }
 WORKSPACE_PRACTICE_TASK = "Practice workspace task"
-# A notebook task of the live stage with the emergency upload on
+# A notebook task and a file task of the live stage with the emergency upload on
 WORKSPACE_EMERGENCY_TASK = "Notebook outage drill"
+WORKSPACE_EMERGENCY_FILE_TASK = "Parquet fallback round"
 LIMIT_TITLE = "Limits and ties drill"
 LIMIT_TASK_TITLE = "Two-run task"
 LIMIT_RUNS_PER_DAY = 2
@@ -390,6 +391,18 @@ def seed_workspaces(api: smoke.Api, base: str, task_files: dict) -> dict:
         60,
         task_files,
     )
+    labels = task_files["file0"][1]
+    emergency_file_task = create_file_task(
+        api,
+        wid,
+        stages["live"],
+        WORKSPACE_EMERGENCY_FILE_TASK,
+        {
+            "file0": task_files["file1"],
+            "hidden_file0": ("labels.parquet", labels),
+            "hidden_file1": ("baseline_submission.parquet", labels),
+        },
+    )
     # Published with the environment below, so its task form shows the HF data locked
     hf_live = upload_hf_zip(api, tasks["live"], hf_zip())
     practice, _ = create_competition(
@@ -422,13 +435,14 @@ def seed_workspaces(api: smoke.Api, base: str, task_files: dict) -> dict:
         code, data = api.send("PUT", f"/api/challenges/{challenge_id}", {"workspace": setting})
         if code != 200:
             raise SystemExit(f"workspace setting {key} save failed: HTTP {code} {data}")
-    code, data = api.send(
-        "PUT",
-        f"/api/tasks/{emergency_task}/emergency-upload",
-        {"enabled": True, "reason": "UI check: nanoColab outage drill"},
-    )
-    if code != 200:
-        raise SystemExit(f"workspace emergency switch failed: HTTP {code} {data}")
+    for switched in (emergency_task, emergency_file_task):
+        code, data = api.send(
+            "PUT",
+            f"/api/tasks/{switched}/emergency-upload",
+            {"enabled": True, "reason": "UI check: nanoColab outage drill"},
+        )
+        if code != 200:
+            raise SystemExit(f"workspace emergency switch failed: HTTP {code} {data}")
 
     def status(key: str):
         _, data = api.send("GET", f"/api/challenges/{wid}/environments")
@@ -463,6 +477,7 @@ def seed_workspaces(api: smoke.Api, base: str, task_files: dict) -> dict:
         "tasks": WORKSPACE_TASKS,
         "practice_task": WORKSPACE_PRACTICE_TASK,
         "emergency_task": WORKSPACE_EMERGENCY_TASK,
+        "emergency_file_task": WORKSPACE_EMERGENCY_FILE_TASK,
         "published": published,
         "launched": launched,
         "hf_task": WORKSPACE_TASKS["live"] if hf_live else None,

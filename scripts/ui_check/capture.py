@@ -651,6 +651,14 @@ def workspace_scenarios() -> list[tuple]:
             [("text", w["emergency_task"])],
             NOTEBOOK_SUBMIT,
         ),
+        # A file task in a workspace round: Submit from the workspace, plus the allowed upload
+        (
+            "ws_competitor",
+            "file-emergency-upload",
+            wc,
+            [("text", w["emergency_file_task"])],
+            FILE_SUBMIT,
+        ),
         # Notebook tasks get the outage switch in workspace competitions
         (
             "admin",
