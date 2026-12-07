@@ -42,12 +42,32 @@ export function postLaunchForm(win, launch) {
 const HUB_LOGOUT_KEY = 'lavbench.hubLogoutUrl';
 
 /**
- * Keep JupyterHub's standard logout URL, next to the launch endpoint (`<hub>/hub/launch`).
+ * The URL when it is http(s), so nothing else is ever navigated to.
+ * @param {string | null} value
+ * @returns {URL | null}
+ */
+function httpUrl(value) {
+  try {
+    const url = new URL(value ?? '');
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Keep JupyterHub's standard logout URL, `<hub>/hub/logout`, from the launch endpoint
+ * `<hub>/hub/launch`, with or without a trailing slash.
  * @param {string} launchUrl
  */
 export function rememberHubLogout(launchUrl) {
+  const url = httpUrl(launchUrl);
+  if (!url) return;
+  url.pathname = url.pathname.replace(/\/+$/, '').replace(/[^/]*$/, 'logout');
+  url.search = '';
+  url.hash = '';
   try {
-    localStorage.setItem(HUB_LOGOUT_KEY, new URL('logout', launchUrl).href);
+    localStorage.setItem(HUB_LOGOUT_KEY, url.href);
   } catch {
     /* without storage the Hub session ends only with the browser */
   }
@@ -59,9 +79,9 @@ export function rememberHubLogout(launchUrl) {
  */
 export function takeHubLogoutUrl() {
   try {
-    const url = localStorage.getItem(HUB_LOGOUT_KEY);
+    const stored = localStorage.getItem(HUB_LOGOUT_KEY);
     localStorage.removeItem(HUB_LOGOUT_KEY);
-    return url;
+    return httpUrl(stored)?.href ?? null;
   } catch {
     return null;
   }
