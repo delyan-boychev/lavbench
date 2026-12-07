@@ -10,6 +10,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from config import Config
 from models import Task, User, db
 from models.submission import ORIGIN_WORKSPACE
 from schemas import schema_error
@@ -119,6 +120,13 @@ def _submit_notebook_task(
         return service_busy()
 
 
+def _over_export_limit(commitment: Commitment) -> bool:
+    """Whether a committed file is over the export limit, so the fetch could never take it."""
+    return (
+        max(commitment.parquet_size, commitment.notebook_size) > Config.NANOCOLAB_EXPORT_MAX_BYTES
+    )
+
+
 def _submit_file_task(
     task: Task,
     user_id: Any,
@@ -129,7 +137,7 @@ def _submit_file_task(
     source: environment_service.WorkspaceSource | None,
 ) -> Accepted | ErrorResult:
     # Refused now rather than accepted and then refused by the fetch
-    if commitment is not None and commitment.too_large():
+    if commitment is not None and _over_export_limit(commitment):
         return file_too_large()
     # No nanoColab call here: the fetch collects the files after the accept. The student must
     # have a workspace for the task; JupyterLab's call already found it
