@@ -20436,7 +20436,7 @@
             "description": "Unprocessable Content"
           }
         },
-        "summary": "Authenticate a user and receive a session cookie. Password must be sent as plaintext; the server hashes it. Sets httpOnly cookie `auth_token` on success. Only failures count: 5 per username in 60 seconds or 100 per address in 10 minutes lock that username or address (429 with Retry-After).",
+        "summary": "Authenticate a user and receive a session cookie. Password must be sent as plaintext; the server hashes it. Sets httpOnly cookie `auth_token` on success. Only failures count: 5 for one username from one address in 60 seconds lock that pair, and 100 from one address in 10 minutes lock the address for wrong passwords only (429 with Retry-After); a correct password still logs in from a locked address.",
         "tags": [
           "Auth"
         ]

@@ -420,17 +420,38 @@ def test_failed_logins_lock_the_address(client, db_session, create_user, redis_f
         auth_routes._record_login_failure(f"guess{i}", ip)
     res = client.post(
         "/api/auth/login",
-        json={"username": "student2", "password": "Correct-horse-2"},
+        json={"username": "student2", "password": "wrong"},
         headers={"X-Real-IP": ip},
     )
     assert res.status_code == 429
     assert res.headers["Retry-After"] == str(auth_routes.LOGIN_IP_FAILURE_WINDOW_SECONDS)
+    # One student's failures cannot lock a whole school out: a correct password passes
     ok = client.post(
         "/api/auth/login",
         json={"username": "student2", "password": "Correct-horse-2"},
-        headers={"X-Real-IP": "198.51.100.8"},
+        headers={"X-Real-IP": ip},
     )
     assert ok.status_code == 200
+
+
+def test_failures_from_another_address_do_not_lock_a_student_out(
+    client, db_session, create_user, redis_flush
+):
+    create_user(username="student5", password="Correct-horse-5")
+    db_session.commit()
+    for _ in range(auth_routes.LOGIN_USER_MAX_FAILURES):
+        bad = client.post(
+            "/api/auth/login",
+            json={"username": "student5", "password": "wrong"},
+            headers={"X-Real-IP": "198.51.100.20"},
+        )
+        assert bad.status_code == 401
+    own = client.post(
+        "/api/auth/login",
+        json={"username": "student5", "password": "Correct-horse-5"},
+        headers={"X-Real-IP": "198.51.100.21"},
+    )
+    assert own.status_code == 200
 
 
 def test_failed_logins_lock_the_username(client, db_session, create_user, redis_flush, monkeypatch):

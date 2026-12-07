@@ -666,7 +666,7 @@ The button appears only where the reset is allowed. To give a jury account a pas
 ### Sessions and Login Lockout
 
 - A login lasts `SESSION_LIFETIME_SECONDS`, 24 hours by default. Using the site does not extend it. Students see a warning 10 minutes and 2 minutes before it ends; after that they log in again. Let students log in the day before a contest day to check their credentials.
-- 5 failed logins in a minute lock the username, and 100 failed logins in 10 minutes lock the address. The login form then shows the exact time left before the next try and counts it down. Successful logins are never limited.
+- 5 failed logins in a minute lock the username on that computer's address only, so nobody can lock a classmate out from elsewhere. 100 failed logins in 10 minutes from one address refuse further wrong passwords from it, but a correct password still logs in, so one student cannot lock out a whole school. The login form then shows the exact time left before the next try and counts it down. Successful logins are never limited.
 
 ---
 

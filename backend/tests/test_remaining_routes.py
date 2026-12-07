@@ -239,42 +239,48 @@ class TestLoginRateLimiting:
             pass
 
     def test_no_failures_not_locked(self, redis_flush):
-        from routes.auth import _login_locked_for
+        from routes.auth import _login_waits
 
-        assert _login_locked_for("nonexistent_user", "1.2.3.4") is None
+        assert _login_waits("nonexistent_user", "1.2.3.4") == (None, None)
 
-    def test_five_failures_lock_the_username(self, redis_flush):
+    def test_five_failures_lock_the_username_from_that_address_only(self, redis_flush):
         from routes.auth import (
             LOGIN_USER_FAILURE_WINDOW_SECONDS,
-            _login_locked_for,
+            _login_waits,
             _record_login_failure,
         )
 
         for _ in range(5):
             _record_login_failure("rate_test_user", "10.0.0.1")
-        assert _login_locked_for("rate_test_user", "10.0.0.50") == LOGIN_USER_FAILURE_WINDOW_SECONDS
-        assert _login_locked_for("another_user", "10.0.0.1") is None
+        assert _login_waits("rate_test_user", "10.0.0.1") == (
+            LOGIN_USER_FAILURE_WINDOW_SECONDS,
+            None,
+        )
+        # Another address, such as the student's own, is not locked out
+        assert _login_waits("rate_test_user", "10.0.0.50") == (None, None)
+        assert _login_waits("another_user", "10.0.0.1") == (None, None)
 
-    def test_a_success_clears_the_username_but_not_the_address(self, redis_flush):
+    def test_a_success_clears_the_pair_but_not_the_address(self, redis_flush):
         from routes.auth import (
             _clear_user_failures,
-            _login_locked_for,
+            _ip_key,
+            _login_waits,
             _record_login_failure,
         )
         from utils.cache_utils import get_coordination_client
 
         for _ in range(5):
             _record_login_failure("clear_test_user", "10.0.0.2")
-        assert _login_locked_for("clear_test_user", "10.0.0.2") is not None
-        _clear_user_failures("clear_test_user")
-        assert _login_locked_for("clear_test_user", "10.0.0.2") is None
-        assert get_coordination_client().zcard("login_failures:ip:10.0.0.2") == 5
+        assert _login_waits("clear_test_user", "10.0.0.2")[0] is not None
+        _clear_user_failures("clear_test_user", "10.0.0.2")
+        assert _login_waits("clear_test_user", "10.0.0.2") == (None, None)
+        assert get_coordination_client().zcard(_ip_key("10.0.0.2")) == 5
 
     def test_an_address_is_locked_after_100_failures_in_10_minutes(self, redis_flush):
         from routes.auth import (
             LOGIN_IP_FAILURE_WINDOW_SECONDS,
             LOGIN_IP_MAX_FAILURES,
-            _login_locked_for,
+            _login_waits,
             _record_login_failure,
         )
 
@@ -282,14 +288,14 @@ class TestLoginRateLimiting:
         ip = "10.0.0.100"
         for i in range(LOGIN_IP_MAX_FAILURES - 1):
             _record_login_failure(f"user_{i}", ip)
-        assert _login_locked_for("some_other_user", ip) is None
+        assert _login_waits("some_other_user", ip) == (None, None)
         _record_login_failure("one_more_user", ip)
-        assert _login_locked_for("some_other_user", ip) == LOGIN_IP_FAILURE_WINDOW_SECONDS
+        assert _login_waits("some_other_user", ip) == (None, LOGIN_IP_FAILURE_WINDOW_SECONDS)
 
     def test_failures_are_tracked_on_the_broker_redis(self, monkeypatch):
         from unittest.mock import MagicMock
 
-        from routes.auth import _login_locked_for, _record_login_failure
+        from routes.auth import _login_waits, _record_login_failure
 
         broker = MagicMock()
         broker.pipeline.return_value.execute.return_value = [0, 0, 0, 0]
@@ -297,7 +303,7 @@ class TestLoginRateLimiting:
         monkeypatch.setattr("utils.cache_utils.get_coordination_client", lambda: broker)
         monkeypatch.setattr("utils.cache_utils.get_redis_client", lambda: cache)
         _record_login_failure("broker_user", "10.0.0.7")
-        assert _login_locked_for("broker_user", "10.0.0.7") is None
+        assert _login_waits("broker_user", "10.0.0.7") == (None, None)
         assert broker.pipeline.return_value.zadd.called
         assert broker.pipeline.return_value.zcard.called
         cache.zadd.assert_not_called()
