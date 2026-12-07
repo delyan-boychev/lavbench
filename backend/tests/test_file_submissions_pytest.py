@@ -2668,6 +2668,38 @@ def test_the_fetch_waits_at_least_the_retry_after_nanocolab_asks(
     assert _reloaded(row).status == "received"
 
 
+def test_a_stopped_workspace_is_fetched_once_its_archive_is_ready(
+    client,
+    tokens,
+    csrf_headers,
+    file_task,
+    workspace,
+    fake,
+    enqueued,
+    fetch_worker,
+    monkeypatch,
+):
+    # nanoColab answers ARCHIVE_NOT_READY with Retry-After 30 until a stopped workspace is archived
+    row = _received(client, tokens, csrf_headers, file_task)
+    fake.fail("POST", RAW_EXPORT, "ARCHIVE_NOT_READY", retry_after_seconds=30)
+    task = fetch_worker.fetch_submission
+    retry = task.retry
+    countdowns = []
+
+    def archived_meanwhile(*args, **kwargs):
+        countdowns.append(kwargs["countdown"])
+        fake.failures.clear()
+        return retry(*args, **kwargs)
+
+    monkeypatch.setattr(task, "retry", archived_meanwhile)
+    task.apply(args=[str(row.id)], task_id=row.celery_task_id)
+    assert len(countdowns) == 1
+    assert 30 <= countdowns[0] <= 300
+    fetched = _reloaded(row)
+    assert (fetched.status, fetched.failure_code) == ("queued", None)
+    assert enqueued.call_count == 1
+
+
 def test_a_fetch_only_an_operator_can_fix_flags_the_system_status(
     client, tokens, csrf_headers, file_task, workspace, fake, enqueued, fetch_worker, mocker
 ):

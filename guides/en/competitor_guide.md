@@ -449,7 +449,7 @@ In a file task your notebook runs in your workspace, not on LavBench. You submit
 
 1. On the task page, click **Open workspace** on the **Workspace** card.
 2. In JupyterLab, open `solution.ipynb` in the task folder and write your solution so that it saves `submission.parquet` next to the notebook. Then press **Run and submit: <folder>**. When JupyterLab says "Submitted (N runs left today)", go to step 4.
-3. Only if JupyterLab says "Prepared. Submit in LavBench": back on the LavBench tab, click **Submit from workspace** under **Submit Solution**. LavBench takes the files of your newest **Run and submit**.
+3. Only if JupyterLab says "Prepared. Submit in LavBench": back on the LavBench tab, click **Submit from workspace** under **Submit Solution**. LavBench takes the files of your newest **Run and submit** at the moment it collects them, so do not press **Run and submit** again until the submission shows **Queued**.
 4. The **Submissions** page opens on your new submission. It is **Received** at once, and the moment you submitted is what counts for the deadline. LavBench then collects both files from your workspace, usually within seconds, and the status moves to **Queued** and on to **Completed** with a score. **Submitted files** is your receipt: the time, the size of `submission.parquet` and when **Run and submit** prepared the files. Below it, **Submitted Code** lists the prepared notebook's code cells; open a cell to see its saved output.
 
 Only `submission.parquet` is scored. LavBench also keeps your whole `solution.ipynb` and its code cells with it, so the jury can read the code that made your file and run it again. Keep that code in `solution.ipynb`: a notebook without code cells is refused.
