@@ -184,6 +184,17 @@ class TestScoreSubmission:
         ended = self._ended(scoring)
         assert (ended.status, ended.detailed_status) == ("running", "evaluating")
 
+    def test_database_retries_cover_a_failover(self, mocker, scoring):
+        from sqlalchemy.exc import OperationalError
+
+        outage = OperationalError("SELECT 1", {}, Exception("server closed the connection"))
+        mocker.patch("services.scoring.run_score_step", side_effect=outage)
+        retry = mocker.spy(tasks.score_submission, "retry")
+        tasks.score_submission.apply(args=[str(scoring.id)], task_id=self.ATTEMPT)
+        countdowns = [call.kwargs["countdown"] for call in retry.call_args_list]
+        # The last call only finds the retries used up
+        assert countdowns[: tasks.SCORE_DB_RETRIES] == [15, 30, 60, 120]
+
     def test_the_score_step_leaves_a_database_outage_to_the_task(self, mocker, scoring):
         from sqlalchemy.exc import OperationalError
 

@@ -417,7 +417,7 @@ def execute_submission(self: CeleryTask, submission_id: Any, metadata: dict[str,
             _end_delivery(attempt_id)
 
 
-# About four minutes of backoff, longer than a managed Postgres failover
+# Retries 15, 30, 60 and 120 s apart (3.75 minutes), longer than a managed Postgres failover
 SCORE_DB_RETRIES = 4
 
 
@@ -432,6 +432,9 @@ SCORE_DB_RETRIES = 4
     max_retries=SCORE_DB_RETRIES,
     retry_backoff=15,
     retry_backoff_max=120,
+    # Celery's default jitter picks each delay between 0 and that value, so the retries could
+    # all fire within seconds of each other
+    retry_jitter=False,
 )
 def score_submission(self: CeleryTask, submission_id: str) -> Any:
     """Celery task: score one submission on the server, in either mode."""
