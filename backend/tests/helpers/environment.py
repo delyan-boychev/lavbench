@@ -9,9 +9,9 @@ from utils.cache_utils import set_cached
 
 GIB = 1024**3
 
-# The limits of nanoColab 1.1.1's defaults, as the test fake serves them
+# The limits of nanoColab 2.1.0's defaults, as the test fake serves them
 LIMITS = {
-    "api_version": "1.1.1",
+    "api_version": "2.1.0",
     "client": {"client_id": "", "key_id": "", "key_expires_at": None, "scopes": []},
     "compute": {
         "cpu_profiles": [
@@ -54,6 +54,7 @@ LIMITS = {
         "lock_max_hashes": 512,
         "installed_packages_max": 2000,
         "active_builds_max": 5,
+        "environment_registry": "registry.test/nanocolab",
     },
     "export": {
         "paths_per_request_max": 4,

@@ -31,6 +31,7 @@ from services.nanocolab_client import (
 from services.nanocolab_problems import PROBLEM_TO_ERR
 from tests.helpers.environment import LIMITS, fake_lock
 from tests.helpers.nanocolab_fake import (
+    IMAGES,
     ROUTES,
     SPEC,
     SPEC_PATH,
@@ -40,9 +41,9 @@ from tests.helpers.nanocolab_fake import (
 )
 from utils import cache_utils
 
-# docs/api/nanocolab-v1.openapi.json of nano-colab dev after the platform alignment merged
-PINNED_COMMIT = "13c1f71e71d77775c157e6b1f0bccba7c968d8a1"
-PINNED_SHA256 = "1652c6814e81a6b029714c2a5203a99133b68b936b15ad19010107bf042db8b9"
+# docs/api/nanocolab-v1.openapi.json of nano-colab dev after the catalogue images were removed
+PINNED_COMMIT = "ee30ad771b50aaa276d85bc07bdf23b4d906a8cb"
+PINNED_SHA256 = "1cbf0be2eba45917caf36bb2cba510a345ab5589e90cc73419119f02b373e235"
 USER = "0192aaaa-bbbb-7ccc-8ddd-eeeeffff0000"
 READINESS = "/v1/events/{external_id}/readiness"
 LAUNCH = "/v1/workspaces/{workspace_id}/launch"
@@ -63,7 +64,7 @@ def client(fake):
 
 def test_vendored_spec_is_the_pinned_file():
     assert hashlib.sha256(SPEC_PATH.read_bytes()).hexdigest() == PINNED_SHA256
-    assert SPEC["info"]["version"] == "1.1.1"
+    assert SPEC["info"]["version"] == "2.1.0"
 
 
 def test_every_route_the_fake_serves_is_in_the_spec_and_current():
@@ -98,7 +99,7 @@ def test_full_client_flow_matches_the_spec(fake, client, tmp_path):
     assert limits["roster"]["users_per_request_max"] == 200
     assert client.limits(etag) == (None, etag)
     catalog = client.catalog()
-    assert catalog["images"][0]["image_id"] == "python-ml"
+    assert [image["kind"] for image in catalog["images"]] == ["python", "python", "custom"]
     base = next(image for image in catalog["images"] if image["image_id"] == "python-3.12")
     required = [(p["name"], p["version"]) for p in base["required_packages"]]
     lock = fake_lock(parse_requirements("pandas==2.3.3"), required, "3.12")
@@ -242,6 +243,26 @@ def test_a_cancelled_event_refuses_later_puts(fake, client):
     with pytest.raises(NanoColabError) as raised:
         client.put_event("stage-1", _minimal_event())
     assert raised.value.status == 409
+
+
+@pytest.mark.parametrize(
+    ("image_id", "profile", "status", "code"),
+    [
+        ("python-3.12", {}, 422, "IMAGE_IS_PYTHON_BASE"),
+        ("env-building", {}, 409, "IMAGE_NOT_READY"),
+        ("env-ready", {"compute_kind": "GPU", "gpu_type": "nvidia-l4"}, 422, "PROFILE_NOT_ALLOWED"),
+    ],
+)
+def test_an_event_runs_only_a_ready_environment_on_a_cpu(
+    fake, client, image_id, profile, status, code
+):
+    building = {**IMAGES[2], "image_id": "env-building", "build_state": "BUILDING", "digest": None}
+    fake.images.append(building)
+    event = _minimal_event()
+    event.update(image_id=image_id, profile={**event["profile"], **profile})
+    with pytest.raises(NanoColabError) as raised:
+        client.put_event("stage-1", event)
+    assert (raised.value.status, raised.value.code) == (status, code)
 
 
 def test_repr_digest_parsing():
@@ -588,7 +609,7 @@ def _minimal_event():
         "starts_at": "2026-11-16T08:00:00+00:00",
         "ends_at": "2099-11-16T12:00:00+00:00",
         "profile": {"compute_kind": "CPU", "cpu_cores": 2, "memory_gib": 8, "disk_gib": 10},
-        "image_id": "python-ml",
+        "image_id": "env-ready",
         "asset_version": "lb-abc-v1",
         "max_attendance": 3,
         "actor": "lavbench:job:sync",

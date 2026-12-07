@@ -125,7 +125,7 @@ def environment(db_session, sample_challenge, fake):
     env = Environment(
         challenge_id=sample_challenge.id,
         enabled=True,
-        image_id="python-ml",
+        image_id="env-ready",
         event_id="event-1",
         published_at=utcnow() - timedelta(minutes=5),
     )
