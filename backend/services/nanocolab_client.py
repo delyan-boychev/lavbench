@@ -33,6 +33,8 @@ BUSY_STATUS = 429
 # Conflicts that clear when the other request finishes: one more attempt after Retry-After
 RETRY_ONCE_CODES = frozenset({"CONCURRENT_UPDATE", "IDEMPOTENCY_REQUEST_IN_PROGRESS"})
 CIRCUIT_KEY = "nanocolab:circuit"
+# Exports have their own breaker, so a failing export path never pauses launches
+EXPORT_CIRCUIT_KEY = "nanocolab:circuit:export"
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 UPLOAD_READ_TIMEOUT_SECONDS = 600.0
 EXPORT_CHUNK = 1024 * 1024
@@ -198,11 +200,11 @@ def _retry_delay(exc: NanoColabError, failures: int) -> float | None:
     return None
 
 
-def _record(error: NanoColabError | None) -> None:
+def _record(key: str, error: NanoColabError | None) -> None:
     # Only an unanswered call or a 5xx without Retry-After counts against nanoColab
     failed = isinstance(error, NanoColabUnavailableError) and error.retry_after is None
     circuit_record(
-        CIRCUIT_KEY,
+        key,
         not failed,
         threshold=Config.NANOCOLAB_BREAKER_FAILURES,
         window=Config.NANOCOLAB_BREAKER_WINDOW_SECONDS,
@@ -211,22 +213,23 @@ def _record(error: NanoColabError | None) -> None:
 
 
 @contextlib.contextmanager
-def _guarded() -> Iterator[None]:
-    """Hold a call slot, refuse at once while the circuit is open, and record the outcome."""
+def _guarded(key: str) -> Iterator[None]:
+    """Hold a call slot, refuse at once while the circuit ``key`` is open, and record the
+    outcome."""
     if not _slots.acquire(blocking=False):
         raise NanoColabBusyError(
             503, "Too many nanoColab calls are in progress", Config.NANOCOLAB_BUSY_RETRY_SECONDS
         )
     try:
-        wait = circuit_wait(CIRCUIT_KEY, Config.NANOCOLAB_BREAKER_COOLDOWN_SECONDS)
+        wait = circuit_wait(key, Config.NANOCOLAB_BREAKER_COOLDOWN_SECONDS)
         if wait > 0:
             raise NanoColabBusyError(503, "nanoColab keeps failing; calls are paused", wait)
         try:
             yield
         except NanoColabError as exc:
-            _record(exc)
+            _record(key, exc)
             raise
-        _record(None)
+        _record(key, None)
     finally:
         _slots.release()
 
@@ -276,7 +279,25 @@ def idempotency_header(key: str) -> str:
 
 
 def _new_session() -> requests.Session:
-    return requests.Session()
+    session = requests.Session()
+    # A pooled connection for every call slot, so concurrent calls reuse their TLS sessions
+    adapter = requests.adapters.HTTPAdapter(
+        pool_maxsize=max(1, Config.NANOCOLAB_MAX_CONCURRENT_CALLS)
+    )
+    session.mount("https://", adapter)
+    session.mount("http://", adapter)
+    return session
+
+
+# (pid, session): one connection pool per process; a forked worker child builds its own
+_session: tuple[int, requests.Session] | None = None
+
+
+def process_session() -> requests.Session:
+    global _session
+    if _session is None or _session[0] != os.getpid():
+        _session = (os.getpid(), _new_session())
+    return _session[1]
 
 
 @dataclass
@@ -285,7 +306,7 @@ class NanoColabClient:
     api_key: str
     timeout: float
     allow_insecure_http: bool = False
-    session: requests.Session = field(default_factory=lambda: _new_session())
+    session: requests.Session = field(default_factory=process_session)
 
     @classmethod
     def from_config(cls) -> NanoColabClient | None:
@@ -354,6 +375,7 @@ class NanoColabClient:
         body: dict[str, Any] | None = None,
         headers: Mapping[str, str] | None = None,
         retry: bool,
+        circuit: str = CIRCUIT_KEY,
     ) -> Answer:
         """Every attempt and backoff fits in one deadline, so a timeout leaves no retry.
 
@@ -362,7 +384,7 @@ class NanoColabClient:
         deadline = time.monotonic() + self.timeout
         attempts = max(1, Config.NANOCOLAB_MAX_ATTEMPTS) if retry else 1
         failures = 0
-        with _guarded():
+        with _guarded(circuit):
             while True:
                 try:
                     return self._once(
@@ -383,8 +405,11 @@ class NanoColabClient:
         body: dict[str, Any] | None = None,
         headers: Mapping[str, str] | None = None,
         retry: bool,
+        circuit: str = CIRCUIT_KEY,
     ) -> dict[str, Any]:
-        return self._send(method, path, body=body, headers=headers, retry=retry).body
+        return self._send(
+            method, path, body=body, headers=headers, retry=retry, circuit=circuit
+        ).body
 
     def limits(self, etag: str | None = None) -> tuple[dict[str, Any] | None, str | None]:
         """Every bound nanoColab enforces, and its ETag; None while ``etag`` is still current."""
@@ -625,6 +650,7 @@ class NanoColabClient:
             f"/v1/workspaces/{workspace_id}/export/describe",
             body={"external_user_id": external_user_id, "paths": paths},
             retry=True,
+            circuit=EXPORT_CIRCUIT_KEY,
         )
 
     def export_raw(
@@ -636,7 +662,7 @@ class NanoColabClient:
         max_bytes: int,
     ) -> dict[str, Any]:
         """Stream one declared file into *target*, checked against its length and digest."""
-        with _guarded():
+        with _guarded(EXPORT_CIRCUIT_KEY):
             return self._export_raw(workspace_id, external_user_id, path, target, max_bytes)
 
     def _export_raw(

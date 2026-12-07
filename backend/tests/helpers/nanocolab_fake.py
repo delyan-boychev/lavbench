@@ -945,6 +945,8 @@ def install(monkeypatch: Any, tmp_path: Path) -> FakeNanoColab:
         return new
 
     monkeypatch.setattr(nanocolab_client, "_new_session", session)
+    # The process's session belongs to the fake of an earlier test
+    monkeypatch.setattr(nanocolab_client, "_session", None)
     # A fresh nanoColab starts with a closed circuit and no cached limits or workspace lists,
     # whatever earlier tests left in Redis
     for redis in (get_coordination_client(), get_redis_client()):

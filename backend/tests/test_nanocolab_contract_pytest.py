@@ -4,6 +4,7 @@ import base64
 import hashlib
 import io
 import threading
+import time
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 
@@ -483,6 +484,42 @@ def test_answers_and_retry_after_never_open_the_circuit(fake, client, monkeypatc
     client.catalog()
 
 
+def test_busy_answers_never_open_the_circuit(fake, client, monkeypatch, redis_flush):
+    if cache_utils.get_coordination_client() is None:
+        pytest.skip("Redis unavailable")
+    monkeypatch.setattr(Config, "NANOCOLAB_BREAKER_FAILURES", 2)
+    for status, headers in [(429, {"Retry-After": "5"}), (429, {}), (503, {"Retry-After": "5"})]:
+        fake.fail("GET", "/v1/images", status=status, headers=headers)
+        for _ in range(20):
+            with pytest.raises(NanoColabUnavailableError) as raised:
+                client.catalog()
+            assert not isinstance(raised.value, NanoColabBusyError)
+    del fake.failures[("GET", "/v1/images")]
+    client.catalog()
+
+
+def test_an_open_export_circuit_leaves_other_calls_working(fake, client, monkeypatch, redis_flush):
+    redis = cache_utils.get_coordination_client()
+    if redis is None:
+        pytest.skip("Redis unavailable")
+    monkeypatch.setattr(Config, "NANOCOLAB_BREAKER_COOLDOWN_SECONDS", 30)
+    redis.hset(nanocolab_client.EXPORT_CIRCUIT_KEY, mapping={"opened": int(time.time())})
+    calls = len(fake.calls)
+    with pytest.raises(NanoColabBusyError):
+        client.export_describe("a" * 64, "user-1", ["task1/.submission/submission.parquet"])
+    with pytest.raises(NanoColabBusyError):
+        client.export_raw("a" * 64, "user-1", "task1/x", io.BytesIO(), 10)
+    assert len(fake.calls) == calls
+    client.catalog()
+
+
+def test_one_session_per_process(fake, monkeypatch):
+    first, second = NanoColabClient.from_config(), NanoColabClient.from_config()
+    assert first.session is second.session
+    monkeypatch.setattr(nanocolab_client.os, "getpid", lambda: -1)
+    assert NanoColabClient.from_config().session is not first.session
+
+
 class _BrokenRedis:
     def eval(self, *args):
         raise ConnectionError("redis down")
@@ -567,6 +604,7 @@ def test_transport_errors_become_unavailable(monkeypatch, tmp_path):
         return new
 
     monkeypatch.setattr(nanocolab_client, "_new_session", session)
+    monkeypatch.setattr(nanocolab_client, "_session", None)
     monkeypatch.setattr(nanocolab_client.time, "sleep", lambda _s: None)
     built = NanoColabClient.from_config()
     with pytest.raises(NanoColabUnavailableError):
