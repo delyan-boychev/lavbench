@@ -24,6 +24,7 @@ COPY nginx.conf /etc/nginx/conf.d/default.conf
 # The entrypoint renders its upload caps; not in /etc/nginx/templates, which the stock
 # nginx entrypoint would render into conf.d
 COPY nginx.site.conf.template /etc/nginx/lavbench-site.conf.template
+COPY nginx.security-headers.conf /etc/nginx/lavbench-security-headers.conf
 
 # Optional TLS listener (443). Activated by the entrypoint only when the
 # self-signed cert (./certs/web/lavbench.crt) is mounted at /etc/nginx/ssl.
