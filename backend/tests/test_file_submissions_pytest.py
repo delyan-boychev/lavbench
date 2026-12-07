@@ -2567,17 +2567,29 @@ def _reloaded(row):
     return db.session.get(Submission, row.id)
 
 
+@pytest.mark.parametrize(("asked", "waited"), [(30, 30), (3600, 300)])
 def test_the_fetch_waits_at_least_the_retry_after_nanocolab_asks(
-    client, tokens, csrf_headers, file_task, workspace, fake, enqueued, fetch_worker, mocker
+    client,
+    tokens,
+    csrf_headers,
+    file_task,
+    workspace,
+    fake,
+    enqueued,
+    fetch_worker,
+    mocker,
+    asked,
+    waited,
 ):
     row = _received(client, tokens, csrf_headers, file_task)
-    fake.fail("POST", RAW_EXPORT, "ARCHIVE_STORAGE_UNAVAILABLE", retry_after_seconds=30)
+    fake.fail("POST", RAW_EXPORT, "ARCHIVE_STORAGE_UNAVAILABLE", retry_after_seconds=asked)
     retry = mocker.spy(fetch_worker.fetch_submission, "retry")
     fetch_worker.fetch_submission.apply(args=[str(row.id)], task_id=row.celery_task_id)
     countdowns = [call.kwargs["countdown"] for call in retry.call_args_list]
     # The last call only finds the retries used up
     assert len(countdowns) == fetch_worker.FETCH_MAX_RETRIES + 1
-    assert min(countdowns) >= 30
+    # Up to five minutes, so a waiting retry never looks dead to the watchdog
+    assert waited <= min(countdowns) <= max(countdowns) <= 300
     # Out of retries the row waits, received, for the watchdog: never failed for the platform
     assert _reloaded(row).status == "received"
 
@@ -2624,7 +2636,7 @@ def test_an_invalid_latest_json_is_not_prepared(
     _assert_refused(row, "not_prepared")
 
 
-@pytest.mark.parametrize("claimed", [False, True])
+@pytest.mark.parametrize("claimed", ["never", "now", "by_a_dead_worker"])
 def test_the_watchdog_sends_a_stalled_fetch_again(
     client,
     tokens,
@@ -2638,19 +2650,33 @@ def test_the_watchdog_sends_a_stalled_fetch_again(
     db_session,
     claimed,
 ):
-    from utils.cache_utils import record_attempt_claimed
+    from utils.cache_utils import (
+        attempt_claimed_key,
+        get_coordination_client,
+        record_attempt_claimed,
+        redis_time,
+    )
 
     row = _received(client, tokens, csrf_headers, file_task)
     sent = int((utcnow() - timedelta(minutes=20)).timestamp() * 1000)
     old_attempt = f"fetch_{sent:016d}_{row.id}"
     row.celery_task_id = old_attempt
     db_session.commit()
-    if claimed:
+    r = get_coordination_client()
+    if claimed == "now":
         # A fetch delivered moments ago is working, not lost
         record_attempt_claimed(old_attempt)
+    if claimed == "by_a_dead_worker":
+        # A hard-killed worker leaves its message unacknowledged for the visibility timeout
+        r.set(attempt_claimed_key(old_attempt), str(redis_time(r) - 15 * 60))
+        message = [{"headers": {"id": old_attempt}}, "", "fetch"]
+        r.hset("unacked", "dead-worker-tag", json.dumps(message))
     fetch_jobs.reset_mock()
-    result = fetch_worker.watchdog_stuck_submissions()
-    if claimed:
+    try:
+        result = fetch_worker.watchdog_stuck_submissions()
+    finally:
+        r.hdel("unacked", "dead-worker-tag")
+    if claimed == "now":
         assert result["refetched"] == 0
         fetch_jobs.assert_not_called()
         return

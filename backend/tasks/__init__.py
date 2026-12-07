@@ -498,6 +498,9 @@ FETCH_TIME_LIMIT = 300
 FETCH_MAX_RETRIES = 6
 FETCH_BACKOFF_SECONDS = 5
 FETCH_BACKOFF_MAX_SECONDS = 120
+# nanoColab's Retry-After is unbounded; a longer wait would let the watchdog's ten-minute claim
+# rule (_stalled_fetches) take a waiting retry for a dead one
+FETCH_MAX_COUNTDOWN_SECONDS = 300
 
 
 @celery.task(
@@ -551,7 +554,7 @@ def fetch_submission(self: CeleryTask, submission_id: str) -> Any:
                 full_jitter=True,
             )
             retry_after = e.retry_after if isinstance(e, FetchRetryError) else None
-            countdown = max(backoff, retry_after or 0)
+            countdown = min(max(backoff, retry_after or 0), FETCH_MAX_COUNTDOWN_SECONDS)
             logger.warning("Fetch of submission %s retried in %ss: %s", submission_id, countdown, e)
             try:
                 raise self.retry(countdown=countdown) from e
@@ -967,12 +970,19 @@ def _lost_messages() -> set[Any]:
 
 
 def _stalled_fetches() -> list[tuple[Any, str | None]]:
-    """Received rows sent over ten minutes ago with no delivery in ten minutes and no message
-    in the broker: their fetch was lost, ran out of retries or needs an operator."""
+    """Received rows sent over ten minutes ago with no delivery in ten minutes: their fetch was
+    lost, ran out of retries, needs an operator or died with its worker.
+
+    A message still waiting on the queue is not stalled. One a worker took but never
+    acknowledged is, once its claim is ten minutes old: a hard-killed worker leaves it there
+    until the visibility timeout (two hours), and a live delivery renews its claim within one
+    time limit plus the longest retry countdown, which is ten minutes.
+    """
     from services.scoring import attempt_sent_at
     from utils.cache_utils import (
         attempt_claimed_key,
-        broker_message_ids,
+        broker_unacked_ids,
+        broker_waiting_ids,
         get_coordination_client,
         redis_time,
     )
@@ -998,11 +1008,14 @@ def _stalled_fetches() -> list[tuple[Any, str | None]]:
         for _look in range(2):
             claims = r.mget([attempt_claimed_key(attempt) for _sid, attempt in idle])
             stale_before = redis_time(r) - LOST_MESSAGE_CHECK_SECONDS
-            in_broker = broker_message_ids((FETCH_QUEUE,))
+            waiting = broker_waiting_ids((FETCH_QUEUE,))
+            # A message just taken has no claim yet; only an old claim exposes a dead worker
+            in_broker = waiting | broker_unacked_ids()
             idle = [
                 (sid, attempt)
                 for (sid, attempt), claim in zip(idle, claims, strict=True)
-                if attempt not in in_broker and (claim is None or float(claim) < stale_before)
+                if (claim is None and attempt not in in_broker)
+                or (claim is not None and float(claim) < stale_before and attempt not in waiting)
             ]
             if not idle:
                 break
