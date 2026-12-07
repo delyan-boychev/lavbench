@@ -72,7 +72,7 @@ def validate_notebook_content(
                 None,
             )
         source = cell["source"]
-        # nbformat allows a string or a list of strings; the cell readers join the list
+        # A string or a list of strings, as nbformat allows; the cell readers join the list
         if not isinstance(source, str) and not (
             isinstance(source, list) and all(isinstance(line, str) for line in source)
         ):
