@@ -76,7 +76,8 @@ Output goes to `ui-check-output/` (git-ignored, override with `UI_CHECK_OUT`):
 |---|---|
 | `index.html` | One section per scenario: step results, console errors, overflow, axe findings and its contact sheet, with links to every full screenshot |
 | `sheets/<role>--<scenario>.png` | Contact sheet: a row per viewport, a column per language and theme |
-| `shots/<role>--<scenario>--<viewport>-<lang>-<theme>.png` | Full-page screenshots |
+| `shots/<role>--<scenario>--<viewport>-<lang>-<theme>.png` | Full-page screenshots at twice the CSS pixels |
+| `parts/<shot>--part<n>.png` | A page taller than one and a half screens, cut into screen-high parts |
 | `report.json` | The same results, machine-readable |
 
 The seed gives each competition its environment (exact pins of pandas and pyarrow) and waits
@@ -110,9 +111,11 @@ Open `index.html`. For each scenario check, in this order:
 2. **Console errors:** none, except the expected `401` responses on the login page (the
    session probe and the failed login) and the `413` of the oversized notebook.
 3. **Horizontal overflow:** none.
-4. **The contact sheet:** text fits in both languages, both themes are readable, nothing overlaps
-   or is cut off, and the state matches the scenario name.
-5. **axe:** new violations on elements your change added.
+4. **The contact sheet:** an overview only; the state matches the scenario name in every variant.
+5. **Each variant at full size:** open its screenshot, or its parts when the page is taller
+   than one and a half screens (a tall page shrinks to fit when opened whole). Text fits in both
+   languages, both themes are readable, nothing overlaps or is cut off.
+6. **axe:** new violations on elements your change added.
 
 ## Adding a scenario
 

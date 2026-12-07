@@ -35,6 +35,7 @@ TOOL = Path(__file__).resolve().parent
 OUT = Path("/out")
 SHOTS = OUT / "shots"
 SHEETS = OUT / "sheets"
+PARTS = OUT / "parts"
 SEED = json.loads((OUT / "seed.json").read_text())
 LOCALES = {
     lang: json.loads((Path("/locales") / lang / "translation.json").read_text())
@@ -44,6 +45,8 @@ BASE = SEED["base"]
 C = f"/challenges/{SEED['cid']}"
 E = f"/challenges/{SEED['empty_cid']}"
 
+# Screenshots at twice the CSS pixels, so small text and borders stay legible when reviewed
+PIXEL_RATIO = 2
 VIEWPORTS = {
     "desktop": {"width": 1280, "height": 860},
     "tablet": {"width": 820, "height": 1180},
@@ -1894,6 +1897,7 @@ def capture_one(browser, axe, sessions: dict, job: tuple) -> dict:
     vp_name, lang, theme = variant.split("-")
     context = browser.new_context(
         viewport=VIEWPORTS[vp_name],
+        device_scale_factor=PIXEL_RATIO,
         locale=lang,
         accept_downloads=True,
         storage_state=sessions.get(role),
@@ -1945,6 +1949,7 @@ def capture_one(browser, axe, sessions: dict, job: tuple) -> dict:
             page.screenshot(path=shot, full_page=True)
             if target is not None and not problem:
                 problem = f"element {element} not found"
+        split_shot(Path(shot), vp_name)
         overflow = page.evaluate("document.documentElement.scrollWidth > window.innerWidth + 1")
         if vp_name == "desktop" and lang == "en":
             result["axe"] = (
@@ -2025,6 +2030,7 @@ def run_jobs(jobs: list[tuple], workers: int, sessions: dict, on_result) -> None
 def main(phase: str) -> None:
     SHOTS.mkdir(parents=True, exist_ok=True)
     SHEETS.mkdir(parents=True, exist_ok=True)
+    PARTS.mkdir(parents=True, exist_ok=True)
     report_path = OUT / "report.json"
     report: dict = json.loads(report_path.read_text()) if report_path.exists() else {}
     chosen = selected(phase)
@@ -2070,6 +2076,19 @@ def main(phase: str) -> None:
     write_index(report)
 
 
+def split_shot(shot: Path, vp_name: str) -> None:
+    """Cut a page taller than one and a half screens into screen-high parts for full-size review."""
+    for old in PARTS.glob(f"{shot.stem}--part*.png"):
+        old.unlink()
+    img = Image.open(shot)
+    step = VIEWPORTS[vp_name]["height"] * PIXEL_RATIO
+    if img.height <= step * 3 // 2:
+        return
+    for n, top in enumerate(range(0, img.height, step), start=1):
+        part = img.crop((0, top, img.width, min(img.height, top + step)))
+        part.save(PARTS / f"{shot.stem}--part{n}.png")
+
+
 def sheet(key: str, variants: list[str]) -> None:
     """One contact sheet per scenario: a row per viewport, a column per language and theme."""
     rows: dict[str, list] = {}
@@ -2086,13 +2105,14 @@ def sheet(key: str, variants: list[str]) -> None:
                 img.width,
                 min(
                     img.height,
-                    {"desktop": 1200, "tablet": 1500, "phone": 1600}[vp_name],
+                    {"desktop": 1200, "tablet": 1500, "phone": 1600}[vp_name] * PIXEL_RATIO,
                 ),
             )
         )
         scale = {"desktop": 520, "tablet": 420, "phone": 300}[vp_name] / img.width
+        size = (int(img.width * scale), int(img.height * scale))
         rows.setdefault(vp_name, []).append(
-            (variant, img.resize((int(img.width * scale), int(img.height * scale))))
+            (variant, img.resize(size, Image.Resampling.LANCZOS))
         )
     if not rows:
         return
@@ -2159,9 +2179,18 @@ def write_index(report: dict) -> None:
         if axe_lines:
             parts.append("<pre>" + "\n".join(axe_lines) + "</pre>")
         parts.append(f"<img src='sheets/{html.escape(key)}.png' loading='lazy'><p>")
-        parts += [
-            f"<a href='shots/{html.escape(key)}--{v}.png'>{v}</a> " for v in entry["variants"]
-        ]
+        for v in entry["variants"]:
+            pieces = sorted(
+                PARTS.glob(f"{key}--{v}--part*.png"), key=lambda f: int(f.stem.rsplit("part", 1)[1])
+            )
+            links = "".join(
+                f" <a href='parts/{html.escape(f.name)}'>{n}</a>" for n, f in enumerate(pieces, 1)
+            )
+            parts.append(
+                f"<a href='shots/{html.escape(key)}--{v}.png'>{v}</a>"
+                + (f" (parts:{links})" if links else "")
+                + "<br>"
+            )
         parts.append("</p></section>")
     (OUT / "index.html").write_text("\n".join(parts))
 
