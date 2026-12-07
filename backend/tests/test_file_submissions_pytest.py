@@ -725,6 +725,65 @@ def _upload(client, headers, task, data=GOOD, notebook=NOTEBOOK):
     )
 
 
+def _multipart(fields: dict[str, bytes]) -> tuple[bytes, str]:
+    boundary = "lavbench-test"
+    parts = [
+        f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"; filename="{name}"'
+        f"\r\n\r\n".encode()
+        + data
+        + b"\r\n"
+        for name, data in fields.items()
+    ]
+    return b"".join(parts) + f"--{boundary}--\r\n".encode(), boundary
+
+
+def test_a_chunked_upload_past_the_body_limit_names_the_file_limit(
+    client, tokens, csrf_headers, file_task, monkeypatch, enqueued
+):
+    monkeypatch.setattr(Config, "NANOCOLAB_EXPORT_MAX_BYTES", 64)
+    monkeypatch.setattr("app.MULTIPART_FRAMING_BYTES", 32)
+    body, boundary = _multipart({"submission": b"x" * 400, "notebook": NOTEBOOK})
+    # No Content-Length: Werkzeug stops the body while the form is parsed
+    response = client.post(
+        f"/api/tasks/{file_task.id}/submit-file",
+        headers={
+            **_student(tokens, csrf_headers),
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+        },
+        input_stream=io.BytesIO(body),
+        environ_overrides={"wsgi.input_terminated": True},
+    )
+    assert (response.status_code, response.get_json()["code"]) == (
+        413,
+        "ERR_WORKSPACE_FILE_TOO_LARGE",
+    )
+
+
+@pytest.mark.parametrize(
+    ("setting", "fields"),
+    [
+        ("MAX_FORM_PARTS", {"a": b"1", "b": b"2", "c": b"3"}),
+        ("MAX_FORM_MEMORY_SIZE", {"comment": b"x" * 100}),
+    ],
+)
+def test_a_form_limit_on_upload_is_not_called_a_file_too_large(
+    client, tokens, csrf_headers, file_task, monkeypatch, app, enqueued, setting, fields
+):
+    monkeypatch.setitem(app.config, setting, 2)
+    data = {key: value.decode() for key, value in fields.items()}
+    response = client.post(
+        f"/api/tasks/{file_task.id}/submit-file",
+        headers=_student(tokens, csrf_headers),
+        data={
+            **data,
+            "submission": (io.BytesIO(GOOD), "submission.parquet"),
+            "notebook": (io.BytesIO(NOTEBOOK), "solution.ipynb"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert (response.status_code, response.get_json()["code"]) == (413, "ERR_PAYLOAD_TOO_LARGE")
+
+
 def _switch(client, headers, task, **body):
     return client.put(f"/api/tasks/{task.id}/emergency-upload", headers=headers, json=body)
 

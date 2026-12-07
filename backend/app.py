@@ -32,6 +32,7 @@ from flask_cors import CORS  # noqa: E402
 from spectree import Response  # noqa: E402
 from werkzeug.datastructures import FileStorage  # noqa: E402
 from werkzeug.middleware.proxy_fix import ProxyFix  # noqa: E402
+from werkzeug.wsgi import LimitedStream  # noqa: E402
 
 from config import Config  # noqa: E402
 from config.log_config import setup_logging  # noqa: E402
@@ -46,18 +47,27 @@ from utils.version import __version__  # noqa: E402
 MULTIPART_FRAMING_BYTES = 1024 * 1024
 
 
-def _too_large() -> tuple[FlaskResponse, int]:
-    """413 for a body over its limit; an upload names the per-file limit a student can act on."""
-    if request.method == "POST" and request.path.endswith("/submit-file"):
-        # Its body limit is two files plus framing, so one of the files is over its own
-        limit = format_size(Config.NANOCOLAB_EXPORT_MAX_BYTES)
-        return err(
-            "ERR_WORKSPACE_FILE_TOO_LARGE",
-            413,
-            message=f"The file exceeds the {limit} limit.",
-            limit=limit,
-        )
-    return err("ERR_PAYLOAD_TOO_LARGE", 413)
+def _is_file_upload() -> bool:
+    return request.method == "POST" and request.path.endswith("/submit-file")
+
+
+def _file_too_large() -> tuple[FlaskResponse, int]:
+    """An upload over its body limit: two files plus framing, so one file is over its own."""
+    limit = format_size(Config.NANOCOLAB_EXPORT_MAX_BYTES)
+    return err(
+        "ERR_WORKSPACE_FILE_TOO_LARGE",
+        413,
+        message=f"The file exceeds the {limit} limit.",
+        limit=limit,
+    )
+
+
+def _stopped_at_body_limit() -> bool:
+    """Whether Werkzeug stopped a body without Content-Length at the limit, not a form limit."""
+    stream = request.stream
+    return (
+        request.content_length is None and isinstance(stream, LimitedStream) and stream.is_exhausted
+    )
 
 
 class _LavBenchJSONProvider(DefaultJSONProvider):
@@ -173,7 +183,7 @@ def create_app() -> Flask:
         request.max_content_length = limit
         content_length = request.content_length
         if content_length is not None and content_length > limit:
-            return _too_large()
+            return _file_too_large() if _is_file_upload() else err("ERR_PAYLOAD_TOO_LARGE", 413)
         return None
 
     @app.route("/api/health", methods=["GET"])
@@ -244,7 +254,10 @@ def create_app() -> Flask:
 
     @app.errorhandler(413)
     def handle_payload_too_large(e: Exception) -> tuple[FlaskResponse, int]:
-        return _too_large()
+        # The form's memory and part limits are not the student's file
+        if _is_file_upload() and _stopped_at_body_limit():
+            return _file_too_large()
+        return err("ERR_PAYLOAD_TOO_LARGE", 413)
 
     return app
 
