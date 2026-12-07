@@ -73,7 +73,7 @@ Screen readers announce the state when it changes, and the 10-minute and 1-minut
 
 ### How This Stage Works
 
-On your first visit to each stage, the **How this stage works** panel opens above the competition overview. It lists the rules of the stage with the values set for it:
+On your first visit to each stage, the **How this stage works** panel opens above the competition overview. In a stage with workspaces it starts with **How to submit**, four numbered steps: open your workspace, work in `<folder>/solution.ipynb` so that it saves `submission.parquet`, press the green **Run and submit** button in the notebook (see [Run and Submit](#run-and-submit)), then submit on the task in LavBench. It then lists the rules of the stage with the values set for it:
 
 - when the stage opens and ends, and how long the grace period lasts;
 - how many runs you have per task per day, and when the next day's runs start;
@@ -176,19 +176,15 @@ submission.to_parquet("submission.parquet", index=False)
 
 ### Step-by-Step Submission Process
 
-The **Submit Solution** panel offers what the stage allows: in a workspace competition, the workspace button; otherwise, the upload. When the organisers allow an emergency upload during a workspace outage, both appear, with a notice above the upload.
+The **Submit Solution** panel sits right under the **Workspace** card, above the task description. It offers what the stage allows: in a workspace competition, the workspace button; otherwise, the upload. When the organisers allow an emergency upload during a workspace outage, both appear, with a notice above the upload.
 
 **From your workspace** (see [section 8](#8-your-workspace-nanocolab)):
 
-1. In JupyterLab, save `solution.ipynb` (**Ctrl+S**).
-2. On the task page, click **Review solution.ipynb from your workspace**. The cells of the notebook appear in the cell picker.
-3. Every code cell is selected; markdown cells are never sent. Untick the cells you do not want to send, for example exploratory plots.
-4. Click **Submit N cells for Evaluation**.
+1. In JupyterLab, press the green **Run and submit: <folder>** button in `solution.ipynb` and wait for **Ready** (see [Run and Submit](#run-and-submit)).
+2. On the task page, click **Review solution.ipynb from your workspace**. The prepared notebook appears read-only, with the time it was prepared ("Prepared 14:05 by Run and submit"): its code cells and their saved outputs, collapsed; click a cell to open it.
+3. Click **Submit this notebook for Evaluation**. Every code cell is sent; markdown cells never are. To leave a cell out, change the notebook and press **Run and submit** again.
 
-> [!TIP]
-> **Reproduce before you submit.** In JupyterLab, choose **Kernel** › **Restart Kernel and Run All Cells…** and check that the notebook runs from top to bottom and writes `submission.parquet`. The run starts from a fresh kernel too, so a cell that only works because of something you ran earlier by hand fails there.
-
-If you change and save the notebook after reviewing it, the submit is refused with "solution.ipynb changed since you reviewed it; load it again." Click **Load solution.ipynb again**, check the cells and submit again.
+If you press **Run and submit** again after reviewing the notebook, the submit is refused with "solution.ipynb changed since you reviewed it; load it again." Click **Load solution.ipynb again**, check it and submit again.
 
 **By upload**:
 
@@ -209,7 +205,7 @@ The run works like your workspace after **Restart Kernel and Run All Cells**:
 
 - The ticked cells run in order, in one fresh Python kernel, as in JupyterLab: variables carry over from cell to cell, and magics such as `%time` and shell commands such as `!ls` work unless the task bans them.
 - Only those cells are graded. The rest of your workspace folder does not come along: a helper file such as `utils.py`, a file you downloaded or a data file you edited is not there. Put every piece of code the solution needs in the cells you send.
-- The notebook runs in its task folder, `/workspace/<folder>/`, next to fresh copies of the task's public files, so `pd.read_csv("train.csv")` works as in the workspace. Use the file names as they are, without a folder such as `data/`. The original files are also read-only in `/competition/<folder>/`.
+- The notebook runs in its task folder, `/workspace/<folder>/`, next to fresh copies of the task's public files, so `pd.read_csv("train.csv")` works as in the workspace. Use the file names as they are, without a folder such as `data/`. In your workspace, `/competition/<folder>/` is only a read-only view of `/workspace/<folder>/`, so it shows your own changes too; the run always starts from fresh copies of the task's files.
 - Write `submission.parquet` in the task folder: `submission.to_parquet("submission.parquet", index=False)`.
 - There is no internet and nobody to type: `input()` raises an error.
 - The time limit shown under **Resource Limits** on the task page covers the whole run; cells have no limit of their own.
@@ -363,12 +359,14 @@ When a stage closes, its state turns to **Results pending** while the jury check
 | "You have used all N runs for this task today. You can submit again from DATE, HH:MM (timezone)." / "... of this task's period ..." | The daily limit of the task, or its limit over a period of hours, is used up. | Wait until the date and time the message gives, in the competition's timezone. |
 | `ERR_TASK_NOT_READY` | The organisers' setup for this task has a recorded problem (for example, its reference solution failed). | Wait; the organisers fix the task and submissions open again. |
 | `ERR_TOO_MANY_ACTIVE_RUNS` | You already have 2 submissions waiting or running. No submission is created and nothing counts toward your limits. | Submit again when one of them finishes. |
-| "solution.ipynb changed since you reviewed it; load it again." | You saved the notebook after reviewing it. Nothing is submitted. | Click **Load solution.ipynb again**, check the cells, submit again. |
+| "solution.ipynb changed since you reviewed it; load it again." | You pressed **Run and submit** again after reviewing the notebook. Nothing is submitted. | Click **Load solution.ipynb again**, check the cells, submit again. |
 | `ERR_QUEUE_FULL` | Too many evaluations are waiting. | Try again in a few minutes. |
 | `ERR_SERVICE_BUSY` | The server is busy for a moment. Nothing is created. | Try again in a few seconds. |
 | `ERR_STAGE_DEADLINE_PASSED` / `ERR_COMPETITION_ENDED` | The deadline and its grace period are over. | Submissions are closed for this stage or competition. The **Submit Solution** panel says so before you try. |
 | **Platform error** (failed) | The platform could not run or score the submission. | Submit again; it did not count toward your limits. |
 | "The workspace is being prepared. Please try again shortly." | Your workspace is still starting. | Wait until **Open workspace** is available again, then click it. |
+| "The workspace is not running. Open it first." | LavBench reads your files from your running workspace, and it is stopped. | Click **Open workspace**, wait until JupyterLab opens, then submit again. |
+| "Your prepared files changed or were not made by the Run and submit button. Press it again, then Submit." | The files in `<folder>/.submission/` do not come from the same **Run and submit**, for example because they were edited by hand. Nothing is created and no run is used. | Press **Run and submit** in JupyterLab, wait for **Ready**, then submit again. |
 | "The workspaces have no free places left." | Every workspace place is taken. | Tell an organiser. |
 | "The workspace service is unavailable. Please try again shortly." | nanoColab did not answer. | Try again in a minute; tell an organiser if it keeps failing. |
 
@@ -415,21 +413,32 @@ Some tasks come with Hugging Face models or datasets. The task page then shows *
 - Do not change the files in these folders: they are read-only when your notebook runs for scoring. Save anything you produce in your task folder; caches that `datasets` writes for itself, for example after `map`, are fine.
 - Everything works offline: there is no internet, so nothing can be downloaded from the Hugging Face Hub. Load only the folders listed for the task.
 
+### Run and Submit
+
+LavBench never reads the notebook you are editing. It reads the copy that the green **Run and submit: <folder>** button in JupyterLab prepares, so what you submit is always a notebook that ran from top to bottom:
+
+1. Open `<folder>/solution.ipynb` and press **Run and submit: <folder>**.
+2. The button saves the notebook, restarts the kernel and runs every cell from the top, as the graded run does.
+3. If every cell succeeds and the notebook wrote `submission.parquet` in this run, the button copies `solution.ipynb` and `submission.parquet` into the hidden folder `<folder>/.submission/` and shows **Ready**.
+4. Back on the task page in LavBench, submit as below.
+
+A run that fails, that you stop or that loses its kernel changes nothing: the files of the last successful run stay in `.submission/`. Do not edit `.submission/` by hand: LavBench checks that its notebook and its Parquet come from the same run and otherwise refuses them, without using a run.
+
 How you submit depends on the task:
 
-- **Notebook task** (the task page shows **Review solution.ipynb from your workspace**): save `solution.ipynb` in JupyterLab, then on the task page click that button. Every code cell is selected; check them and click **Submit N cells for Evaluation**, as in [section 4](#4-notebook-submission-workflow-and-ast-rule-checks). An upload appears only while the organisers allow an emergency upload.
+- **Notebook task** (the task page shows **Review solution.ipynb from your workspace**): press **Run and submit** in JupyterLab, then on the task page click that button, check the prepared notebook and click **Submit this notebook for Evaluation**, as in [section 4](#4-notebook-submission-workflow-and-ast-rule-checks). An upload appears only while the organisers allow an emergency upload.
 - **File task** (the task page shows **Submit from workspace**): see [section 9](#9-file-tasks-submitting-from-the-workspace).
 
 ---
 
 ## 9. File Tasks: Submitting from the Workspace
 
-In a file task your notebook runs in your workspace, not on LavBench. You submit the file it writes, `submission.parquet`, together with the notebook that made it, `solution.ipynb`. Both must be in the task's folder, for example `image-classification/`.
+In a file task your notebook runs in your workspace, not on LavBench. You submit the file it writes, `submission.parquet`, together with the notebook that made it, `solution.ipynb`. LavBench takes both from the copy that **Run and submit** prepared in the task's folder, for example `image-classification/.submission/` (see [Run and Submit](#run-and-submit)).
 
 ### Step by Step
 
 1. On the task page, click **Open workspace** on the **Workspace** card.
-2. In JupyterLab, open `solution.ipynb` in the task folder, write your solution and run it so that it saves `submission.parquet` next to the notebook. Save the notebook (**Ctrl+S**).
+2. In JupyterLab, open `solution.ipynb` in the task folder and write your solution so that it saves `submission.parquet` next to the notebook. Then press **Run and submit: <folder>** and wait for **Ready**.
 3. Back on the LavBench tab, click **Submit from workspace** under **Submit Solution**. LavBench reads both files from your workspace; this takes a few seconds ("Reading your workspace...").
 4. The **Submissions** page opens on your new submission. **Submitted files** is your receipt: the time and the size of `submission.parquet`. The status moves from **Queued** to **Completed** with a score.
 
@@ -439,8 +448,10 @@ The reason appears next to the button. Nothing is submitted and no attempt is us
 
 | Message | What to do |
 | :--- | :--- |
-| "No submission.parquet in image-classification/ of your workspace. Save it from solution.ipynb, then Submit again." | Run the notebook so that it saves `submission.parquet` in the task folder, not elsewhere. |
-| "No solution.ipynb in image-classification/ of your workspace." | Keep the notebook's name and place; rename it back if you changed it. |
+| "submission.parquet of image-classification/ is not ready to submit yet. In JupyterLab, press Run and submit: image-classification, wait for Ready, then Submit again." | Nothing is prepared yet. Press **Run and submit** in JupyterLab and wait for **Ready**; if a cell fails, fix it and press the button again. The notebook must save `submission.parquet` in the task folder. |
+| "solution.ipynb of image-classification/ is not ready to submit yet. In JupyterLab, press Run and submit: image-classification, wait for Ready, then Submit again." | As above. Keep the notebook's name and place; rename it back if you changed it. |
+| "Your prepared files changed or were not made by the Run and submit button. Press it again, then Submit." | The prepared files were changed after **Run and submit** made them. Press the button again, then submit. |
+| "The workspace is not running. Open it first." | Click **Open workspace** on the **Workspace** card and wait until JupyterLab opens, then press **Submit from workspace** again. |
 | "The submission file cannot be scored: ..." | The columns or ids do not match the task; the message says how many ids are missing or unexpected. Fix the file and submit again. |
 | "You already submitted this exact file for this task." | Change your solution first; the same file is not scored twice. |
 | "The file exceeds the 20 MB limit." | Write a smaller file, for example without extra columns. |

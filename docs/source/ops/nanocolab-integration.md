@@ -40,7 +40,7 @@ This note only records what the OpenAPI file cannot say: who calls whom, the env
 | `image_id` | the owner's built image from `POST /v1/images`, always `kind` `custom`; the event is PUT only once that image is READY (nanoColab refuses one still building with `IMAGE_NOT_READY` and a Python base with `IMAGE_IS_PYTHON_BASE`) |
 | `profile` | `compute_kind` `GPU` with the chosen `gpu_type`, else `CPU`; the chosen CPU profile's `cpu_cores` and `memory_gib`; `disk_gib` is the work space only (within `disk.work_gib_min` and `work_gib_max`, 10-100 GiB; the default, also when the setting omits it, is 10 GiB clamped into that range), and nanoColab adds the package and filesystem overhead on top |
 | `asset_version` | `lb-<first 12 hex of the content digest>-v<N>` (see the package) |
-| `export_paths` | per task, relative to `/workspace`: `<folder>/submission.parquet` and `<folder>/solution.ipynb` for a file task, `<folder>/solution.ipynb` for a notebook task. nanoColab allows `events.export_paths_max` (16) per event, and LavBench refuses more (`ERR_ENVIRONMENT_TOO_MANY_TASKS`, 409, with the `limit`) |
+| `export_paths` | per task, relative to `/workspace`, in the hidden folder the Run and submit add-on fills: `<folder>/.submission/submission.parquet` and `<folder>/.submission/solution.ipynb` for a file task, `<folder>/.submission/solution.ipynb` for a notebook task. nanoColab must allow these hidden paths. nanoColab allows `events.export_paths_max` (16) per event, and LavBench refuses more (`ERR_ENVIRONMENT_TOO_MANY_TASKS`, 409, with the `limit`) |
 | `retention_days` | days from the event end to the archive date (1 to `events.retention_days_max`, 365): the end plus 30 days unless the admin picks a date, and an extension moves a picked date along with the end. The date may move later, never earlier, and after publish each growth is audited (`retention_extended`) |
 | `idle_shutdown_seconds` | always null, so nanoColab never stops a server inside the window |
 | `published` | LavBench's state: `false` until publish, then `true` on every PUT |
@@ -107,7 +107,7 @@ A notebook behaves the same in the workspace and in the graded run only if both 
 | `JOBLIB_TEMP_FOLDER` | `/workspace/.tmp` | joblib's memory-mapped arrays, which otherwise default to `/dev/shm` |
 | `PYTHONNOUSERSITE` | `1` | no `~/.local` packages: the environment's lock is the only package set |
 | `PIP_NO_INDEX` | `1` | `pip install` cannot reach an index, so a notebook cannot depend on a package outside the lock |
-| `HF_HUB_CACHE` | `/competition/models` | the read-only models of the package |
+| `HF_HUB_CACHE` | `/competition/models` | the package's models, read-only: in the workspace a view of `/workspace/models` on the student's disk, in a graded run the task's HF ZIP |
 | `HF_DATASETS_CACHE` | `/workspace/datasets` | the prepared Arrow cache in the package's `datasets/`, the only way `load_dataset("<org>/<name>")` works offline; it must be writable, because every load takes a lock file there and `map`/`filter` write their caches beside the data. The workspace has a writable copy on its disk; a graded run gets a writable skeleton of real folders with one symlink per file into the read-only `/competition/datasets` |
 
 The graded run also sets these, which the workspace does not need:

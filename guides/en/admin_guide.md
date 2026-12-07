@@ -301,7 +301,7 @@ Competitor code runs within a hardened, zero-trust Docker container enforcing th
 
 ### Task Files on the Workers
 
-Each worker keeps a cache of every task's public files under `TASK_CACHE_DIR/task_{id}/data`. When a run starts, it lays the run out like the student's workspace: the notebook runs in `/workspace/<folder>/` next to copies of the public files, and the originals are read-only in `/competition/<folder>/`. There is no `data/` folder, so write the baseline notebook with plain file names (`pd.read_csv("train.csv")`) and save `submission.parquet` in the same folder; a notebook that works after **Restart Kernel and Run All Cells** in the workspace works in the run. Only the ticked cells of the submitted notebook run, next to fresh copies of the public files: helper files, downloads and edited data in a student's workspace folder are not used, so the task description should not tell students to rely on them. **Re-uploading a task file (or `labels.parquet`) under the same filename always replaces the previous copy**: the platform stores uploads under unique `saved_name`s, so the worker cache detects the change and syncs the new bytes; students always see the current file, never a stale copy. A file sync that fails sets `ERR_TASK_FILE_SYNC_FAILED` under **Task Problems**, and the next run that gets past that step clears it. Labels never reach a worker: the server scores every run.
+Each worker keeps a cache of every task's public files under `TASK_CACHE_DIR/task_{id}/data`. When a run starts, it lays the run out like the student's workspace: the notebook runs in `/workspace/<folder>/` next to copies of the public files, and the originals are read-only in `/competition/<folder>/` (in a workspace, `/competition` is only a read-only view of the student's own `/workspace`, edits included). There is no `data/` folder, so write the baseline notebook with plain file names (`pd.read_csv("train.csv")`) and save `submission.parquet` in the same folder; a notebook that works after **Restart Kernel and Run All Cells** in the workspace works in the run. Only the ticked cells of the submitted notebook run, next to fresh copies of the public files: helper files, downloads and edited data in a student's workspace folder are not used, so the task description should not tell students to rely on them. **Re-uploading a task file (or `labels.parquet`) under the same filename always replaces the previous copy**: the platform stores uploads under unique `saved_name`s, so the worker cache detects the change and syncs the new bytes; students always see the current file, never a stale copy. A file sync that fails sets `ERR_TASK_FILE_SYNC_FAILED` under **Task Problems**, and the next run that gets past that step clears it. Labels never reach a worker: the server scores every run.
 
 ---
 
@@ -345,7 +345,7 @@ With workspaces on, two tasks that share workspaces may carry the same folder (f
 
 ### Where Students Find the Data
 
-- In the workspace, the folders sit at the root next to the task folders: `/workspace/models/<org>/<name>` and `/workspace/datasets/<org>/<name>`, read-only.
+- In the workspace, the folders sit at the root next to the task folders, on the student's own disk: `/workspace/models/<org>/<name>` and `/workspace/datasets/<org>/<name>`.
 - In the notebook run of a submission, the same folders are mounted read-only next to the task folder, so the same relative paths work: from the notebook, `../models/<org>/<name>` and `../datasets/<org>/<name>`. Only this task's data is visible, and `HF_HUB_OFFLINE`, `HF_DATASETS_OFFLINE` and `TRANSFORMERS_OFFLINE` are set.
 - The task page lists the folders with these relative paths, only where the data reaches the student: always for a notebook task, and for a file task only when the competition has workspaces.
 
@@ -886,7 +886,7 @@ Administrators can inspect these audit trails at any time via **Admin Panel** â†
 
 When the platform is connected to nanoColab (`NANOCOLAB_API_URL` is set), students can work in a JupyterLab workspace that already holds their task files. Without that connection, no workspace setting or card appears anywhere.
 
-You choose the workspace setting once per competition. Every stage gets its own workspaces from that setting; a competition without stages uses it directly. The workspaces run in the stage's Python environment and on its machine, the same as its notebook runs ([section 2](#2-python-environment-compute-and-the-sandbox)). Each task gets a folder in the workspace root, named by the task's folder name (from its title, for example `image-classification/`), holding the task's public files and its baseline notebook as `solution.ipynb`. Hidden files such as `labels.parquet` never reach the workspaces.
+You choose the workspace setting once per competition. Every stage gets its own workspaces from that setting; a competition without stages uses it directly. The workspaces run in the stage's Python environment and on its machine, the same as its notebook runs ([section 2](#2-python-environment-compute-and-the-sandbox)). Each task gets a folder in the workspace root, named by the task's folder name (from its title, for example `image-classification/`), holding the task's public files and its baseline notebook as `solution.ipynb`. Hidden files such as `labels.parquet` never reach the workspaces. Students submit with the green **Run and submit: <folder>** button in JupyterLab: it runs `solution.ipynb` from the top and, only if every cell succeeds, copies it and `submission.parquet` into the hidden `<folder>/.submission/`, the only place LavBench reads from ([section 11](#11-task-evaluation-modes-and-workspace-submissions)).
 
 ### Choosing the Setting
 
@@ -967,8 +967,8 @@ Every task is scored in one of two modes, chosen first in the task editor (**Eva
 
 | Mode | What the student submits | What LavBench runs |
 | :--- | :--- | :--- |
-| **Notebook** | Selected cells of a notebook: uploaded, or, in a competition with workspaces, the `solution.ipynb` of the task folder in the workspace | The cells in the sandbox of an evaluation worker; the server scores the `submission.parquet` they write |
-| **File** | `submission.parquet` and `solution.ipynb` from the task folder of the workspace | No student code: the server checks and scores the Parquet |
+| **Notebook** | Selected cells of an uploaded notebook or, in a competition with workspaces, every code cell of the `solution.ipynb` that **Run and submit** prepared in the task folder's `.submission/` | The cells in the sandbox of an evaluation worker; the server scores the `submission.parquet` they write |
+| **File** | `submission.parquet` and `solution.ipynb` that **Run and submit** prepared in the task folder's `.submission/` | No student code: the server checks and scores the Parquet |
 
 The mode is locked once a competitor has submitted to the task: the editor then shows it read-only with "Locked: competitors have already submitted to this task." On a platform without evaluation workers only **File** is offered ([Scoring and Evaluation Workers](#scoring-and-evaluation-workers)).
 
@@ -1002,6 +1002,8 @@ The task editor disables these fields and says why. The time limit and the impor
 
 File tasks need student workspaces ([section 10](#10-student-workspaces-nanocolab)): students submit from their workspace, and a file task without a published environment refuses submissions (`ERR_TASK_NOT_WORKSPACE_BACKED`).
 
+LavBench reads a student's files only from `<folder>/.submission/`, which the **Run and submit** button fills after a run in which every cell succeeded; a failed or stopped run leaves the previous files there. The button records the Parquet's SHA-256 in the notebook's metadata (`lavbench_submission`), and LavBench refuses a pair that does not match, or a notebook without that record, with "Your prepared files changed or were not made by the Run and submit button. Press it again, then Submit." (`ERR_SUBMISSION_NOT_PREPARED`): nothing is created and no run is used. A notebook task's prepared notebook is shown read-only and sent whole, without cell selection. The emergency upload takes the files directly and has no such check.
+
 ### Files and the Workspace Folder
 
 - Public file names must be plain names that a workspace accepts; a name nanoColab would refuse is rejected at upload ("Invalid filename").
@@ -1018,7 +1020,7 @@ Once the task's workspaces are published:
 
 ### Emergency Uploads During a nanoColab Outage
 
-In a competition with workspaces, competitors submit from their workspace only: a file task takes `submission.parquet` and `solution.ipynb` from the task folder, and a notebook task takes the code cells of the task folder's `solution.ipynb`. When students cannot reach their workspaces, an administrator can let a task take uploads instead:
+In a competition with workspaces, competitors submit from their workspace only: a file task takes `submission.parquet` and `solution.ipynb` from the task folder's `.submission/`, and a notebook task takes every code cell of the `solution.ipynb` there. When students cannot reach their workspaces, an administrator can let a task take uploads instead:
 
 1. Open **Edit Config** on the task. In **General**, turn on **Allow the emergency upload (nanoColab outage)**.
 2. Type the reason in the confirmation and click **Allow uploads**. The reason is required. The switch applies at once, without **Save Changes**, and is recorded in the audit log.
@@ -1040,12 +1042,13 @@ In a submission's details, administrators and the jury see:
 
 | Message | Cause |
 | :--- | :--- |
-| "No submission.parquet in image-classification/ of your workspace. Save it from solution.ipynb, then Submit again." | The notebook did not save the file in the task folder (`ERR_WORKSPACE_FILE_MISSING`). |
-| "No solution.ipynb in image-classification/ of your workspace." | The notebook was renamed or moved (`ERR_WORKSPACE_NOTEBOOK_MISSING`). |
+| "submission.parquet of image-classification/ is not ready to submit yet. In JupyterLab, press Run and submit: image-classification, wait for Ready, then Submit again." / "solution.ipynb of image-classification/ is not ready to submit yet. In JupyterLab, press Run and submit: image-classification, wait for Ready, then Submit again." | Nothing is in `image-classification/.submission/` yet: the student has not pressed **Run and submit**, or no run has succeeded (`ERR_WORKSPACE_FILE_MISSING`, `ERR_WORKSPACE_NOTEBOOK_MISSING`). |
+| "Your prepared files changed or were not made by the Run and submit button. Press it again, then Submit." | The notebook's `lavbench_submission` record is missing or names another Parquet (`ERR_SUBMISSION_NOT_PREPARED`). Nothing is created and no attempt is used. |
+| "The workspace is not running. Open it first." | The student's workspace server is stopped (`ERR_WORKSPACE_NOT_RUNNING`); opening the workspace starts it. |
 | "The submission file cannot be scored: ..." | Wrong columns or ids; the message gives the counts. No submission is created and no attempt is used (`ERR_SUBMISSION_FILE_INVALID`). |
 | "You already submitted this exact file for this task." | The same Parquet again (`ERR_SUBMISSION_DUPLICATE`). Only a submission that failed with a platform error can be sent again unchanged. |
 | "The file exceeds the 20 MB limit." | `NANOCOLAB_EXPORT_MAX_BYTES` (`ERR_WORKSPACE_FILE_TOO_LARGE`). |
-| "Your workspace files cannot be read right now. Please try again shortly." | The workspace server is stopped or its archive is not ready; the button waits for the time the server asks, then can be pressed again. |
+| "Your workspace files cannot be read right now. Please try again shortly." | The workspace's archive is not ready, or the student has not opened a workspace yet; the button waits for the time the server asks, then can be pressed again. |
 | "The file could not be checked because of a platform problem. Please try again shortly." | The check of the file failed on the server, not because of the file (`ERR_SUBMISSION_CHECK_FAILED`); nothing is submitted and no attempt is used. If it repeats, check the backend logs. |
 | "The task's scoring script failed on this submission. This is not a problem with your submission, and it does not count toward your submission limits." | The task's custom evaluator failed (`evaluator_error`). See "When the Evaluator Fails on a Submission" in [section 5](#5-custom-evaluator-scripts-logic-and-baseline-verification). |
 | "The platform could not score this submission. This is not a problem with your submission, and it does not count toward your submission limits." | An unexpected error while scoring a file that passed the check, for example in a built-in metric (`scoring_error`). It is a platform bug: the score worker's log has the traceback, and **System status** counts the run as a platform failure. |
