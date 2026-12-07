@@ -18,7 +18,12 @@ from sqlalchemy import and_, func, or_
 from config import Config
 from models import Challenge, Environment, Stage, Submission, Task, db
 from models.base import new_id
-from models.submission import ORIGINS
+from models.submission import (
+    ORIGIN_EMERGENCY_UPLOAD,
+    ORIGIN_UPLOAD,
+    ORIGINS,
+    remove_stored_files,
+)
 from services.contest_rules import CLOSED, FROZEN, NOT_STARTED, is_selectable, window_state
 from services.execution import notebook_runner
 from services.notebook_mode import (
@@ -47,7 +52,7 @@ from utils.error_utils import (
     service_busy,
     with_retry_after,
 )
-from utils.json_utils import safe_json_loads
+from utils.json_utils import compact_json, safe_json_loads
 from utils.task_visibility import competitor_task_access
 
 logger = logging.getLogger(__name__)
@@ -394,12 +399,19 @@ def _add_queued_submission(
         is_baseline=is_baseline,
         infra_retry_count=infra_retry_count,
     )
-    if files is not None:
-        files.attach(submission)
-    else:
-        submission.code_cells = json.dumps(cells)
-    db.session.add(submission)
-    db.session.commit()
+    try:
+        if files is not None:
+            files.attach(submission)
+        # A file task keeps its notebook's code cells too, for the jury to re-run
+        if cells:
+            submission.code_cells = compact_json(cells)
+        db.session.add(submission)
+        db.session.commit()
+    except BaseException:
+        # A row that was never written leaves no files behind; a gevent timeout included
+        db.session.rollback()
+        remove_stored_files(submission)
+        raise
     return submission
 
 
@@ -451,8 +463,10 @@ def create_submission(
     (Q21); only the broker's safety ceiling refuses for load. Baselines skip those checks
     and the ceiling: they are the system's own run that settles the task's readiness, so
     dropping one would leave the task blocked with no signal. ``infra_retry_count``
-    numbers a baseline rerun after a platform failure. File tasks take checked ``files``
-    instead of cells; a Parquet the user already submitted to the task is refused.
+    numbers a baseline rerun after a platform failure. File tasks also take checked
+    ``files``; a Parquet the user already submitted to the task is refused. Every
+    submission but a file task's baseline needs at least one code cell, and the AST rules
+    apply only to the cells a notebook task runs.
     ``origin`` (one of ``models.submission.ORIGINS``) records which route sent it, and
     ``run_id`` the Run and submit staging a workspace submission came from.
     """
@@ -469,13 +483,10 @@ def create_submission(
 
     if task.is_file_mode != (files is not None):
         return err("ERR_TASK_MODE_MISMATCH", 409)
-    # A run executes only the ticked cells, so a notebook submission needs at least one
-    if files is None and not cells:
-        return err(
-            "ERR_INVALID_SELECTED_CELLS",
-            400,
-            message="A notebook submission needs at least one code cell.",
-        )
+    # A run executes only its cells, and an upload keeps the code that made its file;
+    # only a file task's baseline is the hidden Parquet alone
+    if not cells and not (is_baseline and files is not None):
+        return err("ERR_NO_CODE_CELLS", 400)
     if not is_baseline:
         blocked = submission_gate(task, challenge, user_id, user_role)
         if blocked:
@@ -597,18 +608,61 @@ def submit_paths(task: Task, env: Environment | None, role: str) -> list[str]:
     """How the viewer may submit to the task, whose owner's environment is ``env``: from the
     workspace, by upload, or both.
 
-    In a workspace round a competitor submits from the workspace, and uploads only while
-    the organisers allow emergency uploads; file tasks always need one of the two.
+    Without workspaces everyone uploads. In a workspace round a competitor submits from the
+    workspace, and uploads only while the organisers allow the emergency upload.
     """
     from services.environment_service import workspaces_on
 
-    in_workspace = workspaces_on(env)
-    if role in ("admin", "jury"):
-        return [WORKSPACE_PATH, UPLOAD_PATH] if in_workspace else [UPLOAD_PATH]
-    if not (in_workspace or task.is_file_mode):
+    if not workspaces_on(env):
         return [UPLOAD_PATH]
-    paths = [WORKSPACE_PATH] if in_workspace else []
-    return paths + ([UPLOAD_PATH] if task.emergency_upload_enabled else [])
+    if role in ("admin", "jury") or task.emergency_upload_enabled:
+        return [WORKSPACE_PATH, UPLOAD_PATH]
+    return [WORKSPACE_PATH]
+
+
+def upload_origin(env: Environment | None, role: str) -> str:
+    """The origin of an upload: a competitor's in a workspace round is the emergency path."""
+    from services.environment_service import workspaces_on
+
+    in_workspace = role == "competitor" and workspaces_on(env)
+    return ORIGIN_EMERGENCY_UPLOAD if in_workspace else ORIGIN_UPLOAD
+
+
+def clear_emergency_upload_without_workspaces(task: Task, actor_id: Any, reason: str) -> None:
+    """Turn off, audited, the task's emergency upload when its owner has no workspaces; the
+    caller commits."""
+    from services.environment_service import environment_for_task, workspaces_on
+
+    if task.emergency_upload_enabled and not workspaces_on(environment_for_task(task)):
+        clear_emergency_uploads(task.challenge, {task.stage_id}, actor_id, reason)
+
+
+def clear_emergency_uploads(
+    challenge: Challenge, stage_ids: set[Any], actor_id: Any, reason: str
+) -> None:
+    """Turn off, audited, the emergency upload of the competition's tasks in the given stages
+    (None: the competition without stages), whose environments have no workspaces.
+
+    A switch left on would reopen uploads in a later workspace round with no fresh reason.
+    The caller commits.
+    """
+    from services.audit_service import log_action
+
+    if not stage_ids:
+        return
+    tasks = Task.query.filter_by(challenge_id=challenge.id, emergency_upload_enabled=True).all()
+    for task in tasks:
+        if task.stage_id not in stage_ids:
+            continue
+        task.emergency_upload_enabled = False
+        log_action(
+            admin_id=actor_id,
+            action_type="emergency_upload",
+            target_type="task",
+            target_id=task.id,
+            details={"enabled": False, "challenge_id": str(challenge.id)},
+            reason=reason,
+        )
 
 
 # ── Queue positions ──

@@ -48,7 +48,7 @@ def make_run(db_session, sample_challenge, sample_task, sample_competitor):
             task_id=sample_task.id,
             status=status,
             detailed_status=kw.pop("detailed_status", status),
-            origin="cells",
+            origin="upload",
             code_cells="[]",
             **kw,
         )

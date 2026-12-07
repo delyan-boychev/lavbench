@@ -773,9 +773,7 @@ def main() -> int:
                            {"selected_cells": cells})
     check("unknown task → 404", code == 404)
     if not notebook_mode:
-        # Without notebook runs a competitor reaches the file task through the emergency upload
-        api.send("PUT", f"/api/tasks/{tid}/emergency-upload",
-                 {"enabled": True, "reason": "smoke outage drill"})
+        # Without notebook runs the task is a file task; without workspaces it takes uploads
         code, data = comp.multipart("POST", f"/api/tasks/{tid}/submit-file", {},
                                     {"submission": ("submission.parquet", TINY_LABELS),
                                      "notebook": ("solution.ipynb", ipynb)})
@@ -1324,9 +1322,9 @@ def main() -> int:
                 code, data = api.send("DELETE", f"/api/tasks/{eval_tid}")
                 check("eval: delete task 200", code == 200 and isinstance(data, dict))
 
-            # ── 15a. File task: hidden baseline, emergency upload, checks ──
+            # ── 15a. File task: hidden baseline, upload, checks ──
             # Runs without a CPU worker: file tasks go straight to the score service
-            section("15a. File task (emergency upload)")
+            section("15a. File task (upload)")
             ids = [1, 2, 3, 4, 5]
 
             def _pq(frame) -> bytes:
@@ -1338,8 +1336,9 @@ def main() -> int:
             # Every prediction wrong, so the score is 0.0 whichever ids the public split holds
             wrong_pq = _pq(pd.DataFrame({"id": ids, "prediction": [1, 0, 1, 0, 1]}))
             bad_pq = _pq(pd.DataFrame({"id": [1, 2, 3, 4, 99], "prediction": [0, 1, 0, 1, 0]}))
-            nb_bytes_file = json.dumps({"cells": [], "metadata": {}, "nbformat": 4,
-                                        "nbformat_minor": 5}).encode()
+            nb_no_code = json.dumps({"cells": [], "metadata": {}, "nbformat": 4,
+                                     "nbformat_minor": 5}).encode()
+            nb_bytes_file = json.dumps(MIN_IPYNB).encode()
             code, data = api.create_task(
                 cid,
                 {"title": "smoke-file-task", "stage_id": stage_id, "evaluation_mode": "file",
@@ -1375,19 +1374,17 @@ def main() -> int:
                       f"status={base.get('status')} score={base.get('public_score')}")
                 files = {"submission": ("submission.parquet", wrong_pq),
                          "notebook": ("solution.ipynb", nb_bytes_file)}
-                code, data = ecomp.multipart(
-                    "POST", f"/api/tasks/{file_tid}/submit-file", {}, files)
-                check("file: upload while the switch is off → 403 ERR_EMERGENCY_UPLOAD_DISABLED",
-                      code == 403 and expect_error(data, "ERR_EMERGENCY_UPLOAD_DISABLED"))
-                code, data = api.send("PUT", f"/api/tasks/{file_tid}/emergency-upload",
-                                      {"enabled": True})
-                check("file: switch without a reason → 400 ERR_REASON_REQUIRED",
-                      code == 400 and expect_error(data, "ERR_REASON_REQUIRED"))
+                # Without workspaces the upload is the normal path, so the switch does not apply
                 code, data = api.send("PUT", f"/api/tasks/{file_tid}/emergency-upload",
                                       {"enabled": True, "reason": "smoke outage drill"})
-                check("file: admin turns the emergency upload on 200",
-                      code == 200 and isinstance(data, dict)
-                      and data.get("emergency_upload_enabled") is True)
+                check("file: emergency switch without workspaces → 409 ERR_EMERGENCY_NOT_APPLICABLE",
+                      code == 409 and expect_error(data, "ERR_EMERGENCY_NOT_APPLICABLE"))
+                code, data = ecomp.multipart(
+                    "POST", f"/api/tasks/{file_tid}/submit-file", {},
+                    {"submission": ("submission.parquet", wrong_pq),
+                     "notebook": ("solution.ipynb", nb_no_code)})
+                check("file: notebook without code cells → 400 ERR_NO_CODE_CELLS",
+                      code == 400 and expect_error(data, "ERR_NO_CODE_CELLS"))
                 code, data = ecomp.multipart(
                     "POST", f"/api/tasks/{file_tid}/submit-file", {},
                     {"submission": ("submission.parquet", bad_pq),
@@ -1398,7 +1395,7 @@ def main() -> int:
                 code, data = ecomp.multipart(
                     "POST", f"/api/tasks/{file_tid}/submit-file", {}, files)
                 file_sid = data.get("submission_id", "") if code == 202 and isinstance(data, dict) else ""
-                check("file: emergency upload accepted 202", bool(file_sid),
+                check("file: upload accepted 202", bool(file_sid),
                       f"status={code} body={str(data)[:200]}")
                 code, data = ecomp.multipart(
                     "POST", f"/api/tasks/{file_tid}/submit-file", {}, files)
@@ -1412,9 +1409,13 @@ def main() -> int:
                           and isinstance(score, (int, float)) and abs(float(score)) < 1e-6,
                           f"status={sub.get('status')} score={score} "
                           f"logs={str(sub.get('logs', ''))[:200]}")
-                    check("file: origin and size recorded",
-                          sub.get("origin") == "emergency_upload"
-                          and sub.get("artifact_size") == len(wrong_pq))
+                    stored = json.loads(sub.get("code_cells") or "[]")
+                    check("file: origin, size and the notebook's code cells recorded",
+                          sub.get("origin") == "upload"
+                          and sub.get("artifact_size") == len(wrong_pq)
+                          and [c.get("source") for c in stored]
+                          == ["import pandas as pd\nprint('ok')\n"],
+                          f"origin={sub.get('origin')} cells={stored}")
                     code, _data = api.send("GET", f"/api/submissions/{file_sid}/files/parquet")
                     check("file: admin downloads the Parquet 200", code == 200
                           and ".parquet" in api.last_headers.get("Content-Disposition", ""))

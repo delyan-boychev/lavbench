@@ -24,8 +24,7 @@ from werkzeug.utils import secure_filename
 from config import Config
 from models import Challenge, Stage, Submission, Task, db
 from models.submission import (
-    ORIGIN_CELLS,
-    ORIGIN_EMERGENCY_UPLOAD,
+    ORIGIN_UPLOAD,
     ORIGIN_WORKSPACE,
     remove_submission_files,
 )
@@ -75,6 +74,7 @@ from services.scoring import end_as_too_large, receive_output
 from services.stage_service import task_stage_refusal
 from services.submission_service import (
     UPLOAD_PATH,
+    clear_emergency_upload_without_workspaces,
     create_submission,
     file_precheck,
     own_run_fields,
@@ -82,6 +82,7 @@ from services.submission_service import (
     run_cells,
     submission_gate,
     submit_paths,
+    upload_origin,
 )
 from services.submission_status import (
     ACTIVE_STATUSES,
@@ -918,6 +919,10 @@ def _update_task(
                 with contextlib.suppress(OSError):
                     os.rmdir(os.path.dirname(old_path))
 
+    if task.stage_id != before_update["stage_id"]:
+        clear_emergency_upload_without_workspaces(
+            task, request.user["user_id"], "Task moved to a stage without workspaces"
+        )
     log_action(
         admin_id=request.user["user_id"],
         action_type="update",
@@ -1087,7 +1092,7 @@ def download_task_file(
 
 # ── TASK SUBMISSIONS & EVALUATIONS ──
 @tasks_bp.route("/tasks/<uuid:task_id>/submit", methods=["POST"])
-@logs_refusals(ORIGIN_CELLS)
+@logs_refusals(ORIGIN_UPLOAD)
 @login_required
 @jury_access_required
 @rate_limit(max_requests=10, window_seconds=60)
@@ -1111,9 +1116,7 @@ def submit_task(
     task = db.get_or_404(Task, task_id)
     role = request.user["role"]
     env = environment_service.environment_for_task(task)
-    # A competitor's upload in a workspace round is the emergency path
-    in_workspace = role == "competitor" and environment_service.workspaces_on(env)
-    g.submit_origin = ORIGIN_EMERGENCY_UPLOAD if in_workspace else ORIGIN_CELLS
+    g.submit_origin = upload_origin(env, role)
     if not task.is_file_mode and UPLOAD_PATH not in submit_paths(task, env, role):
         return err("ERR_EMERGENCY_UPLOAD_DISABLED", 403)
     result = create_submission(
@@ -1226,7 +1229,7 @@ def _save_upload(field: str, directory: str, name: str) -> _SavedUpload | ErrorR
 
 
 @tasks_bp.route("/tasks/<uuid:task_id>/submit-file", methods=["POST"])
-@logs_refusals(ORIGIN_EMERGENCY_UPLOAD)
+@logs_refusals(ORIGIN_UPLOAD)
 @login_required
 @jury_access_required
 @rate_limit(max_requests=10, window_seconds=60)
@@ -1237,10 +1240,12 @@ def _save_upload(field: str, directory: str, name: str) -> _SavedUpload | ErrorR
     security=[{"cookieAuth": []}],
 )
 def submit_file(task_id: Any) -> tuple[SubmitResponse, int] | ErrorResult:
-    """Emergency path: upload submission.parquet and solution.ipynb while the admin allows it."""
+    """Upload submission.parquet and solution.ipynb: the normal path without workspaces, and
+    in a workspace round the emergency path while the admin allows it."""
     task = db.get_or_404(Task, task_id)
     user_id, role = request.user["user_id"], request.user["role"]
     env = environment_service.environment_for_task(task)
+    g.submit_origin = upload_origin(env, role)
     if task.is_file_mode and UPLOAD_PATH not in submit_paths(task, env, role):
         return err("ERR_EMERGENCY_UPLOAD_DISABLED", 403)
     blocked = _file_task_gate(task)
@@ -1274,7 +1279,7 @@ def submit_file(task_id: Any) -> tuple[SubmitResponse, int] | ErrorResult:
                     notebook_sha256=notebook.sha256,
                     directory=directory,
                 )
-                result = submit_files(task, user_id, role, files, rules, ORIGIN_EMERGENCY_UPLOAD)
+                result = submit_files(task, user_id, role, files, parsed, rules, g.submit_origin)
                 if isinstance(result, tuple):
                     return result
                 return SubmitResponse(
@@ -1305,9 +1310,9 @@ def submit_file(task_id: Any) -> tuple[SubmitResponse, int] | ErrorResult:
 def set_emergency_upload(task_id: Any, json: EmergencyUploadSchema) -> dict[str, Any] | ErrorResult:
     """Let a task of a workspace round take direct uploads during a nanoColab outage."""
     task = db.get_or_404(Task, task_id)
-    # A notebook task outside a workspace round takes uploads anyway
-    in_workspace = environment_service.workspaces_on(environment_service.environment_for_task(task))
-    if not task.is_file_mode and not in_workspace:
+    # Without workspaces every task takes uploads anyway; turning it off stays allowed
+    env = environment_service.environment_for_task(task)
+    if json.enabled and not environment_service.workspaces_on(env):
         return err("ERR_EMERGENCY_NOT_APPLICABLE", 409)
     if json.enabled and not json.reason:
         return err("ERR_REASON_REQUIRED", 400)

@@ -2,9 +2,10 @@
 """Seed a running LavBench stack with realistic data for the UI visual check.
 
 Creates one challenge with a stage, a scorable task with files, a long-running "live log"
-task, two file-mode tasks (one with Hugging Face data, one with the emergency upload on and a
-file submission through it), three competitors (a 1.0 score, a lower score, a traceback), a
-platform-failure submission, a jury member, and an empty challenge with its own competitor.
+task, two file-mode tasks (one with Hugging Face data, one with a custom evaluator and a file
+submission uploaded to it, the normal path without workspaces), three competitors (a 1.0
+score, a lower score, a traceback), a platform-failure submission, a jury member, and an
+empty challenge with its own competitor.
 A small competition with a daily limit of two runs holds a competitor who used both and a
 second competitor tied with her, for the runs-left, final-choice and tie screens.
 Notebook tasks need nanoColab, so the stack's backend must reach one; the seed also adds two
@@ -40,7 +41,7 @@ CHALLENGE_TITLE = "National AI Olympiad 2027: qualifier"
 TASK_TITLE = "Binary classification warm-up"
 LIVE_TASK_TITLE = "Live log demo"
 FILE_TASK_TITLE = "Tabular file task"
-EMERGENCY_TASK_TITLE = "Emergency upload task"
+UPLOAD_TASK_TITLE = "Uploaded file task"
 STAGE_TITLE = "Round 1"
 # The default cap (CELERY_TASK_SOFT_TIME_LIMIT minus 60 s), so the live run outlasts its scenarios
 LIVE_TIME_LIMIT_SEC = 1140
@@ -59,8 +60,9 @@ WORKSPACE_TASKS = {
     "next": "Text classification",
 }
 WORKSPACE_PRACTICE_TASK = "Practice workspace task"
-# A notebook task of the live stage with the emergency upload on
+# A notebook task and a file task of the live stage with the emergency upload on
 WORKSPACE_EMERGENCY_TASK = "Notebook outage drill"
+WORKSPACE_EMERGENCY_FILE_TASK = "Parquet fallback round"
 LIMIT_TITLE = "Limits and ties drill"
 LIMIT_TASK_TITLE = "Two-run task"
 LIMIT_RUNS_PER_DAY = 2
@@ -71,7 +73,7 @@ CROWD_SIZE = 121
 WORKSPACE_WAIT_SEC = 600
 # The multipart task request takes only these; data files stream one by one after it
 FORM_FILE_FIELDS = {"baseline_notebook", "evaluator_script"}
-# The emergency task is scored by this evaluator, so staff see the hash of a real score
+# The uploaded file task is scored by this evaluator, so staff see the hash of a real score
 EVALUATOR_METRIC = "custom_accuracy"
 EVALUATOR_SOURCE = (
     f'METRIC_NAME = "{EVALUATOR_METRIC}"\n'
@@ -389,6 +391,18 @@ def seed_workspaces(api: smoke.Api, base: str, task_files: dict) -> dict:
         60,
         task_files,
     )
+    labels = task_files["file0"][1]
+    emergency_file_task = create_file_task(
+        api,
+        wid,
+        stages["live"],
+        WORKSPACE_EMERGENCY_FILE_TASK,
+        {
+            "file0": task_files["file1"],
+            "hidden_file0": ("labels.parquet", labels),
+            "hidden_file1": ("baseline_submission.parquet", labels),
+        },
+    )
     # Published with the environment below, so its task form shows the HF data locked
     hf_live = upload_hf_zip(api, tasks["live"], hf_zip())
     practice, _ = create_competition(
@@ -421,13 +435,14 @@ def seed_workspaces(api: smoke.Api, base: str, task_files: dict) -> dict:
         code, data = api.send("PUT", f"/api/challenges/{challenge_id}", {"workspace": setting})
         if code != 200:
             raise SystemExit(f"workspace setting {key} save failed: HTTP {code} {data}")
-    code, data = api.send(
-        "PUT",
-        f"/api/tasks/{emergency_task}/emergency-upload",
-        {"enabled": True, "reason": "UI check: nanoColab outage drill"},
-    )
-    if code != 200:
-        raise SystemExit(f"workspace emergency switch failed: HTTP {code} {data}")
+    for switched in (emergency_task, emergency_file_task):
+        code, data = api.send(
+            "PUT",
+            f"/api/tasks/{switched}/emergency-upload",
+            {"enabled": True, "reason": "UI check: nanoColab outage drill"},
+        )
+        if code != 200:
+            raise SystemExit(f"workspace emergency switch failed: HTTP {code} {data}")
 
     def status(key: str):
         _, data = api.send("GET", f"/api/challenges/{wid}/environments")
@@ -462,6 +477,7 @@ def seed_workspaces(api: smoke.Api, base: str, task_files: dict) -> dict:
         "tasks": WORKSPACE_TASKS,
         "practice_task": WORKSPACE_PRACTICE_TASK,
         "emergency_task": WORKSPACE_EMERGENCY_TASK,
+        "emergency_file_task": WORKSPACE_EMERGENCY_FILE_TASK,
         "published": published,
         "launched": launched,
         "hf_task": WORKSPACE_TASKS["live"] if hf_live else None,
@@ -636,11 +652,11 @@ def main() -> None:
     }
     file_tid = create_file_task(api, cid, stage_id, FILE_TASK_TITLE, file_task_files)
     hf_seeded = upload_hf_zip(api, file_tid, hf_zip())
-    emergency_tid = create_file_task(
+    upload_tid = create_file_task(
         api,
         cid,
         stage_id,
-        EMERGENCY_TASK_TITLE,
+        UPLOAD_TASK_TITLE,
         {
             **file_task_files,
             "baseline_notebook": ("solution.ipynb", baseline),
@@ -648,14 +664,6 @@ def main() -> None:
         },
         metric=EVALUATOR_METRIC,
     )
-    code, data = api.send(
-        "PUT",
-        f"/api/tasks/{emergency_tid}/emergency-upload",
-        {"enabled": True, "reason": "UI check: nanoColab outage drill"},
-    )
-    if code != 200:
-        raise SystemExit(f"emergency switch failed: HTTP {code} {data}")
-
     comps = [
         register(api, cid, *person)
         for person in (
@@ -688,15 +696,15 @@ def main() -> None:
         print(comp["user"], ok, sub.get("status"), sub.get("public_score"), flush=True)  # noqa: T201
         sub_ids.append(sub.get("id"))
 
-    # A file submission through the emergency upload, scored like a workspace one
-    wait_for_baseline(api, emergency_tid)
+    # Without workspaces a file task takes uploads, scored like a workspace submission
+    wait_for_baseline(api, upload_tid)
     capi = login(args.base, comps[0]["user"], comps[0]["password"])
     answer = pd.DataFrame({"id": list(range(1, 11)), "label": [0, 1, 0, 1, 0, 1, 1, 0, 0, 0]})
     answer_buf = io.BytesIO()
     answer.to_parquet(answer_buf, index=False)
     code, data = capi.multipart(
         "POST",
-        f"/api/tasks/{emergency_tid}/submit-file",
+        f"/api/tasks/{upload_tid}/submit-file",
         {},
         {
             "submission": ("submission.parquet", answer_buf.getvalue()),
@@ -704,7 +712,7 @@ def main() -> None:
         },
     )
     if code != 202:
-        raise SystemExit(f"emergency upload failed: HTTP {code} {data}")
+        raise SystemExit(f"file upload failed: HTTP {code} {data}")
     file_sub_id = data["submission_id"]
     poll(
         lambda: api.send("GET", f"/api/submissions/{file_sub_id}")[1],
@@ -821,8 +829,8 @@ def main() -> None:
         "live_task_title": LIVE_TASK_TITLE,
         "file_tid": file_tid,
         "file_task_title": FILE_TASK_TITLE,
-        "emergency_tid": emergency_tid,
-        "emergency_task_title": EMERGENCY_TASK_TITLE,
+        "upload_tid": upload_tid,
+        "upload_task_title": UPLOAD_TASK_TITLE,
         "file_submission": file_sub_id,
         "hf_task_title": FILE_TASK_TITLE if hf_seeded else None,
         "stage_title": STAGE_TITLE,

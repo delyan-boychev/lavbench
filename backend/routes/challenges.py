@@ -115,7 +115,9 @@ def _save_workspace(challenge: Challenge, values: dict[str, Any]) -> dict[str, A
     """Store the setting and derive the environments; the audit summary when it changed."""
     changed = bool(values) and environment_service.save_workspace_setting(challenge, values)
     db.session.commit()
-    environment_service.apply_workspace_setting(challenge, request.user["user_id"])
+    environment_service.apply_workspace_setting(
+        challenge, request.user["user_id"], "Workspaces turned off"
+    )
     if not changed:
         return None
     keys = (
@@ -896,7 +898,9 @@ def create_stage(
         details["moved_task_ids"] = moved
     log_audit(request.user["user_id"], "create", "stage", target_id=stage.id, details=details)
     db.session.commit()
-    environment_service.apply_workspace_setting(challenge)
+    environment_service.apply_workspace_setting(
+        challenge, request.user["user_id"], f"Stage {stage.title} created"
+    )
 
     invalidate_entity_cache(challenge_id)
 
@@ -998,7 +1002,9 @@ def update_stage(
 
     log_audit(request.user["user_id"], "update", "stage", target_id=stage.id, details=details)
     db.session.commit()
-    environment_service.apply_workspace_setting(challenge, request.user["user_id"])
+    environment_service.apply_workspace_setting(
+        challenge, request.user["user_id"], f"Stage {stage.title} updated"
+    )
 
     invalidate_entity_cache(challenge_id)
 
@@ -1085,7 +1091,9 @@ def delete_stage(challenge_id: Any, stage_id: Any) -> MessageResponse | tuple[Fl
         details={"title": stage.title, "challenge_id": challenge_id},
     )
     db.session.commit()
-    environment_service.apply_workspace_setting(challenge)
+    environment_service.apply_workspace_setting(
+        challenge, request.user["user_id"], f"Stage {stage.title} deleted"
+    )
 
     invalidate_entity_cache(challenge_id)
 

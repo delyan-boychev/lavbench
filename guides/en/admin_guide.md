@@ -179,7 +179,7 @@ nanoColab builds every notebook environment, and evaluation workers run the note
 - **Evaluation mode** in the task editor offers only **File**, with "Notebook tasks need evaluation workers and nanoColab, and this platform lacks one of them, so tasks are file tasks: students submit the Parquet their notebook writes."
 - An existing notebook task shows the problem under **Task Problems** and takes no submissions.
 - A notebook submission, also to a notebook task created earlier, is refused with "Notebook tasks need nanoColab, which this platform does not use. Use file tasks." (`ERR_NOTEBOOK_MODE_UNAVAILABLE`).
-- There are no workspaces either, so students upload a file task's `submission.parquet` and `solution.ipynb` only while the task's **Allow the emergency upload (nanoColab outage)** is on ([section 11](#emergency-uploads-during-a-nanocolab-outage)).
+- There are no workspaces either, so students submit a file task by uploading its `submission.parquet` and `solution.ipynb` under **Submit Solution**. No switch is needed: the emergency upload exists only in competitions with workspaces ([section 11](#emergency-uploads-during-a-nanocolab-outage)).
 
 ### Setting Up the Competition's Environment and Compute
 
@@ -1027,13 +1027,13 @@ In a competition with workspaces, competitors submit from their workspace only: 
 3. Students then also see an upload area: `submission.parquet` and `solution.ipynb` for a file task, a notebook for a notebook task. The same checks and limits apply, and the submission is marked **Emergency upload**.
 4. When the outage is over, turn the switch off and confirm with **Stop uploads**.
 
-The switch applies to file tasks and to notebook tasks of competitions with workspaces. A notebook task in a competition without workspaces always takes uploads, so the switch is refused there ("Emergency upload does not apply to this task: it has no workspace to fall back from.", `ERR_EMERGENCY_NOT_APPLICABLE`).
+The switch exists only in competitions with workspaces, for file and notebook tasks alike. In a competition without workspaces (or on a platform without nanoColab) every task already takes uploads, so the task editor does not show the switch and turning it on is refused ("Emergency upload does not apply to this task: it has no workspace to fall back from.", `ERR_EMERGENCY_NOT_APPLICABLE`). Turning workspaces off, or moving a task to a stage without them, turns its switch off, with an audit log entry naming you and the change. A switch still on where there are no workspaces, for example after nanoColab was removed from the platform, has no effect; the task editor keeps showing it, with "This task has no workspaces now, so its students upload anyway and the switch has no effect. Turn it off.", so you can turn it off.
 
 ### Reviewing Submissions
 
 In a submission's details, administrators and the jury see:
 
-- a badge with how it arrived: **Cells** (notebook task), **Workspace** or **Emergency upload**;
+- a badge with how it arrived: **Upload** (uploaded in a competition without workspaces, or by staff), **Workspace** or **Emergency upload**;
 - for a file submission, **Submitted files**: the time, the size of `submission.parquet`, when **Run and submit** prepared the files and the SHA-256 of both files, with **Download Parquet** and **Download notebook**. The files are named after the alias while the competition is double-blind;
 - for a notebook run, **Download executed notebook** next to the submitted code: the notebook as it ran, with each cell's output, also when the run failed. It holds the student's output, so it is only downloaded, never shown in the page. Outputs that would make it larger than 5 MiB (`EXECUTED_NOTEBOOK_MAX_BYTES`) are replaced by a note, largest first;
 - **Timing**: **Execution** (the sandbox run, for notebook tasks only) and **Evaluation** (the scoring). Competitors see only the execution time; neither time affects the ranking.
@@ -1045,7 +1045,7 @@ In a submission's details, administrators and the jury see:
 | "submission.parquet of image-classification/ is not ready to submit yet. In JupyterLab, press Run and submit: image-classification, wait for Ready, then Submit again." / "solution.ipynb of image-classification/ is not ready to submit yet. In JupyterLab, press Run and submit: image-classification, wait for Ready, then Submit again." | Nothing is in `image-classification/.submission/` yet: the student has not pressed **Run and submit**, or no run has succeeded (`ERR_WORKSPACE_FILE_MISSING`, `ERR_WORKSPACE_NOTEBOOK_MISSING`). |
 | "Your prepared files changed or were not made by the Run and submit button. Press it again, then Submit." | The notebook's `lavbench_submission` record is missing or names another Parquet (`ERR_SUBMISSION_NOT_PREPARED`). Nothing is created and no attempt is used. |
 | "This folder is not a task of your competition in this workspace." | JupyterLab's Run and submit named a folder, event or workspace LavBench does not know for that student (`ERR_WORKSPACE_TASK_UNKNOWN`), for example after a task folder was renamed. The student can submit in LavBench. |
-| "solution.ipynb has no code cells to submit." | The prepared notebook of a notebook task has no code cell (`ERR_NOTEBOOK_NO_CODE`). |
+| "The notebook has no code cells to submit." | The submitted notebook has no code cell: the prepared notebook of a notebook task, or the notebook of a file submission (`ERR_NO_CODE_CELLS`). Nothing is created and no attempt is used. |
 | "Your prepared files changed since this run. Review them again, or press Run and submit again." | A newer run was prepared after the one being submitted (`ERR_WORKSPACE_NOTEBOOK_CHANGED`). Nothing is created and no attempt is used. |
 | "The workspace is not running. Open it first." | The student's workspace server is stopped (`ERR_WORKSPACE_NOT_RUNNING`); opening the workspace starts it. |
 | "The submission file cannot be scored: ..." | Wrong columns or ids; the message gives the counts. No submission is created and no attempt is used (`ERR_SUBMISSION_FILE_INVALID`). |

@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CircleHelp, X } from 'lucide-react';
 import Button from '../ui/Button';
-import Notice from '../ui/Notice';
 import { useGuide } from '../../context/GuideContext';
 import { formatClock, formatDateTime } from '../../utils/formatDate';
 import { submitPaths } from '../../utils/submitPaths';
@@ -52,8 +51,6 @@ export default function HowThisRoundWorks({ storageKey, challenge, task, myStatu
     : paths.includes('upload')
       ? 'upload'
       : null;
-  // A task that offers no way to submit says so instead of describing one
-  const noWay = Boolean(task) && where === null;
   const minutes = Math.round((myStatus?.final_selection_window_seconds ?? 0) / 60);
 
   const dismiss = () => {
@@ -123,7 +120,6 @@ export default function HowThisRoundWorks({ storageKey, challenge, task, myStatu
           <X size={16} />
         </button>
       </div>
-      {noWay && <Notice tone="warning">{t('challenge.howto.where_none')}</Notice>}
       {steps.length > 0 && (
         <div className="flex flex-col gap-1.5" data-testid="howto-steps">
           <h3 className="text-xs font-semibold text-slate-200">

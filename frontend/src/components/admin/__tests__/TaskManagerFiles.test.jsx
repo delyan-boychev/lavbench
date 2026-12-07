@@ -58,6 +58,12 @@ const fileTask = {
     { filename: 'baseline_submission.parquet', size_bytes: 100, visibility: 'hidden' },
   ],
 };
+// The server offers both paths to staff while the task's stage has workspaces
+const workspaceFileTask = {
+  ...fileTask,
+  evaluation_mode: 'file',
+  submit_paths: ['workspace', 'upload'],
+};
 
 const STAGES = [
   {
@@ -261,7 +267,7 @@ describe('TaskManager file deletions', () => {
     mockConfirm.mockResolvedValue('nanoColab is down');
     mockSetEmergency.mockResolvedValue({ ok: true, data: { emergency_upload_enabled: true } });
     const user = userEvent.setup();
-    renderEditor({ ...fileTask, evaluation_mode: 'file' }, true);
+    renderEditor(workspaceFileTask, true);
     const toggle = screen.getByLabelText('Allow the emergency upload (nanoColab outage)');
     await user.click(toggle);
 
@@ -279,7 +285,7 @@ describe('TaskManager file deletions', () => {
   it('leaves the emergency upload off when the admin cancels', async () => {
     mockConfirm.mockResolvedValue(null);
     const user = userEvent.setup();
-    renderEditor({ ...fileTask, evaluation_mode: 'file' }, true);
+    renderEditor(workspaceFileTask, true);
     await user.click(screen.getByLabelText('Allow the emergency upload (nanoColab outage)'));
     expect(mockSetEmergency).not.toHaveBeenCalled();
   });
@@ -287,7 +293,7 @@ describe('TaskManager file deletions', () => {
   it('does not turn the emergency upload on without a reason', async () => {
     mockConfirm.mockResolvedValue('   ');
     const user = userEvent.setup();
-    renderEditor({ ...fileTask, evaluation_mode: 'file' }, true);
+    renderEditor(workspaceFileTask, true);
     await user.click(screen.getByLabelText('Allow the emergency upload (nanoColab outage)'));
     expect(mockSetEmergency).not.toHaveBeenCalled();
     expect(mockShowToast).toHaveBeenCalledWith(
@@ -296,11 +302,8 @@ describe('TaskManager file deletions', () => {
     );
   });
 
-  it('offers the emergency switch only on a stored file task', async () => {
-    const user = userEvent.setup();
-    renderEditor(fileTask, true);
-    await user.click(screen.getByRole('combobox', { name: /Evaluation mode/ }));
-    await user.click(screen.getByRole('option', { name: 'File' }));
+  it('offers no emergency switch without workspaces, where every task takes uploads', () => {
+    renderEditor({ ...fileTask, evaluation_mode: 'file', submit_paths: ['upload'] }, true);
     expect(screen.queryByLabelText('Allow the emergency upload (nanoColab outage)')).toBeNull();
   });
 

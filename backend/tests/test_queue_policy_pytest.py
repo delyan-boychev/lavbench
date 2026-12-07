@@ -33,7 +33,7 @@ def _row(user, task, status="completed", **fields):
         task_id=task.id,
         status=status,
         detailed_status=fields.pop("detailed_status", status),
-        origin=fields.pop("origin", "cells"),
+        origin=fields.pop("origin", "upload"),
         **fields,
     )
     db.session.add(submission)
@@ -175,7 +175,7 @@ class TestPriorityAtDispatch:
                 task.challenge,
                 sample_competitor.id,
                 "competitor",
-                [],
+                [{"id": 0, "type": "code", "source": "print(1)"}],
                 files=files,
                 origin="workspace",
             )

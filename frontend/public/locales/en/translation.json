@@ -36,7 +36,7 @@
     "build_ready": "Built",
     "build_failed": "Build failed",
     "build_unknown": "Unknown build state",
-    "origin_cells": "Cells",
+    "origin_upload": "Upload",
     "origin_workspace": "Workspace",
     "origin_emergency_upload": "Emergency upload",
     "upload_waiting": "Waiting",
@@ -185,6 +185,7 @@
     "ERR_INVALID_REQUEST_BODY": "Request must be JSON",
     "ERR_PAYLOAD_TOO_LARGE": "Request payload too large",
     "ERR_INVALID_SELECTED_CELLS": "Each selected cell must be an object with id, type, and source.",
+    "ERR_NO_CODE_CELLS": "The notebook has no code cells to submit.",
     "ERR_INVALID_STAGE_ID": "Invalid stage_id for this challenge.",
     "ERR_INVALID_STATUS": "Invalid status value.",
     "ERR_INVALID_UPLOAD_FORMAT": "Only ZIP files uploaded as multipart/form-data are supported.",
@@ -321,7 +322,6 @@
     "ERR_TASK_SCORING_LOCKED": "Scoring cannot change after competitors have submitted. {{reason}}",
     "ERR_WORKSPACE_NOTEBOOK_CHANGED": "Your prepared files changed since this run. Review them again, or press Run and submit again.",
     "ERR_WORKSPACE_TASK_UNKNOWN": "This folder is not a task of your competition in this workspace.",
-    "ERR_NOTEBOOK_NO_CODE": "solution.ipynb has no code cells to submit.",
     "ERR_NANOCOLAB_SIGNATURE_INVALID": "The request is not signed by nanoColab, or too old.",
     "ERR_SUBMISSION_NOT_PREPARED": "Your prepared files changed or were not made by the Run and submit button. Press it again, then Submit.",
     "ERR_EMERGENCY_NOT_APPLICABLE": "Emergency upload does not apply to this task: it has no workspace to fall back from."
@@ -553,14 +553,14 @@
     "load_workspace_failed": "The notebook could not be read from your workspace.",
     "file_submit": {
       "explain": "Normally Run and submit: {{folder}} in JupyterLab submits for you. If JupyterLab says Prepared. Submit in LavBench, Submit here takes the {{notebook}} and {{file}} it last prepared.",
+      "upload_explain": "Upload {{file}} and {{notebook}} from your {{folder}}/ folder. Run your notebook first so that it saves {{file}}; only {{file}} is scored, and the code cells of {{notebook}} are kept with it.",
       "submit": "Submit from workspace",
       "reading": "Reading your workspace...",
       "retry_in": "Try again in {{count}} seconds.",
       "retry_in_one": "Try again in {{count}} second.",
       "retry_in_other": "Try again in {{count}} seconds.",
       "emergency_notice": "Workspaces are unavailable, so the organisers allow an emergency upload: choose your submission.parquet and solution.ipynb, then upload them.",
-      "upload": "Upload and submit",
-      "no_workspaces": "Workspaces are off for this competition, so there is no workspace to submit from."
+      "upload": "Upload and submit"
     },
     "hf": {
       "title": "Hugging Face data",
@@ -623,7 +623,6 @@
       "where_file_workspace": "Run your notebook in your workspace, then submit the submission.parquet it wrote and solution.ipynb from the task folder.",
       "where_file_upload": "Upload the submission.parquet your notebook wrote, together with solution.ipynb.",
       "where_file_workspace_and_upload": "Submit submission.parquet and solution.ipynb from your workspace; the organisers also allow an emergency upload.",
-      "where_none": "This task offers no way to submit right now. Ask the organisers.",
       "failed": "Failed and stopped runs count toward your limits; runs the platform fails do not.",
       "counted": "Your final submission counts; without one, your best public score counts. You can choose it until {{count}} minutes after {{time}}, when the grace period ends, or after your last run finishes, whichever is later.",
       "counted_one": "Your final submission counts; without one, your best public score counts. You can choose it until {{count}} minute after {{time}}, when the grace period ends, or after your last run finishes, whichever is later.",
@@ -1118,6 +1117,7 @@
       "emergency": {
         "label": "Allow the emergency upload (nanoColab outage)",
         "hint": "Applied at once. While on, competitors can upload their solution instead of submitting from the workspace: submission.parquet and solution.ipynb for a file task, the notebook for a notebook task.",
+        "no_effect": "This task has no workspaces now, so its students upload anyway and the switch has no effect. Turn it off.",
         "on_title": "Allow the emergency upload?",
         "on_message": "Competitors of this task can then upload their solution by hand. Use it only while workspaces are unavailable. Give a reason for the audit log.",
         "on_confirm": "Allow uploads",

@@ -32,7 +32,7 @@ def _run(user, task, *, public=None, private=None, ms=None, created=None, final=
         task_id=task.id,
         status=kw.pop("status", "completed"),
         detailed_status="completed",
-        origin="cells",
+        origin="upload",
         public_score=public,
         private_score=private,
         execution_time_ms=ms,

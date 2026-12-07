@@ -262,6 +262,114 @@ def test_new_stages_inherit_the_setting_and_follow_its_edits(
     assert not any(env.enabled for env in Environment.query.all())
 
 
+def test_turning_workspaces_off_clears_every_emergency_switch(
+    client,
+    fake,
+    queued,
+    db_session,
+    sample_challenge,
+    stage,
+    task,
+    tokens,
+    auth_headers,
+    sample_admin,
+):
+    admin = auth_headers(tokens.admin)
+    assert _set_workspace(client, admin, sample_challenge).status_code == 200
+    switch = f"/api/tasks/{task.id}/emergency-upload"
+    on = client.put(switch, json={"enabled": True, "reason": "Outage"}, headers=admin)
+    assert on.status_code == 200, on.get_json()
+    assert _set_workspace(client, admin, sample_challenge, enabled=False).status_code == 200
+    db_session.expire_all()
+    # Otherwise the next workspace round would take uploads with no fresh reason
+    assert db_session.get(Task, task.id).emergency_upload_enabled is False
+    cleared = AuditLog.query.filter_by(action_type="emergency_upload", target_id=task.id)
+    assert [(entry.reason, entry.admin_id) for entry in cleared.order_by(AuditLog.id)] == [
+        ("Outage", sample_admin.id),
+        ("Workspaces turned off", sample_admin.id),
+    ]
+    assert _set_workspace(client, admin, sample_challenge).status_code == 200
+    db_session.expire_all()
+    assert db_session.get(Task, task.id).emergency_upload_enabled is False
+
+
+def test_a_stage_change_that_clears_a_switch_names_its_admin_and_cause(
+    client,
+    fake,
+    queued,
+    db_session,
+    sample_challenge,
+    stage,
+    task,
+    tokens,
+    auth_headers,
+    sample_admin,
+):
+    admin = auth_headers(tokens.admin)
+    assert _set_workspace(client, admin, sample_challenge, enabled=False).status_code == 200
+    # A switch left on in a stage without workspaces, cleared by the next derivation
+    later = Stage(
+        title="Round 2",
+        challenge_id=sample_challenge.id,
+        stage_number=2,
+        start_time=utcnow() + timedelta(days=1),
+        end_time=utcnow() + timedelta(days=2),
+    )
+    db_session.add(later)
+    db_session.commit()
+    db_session.get(Task, task.id).emergency_upload_enabled = True
+    db_session.commit()
+    deleted = client.delete(
+        f"/api/challenges/{sample_challenge.id}/stages/{later.id}", headers=admin
+    )
+    assert deleted.status_code == 200, deleted.get_json()
+    db_session.expire_all()
+    assert db_session.get(Task, task.id).emergency_upload_enabled is False
+    entry = AuditLog.query.filter_by(action_type="emergency_upload", target_id=task.id).one()
+    assert (entry.admin_id, entry.reason) == (sample_admin.id, "Stage Round 2 deleted")
+
+
+def test_moving_a_task_to_a_stage_without_workspaces_clears_its_switch(
+    client,
+    fake,
+    queued,
+    db_session,
+    sample_challenge,
+    stage,
+    task,
+    tokens,
+    auth_headers,
+    sample_admin,
+):
+    admin = auth_headers(tokens.admin)
+    assert _set_workspace(client, admin, sample_challenge).status_code == 200
+    switch = f"/api/tasks/{task.id}/emergency-upload"
+    on = client.put(switch, json={"enabled": True, "reason": "Outage"}, headers=admin)
+    assert on.status_code == 200, on.get_json()
+    # A stage with no environment row has no workspaces
+    second = Stage(
+        title="Round 2",
+        challenge_id=sample_challenge.id,
+        stage_number=2,
+        start_time=stage.end_time,
+        end_time=stage.end_time + timedelta(minutes=30),
+    )
+    db_session.add(second)
+    db_session.commit()
+    moved = _edit_task(client, admin, task, stage_id=str(second.id))
+    assert moved.status_code == 200, moved.get_json()
+    assert moved.get_json()["emergency_upload_enabled"] is False
+    entry = (
+        AuditLog.query.filter_by(action_type="emergency_upload", target_id=task.id)
+        .order_by(AuditLog.id.desc())
+        .first()
+    )
+    assert (entry.admin_id, entry.reason) == (
+        sample_admin.id,
+        "Task moved to a stage without workspaces",
+    )
+
+
 def test_published_stages_keep_their_settings_while_others_follow(
     client, fake, queued, db_session, sample_challenge, stage, task, tokens, auth_headers
 ):

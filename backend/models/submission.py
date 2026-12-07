@@ -19,11 +19,12 @@ logger = logging.getLogger(__name__)
 
 SUBMISSION_FILES_DIR = "submission_files"
 # How a submission arrived; every caller of create_submission states one
-ORIGIN_CELLS = "cells"
 ORIGIN_WORKSPACE = "workspace"
+# The normal upload; in a workspace round an upload is the emergency path
+ORIGIN_UPLOAD = "upload"
 ORIGIN_EMERGENCY_UPLOAD = "emergency_upload"
 ORIGIN_BASELINE = "baseline"
-ORIGINS = frozenset({ORIGIN_CELLS, ORIGIN_WORKSPACE, ORIGIN_EMERGENCY_UPLOAD, ORIGIN_BASELINE})
+ORIGINS = frozenset({ORIGIN_UPLOAD, ORIGIN_WORKSPACE, ORIGIN_EMERGENCY_UPLOAD, ORIGIN_BASELINE})
 
 
 def submission_files_dir(submission_id: Any) -> str:
@@ -133,16 +134,6 @@ class Submission(db.Model):  # type: ignore[misc, name-defined]
             return cached
         if self.code_storage_path and os.path.exists(self.code_storage_path):
             try:
-                size = os.path.getsize(self.code_storage_path)
-                from config import Config
-
-                if size > Config.MAX_CODE_CELLS_CHARS:
-                    logger.warning(
-                        "Reading large code_cells file for submission %s: %d bytes (limit: %d)",
-                        self.id,
-                        size,
-                        Config.MAX_CODE_CELLS_CHARS,
-                    )
                 with open(self.code_storage_path, encoding="utf-8") as f:
                     self._cached_code_cells = f.read()
                     return self._cached_code_cells
@@ -152,32 +143,23 @@ class Submission(db.Model):  # type: ignore[misc, name-defined]
 
     @code_cells.setter
     def code_cells(self, value: str) -> None:
-        from config import Config
+        # Bounded where it comes in: the cell limits for a notebook task, the file size for a file
+        # A failed write raises, so the caller never commits a row without its code
+        from flask import current_app
 
-        encoded_size = len(value.encode("utf-8"))
-        if encoded_size > Config.MAX_CODE_CELLS_CHARS:
-            msg = (
-                f"Submission code is {encoded_size} bytes; maximum is {Config.MAX_CODE_CELLS_CHARS}"
-            )
-            raise ValueError(msg)
+        if current_app:
+            upload_folder = current_app.config.get("UPLOAD_FOLDER")
+        else:
+            upload_folder = Config.UPLOAD_FOLDER
+
+        submissions_dir = os.path.join(upload_folder, "submissions")  # type: ignore[arg-type]
+        os.makedirs(submissions_dir, exist_ok=True)
+        if not self.code_storage_path:
+            filename = f"submission_{uuid.uuid4().hex}.json"
+            self.code_storage_path = os.path.join(submissions_dir, filename)
+        with open(self.code_storage_path, "w", encoding="utf-8") as f:
+            f.write(value)
         self._cached_code_cells = value
-        try:
-            from flask import current_app
-
-            if current_app:
-                upload_folder = current_app.config.get("UPLOAD_FOLDER")
-            else:
-                upload_folder = Config.UPLOAD_FOLDER
-
-            submissions_dir = os.path.join(upload_folder, "submissions")  # type: ignore[arg-type]
-            os.makedirs(submissions_dir, exist_ok=True)
-            if not self.code_storage_path:
-                filename = f"submission_{uuid.uuid4().hex}.json"
-                self.code_storage_path = os.path.join(submissions_dir, filename)
-            with open(self.code_storage_path, "w", encoding="utf-8") as f:
-                f.write(value)
-        except Exception:
-            logger.exception("Error saving code_cells to file")
 
     @property
     def logs(self) -> str:
@@ -323,12 +305,15 @@ class Submission(db.Model):  # type: ignore[misc, name-defined]
         return res
 
 
+def remove_stored_files(submission: Submission) -> None:
+    """Delete everything the submission keeps on disk: its code, its log and its files."""
+    for path in (submission.code_storage_path, submission.log_storage_path):
+        if path:
+            with contextlib.suppress(OSError):
+                os.remove(path)
+    remove_submission_files(submission.id)
+
+
 @db.event.listens_for(Submission, "after_delete")  # type: ignore[untyped-decorator]
 def _delete_submission_files(mapper: Any, connection: Any, target: Submission) -> None:
-    if target.code_storage_path and os.path.exists(target.code_storage_path):
-        with contextlib.suppress(OSError):
-            os.remove(target.code_storage_path)
-    if target.log_storage_path and os.path.exists(target.log_storage_path):
-        with contextlib.suppress(OSError):
-            os.remove(target.log_storage_path)
-    remove_submission_files(target.id)
+    remove_stored_files(target)

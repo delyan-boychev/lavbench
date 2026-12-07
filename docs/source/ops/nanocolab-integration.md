@@ -204,8 +204,8 @@ LavBench enforces nanoColab's limits before calling, so these never reach nanoCo
 
 The fallback does not depend on nanoColab:
 - Admins extend the stage (or the competition without stages) by the length of the outage, before `ends_at`, with **Extend** in its form or in **Workspaces**.
-- For a file task, an admin can turn on the emergency upload switch (`PUT /api/tasks/<id>/emergency-upload`). It is off by default, needs a reason and is audited. Students then upload `submission.parquet` and `solution.ipynb` in LavBench, with the same checks and the same 20 MiB cap.
-- Notebook tasks keep LavBench's notebook upload, and the public files stay downloadable from LavBench. Notebook runs need only the built images in the registry, not nanoColab's API; an environment changed during the outage cannot be built until nanoColab is back.
+- An admin can turn on a task's emergency upload switch (`PUT /api/tasks/<id>/emergency-upload`). It is off by default, needs a reason, is audited and exists only for tasks whose stage (or competition) has workspaces; without them every task already takes uploads. Students then upload in LavBench: `submission.parquet` and `solution.ipynb` for a file task, with the same checks and the same 20 MiB cap, or the notebook for a notebook task.
+- The public files stay downloadable from LavBench. Notebook runs need only the built images in the registry, not nanoColab's API; an environment changed during the outage cannot be built until nanoColab is back.
 
 No nanoColab accounts are kept on standby.
 

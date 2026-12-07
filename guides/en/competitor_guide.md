@@ -79,7 +79,7 @@ On your first visit to each stage, the **How this stage works** panel opens abov
 - how many runs you have per task per day, and when the next day's runs start;
 - the task's own limit over a period of hours, if it has one;
 - how many of your runs can wait or run at the same time;
-- where you submit from (your workspace, an upload, or both) and what you send: code cells in a notebook task, `submission.parquet` with `solution.ipynb` in a file task. If a task says "This task offers no way to submit right now. Ask the organisers.", neither is open for it at the moment: ask the organisers;
+- where you submit from (your workspace, an upload, or both) and what you send: code cells in a notebook task, `submission.parquet` with `solution.ipynb` in a file task;
 - which runs count toward your limits, which submission counts for your result, and how ties are ranked;
 - when results appear.
 
@@ -442,6 +442,16 @@ In a file task your notebook runs in your workspace, not on LavBench. You submit
 3. Only if JupyterLab says "Prepared. Submit in LavBench": back on the LavBench tab, click **Submit from workspace** under **Submit Solution**. LavBench reads both files from your workspace; this takes a few seconds ("Reading your workspace...").
 4. The **Submissions** page opens on your new submission. **Submitted files** is your receipt: the time, the size of `submission.parquet` and when **Run and submit** prepared the files. Below it, **Submitted Code** lists the prepared notebook's code cells; open a cell to see its saved output. The status moves from **Queued** to **Completed** with a score.
 
+Only `submission.parquet` is scored. LavBench also keeps your whole `solution.ipynb` and its code cells with it, so the jury can read the code that made your file and run it again. Keep that code in `solution.ipynb`: a notebook without code cells is refused.
+
+### Competitions Without Workspaces
+
+When a competition has no workspaces, the task page has no **Submit from workspace** button: you submit a file task by uploading both files.
+
+1. Run your notebook so that it saves `submission.parquet`.
+2. Under **Submit Solution**, choose your `submission.parquet` and your `solution.ipynb` in the two upload areas (or drag them there).
+3. Click **Upload and submit**. The same checks and limits apply as from a workspace, and the **Submissions** page opens on your new submission.
+
 ### When Submit Does Not Work
 
 The reason appears next to the button. Nothing is submitted and no attempt is used.
@@ -455,6 +465,7 @@ The reason appears next to the button. Nothing is submitted and no attempt is us
 | "The submission file cannot be scored: ..." | The columns or ids do not match the task; the message says how many ids are missing or unexpected. Fix the file and submit again. |
 | "You already submitted this exact file for this task." | Change your solution first; the same file is not scored twice. |
 | "The file exceeds the 20 MB limit." | Write a smaller file, for example without extra columns. |
+| "The notebook has no code cells to submit." | Put the code that writes `submission.parquet` in `solution.ipynb`, save it and submit again. |
 | "Your workspace files cannot be read right now. Please try again shortly." | The button is disabled with a countdown ("Try again in N seconds."); press it again when it ends. |
 | "The file could not be checked because of a platform problem. Please try again shortly." | Not your file's fault. Wait for the countdown, then press the button again; tell an organiser if it keeps failing. |
 | "The workspace service is unavailable. Please try again shortly." | Try again after the countdown; tell an organiser if it keeps failing. |

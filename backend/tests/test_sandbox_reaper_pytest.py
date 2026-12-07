@@ -217,7 +217,7 @@ def test_a_killed_run_holds_its_slot_until_its_sandbox_is_gone(
                 status="failed",
                 detailed_status="killed",
                 celery_task_id=attempt,
-                origin="cells",
+                origin="upload",
             )
         )
     db_session.commit()

@@ -38,7 +38,7 @@ from services.submission_status import INFRA_FAILURE
 from utils.cache_utils import LockUnavailableError, renewing_lock
 from utils.dates import iso_z, utcnow
 from utils.error_utils import ErrorResult, err, service_busy
-from utils.ipynb import notebook_cells, preview_cells
+from utils.ipynb import notebook_cells
 
 
 @dataclass(frozen=True)
@@ -120,10 +120,9 @@ def _submit_notebook_task(
     if not isinstance(loaded, WorkspaceNotebook):
         return loaded
     chosen = [cell for cell in notebook_cells(loaded.notebook) if cell["type"] == "code"]
-    if not chosen:
-        return err("ERR_NOTEBOOK_NO_CODE", 422)
     try:
-        cells = SelectedCellsSchema(selected_cells=chosen).selected_cells
+        # None at all is create_submission's refusal, the same on every path
+        cells = SelectedCellsSchema(selected_cells=chosen).selected_cells if chosen else []
     except ValidationError as exc:
         # Too many cells or characters: the limit in words JupyterLab can show as they are
         problem = schema_error(exc)
@@ -183,10 +182,11 @@ def _submit_file_task(
                 "notebook_modified_at": notebook.modified_at,
                 "prepared_at": prepared.prepared_at,
             },
-            cells=preview_cells(parsed),
             directory=directory,
         )
-        result = submit_files(task, user_id, role, files, rules, ORIGIN_WORKSPACE, prepared.run_id)
+        result = submit_files(
+            task, user_id, role, files, parsed, rules, ORIGIN_WORKSPACE, prepared.run_id
+        )
         return result if isinstance(result, tuple) else Submitted(result, replayed=False)
     finally:
         shutil.rmtree(directory, ignore_errors=True)

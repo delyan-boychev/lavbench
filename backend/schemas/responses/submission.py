@@ -21,7 +21,7 @@ class SubmissionResponse(BaseModel):
     origin: str | None = Field(
         default=None,
         description=(
-            "How the submission arrived: cells, workspace, emergency_upload or baseline; "
+            "How the submission arrived: upload, workspace, emergency_upload or baseline; "
             "null on rows created before origins were recorded."
         ),
     )

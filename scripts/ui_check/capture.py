@@ -252,7 +252,7 @@ def file_task_scenarios() -> list[tuple]:
     if "file_task_title" not in s:
         note_once("seed.json predates file tasks: re-seed to capture the file-task scenarios")
         return []
-    ft, et, alias = s["file_task_title"], s["emergency_task_title"], s["aliases"][0]
+    ft, ut, alias = s["file_task_title"], s["upload_task_title"], s["aliases"][0]
     add_file_task = [
         MGMT,
         ("button", "admin.add_task"),
@@ -276,20 +276,12 @@ def file_task_scenarios() -> list[tuple]:
             [*edit_file_task, ("button", "admin.tasks.tabs.files")],
             {},
         ),
-        # Turning the outage switch on asks for a reason first; the dialog is left open
-        (
-            "admin",
-            "task-emergency-confirm",
-            "/admin",
-            [*edit_file_task, ("text_key", "admin.tasks.emergency.label")],
-            DIALOG,
-        ),
         # A competitor submitted to this task, so the form shows its mode locked up front
         (
             "admin",
             "task-mode-locked",
             "/admin",
-            [MGMT, ("button_in", et, "admin.edit_config")],
+            [MGMT, ("button_in", ut, "admin.edit_config")],
             {},
         ),
         # labels.parquet with a repeated id fails in its upload-list row; the stored labels stay
@@ -314,6 +306,7 @@ def file_task_scenarios() -> list[tuple]:
             [*edit_file_task, ("button", "admin.tasks.tabs.files")],
             {},
         ),
+        # Without workspaces the card offers the upload alone, with no emergency notice
         ("competitor", "file-task-card", C, [("text", ft)], FILE_SUBMIT),
         (
             "competitor",
@@ -322,12 +315,11 @@ def file_task_scenarios() -> list[tuple]:
             [("api_edit", MY_STATUS, "period_blocked"), ("text", ft)],
             FILE_SUBMIT,
         ),
-        ("competitor", "file-task-emergency-upload", C, [("text", et)], FILE_SUBMIT),
         (
             "competitor",
             "submission-file-receipt",
             f"{C}/submissions",
-            [("text", et), ("sub", s["file_submission"])],
+            [("text", ut), ("sub", s["file_submission"])],
             {},
         ),
         (
@@ -659,6 +651,14 @@ def workspace_scenarios() -> list[tuple]:
             [("text", w["emergency_task"])],
             NOTEBOOK_SUBMIT,
         ),
+        # A file task in a workspace round: Submit from the workspace, plus the allowed upload
+        (
+            "ws_competitor",
+            "file-emergency-upload",
+            wc,
+            [("text", w["emergency_file_task"])],
+            FILE_SUBMIT,
+        ),
         # Notebook tasks get the outage switch in workspace competitions
         (
             "admin",
@@ -701,7 +701,7 @@ def scoring_scenarios() -> list[tuple]:
                 {},
             )
         )
-        # The seed scores the emergency upload with a custom evaluator
+        # The seed scores the uploaded file task with a custom evaluator
         hashes = [("text", SEED["aliases"][0]), ("sub", SEED["file_submission"])]
         integrity = {"element": "[data-testid=submission-integrity]"}
         out += [

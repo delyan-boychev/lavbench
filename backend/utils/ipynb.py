@@ -102,8 +102,6 @@ def output_text(cell: dict[str, Any]) -> str:
     """The text of a code cell's saved outputs (streams, plain results and errors), shortened."""
     parts = []
     for output in cell.get("outputs") or []:
-        if not isinstance(output, dict):
-            continue
         if output.get("output_type") == "stream":
             parts.append(_text(output.get("text")))
         elif output.get("output_type") == "error":
