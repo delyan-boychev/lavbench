@@ -241,14 +241,18 @@ class TestChallengeLeaderboardGetEndpoint:
         leaderboard = res.get_json()["items"]
 
         other_item = next(
-            item for item in leaderboard if item["user"]["id"] == self.other_competitor.id
+            item
+            for item in leaderboard
+            if item["user"]["alias_id"] == self.other_competitor.alias_id
         )
         assert other_item["user"].get("name") is None
         assert other_item["user"]["alias_id"] == "Beta-Comp"
 
         # The bytes are shared by every competitor, so the own row is not named either;
         # the client takes the own name from /auth/me
-        self_item = next(item for item in leaderboard if item["user"]["id"] == self.competitor.id)
+        self_item = next(
+            item for item in leaderboard if item["user"]["alias_id"] == self.competitor.alias_id
+        )
         assert self_item["user"].get("name") is None
 
     @patch("services.leaderboard_service.build_and_cache_leaderboard")
@@ -356,12 +360,12 @@ class TestChallengeLeaderboardGetEndpoint:
         # Since they are ranked on public score (higher is better),
         # Beta-Comp (0.80) should be rank 1, Alpha-Comp (0.50) should be rank 2.
 
-        assert leaderboard[0]["user"]["id"] == str(self.other_competitor.id)
+        assert leaderboard[0]["user"]["alias_id"] == self.other_competitor.alias_id
         assert leaderboard[0]["rank"] == 1
         assert leaderboard[0]["private_score"] is None
         assert leaderboard[0]["total_points"] == 0
 
-        assert leaderboard[1]["user"]["id"] == str(self.competitor.id)
+        assert leaderboard[1]["user"]["alias_id"] == self.competitor.alias_id
         assert leaderboard[1]["rank"] == 2
         assert leaderboard[1]["private_score"] is None
         assert leaderboard[1]["total_points"] == 0

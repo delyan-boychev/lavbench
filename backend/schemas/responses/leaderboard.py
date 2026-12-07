@@ -28,7 +28,6 @@ class StaffLeaderboardTaskScore(LeaderboardTaskScore):
 class LeaderboardUser(BaseModel):
     """The part of a competitor's record every leaderboard viewer may get."""
 
-    id: UUID | None = Field(None, description="Null in the jury's alias views")
     alias_id: str | None = None
     is_anonymous: bool = False
     name: str | None = None
@@ -39,6 +38,7 @@ class LeaderboardUser(BaseModel):
 
 
 class StaffLeaderboardUser(LeaderboardUser):
+    id: UUID | None = Field(None, description="Null in the jury's alias views")
     username: str | None = None
     email: str | None = None
     middle_name: str | None = None

@@ -4989,12 +4989,6 @@ export interface components {
              */
             alias_id: string | null;
             /**
-             * Id
-             * @description Null in the jury's alias views
-             * @default null
-             */
-            id: string | null;
-            /**
              * Is Anonymous
              * @default false
              */
@@ -15568,6 +15562,15 @@ export interface operations {
             };
             /** @description Unprocessable Content */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Insufficient Storage */
+            507: {
                 headers: {
                     [name: string]: unknown;
                 };

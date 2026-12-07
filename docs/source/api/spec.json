@@ -7288,20 +7288,6 @@
             "default": null,
             "title": "Alias Id"
           },
-          "id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Null in the jury's alias views",
-            "title": "Id"
-          },
           "is_anonymous": {
             "default": false,
             "title": "Is Anonymous",
@@ -26585,6 +26571,16 @@
               }
             },
             "description": "Unprocessable Content"
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Insufficient Storage"
           }
         },
         "summary": "Take the Parquet a notebook run produced, keep it and queue its score job.",

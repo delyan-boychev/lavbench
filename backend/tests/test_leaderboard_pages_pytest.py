@@ -211,7 +211,9 @@ def test_competitor_gets_their_own_row_from_another_page(client, board):
     body = _page(client, board, "G", per_page=2)
 
     own = body["own_row"]
-    assert own["entry"]["user"]["id"] == str(board["users"]["G"].id)
+    assert own["entry"]["user"]["alias_id"] == board["users"]["G"].alias_id
+    # Competitors never get user ids, which would order the rows by registration
+    assert "id" not in own["entry"]["user"]
     assert (own["rank"], own["page"]) == (6, 4)
     assert "G" not in _aliases(body)
 
@@ -242,7 +244,7 @@ def test_a_competitor_registered_after_a_build_gets_their_own_row_at_once(client
     body = _page(client, board, "late", per_page=2)
 
     assert body["total"] == 8
-    assert body["own_row"]["entry"]["user"]["id"] == user_id
+    assert body["own_row"]["entry"]["user"]["alias_id"] == res.get_json()["user"]["alias_id"]
     assert (body["own_row"]["rank"], body["own_row"]["page"]) == (None, 4)
 
 
