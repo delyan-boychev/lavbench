@@ -33,7 +33,7 @@ After too many failed attempts, the login is locked for a while. The page says *
 
 A login lasts 24 hours. Ten minutes before it ends, a notice under the header says when your session ends; two minutes before, the notice turns red. When it ends, LavBench opens the login page with **Your session ended; log in again.** Log out and back in before an important deadline so the session does not end in the middle of it. Your workspace and its files are not affected.
 
-When you press **Log out** on a computer where you opened your workspace, LavBench also signs you out of the workspace, so the next person at a shared computer cannot open it. The browser then shows the workspace sign-out page; your files are kept. On a shared computer, also close the browser when you leave.
+When you press **Log out** on a computer where you opened your workspace, LavBench also signs you out of the workspace, so the next person at a shared computer cannot open it. The browser then shows a workspace page that asks you to open JupyterLab from your competition page; your files are kept. On a shared computer, also close the browser when you leave.
 
 ### The Competition Bar
 
