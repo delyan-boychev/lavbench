@@ -135,8 +135,8 @@ class ArchiveResponse(BaseModel):
 class ParseNotebookResponse(BaseModel):
     filename: str
     cells: list[CellResponse]
-    notebook_sha256: str | None = Field(
-        None, description="Workspace notebooks: send it back to submit the reviewed version"
+    run_id: str | None = Field(
+        None, description="Workspace notebooks: send it back to submit the reviewed run"
     )
     prepared_at: str | None = Field(
         None, description="Workspace notebooks: when the Run and submit button prepared it"
@@ -152,6 +152,11 @@ class SubmitResponse(BaseModel):
     message: str
     submission_id: UUID
     status: str = "queued"
+    runs_left: int | None = Field(
+        None, description="Workspace submits by a competitor: runs left under the tighter limit"
+    )
+    runs_limit: int | None = None
+    resets_at: str | None = None
 
     model_config = RESPONSE_CONFIG
 

@@ -11,7 +11,7 @@ import { useApp } from '../../context/AppContext';
 import { useApiErrorText } from '../../hooks/useApiError';
 import { useRetryAfter } from '../../hooks/useRetryAfter';
 import { useSubmitted } from '../../hooks/useSubmitted';
-import { submitPaths } from '../../utils/submitPaths';
+import { submitPaths, submittedToastKey } from '../../utils/submitPaths';
 import RunsLeft from './RunsLeft';
 
 const SUBMISSION_FILE = 'submission.parquet';
@@ -77,7 +77,7 @@ export default function FileSubmit({ task, challenge, taskRow = null }) {
 
   const onSuccess = (res) => {
     setError('');
-    showToast(t('challenge.submission_queued'));
+    showToast(t(submittedToastKey(res)));
     onSubmitted(res.data?.submission_id);
   };
   const onError = (err) => {

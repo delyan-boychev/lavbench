@@ -348,6 +348,8 @@ class Config:
     # nanoColab /v1; an unset URL disables the integration
     NANOCOLAB_API_URL = os.environ.get("NANOCOLAB_API_URL", "").rstrip("/")
     NANOCOLAB_API_KEY_FILE = os.environ.get("NANOCOLAB_API_KEY_FILE", "")
+    # One or two whsec_ secrets nanoColab signs JupyterLab submits with; unset turns them off
+    NANOCOLAB_WEBHOOK_SECRET_FILE = os.environ.get("NANOCOLAB_WEBHOOK_SECRET_FILE", "")
     # One call's total deadline, every retry included
     NANOCOLAB_TIMEOUT_SECONDS = float(os.environ.get("NANOCOLAB_TIMEOUT_SECONDS", 10))
     NANOCOLAB_MAX_ATTEMPTS = int(os.environ.get("NANOCOLAB_MAX_ATTEMPTS", 3))

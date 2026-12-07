@@ -19,7 +19,7 @@ import { useMyStatusQuery, taskStatus } from '../../hooks/useMyStatusQuery';
 import { requireOk } from '../../services/apiResult';
 import { formatDateTime } from '../../utils/formatDate';
 import { notebookModeOn } from '../../utils/notebookMode';
-import { submitPaths } from '../../utils/submitPaths';
+import { submitPaths, submittedToastKey } from '../../utils/submitPaths';
 
 // Large notebooks start collapsed so uploading does not syntax-highlight every cell at once
 const COLLAPSE_THRESHOLD = 20;
@@ -86,7 +86,7 @@ export default function NotebookSubmit({ task, challenge }) {
       cells,
       source,
       filename: data.filename,
-      sha256: data.notebook_sha256,
+      runId: data.run_id,
       preparedAt: data.prepared_at,
     });
     setSelectedIds(new Set(codeCellIds(cells)));
@@ -107,15 +107,13 @@ export default function NotebookSubmit({ task, challenge }) {
   const submitMutation = useMutation({
     mutationFn: async () => {
       if (notebook.source === 'workspace') {
-        return requireOk(
-          await TaskService.submitWorkspace(task.id, { notebook_sha256: notebook.sha256 }),
-        );
+        return requireOk(await TaskService.submitWorkspace(task.id, { run_id: notebook.runId }));
       }
       const selected = notebook.cells.filter((c) => selectedIds.has(c.id));
       return requireOk(await TaskService.submit(task.id, selected));
     },
     onSuccess: (res) => {
-      showToast(t('challenge.submission_queued'));
+      showToast(t(submittedToastKey(res)));
       onSubmitted(res.data?.submission_id);
     },
     onError: (err) => showError(err, 'challenge.submission_failed'),

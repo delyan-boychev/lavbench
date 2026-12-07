@@ -1,10 +1,15 @@
-"""Request parsing helpers for route handlers."""
+"""Request helpers for route handlers: transactions around request bodies and refusal logs."""
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from functools import wraps
 from typing import Any, cast
+
+from flask import Response, g, make_response, request
+
+logger = logging.getLogger(__name__)
 
 
 def end_db_transaction() -> None:
@@ -31,3 +36,29 @@ def release_db_before_body[T: Callable[..., Any]](f: T) -> T:
         return f(*args, **kwargs)
 
     return cast(T, wrapper)
+
+
+def logs_refusals(origin: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    """Log every refused submit with its code, so support can tell a student what happened."""
+
+    def decorate(view: Callable[..., Any]) -> Callable[..., Any]:
+        @wraps(view)
+        def wrapper(*args: Any, **kwargs: Any) -> Response:
+            response = make_response(view(*args, **kwargs))
+            if response.status_code >= 400:
+                body = response.get_json(silent=True) or {}
+                user = getattr(request, "user", None) or {}
+                logger.info(
+                    "Submit refused: %s (%s), reason %s, user %s, task %s, origin %s",
+                    body.get("code"),
+                    response.status_code,
+                    body.get("reason"),
+                    user.get("user_id"),
+                    kwargs.get("task_id") or g.get("submit_task_id"),
+                    g.get("submit_origin", origin),
+                )
+            return response
+
+        return wrapper
+
+    return decorate

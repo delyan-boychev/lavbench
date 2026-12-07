@@ -242,8 +242,11 @@ DEFAULT_ERROR_MESSAGES = {
         "this task takes uploads anyway."
     ),
     "ERR_WORKSPACE_NOTEBOOK_CHANGED": (
-        "solution.ipynb changed since you reviewed it; load it again."
+        "Your prepared files changed since this run. Review them again, "
+        "or press Run and submit again."
     ),
+    "ERR_WORKSPACE_TASK_UNKNOWN": "This folder is not a task of your competition.",
+    "ERR_NANOCOLAB_SIGNATURE_INVALID": "The request is not signed by nanoColab, or too old.",
     "ERR_SUBMISSION_NOT_PREPARED": (
         "Your prepared files changed or were not made by the Run and submit button. "
         "Press it again, then Submit."

@@ -1,10 +1,12 @@
-"""Tests for file-mode tasks: workspace and emergency submissions, checks, quotas and downloads."""
+"""Tests for workspace and emergency submissions, JupyterLab's signed submit, checks and quotas."""
 
 import hashlib
 import io
 import json
 import logging
 import os
+import time
+import uuid
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -30,6 +32,7 @@ from utils.cache_utils import cache_lock
 from utils.dates import utcnow
 from utils.limited_launcher import SANDBOX_UNAVAILABLE_EXIT
 from utils.limited_process import LimitedResult
+from utils.webhook_signature import signature
 
 FOLDER = "image-classification"
 # Run and submit in JupyterLab copies the files it ran here; LavBench reads only these
@@ -44,9 +47,16 @@ def parquet(frame: pd.DataFrame) -> bytes:
     return buffer.getvalue()
 
 
-def prepared(data: bytes, cells=()) -> dict:
+RUN_ID = "0123456789abcdef0123456789abcdef"
+
+
+def prepared(data: bytes, cells=(), run_id: str = RUN_ID) -> dict:
     """A notebook as Run and submit leaves it next to the Parquet ``data``."""
-    run = {"parquet_sha256": hashlib.sha256(data).hexdigest(), "prepared_at": PREPARED_AT}
+    run = {
+        "parquet_sha256": hashlib.sha256(data).hexdigest(),
+        "prepared_at": PREPARED_AT,
+        "run_id": run_id,
+    }
     return {
         "nbformat": 4,
         "nbformat_minor": 5,
@@ -378,7 +388,7 @@ def test_a_refused_submit_is_logged_with_its_code(
         fake.put_file(workspace, f"{SUBMITTED}/solution.ipynb", json.dumps(prepared(b"")).encode())
     else:
         _put_prepared(fake, workspace, HOSTILE["not_parquet"])
-    with caplog.at_level(logging.INFO, logger="routes.tasks"):
+    with caplog.at_level(logging.INFO, logger="utils.request_helpers"):
         response = _submit(client, _student(tokens, csrf_headers), file_task)
     body = response.get_json()
     logged = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Submit refused")]
@@ -1064,7 +1074,7 @@ def test_a_file_submission_in_progress_blocks_only_the_same_task(
     db_session.add(other)
     db_session.commit()
     headers = _student(tokens, csrf_headers)
-    with cache_lock(f"file_submit:user_{sample_competitor.id}:task_{file_task.id}", 60) as got:
+    with cache_lock(f"submit:user_{sample_competitor.id}:task_{file_task.id}", 60) as got:
         assert got
         same = _submit(client, headers, file_task)
         assert same.status_code == 429
@@ -1413,8 +1423,6 @@ def test_file_tasks_get_a_scoring_budget_for_the_watchdog(file_task, db_session)
 def test_the_watchdog_spares_a_file_task_inside_its_scoring_budget(
     client, tokens, csrf_headers, file_task, workspace, enqueued, db_session
 ):
-    import time
-
     from utils.cache_utils import attempt_claimed_key, get_coordination_client
 
     file_task.time_limit_sec = 10
@@ -1585,7 +1593,6 @@ WORKSPACE_NOTEBOOK = prepared(
     ],
 )
 NOTEBOOK_BYTES = json.dumps(WORKSPACE_NOTEBOOK).encode()
-NOTEBOOK_SHA = hashlib.sha256(NOTEBOOK_BYTES).hexdigest()
 
 
 @pytest.fixture
@@ -1608,7 +1615,7 @@ def test_loading_previews_the_prepared_code_cells_and_outputs(
     response = _post(client, csrf_headers(tokens.competitor), url)
     assert response.status_code == 200, response.get_json()
     body = response.get_json()
-    assert (body["notebook_sha256"], body["prepared_at"]) == (NOTEBOOK_SHA, PREPARED_AT)
+    assert (body["run_id"], body["prepared_at"]) == (RUN_ID, PREPARED_AT)
     assert [(cell["source"], cell["output"]) for cell in body["cells"]] == [
         ("x = 1", None),
         ("print(x)", "1"),
@@ -1618,8 +1625,13 @@ def test_loading_previews_the_prepared_code_cells_and_outputs(
 
 @pytest.mark.parametrize(
     "metadata",
-    [{}, {"lavbench_submission": {}}, {"lavbench_submission": {"parquet_sha256": 1}}],
-    ids=["none", "empty", "not-a-hash"],
+    [
+        {},
+        {"lavbench_submission": {}},
+        {"lavbench_submission": {"parquet_sha256": 1, "run_id": RUN_ID}},
+        {"lavbench_submission": {"parquet_sha256": "0" * 64, "run_id": "not-a-run"}},
+    ],
+    ids=["none", "empty", "not-a-hash", "not-a-run"],
 )
 def test_a_notebook_not_prepared_by_run_and_submit_is_refused(
     client, tokens, csrf_headers, notebook_task, workspace, fake, enqueued, metadata
@@ -1638,7 +1650,7 @@ def test_submit_sends_every_code_cell_and_ignores_a_selection(
     client, tokens, csrf_headers, notebook_task, enqueued, db_session
 ):
     url = f"/api/tasks/{notebook_task.id}/submit-workspace"
-    body = {"notebook_sha256": NOTEBOOK_SHA, "excluded_cell_indexes": [3]}
+    body = {"run_id": RUN_ID, "excluded_cell_indexes": [3]}
     response = _post(client, csrf_headers(tokens.competitor), url, body)
     assert response.status_code == 202, response.get_json()
     submission = db_session.get(Submission, response.get_json()["submission_id"])
@@ -1651,7 +1663,7 @@ def test_a_notebook_changed_since_review_is_refused(
     client, tokens, csrf_headers, notebook_task, enqueued
 ):
     url = f"/api/tasks/{notebook_task.id}/submit-workspace"
-    for body in ({"notebook_sha256": "0" * 64}, {}):
+    for body in ({"run_id": "f" * 32}, {}):
         response = _post(client, csrf_headers(tokens.competitor), url, body)
         assert response.status_code == 409
         assert response.get_json()["code"] == "ERR_WORKSPACE_NOTEBOOK_CHANGED"
@@ -1664,7 +1676,7 @@ def test_a_prepared_notebook_without_code_is_refused(
     empty = json.dumps(prepared(GOOD)).encode()
     fake.put_file(workspace, f"{SUBMITTED}/solution.ipynb", empty)
     url = f"/api/tasks/{notebook_task.id}/submit-workspace"
-    body = {"notebook_sha256": hashlib.sha256(empty).hexdigest()}
+    body = {"run_id": RUN_ID}
     response = _post(client, csrf_headers(tokens.competitor), url, body)
     assert response.get_json()["code"] == "ERR_INVALID_SELECTED_CELLS"
 
@@ -1675,7 +1687,7 @@ def test_the_window_gate_still_applies(
     notebook_task.challenge.is_frozen = True
     db_session.commit()
     url = f"/api/tasks/{notebook_task.id}/submit-workspace"
-    body = {"notebook_sha256": NOTEBOOK_SHA}
+    body = {"run_id": RUN_ID}
     response = _post(client, csrf_headers(tokens.competitor), url, body)
     assert response.get_json()["code"] == "ERR_COMPETITION_FROZEN"
 
@@ -1745,3 +1757,212 @@ def test_task_payload_carries_the_viewers_submit_paths(client, tokens, csrf_head
     response = client.get(f"/api/tasks/{notebook_task.id}", headers=csrf_headers(tokens.competitor))
     assert response.status_code == 200
     assert response.get_json()["submit_paths"] == ["workspace"]
+
+
+# ── JupyterLab's Run and submit: nanoColab's signed call ──
+
+
+WEBHOOK_SECRET = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+HOOK_URL = "/api/nanocolab/workspace-submissions"
+
+
+@pytest.fixture
+def secret_file(monkeypatch, tmp_path):
+    path = tmp_path / "webhook_secret"
+    path.write_text(f"{WEBHOOK_SECRET}\n")
+    monkeypatch.setattr(Config, "NANOCOLAB_WEBHOOK_SECRET_FILE", str(path))
+    return path
+
+
+def _body(task, user, **changes):
+    return {
+        "event_external_id": f"challenge-{task.challenge_id}",
+        "external_user_id": str(user.id),
+        "workspace_id": "ws-competitor",
+        "folder": task.folder_name,
+        "run_id": RUN_ID,
+        **changes,
+    }
+
+
+def _call(client, body, secret=WEBHOOK_SECRET, age=0, sent=None):
+    raw = json.dumps(body).encode()
+    msg_id = f"msg_{body.get('run_id')}"
+    timestamp = str(int(time.time()) - age)
+    headers = {
+        "Content-Type": "application/json",
+        "webhook-id": msg_id,
+        "webhook-timestamp": timestamp,
+        "webhook-signature": signature(secret, msg_id, timestamp, raw),
+    }
+    return client.post(HOOK_URL, data=sent if sent is not None else raw, headers=headers)
+
+
+def test_a_signed_submit_is_queued_with_the_runs_left(
+    client, file_task, workspace, enqueued, secret_file, sample_competitor
+):
+    response = _call(client, _body(file_task, sample_competitor))
+    assert response.status_code == 202, response.get_json()
+    body = response.get_json()
+    limit = file_task.challenge.max_eval_requests
+    assert (body["runs_left"], body["runs_limit"]) == (limit - 1, limit)
+    assert body["resets_at"] and "Idempotent-Replayed" not in response.headers
+    submission = Submission.query.one()
+    assert (submission.origin, submission.workspace_run_id) == ("workspace", RUN_ID)
+
+
+def test_a_repeated_run_is_replayed_without_a_second_run(
+    client, file_task, workspace, enqueued, secret_file, sample_competitor
+):
+    first = _call(client, _body(file_task, sample_competitor)).get_json()
+    again = _call(client, _body(file_task, sample_competitor))
+    assert again.status_code == 202
+    assert again.headers["Idempotent-Replayed"] == "true"
+    assert again.get_json()["submission_id"] == first["submission_id"]
+    assert Submission.query.count() == 1
+    assert enqueued.call_count == 1
+
+
+def test_the_tighter_rolling_quota_sets_the_runs_left(
+    client, file_task, workspace, enqueued, secret_file, sample_competitor, db_session
+):
+    file_task.max_submissions_per_period, file_task.submission_period_hours = 2, 24
+    db_session.commit()
+    body = _call(client, _body(file_task, sample_competitor)).get_json()
+    assert (body["runs_left"], body["runs_limit"]) == (1, 2)
+
+
+def test_lavbench_button_replays_a_run_jupyterlab_submitted(
+    client, tokens, csrf_headers, notebook_task, enqueued, secret_file, sample_competitor
+):
+    first = _call(client, _body(notebook_task, sample_competitor))
+    assert first.status_code == 202, first.get_json()
+    button = client.post(
+        f"/api/tasks/{notebook_task.id}/submit-workspace",
+        headers=csrf_headers(tokens.competitor),
+        json={"run_id": RUN_ID},
+    )
+    assert button.status_code == 202
+    assert button.headers["Idempotent-Replayed"] == "true"
+    assert button.get_json()["submission_id"] == first.get_json()["submission_id"]
+    assert Submission.query.count() == 1
+
+
+def test_a_file_run_submitted_from_lavbench_is_not_counted_again(
+    client, tokens, csrf_headers, file_task, workspace, enqueued, secret_file, sample_competitor
+):
+    button = client.post(
+        f"/api/tasks/{file_task.id}/submit-workspace", headers=csrf_headers(tokens.competitor)
+    )
+    assert button.status_code == 202
+    assert Submission.query.one().workspace_run_id == RUN_ID
+    again = _call(client, _body(file_task, sample_competitor))
+    assert again.headers["Idempotent-Replayed"] == "true"
+    assert Submission.query.count() == 1
+
+
+def test_a_platform_failure_frees_the_run_for_a_new_try(
+    client, file_task, workspace, enqueued, secret_file, sample_competitor, db_session
+):
+    _call(client, _body(file_task, sample_competitor))
+    failed = Submission.query.one()
+    failed.detailed_status = INFRA_FAILURE
+    db_session.commit()
+    retry = _call(client, _body(file_task, sample_competitor))
+    assert retry.status_code == 202, retry.get_json()
+    assert "Idempotent-Replayed" not in retry.headers
+    assert db_session.get(Submission, failed.id).workspace_run_id is None
+    assert Submission.query.count() == 2
+
+
+@pytest.mark.parametrize("problem", ["wrong-secret", "stale", "changed-body", "unsigned"])
+def test_an_unsigned_or_stale_call_is_refused(
+    client, file_task, workspace, enqueued, secret_file, sample_competitor, problem
+):
+    body = _body(file_task, sample_competitor)
+    if problem == "wrong-secret":
+        response = _call(client, body, secret="whsec_" + "QUJDREVGR0hJSktMTU5PUFFSU1RVVldY")
+    elif problem == "stale":
+        response = _call(client, body, age=301)
+    elif problem == "changed-body":
+        other = json.dumps({**body, "folder": "other-task"}).encode()
+        response = _call(client, body, sent=other)
+    else:
+        response = client.post(HOOK_URL, json=body)
+    assert (response.status_code, response.get_json()["code"]) == (
+        401,
+        "ERR_NANOCOLAB_SIGNATURE_INVALID",
+    )
+    assert Submission.query.count() == 0
+
+
+def test_the_second_secret_of_a_rotation_is_accepted(
+    client, file_task, workspace, enqueued, secret_file, sample_competitor
+):
+    secret_file.write_text(f"whsec_QUJDREVGR0hJSktMTU5PUFFSU1RVVldY\n{WEBHOOK_SECRET}\n")
+    assert _call(client, _body(file_task, sample_competitor)).status_code == 202
+
+
+def test_without_a_secret_the_call_is_off(
+    client, file_task, workspace, monkeypatch, sample_competitor
+):
+    monkeypatch.setattr(Config, "NANOCOLAB_WEBHOOK_SECRET_FILE", "")
+    response = _call(client, _body(file_task, sample_competitor))
+    assert (response.status_code, response.get_json()["code"]) == (404, "ERR_NANOCOLAB_DISABLED")
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        ({"folder": "another-task"}, (404, "ERR_WORKSPACE_TASK_UNKNOWN")),
+        ({"event_external_id": f"challenge-{uuid.uuid4()}"}, (404, "ERR_WORKSPACE_TASK_UNKNOWN")),
+        ({"event_external_id": "event-1"}, (404, "ERR_WORKSPACE_TASK_UNKNOWN")),
+        ({"external_user_id": str(uuid.uuid4())}, (404, "ERR_WORKSPACE_TASK_UNKNOWN")),
+        ({"workspace_id": "ws-someone-else"}, (409, "ERR_WORKSPACE_EXPORT_UNAVAILABLE")),
+    ],
+    ids=["folder", "event", "event-format", "student", "workspace"],
+)
+def test_the_student_and_task_come_from_lavbench_records(
+    client, file_task, workspace, enqueued, secret_file, sample_competitor, change, expected
+):
+    response = _call(client, _body(file_task, sample_competitor, **change))
+    assert (response.status_code, response.get_json()["code"]) == expected
+    assert Submission.query.count() == 0
+
+
+def test_staff_cannot_submit_from_jupyterlab(
+    client, file_task, workspace, enqueued, secret_file, sample_admin
+):
+    response = _call(client, _body(file_task, sample_admin))
+    assert (response.status_code, response.get_json()["code"]) == (403, "ERR_ACCESS_DENIED")
+
+
+def test_a_newer_staged_run_is_not_submitted_for_an_older_one(
+    client, file_task, workspace, enqueued, secret_file, sample_competitor
+):
+    response = _call(client, _body(file_task, sample_competitor, run_id="f" * 32))
+    assert (response.status_code, response.get_json()["code"]) == (
+        409,
+        "ERR_WORKSPACE_NOTEBOOK_CHANGED",
+    )
+    assert Submission.query.count() == 0
+
+
+def test_a_refusal_carries_lavbench_code_and_message(
+    client, file_task, workspace, enqueued, secret_file, sample_competitor, db_session
+):
+    file_task.challenge.is_frozen = True
+    db_session.commit()
+    response = _call(client, _body(file_task, sample_competitor))
+    body = response.get_json()
+    assert body["code"] == "ERR_COMPETITION_FROZEN" and body["error"]
+    assert Submission.query.count() == 0
+
+
+def test_the_prepared_notebook_of_another_run_is_not_paired(
+    client, file_task, workspace, fake, enqueued, secret_file, sample_competitor
+):
+    notebook = json.dumps(prepared(GOOD, run_id="e" * 32)).encode()
+    fake.put_file(workspace, f"{SUBMITTED}/solution.ipynb", notebook)
+    response = _call(client, _body(file_task, sample_competitor))
+    assert response.get_json()["code"] == "ERR_WORKSPACE_NOTEBOOK_CHANGED"

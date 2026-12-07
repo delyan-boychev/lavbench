@@ -66,7 +66,7 @@ describe('FileSubmit', () => {
   it('names the two files and the folder', () => {
     renderWithProviders(<FileSubmit task={task} challenge={challenge} />);
     expect(
-      screen.getByText(/Run and submit: image-classification last prepared/),
+      screen.getByText(/Run and submit: image-classification in JupyterLab submits for you/),
     ).toBeInTheDocument();
     expect(screen.queryByTestId('emergency-upload-form')).not.toBeInTheDocument();
   });
@@ -85,6 +85,20 @@ describe('FileSubmit', () => {
     );
     expect(TaskService.submitWorkspace).toHaveBeenCalledWith('t1');
     expect(mockShowToast).toHaveBeenCalledWith('Submission queued for evaluation!');
+  });
+
+  it('says so when JupyterLab already submitted this run', async () => {
+    TaskService.submitWorkspace.mockResolvedValue(
+      result(202, { submission_id: 's9', status: 'queued' }, { 'Idempotent-Replayed': 'true' }),
+    );
+    renderWithProviders(<FileSubmit task={task} challenge={challenge} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Submit from workspace' }));
+
+    await waitFor(() =>
+      expect(mockShowToast).toHaveBeenCalledWith(
+        'This run was already submitted, so no run was used.',
+      ),
+    );
   });
 
   it('shows a missing file next to the button with its file and folder', async () => {

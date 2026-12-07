@@ -319,7 +319,9 @@
     "ERR_BASELINE_SUBMISSION_MISSING": "Задачата с файл няма baseline_submission.parquet.",
     "ERR_BASELINE_SUBMISSION_MISMATCH": "Съхраненият baseline_submission.parquet не съответства на новия labels.parquet: {{reason}} Качете съответстващо базово решение.",
     "ERR_TASK_SCORING_LOCKED": "Оценяването не може да се променя, след като състезателите са изпратили решения. {{reason}}",
-    "ERR_WORKSPACE_NOTEBOOK_CHANGED": "solution.ipynb е променен, след като го прегледахте; заредете го отново.",
+    "ERR_WORKSPACE_NOTEBOOK_CHANGED": "Подготвените ви файлове са променени след това изпълнение. Прегледайте ги отново или натиснете „Run and submit“ отново.",
+    "ERR_WORKSPACE_TASK_UNKNOWN": "Тази папка не е задача от вашето състезание.",
+    "ERR_NANOCOLAB_SIGNATURE_INVALID": "Заявката не е подписана от nanoColab или е твърде стара.",
     "ERR_SUBMISSION_NOT_PREPARED": "Подготвените ви файлове са променени или не са създадени чрез бутона „Run and submit“. Натиснете го отново и след това изпратете решение.",
     "ERR_EMERGENCY_NOT_APPLICABLE": "Аварийното качване не се прилага за тази задача: тя няма работно пространство, което да бъде заместено."
   },
@@ -499,6 +501,7 @@
     "only_ipynb_supported": "Поддържат се само .ipynb файлове.",
     "failed_parse": "Грешка при разпознаването на бележника.",
     "submission_queued": "Решението е добавено в опашката за оценяване!",
+    "already_submitted": "Това изпълнение вече е изпратено, затова не е отчетено ново изпълнение.",
     "submission_failed": "Изпращането на решението беше неуспешно.",
     "submit_solution": "Изпрати решение",
     "parsing_notebook": "Разпознаване на бележника...",
@@ -545,10 +548,10 @@
     "no_competition_selected_brief": "Няма избрано състезание.",
     "not_found": "Това състезание не съществува или нямате достъп до него.",
     "back_to_challenges": "Към състезанията",
-    "load_from_workspace_hint": "Прочита solution.ipynb, който „Run and submit: {{folder}}“ последно е подготвил във вашето работно пространство.",
+    "load_from_workspace_hint": "Обикновено „Run and submit: {{folder}}“ в JupyterLab изпраща решението вместо вас. Ако JupyterLab покаже „Prepared. Submit in LavBench“, прегледайте подготвения от него solution.ipynb тук.",
     "load_workspace_failed": "Бележникът не можа да бъде прочетен от работното пространство.",
     "file_submit": {
-      "explain": "При изпращане се взимат {{notebook}} и {{file}}, които „Run and submit: {{folder}}“ последно е подготвил във вашето работно пространство. Първо натиснете този зелен бутон в JupyterLab и изчакайте „Ready“.",
+      "explain": "Обикновено „Run and submit: {{folder}}“ в JupyterLab изпраща решението вместо вас. Ако JupyterLab покаже „Prepared. Submit in LavBench“, изпращането оттук взима последно подготвените от него {{notebook}} и {{file}}.",
       "submit": "Изпрати решение от работното пространство",
       "reading": "Четене от работното пространство...",
       "retry_in": "Опитайте отново след {{count}} сек.",
@@ -630,9 +633,9 @@
       "steps_title": "Как се изпраща решение",
       "step_open": "Отворете работното си пространство от задачата.",
       "step_work": "Работете в {{folder}}/solution.ipynb; той трябва да записва submission.parquet.",
-      "step_run": "Натиснете зеления бутон „Run and submit“ в бележника. Той изпълнява всички клетки отначало и подготвя файловете ви; ако клетка завърши с грешка, нищо не се променя.",
-      "step_submit_file": "Натиснете „Изпрати решение от работното пространство“ в задачата в LavBench.",
-      "step_submit_notebook": "Натиснете „Прегледай solution.ipynb от работното пространство“ в задачата в LavBench, а след това „Изпрати този бележник за оценяване“."
+      "step_run": "Натиснете зеления бутон „Run and submit“ в бележника. Той изпълнява всички клетки отначало и изпраща файловете ви като решение; ако клетка завърши с грешка, нищо не се променя.",
+      "step_submit_file": "Ако JupyterLab покаже „Prepared. Submit in LavBench“, натиснете „Изпрати решение от работното пространство“ в задачата тук.",
+      "step_submit_notebook": "Ако JupyterLab покаже „Prepared. Submit in LavBench“, натиснете „Прегледай solution.ipynb от работното пространство“ в задачата тук, а след това „Изпрати този бележник за оценяване“."
     }
   },
   "common": {

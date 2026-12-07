@@ -112,6 +112,7 @@ def create_app() -> Flask:
     from routes.docs import docs_bp
     from routes.environment import environment_bp
     from routes.leaderboard import leaderboard_bp
+    from routes.nanocolab_hooks import nanocolab_hooks_bp
     from routes.status import status_bp
     from routes.submissions import submissions_bp
     from routes.task_data import task_data_bp
@@ -125,6 +126,7 @@ def create_app() -> Flask:
     app.register_blueprint(tasks_bp, url_prefix="/api")
     app.register_blueprint(task_data_bp, url_prefix="/api")
     app.register_blueprint(environment_bp, url_prefix="/api")
+    app.register_blueprint(nanocolab_hooks_bp, url_prefix="/api")
     app.register_blueprint(status_bp, url_prefix="/api")
     app.register_blueprint(docs_bp, url_prefix="/api/docs")
 

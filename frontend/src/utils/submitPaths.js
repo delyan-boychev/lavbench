@@ -8,3 +8,13 @@
 export function submitPaths(task, row = null) {
   return row?.submit_paths ?? task?.submit_paths ?? [];
 }
+
+/**
+ * The toast after a submit: a run already submitted from JupyterLab is replayed, not queued.
+ * @param {{ res?: { headers?: Headers } } | null | undefined} result
+ * @returns {string}
+ */
+export function submittedToastKey(result) {
+  const replayed = result?.res?.headers?.get?.('Idempotent-Replayed') === 'true';
+  return replayed ? 'challenge.already_submitted' : 'challenge.submission_queued';
+}

@@ -7,6 +7,7 @@ import json
 import logging
 import math
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -531,18 +532,33 @@ def read_notebook(path: str) -> tuple[str | None, dict[str, Any] | None]:
 
 # The Run and submit button records the pair it prepared in the notebook's metadata
 PREPARED_KEY = "lavbench_submission"
+RUN_ID = re.compile(r"[0-9a-f]{32}")
 
 
-def prepared_by_run(notebook: dict[str, Any], parquet_sha256: str | None) -> str | ErrorResult:
-    """When Run and submit prepared the notebook; refused if it did not, or for another Parquet."""
+@dataclass(frozen=True)
+class Prepared:
+    """What Run and submit recorded: the staged run, the key a submit is made once by."""
+
+    run_id: str
+    prepared_at: str | None
+
+
+def prepared_by_run(
+    notebook: dict[str, Any], parquet_sha256: str | None, run_id: str | None
+) -> Prepared | ErrorResult:
+    """The notebook's Run and submit record; refused if missing, for another Parquet or run."""
     metadata = notebook.get("metadata")
-    prepared = metadata.get(PREPARED_KEY) if isinstance(metadata, dict) else None
-    if not isinstance(prepared, dict):
+    record = metadata.get(PREPARED_KEY) if isinstance(metadata, dict) else None
+    if not isinstance(record, dict):
         return err("ERR_SUBMISSION_NOT_PREPARED", 409)
-    recorded = prepared.get("parquet_sha256")
+    recorded, staged = record.get("parquet_sha256"), record.get("run_id")
     if not isinstance(recorded, str) or parquet_sha256 not in (None, recorded):
         return err("ERR_SUBMISSION_NOT_PREPARED", 409)
-    return str(prepared.get("prepared_at") or "")
+    if not isinstance(staged, str) or not RUN_ID.fullmatch(staged):
+        return err("ERR_SUBMISSION_NOT_PREPARED", 409)
+    if run_id not in (None, staged):
+        return err("ERR_WORKSPACE_NOTEBOOK_CHANGED", 409)
+    return Prepared(staged, str(record.get("prepared_at") or "") or None)
 
 
 def is_duplicate(user_id: Any, task: Task, sha256: str) -> bool:

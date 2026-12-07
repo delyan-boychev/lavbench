@@ -319,7 +319,9 @@
     "ERR_BASELINE_SUBMISSION_MISSING": "The file task has no baseline_submission.parquet.",
     "ERR_BASELINE_SUBMISSION_MISMATCH": "The stored baseline_submission.parquet does not match the new labels.parquet: {{reason}} Upload a matching baseline.",
     "ERR_TASK_SCORING_LOCKED": "Scoring cannot change after competitors have submitted. {{reason}}",
-    "ERR_WORKSPACE_NOTEBOOK_CHANGED": "solution.ipynb changed since you reviewed it; load it again.",
+    "ERR_WORKSPACE_NOTEBOOK_CHANGED": "Your prepared files changed since this run. Review them again, or press Run and submit again.",
+    "ERR_WORKSPACE_TASK_UNKNOWN": "This folder is not a task of your competition.",
+    "ERR_NANOCOLAB_SIGNATURE_INVALID": "The request is not signed by nanoColab, or too old.",
     "ERR_SUBMISSION_NOT_PREPARED": "Your prepared files changed or were not made by the Run and submit button. Press it again, then Submit.",
     "ERR_EMERGENCY_NOT_APPLICABLE": "Emergency upload does not apply to this task: it has no workspace to fall back from."
   },
@@ -499,6 +501,7 @@
     "only_ipynb_supported": "Only .ipynb files are supported.",
     "failed_parse": "Failed to parse notebook.",
     "submission_queued": "Submission queued for evaluation!",
+    "already_submitted": "This run was already submitted, so no run was used.",
     "submission_failed": "Submission failed.",
     "submit_solution": "Submit Solution",
     "parsing_notebook": "Parsing notebook...",
@@ -545,10 +548,10 @@
     "no_competition_selected_brief": "No competition selected.",
     "not_found": "This competition does not exist or you do not have access to it.",
     "back_to_challenges": "Back to competitions",
-    "load_from_workspace_hint": "Reads the solution.ipynb that Run and submit: {{folder}} last prepared in your workspace.",
+    "load_from_workspace_hint": "Normally Run and submit: {{folder}} in JupyterLab submits for you. If JupyterLab says Prepared. Submit in LavBench, review the solution.ipynb it prepared here.",
     "load_workspace_failed": "The notebook could not be read from your workspace.",
     "file_submit": {
-      "explain": "Submit takes the {{notebook}} and {{file}} that Run and submit: {{folder}} last prepared in your workspace. Press that green button in JupyterLab first and wait for Ready.",
+      "explain": "Normally Run and submit: {{folder}} in JupyterLab submits for you. If JupyterLab says Prepared. Submit in LavBench, Submit here takes the {{notebook}} and {{file}} it last prepared.",
       "submit": "Submit from workspace",
       "reading": "Reading your workspace...",
       "retry_in": "Try again in {{count}} seconds.",
@@ -630,9 +633,9 @@
       "steps_title": "How to submit",
       "step_open": "Open your workspace from the task.",
       "step_work": "Work in {{folder}}/solution.ipynb; it must save submission.parquet.",
-      "step_run": "Press the green Run and submit button in the notebook. It runs every cell from the top and prepares your files; if a cell fails, nothing changes.",
-      "step_submit_file": "Click Submit from workspace on the task in LavBench.",
-      "step_submit_notebook": "Click Review solution.ipynb from your workspace on the task in LavBench, then Submit this notebook for Evaluation."
+      "step_run": "Press the green Run and submit button in the notebook. It runs every cell from the top and submits your files; if a cell fails, nothing changes.",
+      "step_submit_file": "If JupyterLab says Prepared. Submit in LavBench, click Submit from workspace on the task here.",
+      "step_submit_notebook": "If JupyterLab says Prepared. Submit in LavBench, click Review solution.ipynb from your workspace on the task here, then Submit this notebook for Evaluation."
     }
   },
   "common": {

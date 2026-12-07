@@ -361,7 +361,7 @@ describe('NotebookSubmit', () => {
     const workspaceNotebook = result(200, {
       filename: 'solution.ipynb',
       cells: [cells[1], { ...cells[2], output: '1' }],
-      notebook_sha256: 'abc123',
+      run_id: 'abc123',
       prepared_at: '2026-12-07T14:05:00Z',
     });
 
@@ -376,7 +376,7 @@ describe('NotebookSubmit', () => {
       );
       expect(
         screen.getByText(
-          'Reads the solution.ipynb that Run and submit: task-a last prepared in your workspace.',
+          'Normally Run and submit: task-a in JupyterLab submits for you. If JupyterLab says Prepared. Submit in LavBench, review the solution.ipynb it prepared here.',
         ),
       ).toBeInTheDocument();
       expect(screen.queryByText('Upload Jupyter Notebook (.ipynb)')).toBeNull();
@@ -403,7 +403,7 @@ describe('NotebookSubmit', () => {
       );
     });
 
-    it('sends the hash of the whole notebook, with no cell selection', async () => {
+    it('sends the reviewed run of the whole notebook, with no cell selection', async () => {
       TaskService.loadWorkspaceNotebook.mockResolvedValue(workspaceNotebook);
       TaskService.submitWorkspace.mockResolvedValue(result(202, { submission_id: 's2' }));
       renderWithProviders(<NotebookSubmit task={task} challenge={challenge} />);
@@ -413,7 +413,7 @@ describe('NotebookSubmit', () => {
       fireEvent.click(screen.getByTestId('submit-cells'));
 
       await waitFor(() =>
-        expect(TaskService.submitWorkspace).toHaveBeenCalledWith(1, { notebook_sha256: 'abc123' }),
+        expect(TaskService.submitWorkspace).toHaveBeenCalledWith(1, { run_id: 'abc123' }),
       );
       expect(TaskService.submit).not.toHaveBeenCalled();
       await waitFor(() =>
@@ -423,7 +423,7 @@ describe('NotebookSubmit', () => {
       );
     });
 
-    it('offers a reload when solution.ipynb changed since the review', async () => {
+    it('offers a reload when a newer run was prepared since the review', async () => {
       TaskService.loadWorkspaceNotebook.mockResolvedValue(workspaceNotebook);
       TaskService.submitWorkspace.mockResolvedValue(
         result(409, {
@@ -437,7 +437,7 @@ describe('NotebookSubmit', () => {
       fireEvent.click(screen.getByTestId('submit-cells'));
 
       const alert = await screen.findByRole('alert');
-      expect(alert).toHaveTextContent('solution.ipynb changed since you reviewed it');
+      expect(alert).toHaveTextContent('Your prepared files changed since this run');
       const reload = screen.getAllByRole('button', { name: /Load solution.ipynb again/ });
       expect(reload).toHaveLength(2);
       await act(async () => {

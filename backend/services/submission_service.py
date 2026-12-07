@@ -262,6 +262,27 @@ def active_runs(user_id: Any) -> int:
 
 
 @dataclass(frozen=True)
+class RunsLeft:
+    """How many more runs a competitor may send to a task now, under the tighter limit."""
+
+    left: int
+    limit: int
+    resets_at: datetime | None
+
+
+def runs_left(user_id: Any, task: Task, challenge: Challenge, now: datetime) -> RunsLeft:
+    """The daily limit's runs left, or the task's rolling quota's when fewer remain."""
+    used = runs_today(user_id, challenge, [task.id], now)[str(task.id)]
+    limit = challenge.max_eval_requests
+    left = RunsLeft(max(0, limit - used), limit, next_local_midnight_utc(challenge.timezone, now))
+    period = period_uses(user_id, [task], now).get(str(task.id))
+    if period is not None and task.max_submissions_per_period - period.used < left.left:
+        quota = task.max_submissions_per_period
+        left = RunsLeft(max(0, quota - period.used), quota, period.resets_at)
+    return left
+
+
+@dataclass(frozen=True)
 class QuotaBlock:
     """Why a competitor's next run on a task would be refused, and when that changes."""
 
@@ -354,10 +375,12 @@ def _add_queued_submission(
     infra_retry_count: int = 0,
     files: SubmissionFiles | None = None,
     origin: str,
+    run_id: str | None = None,
 ) -> Submission:
     submission = Submission(
         id=new_id(),
         origin=origin,
+        workspace_run_id=run_id,
         user_id=user_id,
         challenge_id=challenge.id,
         task_id=task.id,
@@ -411,6 +434,7 @@ def create_submission(
     is_baseline: bool = False,
     infra_retry_count: int = 0,
     files: SubmissionFiles | None = None,
+    run_id: str | None = None,
 ) -> Submission | tuple[Response, int]:
     """Create and dispatch a submission; the single creation path for every route.
 
@@ -424,7 +448,8 @@ def create_submission(
     dropping one would leave the task blocked with no signal. ``infra_retry_count``
     numbers a baseline rerun after a platform failure. File tasks take checked ``files``
     instead of cells; a Parquet the user already submitted to the task is refused.
-    ``origin`` (one of ``models.submission.ORIGINS``) records which route sent it.
+    ``origin`` (one of ``models.submission.ORIGINS``) records which route sent it, and
+    ``run_id`` the Run and submit staging a workspace submission came from.
     """
     if origin not in ORIGINS:
         raise ValueError(f"Unknown submission origin {origin!r}")
@@ -503,7 +528,7 @@ def create_submission(
                 # The first competitor submission locks the mode, so cached task views go stale
                 locks_mode = user_role == "competitor" and not mode_locked(task)
                 submission = _add_queued_submission(
-                    task, challenge, user_id, cells, files=files, origin=origin
+                    task, challenge, user_id, cells, files=files, origin=origin, run_id=run_id
                 )
                 if locks_mode:
                     from utils.cache_utils import invalidate_challenge_cache

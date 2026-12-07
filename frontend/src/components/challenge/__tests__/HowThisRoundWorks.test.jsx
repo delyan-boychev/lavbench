@@ -116,8 +116,8 @@ describe('HowThisRoundWorks', () => {
     ).toEqual([
       'Open your workspace from the task.',
       'Work in image-classification/solution.ipynb; it must save submission.parquet.',
-      'Press the green Run and submit button in the notebook. It runs every cell from the top and prepares your files; if a cell fails, nothing changes.',
-      'Click Submit from workspace on the task in LavBench.',
+      'Press the green Run and submit button in the notebook. It runs every cell from the top and submits your files; if a cell fails, nothing changes.',
+      'If JupyterLab says Prepared. Submit in LavBench, click Submit from workspace on the task here.',
     ]);
   });
 
@@ -125,7 +125,7 @@ describe('HowThisRoundWorks', () => {
     renderPanel();
     expect(
       within(screen.getByTestId('howto-steps')).getByText(
-        'Click Review solution.ipynb from your workspace on the task in LavBench, then Submit this notebook for Evaluation.',
+        'If JupyterLab says Prepared. Submit in LavBench, click Review solution.ipynb from your workspace on the task here, then Submit this notebook for Evaluation.',
       ),
     ).toBeVisible();
   });
