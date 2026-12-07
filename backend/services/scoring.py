@@ -20,6 +20,7 @@ from datetime import datetime
 from typing import IO, TYPE_CHECKING, Any
 
 from celery.exceptions import SoftTimeLimitExceeded  # type: ignore[import-untyped]
+from redis.exceptions import RedisError
 from sqlalchemy.exc import OperationalError
 
 from config import Config
@@ -50,6 +51,7 @@ from services.submission_status import (
 )
 from utils.cache_utils import (
     SCORE_QUEUE,
+    LockUnavailableError,
     count_score_resend,
     invalidate_leaderboard_cache,
     mark_attempt_ended,
@@ -143,7 +145,7 @@ def resend_score_job(submission_id: Any, attempt_id: str | None, status: str, wh
     try:
         if score_resends(submission_id) >= MAX_SCORE_RESENDS:
             return False
-    except Exception as e:
+    except (LockUnavailableError, RedisError) as e:
         logger.warning("Could not read the re-sends of submission %s: %s", submission_id, e)
         return False
     new_attempt = new_attempt_id("score", submission_id)

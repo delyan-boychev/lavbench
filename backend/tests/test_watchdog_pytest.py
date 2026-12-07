@@ -6,6 +6,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
+import redis
 
 from models import Challenge, Submission, Task, User, db
 from services.scoring import MAX_SCORE_RESENDS, resend_score_job, score_time_limits
@@ -475,7 +476,10 @@ class TestWatchdogStuckSubmissions:
         sub = self._score_row()
         self._stored(sub, tmp_path)
         with (
-            patch("services.scoring.score_resends", side_effect=ConnectionError("down")),
+            patch(
+                "services.scoring.score_resends",
+                side_effect=redis.exceptions.ConnectionError("down"),
+            ),
             patch("tasks.score_submission.apply_async") as scored,
         ):
             assert watchdog_stuck_submissions()["timed_out"] == 1
