@@ -247,6 +247,7 @@ Track your submission progress on the **Submissions** tab:
 
 | Status | Meaning |
 | :--- | :--- |
+| **Received** | File tasks submitted from the workspace: LavBench has your submission and is collecting its files from your workspace ("Received. LavBench is collecting your files from the workspace; scoring starts once they arrive."). The time you pressed the button counts, so a submission received before the deadline is scored even if its files arrive later. |
 | **Queued** | Waiting for its turn: a notebook for a free evaluation worker, a file for scoring. The list and the viewer show your place: "About N runs ahead of you" or "Next in the queue". A submission sent before the deadline is scored even if its turn comes after the deadline. |
 | **Running** | Code executing inside the isolated Docker sandbox environment. |
 | **Evaluating** | `submission.parquet` generated; server evaluating public & private metrics against ground-truth labels. |
@@ -269,7 +270,11 @@ A failed run shows one line that says why:
 | The output file does not have the expected format | Compare its columns and ids with the task description. |
 | A required metric could not be computed | Check the prediction columns the task asks for. |
 | Refused: the file cannot be scored | The verdict says what is wrong, for example how many ids are missing or unexpected, a column with nested values, or a notebook without code cells. Fix the file and submit again; a refused file does not count. |
-| Refused: the notebook does not record Run and submit preparing this file | Press **Run and submit** again, then submit. A refused file does not count. |
+| Refused: Run and submit has not prepared this run, or the notebook does not record preparing this file | Press **Run and submit** again, then submit. A refused file does not count. |
+| Refused: the files Run and submit prepared were removed before LavBench collected them | Press **Run and submit** again, then submit. Leave the `.submission` folder alone until the submission is **Queued**. |
+| Refused: the files Run and submit prepared changed after they were submitted | As above. |
+| Refused: a file Run and submit prepared is larger than the limit | Write a smaller file, for example without extra columns. |
+| Refused: this run or this exact file was already submitted for the task | Your earlier submission of this run is in the list. Change your solution and press **Run and submit** again to send a new one. |
 
 When the task's scoring script finds a problem in your file, the log below gives its message. A platform failure has its own notice and does not count. If the task's own scoring script failed, the notice says so: "The task's scoring script failed on this submission. This is not a problem with your submission, and it does not count toward your submission limits." Tell an organiser. If the platform itself could not score the file, the notice says "The platform could not score this submission." and the run does not count either. If the worker that took the run cannot give it the stage's machine, the notice says "The worker that took this submission cannot give it the stage's memory, CPU cores or GPU. This is not a problem with your submission, and it does not count toward your submission limits." Submit again later, and tell an organiser if it repeats.
 
@@ -444,8 +449,8 @@ In a file task your notebook runs in your workspace, not on LavBench. You submit
 
 1. On the task page, click **Open workspace** on the **Workspace** card.
 2. In JupyterLab, open `solution.ipynb` in the task folder and write your solution so that it saves `submission.parquet` next to the notebook. Then press **Run and submit: <folder>**. When JupyterLab says "Submitted (N runs left today)", go to step 4.
-3. Only if JupyterLab says "Prepared. Submit in LavBench": back on the LavBench tab, click **Submit from workspace** under **Submit Solution**. LavBench reads both files from your workspace; this takes a few seconds ("Reading your workspace...").
-4. The **Submissions** page opens on your new submission. **Submitted files** is your receipt: the time, the size of `submission.parquet` and when **Run and submit** prepared the files. Below it, **Submitted Code** lists the prepared notebook's code cells; open a cell to see its saved output. The status moves from **Queued** to **Completed** with a score.
+3. Only if JupyterLab says "Prepared. Submit in LavBench": back on the LavBench tab, click **Submit from workspace** under **Submit Solution**. LavBench takes the files of your newest **Run and submit**.
+4. The **Submissions** page opens on your new submission. It is **Received** at once, and the moment you submitted is what counts for the deadline. LavBench then collects both files from your workspace, usually within seconds, and the status moves to **Queued** and on to **Completed** with a score. **Submitted files** is your receipt: the time, the size of `submission.parquet` and when **Run and submit** prepared the files. Below it, **Submitted Code** lists the prepared notebook's code cells; open a cell to see its saved output.
 
 Only `submission.parquet` is scored. LavBench also keeps your whole `solution.ipynb` and its code cells with it, so the jury can read the code that made your file and run it again. Keep that code in `solution.ipynb`: a notebook without code cells is refused.
 
@@ -459,18 +464,12 @@ When a competition has no workspaces, the task page has no **Submit from workspa
 
 ### When Submit Does Not Work
 
-The reason appears next to the button. Nothing is submitted and no attempt is used.
+Pressing **Submit from workspace** does not wait for your files, so it is refused at once only by the competition's rules, for example when the task is closed or you have no submissions left today; the reason appears next to the button, and nothing is submitted. A problem with the files themselves shows later as a **Refused** verdict on the submission (see [Why a Run Failed](#why-a-run-failed)); it does not count.
 
 | Message | What to do |
 | :--- | :--- |
-| "submission.parquet of image-classification/ is not ready to submit yet. In JupyterLab, press Run and submit: image-classification, wait for Ready, then Submit again." | Nothing is prepared yet. Press **Run and submit** in JupyterLab and wait for **Ready**; if a cell fails, fix it and press the button again. The notebook must save `submission.parquet` in the task folder. |
-| "solution.ipynb of image-classification/ is not ready to submit yet. In JupyterLab, press Run and submit: image-classification, wait for Ready, then Submit again." | As above. Keep the notebook's name and place; rename it back if you changed it. |
-| "Your prepared files changed or were not made by the Run and submit button. Press it again, then Submit." | The prepared files were changed after **Run and submit** made them. Press the button again, then submit. |
-| "The workspace is not running. Open it first." | Click **Open workspace** on the **Workspace** card and wait until JupyterLab opens, then press **Submit from workspace** again. |
-| "You already submitted this exact file for this task." | Change your solution first; the same file is not scored twice. |
-| "The file exceeds the 20 MB limit." | Write a smaller file, for example without extra columns. |
-| "Your workspace files cannot be read right now. Please try again shortly." | The button is disabled with a countdown ("Try again in N seconds."); press it again when it ends. |
-| "The workspace service is unavailable. Please try again shortly." | Try again after the countdown; tell an organiser if it keeps failing. |
+| "Your workspace files cannot be read right now. Please try again shortly." | You have not opened your workspace for this task yet. Click **Open workspace**, press **Run and submit** there, then submit. |
+| "You already submitted this exact file for this task." | JupyterLab shows it when the file of a new run is the same as one you already submitted. Change your solution first; the same file is not scored twice. |
 
 ### Emergency Upload During an Outage
 
