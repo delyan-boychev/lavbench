@@ -609,10 +609,13 @@ def submit_files(
     """
     from services.submission_service import create_submission
 
+    cells = preview_cells(notebook)
+    # Refused before the Parquet check, which takes a sandboxed child process
+    if not cells:
+        return err("ERR_NO_CODE_CELLS", 400)
     invalid = check_submission_parquet(files.artifact_path, rules)
     if invalid:
         return invalid
-    cells = preview_cells(notebook)
     return create_submission(
         task, task.challenge, user_id, role, cells, files=files, origin=origin, run_id=run_id
     )

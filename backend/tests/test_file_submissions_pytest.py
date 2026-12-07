@@ -894,7 +894,15 @@ def test_upload_is_capped(client, tokens, csrf_headers, file_task, monkeypatch, 
     ],
 )
 def test_a_notebook_without_code_cells_is_refused_with_no_row_and_no_quota(
-    client, tokens, csrf_headers, file_task, sample_challenge, db_session, enqueued, cells
+    client,
+    tokens,
+    csrf_headers,
+    file_task,
+    sample_challenge,
+    db_session,
+    enqueued,
+    no_web_parquet,
+    cells,
 ):
     sample_challenge.max_eval_requests = 1
     db_session.commit()
@@ -911,6 +919,8 @@ def test_a_notebook_without_code_cells_is_refused_with_no_row_and_no_quota(
     )
     assert (response.status_code, response.get_json()["code"]) == (400, "ERR_NO_CODE_CELLS")
     assert Submission.query.count() == 0
+    # Refused before the sandboxed Parquet check took a child process
+    assert no_web_parquet == []
     assert _upload(client, student, file_task).status_code == 202
 
 
