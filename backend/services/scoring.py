@@ -20,6 +20,7 @@ from datetime import datetime
 from typing import IO, TYPE_CHECKING, Any
 
 from celery.exceptions import SoftTimeLimitExceeded  # type: ignore[import-untyped]
+from sqlalchemy.exc import OperationalError
 
 from config import Config
 from models import Submission, Task, db, metric_direction_from_config
@@ -49,6 +50,7 @@ from services.submission_status import (
 )
 from utils.cache_utils import (
     SCORE_QUEUE,
+    count_score_resend,
     invalidate_leaderboard_cache,
     mark_attempt_ended,
     record_attempt_claimed,
@@ -66,6 +68,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _ATTEMPT_RE = re.compile(r"^[a-z]+_(\d{16})_")
+# Re-sends of a lost or overdue score job before the run fails as a platform failure
+MAX_SCORE_RESENDS = 2
 # Labels kept per scoring process, keyed by their sha256, so a burst re-reads none
 _LABELS_CACHE_SIZE = 4
 
@@ -122,6 +126,42 @@ def send_score_job(submission: Submission) -> str | None:
         logger.exception("Could not queue the score job of submission %s", submission.id)
         return str(e)
     return None
+
+
+def resend_score_job(submission_id: Any, attempt_id: str | None, status: str, why: str) -> bool:
+    """Send a lost or overdue score job again under a new attempt, MAX_SCORE_RESENDS times.
+
+    Scoring is deterministic and the file stays on the server, so the run is scored again
+    instead of failing. False when it has no stored file, used its re-sends or moved on.
+    """
+    submission = db.session.get(Submission, submission_id)
+    path = submission.artifact_path if submission is not None else None
+    if (
+        not path
+        or not os.path.isfile(path)
+        or count_score_resend(submission_id) > MAX_SCORE_RESENDS
+    ):
+        return False
+    new_attempt = new_attempt_id("score", submission_id)
+    if not transition(
+        submission_id,
+        status,
+        from_statuses=(status,),
+        attempt_id=attempt_id,
+        fields={"celery_task_id": new_attempt},
+    ):
+        db.session.rollback()
+        return False
+    submission = _row(submission_id)
+    submission.logs = _with_line(submission.logs, f"[WATCHDOG] Scoring sent again: {why}.")
+    db.session.commit()
+    mark_attempt_ended(attempt_id)
+    problem = send_score_job(submission)
+    if problem is not None:
+        end_as_platform_failure(
+            submission_id, new_attempt, f"The scoring queue is unavailable: {problem}"
+        )
+    return True
 
 
 def accept_executed_output(
@@ -441,8 +481,8 @@ def run_score_step(submission_id: Any, attempt_id: str) -> str:
         if task is None:
             raise _PlatformFailureError("The task of this submission no longer exists.")
         outcome = _score(submission, task)
-    except SoftTimeLimitExceeded:
-        # The score task ends it as a timeout, not as a scoring error
+    except (SoftTimeLimitExceeded, OperationalError):
+        # The score task ends a timeout and retries a database outage; neither is a verdict
         raise
     except Exception as exc:
         from services.evaluation import EvaluationError

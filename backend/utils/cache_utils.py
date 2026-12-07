@@ -157,6 +157,19 @@ def record_attempt_claimed(attempt_id: Any) -> None:
         )
 
 
+def count_score_resend(submission_id: Any) -> int:
+    """Count one more re-send of a submission's score job; raises when Redis cannot answer."""
+    r = get_coordination_client()
+    if r is None:
+        raise LockUnavailableError("coordination")
+    key = f"score:resends:{submission_id}"
+    pipe = r.pipeline(transaction=True)
+    pipe.incr(key)
+    pipe.expire(key, ATTEMPT_CLAIMED_TTL_SECONDS)
+    count, _ = pipe.execute()
+    return int(count)
+
+
 def broker_message_ids(queue_names: Iterable[str]) -> set[str]:
     """Task ids of every message waiting on the queues or held unacknowledged by a worker."""
     r = get_coordination_client()

@@ -8,7 +8,7 @@ from unittest.mock import patch
 import pytest
 
 from models import Challenge, Submission, Task, User, db
-from services.scoring import score_time_limits
+from services.scoring import MAX_SCORE_RESENDS, score_time_limits
 from tasks import CLAIM_OVERRUN_SECONDS, LOST_MESSAGE_CHECK_SECONDS, watchdog_stuck_submissions
 from utils.cache_utils import attempt_claimed_key, get_coordination_client
 from utils.dates import utcnow
@@ -433,6 +433,39 @@ class TestWatchdogStuckSubmissions:
         ended = self._reload(sub)
         assert (ended.status, ended.detailed_status) == ("failed", "failed_infra")
         assert "scoring message was lost" in ended.logs
+
+    def _stored(self, sub, tmp_path):
+        path = tmp_path / f"{sub.id}.parquet"
+        path.write_bytes(b"PAR1")
+        sub.artifact_path = str(path)
+        db.session.commit()
+
+    @pytest.mark.parametrize("claimed", [False, True])
+    def test_a_lost_or_overdue_score_job_with_its_file_is_sent_again(self, tmp_path, claimed):
+        sub = self._score_row()
+        self._stored(sub, tmp_path)
+        old_attempt = sub.celery_task_id
+        if claimed:
+            _soft, hard = score_time_limits(self.task)
+            self._claim(sub, hard + CLAIM_OVERRUN_SECONDS + 60)
+        with patch("tasks.score_submission.apply_async") as scored:
+            result = watchdog_stuck_submissions()
+        assert (result["timed_out"], result["rescored"]) == (0, 1)
+        resent = self._reload(sub)
+        assert (resent.status, resent.detailed_status) == ("running", "evaluating")
+        assert resent.celery_task_id != old_attempt
+        assert scored.call_args.kwargs["task_id"] == resent.celery_task_id
+        assert "Scoring sent again" in resent.logs
+
+    def test_a_score_job_that_used_its_resends_fails(self, tmp_path):
+        sub = self._score_row()
+        self._stored(sub, tmp_path)
+        get_coordination_client().set(f"score:resends:{sub.id}", MAX_SCORE_RESENDS)
+        with patch("tasks.score_submission.apply_async") as scored:
+            assert watchdog_stuck_submissions()["timed_out"] == 1
+        scored.assert_not_called()
+        ended = self._reload(sub)
+        assert (ended.status, ended.detailed_status) == ("failed", "failed_infra")
 
     def test_a_recent_unclaimed_score_job_waits(self):
         recent = self._score_row(sent_ago=60)

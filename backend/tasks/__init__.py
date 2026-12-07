@@ -17,6 +17,7 @@ from celery.signals import celeryd_init, worker_process_init, worker_ready
 from flask import current_app, has_app_context
 from kombu import Queue
 from kombu.common import Broadcast
+from sqlalchemy.exc import OperationalError
 
 from config import Config
 from config.log_config import RemoteShipHandler, setup_logging
@@ -416,12 +417,21 @@ def execute_submission(self: CeleryTask, submission_id: Any, metadata: dict[str,
             _end_delivery(attempt_id)
 
 
+# About four minutes of backoff, longer than a managed Postgres failover
+SCORE_DB_RETRIES = 4
+
+
 @celery.task(
     bind=True,
     soft_time_limit=Config.SCORE_SOFT_TIME_LIMIT,
     time_limit=Config.SCORE_TIME_LIMIT,
     acks_late=True,
     reject_on_worker_lost=True,
+    # A database outage or failover is retried with the same attempt; the watchdog takes over
+    autoretry_for=(OperationalError,),
+    max_retries=SCORE_DB_RETRIES,
+    retry_backoff=15,
+    retry_backoff_max=120,
 )
 def score_submission(self: CeleryTask, submission_id: str) -> Any:
     """Celery task: score one submission on the server, in either mode."""
@@ -449,6 +459,9 @@ def score_submission(self: CeleryTask, submission_id: str) -> Any:
                 submission_id, attempt_id, "[TIMEOUT] Scoring exceeded its time limit."
             )
             return None
+        except OperationalError:
+            db.session.rollback()
+            raise
         except Exception:
             db.session.rollback()
             logger.exception("Score job of submission %s failed", submission_id)
@@ -560,6 +573,7 @@ def watchdog_stuck_submissions() -> dict[str, Any]:
         return {"skipped": "role_not_internal"}
     if not app:
         return {"skipped": "no_app_context"}
+    from services.scoring import resend_score_job
     from utils.metadata import HANDOFF_SECONDS
 
     mark_scheduler_tick()
@@ -600,6 +614,8 @@ def watchdog_stuck_submissions() -> dict[str, Any]:
         now = utcnow()
         # (id, status read, attempt, challenge, is_baseline, reason); failed after the scan
         overdue: list[tuple[Any, str, str | None, Any, bool, str]] = []
+        # Score jobs among them, which are sent again before they fail
+        rescorable: set[Any] = set()
         # Chain() streams both queries lazily (yield_per) without materializing
         for sub in chain(timed_out_candidates, running_candidates):
             # The runner enforces the time limit inside the sandbox, so a run still
@@ -610,6 +626,7 @@ def watchdog_stuck_submissions() -> dict[str, Any]:
                 if score_reason is None:
                     continue
                 reason = score_reason
+                rescorable.add(sub.id)
             elif sub.executed_at and sub.time_limit_snapshot is None:
                 # Dispatch records the limit on every run, so its absence is a platform bug
                 logger.error("Watchdog: running submission %s has no time limit snapshot", sub.id)
@@ -641,7 +658,19 @@ def watchdog_stuck_submissions() -> dict[str, Any]:
             )
 
         timeout_count = 0
+        rescored = 0
         for sub_id, status, attempt, challenge_id, is_baseline, reason in overdue:
+            if sub_id in rescorable:
+                try:
+                    resent = resend_score_job(sub_id, attempt, status, reason)
+                except Exception as e:
+                    db.session.rollback()
+                    logger.warning("Watchdog: could not resend the score job of %s: %s", sub_id, e)
+                    continue
+                if resent:
+                    _revoke(attempt)
+                    rescored += 1
+                    continue
             # Only from the status read: a run that completed or started since keeps going
             if not transition(
                 sub_id,
@@ -655,11 +684,7 @@ def watchdog_stuck_submissions() -> dict[str, Any]:
             sub = db.session.get(Submission, sub_id)
             sub.logs = (sub.logs or "") + f"\n[WATCHDOG] Submission timed out — {reason}."
             db.session.commit()
-            if attempt:
-                try:
-                    celery.control.revoke(attempt, terminate=True)
-                except Exception as e:
-                    logger.warning("Watchdog: failed to revoke celery task %s: %s", attempt, e)
+            _revoke(attempt)
             from utils.cache_utils import mark_attempt_ended
 
             mark_attempt_ended(attempt)
@@ -674,7 +699,16 @@ def watchdog_stuck_submissions() -> dict[str, Any]:
             for cid in affected_challenge_ids:
                 invalidate_leaderboard_cache(cid)
             _settle_ended_submissions(ended)
-        return {"recovered": recovered, "timed_out": timeout_count}
+        return {"recovered": recovered, "timed_out": timeout_count, "rescored": rescored}
+
+
+def _revoke(attempt: str | None) -> None:
+    if not attempt:
+        return
+    try:
+        celery.control.revoke(attempt, terminate=True)
+    except Exception as e:
+        logger.warning("Watchdog: failed to revoke celery task %s: %s", attempt, e)
 
 
 def _owned_fallbacks(r: Any) -> list[tuple[Any, Any, bool, dict[str, Any]]]:

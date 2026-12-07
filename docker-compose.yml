@@ -112,6 +112,8 @@ x-internal-worker: &internal-worker
   security_opt: ["no-new-privileges:true"]
   mem_limit: ${WORKER_MEM_LIMIT:-1g}
   cpus: ${WORKER_CPU_LIMIT:-2}
+  # A restart lets the periodic jobs finish; a backup or sync cut short is retried
+  stop_grace_period: 2m
   environment: *internal-env
   depends_on:
     redis:
@@ -289,6 +291,8 @@ services:
     build: *backend-build
     container_name: lavbench_backend
     restart: always
+    # Longer than gunicorn's --graceful-timeout, so requests in flight finish
+    stop_grace_period: 40s
     # CPU cap as a CFS quota, Docker's documented equivalent of `cpus` (period
     # 100 ms, quota = CPUs x period). The engine rejects `cpus` above the host's
     # CPU count, but accepts a larger quota and then allows every CPU, so the
@@ -433,6 +437,8 @@ services:
     build: *backend-build
     container_name: lavbench_score
     restart: always
+    # A restart lets running score jobs finish instead of killing them after 10 s
+    stop_grace_period: ${SCORE_TIME_LIMIT:-960}s
     init: true
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
