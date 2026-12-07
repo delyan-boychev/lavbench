@@ -146,6 +146,25 @@ class TestKillSubmission:
         assert sub.status == "failed"
         assert sub.detailed_status == "killed"
 
+    @pytest.mark.parametrize(("role", "detailed"), [("admin", "failed_infra"), ("comp", "killed")])
+    def test_a_received_row_ended_by_staff_is_a_platform_failure(self, role, detailed):
+        received = Submission(
+            user_id=self.competitor.id,
+            challenge_id=self.challenge.id,
+            task_id=self.task.id,
+            status="received",
+            detailed_status="received",
+            celery_task_id="fetch-received",
+        )
+        db.session.add(received)
+        db.session.commit()
+        token = self.admin_token if role == "admin" else self.comp_token
+        resp = self.client.post(f"/api/submissions/{received.id}/kill", headers=self._auth(token))
+        assert resp.status_code == 200
+        # Files that never arrived are not the student's fault; their own stop counts as one
+        sub = db.session.get(Submission, received.id)
+        assert (sub.status, sub.detailed_status) == ("failed", detailed)
+
     def test_admin_cannot_kill_completed(self):
         resp = self.client.post(
             f"/api/submissions/{self.completed_sub.id}/kill",
@@ -539,6 +558,16 @@ class TestClearQueue:
         )
         db.session.add(self.completed_sub)
 
+        self.received_sub = Submission(
+            user_id=self.competitor.id,
+            challenge_id=self.challenge.id,
+            task_id=self.task.id,
+            status="received",
+            detailed_status="received",
+            celery_task_id="fetch-clear-received",
+        )
+        db.session.add(self.received_sub)
+
         db.session.commit()
 
         self.admin_token = generate_token(self.admin.id, "admin")
@@ -552,16 +581,19 @@ class TestClearQueue:
             )
             assert resp.status_code == 200
             data = resp.get_json()
-            assert "Cleared 2 submission(s)" in data["message"]
+            assert "Cleared 3 submission(s)" in data["message"]
 
             # Queued and running should be killed
             assert db.session.get(Submission, self.queued_sub.id).status == "failed"
             assert db.session.get(Submission, self.running_sub.id).status == "failed"
+            # A received row whose files never arrived is the platform's failure
+            received = db.session.get(Submission, self.received_sub.id)
+            assert (received.status, received.detailed_status) == ("failed", "failed_infra")
 
             # Completed should remain
             assert db.session.get(Submission, self.completed_sub.id).status == "completed"
 
-            assert mock_revoke.call_count == 2
+            assert mock_revoke.call_count == 3
 
     def test_jury_cannot_clear_queue(self):
         resp = self.client.post(

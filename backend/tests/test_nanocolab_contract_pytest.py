@@ -17,6 +17,7 @@ from services.environment_resolver import parse_requirements
 from services.nanocolab_client import (
     REQUIRED_SCOPES,
     WORKSPACE_PAGE,
+    CommitmentMismatchError,
     ExportIntegrityError,
     NanoColabBusyError,
     NanoColabClient,
@@ -44,7 +45,7 @@ from utils import cache_utils
 
 # docs/api/nanocolab-v1.openapi.json of nano-colab PR #29 (one-click Run and submit)
 PINNED_COMMIT = "64886e436f8b58789115c9def58d3862ddd9bd9d"
-PINNED_SHA256 = "67bd8cd6a4e685aeb99b5c7743670fba9a8a00cbe4459186a0701509c0b782b9"
+PINNED_SHA256 = "c518ba0751f8371b7c32666838520920a36faad6088b0c3028a5d84e61831f50"
 USER = "0192aaaa-bbbb-7ccc-8ddd-eeeeffff0000"
 READINESS = "/v1/events/{external_id}/readiness"
 LAUNCH = "/v1/workspaces/{workspace_id}/launch"
@@ -65,7 +66,7 @@ def client(fake):
 
 def test_vendored_spec_is_the_pinned_file():
     assert hashlib.sha256(SPEC_PATH.read_bytes()).hexdigest() == PINNED_SHA256
-    assert SPEC["info"]["version"] == "2.2.0"
+    assert SPEC["info"]["version"] == "2.3.0"
 
 
 def test_every_route_the_fake_serves_is_in_the_spec_and_current():
@@ -147,15 +148,28 @@ def test_full_client_flow_matches_the_spec(fake, client, tmp_path):
     assert ended["end_cause"] == "END"
     restarted = client.restart_workspace(workspace_id, USER, "lavbench:user:a", "STAFF", "k-1")
     assert restarted["operation"]["kind"] == "RESTART"
-    path = "image-classification/solution.ipynb"
-    fake.put_file(workspace_id, path, b'{"cells": []}')
-    described = client.export_describe(workspace_id, USER, [path])
+    # A run's files are read from its own folder; the path names the file, run_id the folder
+    run_id = "0123456789abcdef0123456789abcdef"
+    path = "image-classification/.submission/solution.ipynb"
+    stored = f"image-classification/.submission/{run_id}/solution.ipynb"
+    fake.put_file(workspace_id, stored, b'{"cells": []}')
+    described = client.export_describe(workspace_id, USER, [path], run_id)
     [meta] = described["files"]
     assert (meta["status"], meta["size"]) == ("OK", 13)
     target = io.BytesIO()
-    exported = client.export_raw(workspace_id, USER, path, target, 1024)
+    committed = (13, meta["sha256"])
+    exported = client.export_raw(workspace_id, USER, path, target, 1024, run_id, committed)
     assert target.getvalue() == b'{"cells": []}'
     assert (exported["sha256"], exported["source"]) == (meta["sha256"], "LIVE")
+    # Headers that disagree with the commitment refuse the file before its body is read
+    with pytest.raises(CommitmentMismatchError):
+        client.export_raw(workspace_id, USER, path, io.BytesIO(), 1024, run_id, (14, committed[1]))
+    latest = io.BytesIO()
+    fake.put_file(workspace_id, "image-classification/.submission/latest.json", b"{}")
+    client.export_raw(
+        workspace_id, USER, "image-classification/.submission/latest.json", latest, 4096
+    )
+    assert latest.getvalue() == b"{}"
     stopped = client.stop_workspace(
         workspace_id, USER, "lavbench:user:a", "STAFF", "Copying from a phone", block=True
     )
@@ -515,7 +529,9 @@ def test_an_open_export_circuit_leaves_other_calls_working(fake, client, monkeyp
     redis.hset(nanocolab_client.EXPORT_CIRCUIT_KEY, mapping={"opened": int(time.time())})
     calls = len(fake.calls)
     with pytest.raises(NanoColabBusyError):
-        client.export_describe("a" * 64, "user-1", ["task1/.submission/submission.parquet"])
+        client.export_describe(
+            "a" * 64, "user-1", ["task1/.submission/submission.parquet"], "0" * 32
+        )
     with pytest.raises(NanoColabBusyError):
         client.export_raw("a" * 64, "user-1", "task1/x", io.BytesIO(), 10)
     assert len(fake.calls) == calls

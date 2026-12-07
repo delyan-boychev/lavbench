@@ -22,15 +22,27 @@ from models import (
     Workspace,
     db,
 )
-from services import environment_package, file_submission, nanocolab_client, scoring
+from routes import nanocolab_hooks
+from services import (
+    environment_package,
+    file_submission,
+    nanocolab_client,
+    scoring,
+    submission_fetch,
+    submission_service,
+)
 from services.environment_service import environment_for_task
 from services.notebook_mode import ExecutionEnvironment
-from services.submission_service import quota_counted, submit_paths, upload_origin
+from services.submission_service import (
+    quota_counted,
+    refused_today,
+    submit_paths,
+    upload_origin,
+)
 from services.submission_status import INFRA_FAILURE, QUEUED, RUNNING, transition
 from tests.helpers.nanocolab_fake import install
 from tests.helpers.task_files import LABELLED
 from utils.auth_utils import generate_token
-from utils.cache_utils import cache_lock
 from utils.dates import utcnow
 from utils.limited_launcher import SANDBOX_UNAVAILABLE_EXIT
 from utils.limited_process import LimitedResult
@@ -103,6 +115,12 @@ def fake(monkeypatch, tmp_path, app):
 @pytest.fixture
 def executed():
     with patch("tasks.execute_submission.apply_async") as mocked:
+        yield mocked
+
+
+@pytest.fixture(autouse=True)
+def fetch_jobs():
+    with patch("tasks.fetch_submission.apply_async") as mocked:
         yield mocked
 
 
@@ -183,14 +201,28 @@ def _open_workspace(db_session, fake, env, user, workspace_id):
 @pytest.fixture
 def workspace(db_session, fake, environment, sample_competitor):
     _open_workspace(db_session, fake, environment, sample_competitor, "ws-competitor")
-    fake.put_file("ws-competitor", f"{SUBMITTED}/submission.parquet", GOOD)
-    fake.put_file("ws-competitor", f"{SUBMITTED}/solution.ipynb", NOTEBOOK)
+    _put_prepared(fake, "ws-competitor", GOOD)
     return "ws-competitor"
 
 
-def _put_prepared(fake, workspace_id, data):
-    fake.put_file(workspace_id, f"{SUBMITTED}/submission.parquet", data)
-    fake.put_file(workspace_id, f"{SUBMITTED}/solution.ipynb", json.dumps(prepared(data)).encode())
+def commitment(data: bytes, notebook: bytes) -> dict:
+    """The four commitment members of latest.json and JupyterLab's call for one run."""
+    return {
+        "parquet_sha256": hashlib.sha256(data).hexdigest(),
+        "parquet_size": len(data),
+        "notebook_sha256": hashlib.sha256(notebook).hexdigest(),
+        "notebook_size": len(notebook),
+    }
+
+
+def _put_prepared(fake, workspace_id, data, run_id=RUN_ID, notebook=None):
+    """Lay out a run as Run and submit does: its own folder, then latest.json naming it."""
+    notebook = notebook if notebook is not None else json.dumps(prepared(data, run_id=run_id))
+    notebook = notebook.encode() if isinstance(notebook, str) else notebook
+    fake.put_file(workspace_id, f"{SUBMITTED}/{run_id}/submission.parquet", data)
+    fake.put_file(workspace_id, f"{SUBMITTED}/{run_id}/solution.ipynb", notebook)
+    latest = {"run_id": run_id, "prepared_at": PREPARED_AT, **commitment(data, notebook)}
+    fake.put_file(workspace_id, f"{SUBMITTED}/latest.json", json.dumps(latest).encode())
 
 
 def _submit(client, headers, task, body=None):
@@ -206,12 +238,32 @@ def _incoming_files():
     return [name for _dirs, _sub, names in os.walk(root) for name in names]
 
 
+def _fetched(submission_id):
+    """Run the fetch step of a received row and return the row."""
+    attempt = db.session.get(Submission, submission_id).celery_task_id
+    submission_fetch.run_fetch_step(str(submission_id), attempt)
+    db.session.expire_all()
+    return db.session.get(Submission, submission_id)
+
+
+def _submitted(client, headers, task):
+    """Press LavBench's button and run the fetch, as the fetch worker would."""
+    response = _submit(client, headers, task)
+    assert response.status_code == 202, response.get_json()
+    _fetched(response.get_json()["submission_id"])
+    return response
+
+
 def _scored(response):
-    """Run the score step of the submission a submit created and return its row."""
+    """Run the fetch and score steps of the submission a submit created and return its row."""
     assert response.status_code == 202, response.get_json()
     submission_id = response.get_json()["submission_id"]
-    attempt = db.session.get(Submission, submission_id).celery_task_id
-    scoring.run_score_step(submission_id, attempt)
+    row = db.session.get(Submission, submission_id)
+    if row.status == "received":
+        row = _fetched(submission_id)
+        if row.status != "queued":
+            return row
+    scoring.run_score_step(submission_id, row.celery_task_id)
     db.session.expire_all()
     return db.session.get(Submission, submission_id)
 
@@ -235,6 +287,7 @@ def test_submit_workspace_uses_only_the_students_own_workspace(
     workspace,
     fake,
     enqueued,
+    fetch_jobs,
     db_session,
     sample_other_competitor,
     environment,
@@ -246,22 +299,32 @@ def test_submit_workspace_uses_only_the_students_own_workspace(
     hostile = {"workspace_id": "ws-other", "path": "../../etc/passwd", "folder": ".."}
     response = _submit(client, _student(tokens, csrf_headers), file_task, hostile)
     assert response.status_code == 202, response.get_json()
+    assert response.get_json()["status"] == "received"
+    # The request reads nothing from nanoColab: the fetch queue does
+    assert fake.export_requests == []
     submission = db_session.get(Submission, response.get_json()["submission_id"])
-    assert submission.origin == "workspace"
-    assert submission.artifact_size == len(GOOD)
-    with open(submission.artifact_path, "rb") as handle:
+    assert (submission.origin, submission.queue_name) == ("workspace", "fetch")
+    assert submission.workspace_run_id is None
+    assert fetch_jobs.call_args.kwargs["queue"] == "fetch"
+    assert fetch_jobs.call_args.kwargs["task_id"] == submission.celery_task_id
+    fetched = _fetched(submission.id)
+    assert fetched.status == "queued"
+    assert (fetched.workspace_run_id, fetched.artifact_size) == (RUN_ID, len(GOOD))
+    with open(fetched.artifact_path, "rb") as handle:
         assert handle.read() == GOOD
-    assert submission.notebook_path.endswith("solution.ipynb")
-    assert {workspace_id for workspace_id, _body in fake.export_requests} == {"ws-competitor"}
-    paths = [f"{SUBMITTED}/submission.parquet", f"{SUBMITTED}/solution.ipynb"]
-    # One describe call for both files, then one raw read each
-    assert [body.get("paths") for _id, body in fake.export_requests[:1]] == [paths]
-    assert {body.get("path") for _id, body in fake.export_requests[1:]} == set(paths)
-    assert submission.workspace_meta["source"] == "LIVE"
-    assert submission.queue_name == "score"
+    assert fetched.notebook_path.endswith("solution.ipynb")
+    # latest.json names the run, then each file is read from that run's own folder
+    assert [(ws, body["path"], body.get("run_id")) for ws, body in fake.export_requests] == [
+        ("ws-competitor", f"{SUBMITTED}/latest.json", None),
+        ("ws-competitor", f"{SUBMITTED}/submission.parquet", RUN_ID),
+        ("ws-competitor", f"{SUBMITTED}/solution.ipynb", RUN_ID),
+    ]
+    assert fetched.workspace_meta["source"] == "LIVE"
+    assert fetched.workspace_meta["prepared_at"] == PREPARED_AT
+    assert fetched.queue_name == "score"
     assert enqueued.call_args.kwargs["queue"] == "score"
     assert enqueued.call_args.kwargs["args"] == [str(submission.id)]
-    assert enqueued.call_args.kwargs["task_id"] == submission.celery_task_id
+    assert enqueued.call_args.kwargs["task_id"] == fetched.celery_task_id
     assert AuditLog.query.filter_by(action_type="export").count() == 2
     assert _incoming_files() == []
     # The score step keeps the notebook's code cells, unchecked by the AST rules: nothing runs them
@@ -283,68 +346,104 @@ def test_a_student_without_a_workspace_never_reads_anothers(
     assert Submission.query.count() == 0
 
 
-def test_export_digest_mismatch_stores_nothing(
-    client, tokens, csrf_headers, file_task, workspace, fake, enqueued
+def test_a_broken_transfer_is_retried_and_stores_nothing(
+    client, file_task, workspace, fake, enqueued, secret_file, sample_competitor
 ):
+    response = _call(client, _body(file_task, sample_competitor))
     fake.raw_body = b"x" * len(GOOD)
-    response = _submit(client, _student(tokens, csrf_headers), file_task)
-    assert response.status_code == 502
-    assert response.get_json()["code"] == "ERR_WORKSPACE_EXPORT_INTEGRITY"
-    assert Submission.query.count() == 0
+    submission_id = response.get_json()["submission_id"]
+    attempt = db.session.get(Submission, submission_id).celery_task_id
+    # A body that is not what its headers promised is a broken transfer: tried again later
+    with pytest.raises(submission_fetch.FetchRetryError):
+        submission_fetch.run_fetch_step(submission_id, attempt)
+    assert db.session.get(Submission, submission_id).status == "received"
     assert _incoming_files() == []
 
 
-def test_export_size_cap_answers_413_with_limit(
+def test_a_file_over_the_export_cap_is_refused_without_counting(
     client, tokens, csrf_headers, file_task, workspace, monkeypatch, enqueued
 ):
     monkeypatch.setattr(Config, "NANOCOLAB_EXPORT_MAX_BYTES", 100)
     response = _submit(client, _student(tokens, csrf_headers), file_task)
-    assert response.status_code == 413
-    body = response.get_json()
-    assert body["code"] == "ERR_WORKSPACE_FILE_TOO_LARGE"
-    assert body["limit"]
-    assert Submission.query.count() == 0
+    row = _fetched(response.get_json()["submission_id"])
+    assert (row.status, row.detailed_status, row.failure_code) == (
+        "failed",
+        "refused",
+        "file_too_large",
+    )
+    assert quota_counted(Submission.query.filter_by(id=row.id)).count() == 0
+    assert "does not count" in row.logs
 
 
 @pytest.mark.parametrize(
-    ("problem", "status", "code"),
+    ("problem", "status", "outcome"),
     [
-        ("ARCHIVE_NOT_READY", 409, "ERR_WORKSPACE_EXPORT_UNAVAILABLE"),
-        ("SERVER_NOT_RUNNING", 409, "ERR_WORKSPACE_NOT_RUNNING"),
-        ("EXPORTS_BUSY", 503, "ERR_NANOCOLAB_UNAVAILABLE"),
-        ("ARCHIVE_STORAGE_UNAVAILABLE", 503, "ERR_NANOCOLAB_UNAVAILABLE"),
-        (None, 503, "ERR_NANOCOLAB_UNAVAILABLE"),
-        ("WORKSPACE_PURGED", 410, "ERR_WORKSPACE_ARCHIVE_PURGED"),
+        ("ARCHIVE_NOT_READY", None, "retry"),
+        ("SERVER_NOT_RUNNING", None, "retry"),
+        ("EXPORTS_BUSY", None, "retry"),
+        ("ARCHIVE_STORAGE_UNAVAILABLE", None, "retry"),
+        (None, 503, "retry"),
+        (None, 429, "retry"),
+        ("WORKSPACE_PURGED", None, "platform"),
+        ("WORKSPACE_NOT_FOUND", None, "platform"),
+        ("FILE_NOT_FOUND", None, "files_missing"),
     ],
 )
-def test_export_failures_map_to_codes(
-    client, tokens, csrf_headers, file_task, workspace, fake, enqueued, problem, status, code
+def test_export_failures_are_retried_flagged_or_refused(
+    client,
+    file_task,
+    workspace,
+    fake,
+    enqueued,
+    secret_file,
+    sample_competitor,
+    problem,
+    status,
+    outcome,
 ):
-    template = "/v1/workspaces/{workspace_id}/export/describe"
-    retry = {"retry_after_seconds": 2} if problem and problem != "WORKSPACE_PURGED" else {}
-    fake.fail("POST", template, problem, status=None if problem else status, **retry)
-    response = _submit(client, _student(tokens, csrf_headers), file_task)
-    assert response.get_json()["code"] == code
-    assert response.status_code == status
+    response = _call(client, _body(file_task, sample_competitor))
+    submission_id = response.get_json()["submission_id"]
+    attempt = db.session.get(Submission, submission_id).celery_task_id
+    retryable = outcome == "retry" and problem is not None
+    retry = {"retry_after_seconds": 30} if retryable else {}
+    fake.fail("POST", "/v1/workspaces/{workspace_id}/export/raw", problem, status=status, **retry)
+    if outcome == "files_missing":
+        assert submission_fetch.run_fetch_step(submission_id, attempt) == "failed"
+        row = db.session.get(Submission, submission_id)
+        assert (row.detailed_status, row.failure_code) == ("refused", "files_missing")
+        return
+    expected = (
+        submission_fetch.FetchRetryError
+        if outcome == "retry"
+        else submission_fetch.FetchPlatformError
+    )
+    with pytest.raises(expected) as raised:
+        submission_fetch.run_fetch_step(submission_id, attempt)
     if retry:
-        assert response.headers["Retry-After"] == "2"
-    elif status == 503:
-        assert response.headers["Retry-After"]
-    assert Submission.query.count() == 0
+        assert raised.value.retry_after == 30
+    # Nothing is lost or counted: the row waits, received, for the next delivery
+    assert db.session.get(Submission, submission_id).status == "received"
 
 
-def test_nanocolab_unreachable_answers_unavailable_with_retry_after(
+def test_an_unreachable_nanocolab_never_blocks_the_submit(
     client, tokens, csrf_headers, file_task, workspace, fake, enqueued, monkeypatch
 ):
-    def unreachable(*_args, **_kwargs):
+    tried = []
+
+    def unreachable(*args, **_kwargs):
+        tried.append(args)
         raise nanocolab_client.NanoColabUnavailableError(503, "nanoColab is unreachable")
 
-    monkeypatch.setattr(nanocolab_client.NanoColabClient, "export_describe", unreachable)
+    monkeypatch.setattr(nanocolab_client.NanoColabClient, "export_raw", unreachable)
     response = _submit(client, _student(tokens, csrf_headers), file_task)
-    assert response.status_code == 503
-    assert response.get_json()["code"] == "ERR_NANOCOLAB_UNAVAILABLE"
-    assert response.headers["Retry-After"]
-    assert Submission.query.count() == 0
+    # The submit never calls nanoColab: it is received, and the fetch tries again later
+    assert (response.status_code, fake.calls, tried) == (202, [], [])
+    submission_id = response.get_json()["submission_id"]
+    attempt = db.session.get(Submission, submission_id).celery_task_id
+    with pytest.raises(submission_fetch.FetchRetryError):
+        submission_fetch.run_fetch_step(submission_id, attempt)
+    assert tried
+    assert db.session.get(Submission, submission_id).status == "received"
 
 
 def test_a_file_task_without_a_published_environment_is_refused(
@@ -357,21 +456,16 @@ def test_a_file_task_without_a_published_environment_is_refused(
     assert response.get_json()["code"] == "ERR_TASK_NOT_WORKSPACE_BACKED"
 
 
-@pytest.mark.parametrize(
-    ("name", "code"),
-    [
-        ("submission.parquet", "ERR_WORKSPACE_FILE_MISSING"),
-        ("solution.ipynb", "ERR_WORKSPACE_NOTEBOOK_MISSING"),
-    ],
-)
-def test_missing_workspace_files_name_the_file_and_folder(
-    client, tokens, csrf_headers, file_task, workspace, fake, enqueued, name, code
+@pytest.mark.parametrize("name", ["submission.parquet", "solution.ipynb"])
+def test_missing_run_files_are_refused_without_counting(
+    client, tokens, csrf_headers, file_task, workspace, fake, enqueued, name
 ):
-    del fake.files[(workspace, f"{SUBMITTED}/{name}")]
+    del fake.files[(workspace, f"{SUBMITTED}/{RUN_ID}/{name}")]
     response = _submit(client, _student(tokens, csrf_headers), file_task)
-    body = response.get_json()
-    assert (response.status_code, body["code"], body["folder"]) == (404, code, FOLDER)
-    assert name in body["error"] and f"Run and submit: {FOLDER}" in body["error"]
+    row = _fetched(response.get_json()["submission_id"])
+    assert (row.detailed_status, row.failure_code) == ("refused", "files_missing")
+    assert quota_counted(Submission.query.filter_by(id=row.id)).count() == 0
+    assert "Run and submit" in row.logs
 
 
 def test_the_working_files_of_the_task_folder_are_never_read(
@@ -379,13 +473,12 @@ def test_the_working_files_of_the_task_folder_are_never_read(
 ):
     for name, data in (("submission.parquet", GOOD), ("solution.ipynb", NOTEBOOK)):
         fake.put_file(workspace, f"{FOLDER}/{name}", data)
-        del fake.files[(workspace, f"{SUBMITTED}/{name}")]
+        fake.put_file(workspace, f"{SUBMITTED}/{name}", data)
+        del fake.files[(workspace, f"{SUBMITTED}/{RUN_ID}/{name}")]
     response = _submit(client, _student(tokens, csrf_headers), file_task)
-    assert (response.status_code, response.get_json()["code"]) == (
-        404,
-        "ERR_WORKSPACE_FILE_MISSING",
-    )
-    assert Submission.query.count() == 0
+    row = _fetched(response.get_json()["submission_id"])
+    assert row.failure_code == "files_missing"
+    assert all(body.get("run_id") == RUN_ID for _ws, body in fake.export_requests[1:])
 
 
 @pytest.mark.parametrize("other", ["parquet", "metadata"])
@@ -393,36 +486,34 @@ def test_a_pair_not_prepared_together_uses_no_run(
     client, tokens, csrf_headers, file_task, workspace, fake, enqueued, other
 ):
     if other == "parquet":
+        # A file swapped in after Run and submit no longer matches what latest.json committed
         changed = parquet(pd.DataFrame({"id": IDS, "prediction": [1, 1, 1, 1]}))
-        fake.put_file(workspace, f"{SUBMITTED}/submission.parquet", changed)
+        fake.put_file(workspace, f"{SUBMITTED}/{RUN_ID}/submission.parquet", changed)
+        expected = "files_changed"
     else:
         hand_made = json.dumps({**prepared(GOOD), "metadata": {}}).encode()
-        fake.put_file(workspace, f"{SUBMITTED}/solution.ipynb", hand_made)
-    response = _submit(client, _student(tokens, csrf_headers), file_task)
-    body = response.get_json()
-    assert (response.status_code, body["code"]) == (409, "ERR_SUBMISSION_NOT_PREPARED")
-    assert "Run and submit" in body["error"]
-    assert Submission.query.count() == 0
+        _put_prepared(fake, workspace, GOOD, notebook=hand_made)
+        expected = "not_prepared"
+    row = _scored(_submit(client, _student(tokens, csrf_headers), file_task))
+    assert (row.detailed_status, row.failure_code) == ("refused", expected)
+    assert quota_counted(Submission.query.filter_by(id=row.id)).count() == 0
     assert _incoming_files() == []
 
 
-@pytest.mark.parametrize("refusal", ["not_prepared", "invalid_notebook"])
 def test_a_refused_submit_is_logged_with_its_code(
     client,
     tokens,
     csrf_headers,
     file_task,
     workspace,
-    fake,
     enqueued,
     sample_competitor,
+    sample_challenge,
+    db_session,
     caplog,
-    refusal,
 ):
-    if refusal == "not_prepared":
-        fake.put_file(workspace, f"{SUBMITTED}/solution.ipynb", json.dumps(prepared(b"")).encode())
-    else:
-        fake.put_file(workspace, f"{SUBMITTED}/solution.ipynb", b"not json")
+    sample_challenge.end_time = utcnow() - timedelta(hours=1)
+    db_session.commit()
     with caplog.at_level(logging.INFO, logger="utils.request_helpers"):
         response = _submit(client, _student(tokens, csrf_headers), file_task)
     body = response.get_json()
@@ -447,8 +538,7 @@ def test_the_receipt_shows_the_prepared_time_and_notebook(
             "outputs": [{"output_type": "stream", "name": "stdout", "text": "42\n"}],
         },
     ]
-    notebook = json.dumps(prepared(GOOD, cells)).encode()
-    fake.put_file(workspace, f"{SUBMITTED}/solution.ipynb", notebook)
+    _put_prepared(fake, workspace, GOOD, notebook=json.dumps(prepared(GOOD, cells)))
     headers = _student(tokens, csrf_headers)
     submission_id = _scored(_submit(client, headers, file_task)).id
 
@@ -458,29 +548,10 @@ def test_the_receipt_shows_the_prepared_time_and_notebook(
     assert [(cell["source"], cell["output"]) for cell in shown] == [("print(42)", "42")]
 
 
-def test_an_invalid_notebook_is_refused(
-    client, tokens, csrf_headers, file_task, workspace, fake, enqueued
-):
-    fake.put_file(workspace, f"{SUBMITTED}/solution.ipynb", b"not json")
-    response = _submit(client, _student(tokens, csrf_headers), file_task)
-    assert response.status_code == 400
-    assert response.get_json()["code"] == "ERR_PARSING_FAILED"
-    assert Submission.query.count() == 0
-
-
 # A cell source must be text: joining a list with a number in it used to answer 500
 NOT_TEXT = json.dumps(
     prepared(GOOD, [{"cell_type": "code", "source": ["x = 1", 5], "metadata": {}, "outputs": []}])
 ).encode()
-
-
-def test_a_cell_source_that_is_not_text_is_refused_from_the_workspace(
-    client, tokens, csrf_headers, file_task, workspace, fake, enqueued
-):
-    fake.put_file(workspace, f"{SUBMITTED}/solution.ipynb", NOT_TEXT)
-    response = _submit(client, _student(tokens, csrf_headers), file_task)
-    assert (response.status_code, response.get_json()["code"]) == (400, "ERR_PARSING_FAILED")
-    assert Submission.query.count() == 0
 
 
 def test_a_cell_source_that_is_not_text_is_refused_on_upload(
@@ -502,16 +573,6 @@ BAD_OUTPUTS = {"number": _outputs(5), "text_items": _outputs(["1"])}
 
 
 @pytest.mark.parametrize("case", sorted(BAD_OUTPUTS))
-def test_cell_outputs_that_are_not_objects_are_refused_from_the_workspace(
-    client, tokens, csrf_headers, file_task, workspace, fake, enqueued, case
-):
-    fake.put_file(workspace, f"{SUBMITTED}/solution.ipynb", BAD_OUTPUTS[case])
-    response = _submit(client, _student(tokens, csrf_headers), file_task)
-    assert (response.status_code, response.get_json()["code"]) == (400, "ERR_PARSING_FAILED")
-    assert Submission.query.count() == 0
-
-
-@pytest.mark.parametrize("case", sorted(BAD_OUTPUTS))
 def test_cell_outputs_that_are_not_objects_are_refused_on_upload(
     client, tokens, csrf_headers, file_task, enqueued, case
 ):
@@ -519,6 +580,16 @@ def test_cell_outputs_that_are_not_objects_are_refused_on_upload(
     row = _scored(_upload(client, student, file_task, notebook=BAD_OUTPUTS[case]))
     _assert_refused(row, "invalid_file", "invalid_notebook")
     assert "list of objects" in row.logs
+
+
+@pytest.mark.parametrize("case", ["not_json", "not_text", *sorted(BAD_OUTPUTS)])
+def test_a_workspace_notebook_is_checked_like_an_upload(
+    client, tokens, csrf_headers, file_task, workspace, fake, enqueued, case
+):
+    notebook = {"not_json": b"not json", "not_text": NOT_TEXT, **BAD_OUTPUTS}[case]
+    _put_prepared(fake, workspace, GOOD, notebook=notebook)
+    row = _scored(_submit(client, _student(tokens, csrf_headers), file_task))
+    _assert_refused(row, "invalid_file", "invalid_notebook")
 
 
 def _nested() -> bytes:
@@ -551,6 +622,7 @@ def test_a_refused_run_submitted_again_is_answered_with_its_refusal(
     enqueued,
     secret_file,
     sample_competitor,
+    sample_challenge,
     way,
 ):
     _put_prepared(fake, workspace, HOSTILE["missing_ids"])
@@ -559,34 +631,32 @@ def test_a_refused_run_submitted_again_is_answered_with_its_refusal(
     _assert_refused(refused, "invalid_file", "row_count")
     # Same run, same files, same verdict: nothing is checked or counted again
     if way == "button":
+        # The button names no run: the fetch finds latest.json naming the refused one
         again = _submit(client, headers, file_task)
+        assert again.status_code == 202
+        fetched = _fetched(again.get_json()["submission_id"])
+        assert (fetched.detailed_status, fetched.failure_code) == ("refused", "duplicate")
     else:
         again = _call(client, _body(file_task, sample_competitor))
-    assert (again.status_code, again.headers["Idempotent-Replayed"]) == (200, "true")
-    assert again.get_json()["submission_id"] == refused.id
-    assert Submission.query.count() == 1
+        assert (again.status_code, again.headers["Idempotent-Replayed"]) == (200, "true")
+        assert again.get_json()["submission_id"] == refused.id
+        assert Submission.query.count() == 1
     assert enqueued.call_count == 1
+    assert refused_today(sample_competitor.id, sample_challenge, file_task.id) == 1
 
 
-@pytest.mark.parametrize("new_run", [True, False])
-def test_the_button_checks_a_new_run_of_a_refused_parquet_again(
-    client, tokens, csrf_headers, file_task, workspace, fake, enqueued, new_run
+def test_a_new_run_of_a_refused_parquet_is_checked_again(
+    client, tokens, csrf_headers, file_task, workspace, fake, enqueued
 ):
     data = HOSTILE["missing_ids"]
     _put_prepared(fake, workspace, data)
     headers = _student(tokens, csrf_headers)
-    refused = _scored(_submit(client, headers, file_task))
-    # The same Parquet with another notebook: a new run is checked, the same run answered
-    run_id = "fedcba9876543210fedcba9876543210" if new_run else RUN_ID
-    edited = prepared(data, cells=[*SOLUTION_CELLS, *SOLUTION_CELLS], run_id=run_id)
-    fake.put_file(workspace, f"{SUBMITTED}/solution.ipynb", json.dumps(edited).encode())
-    again = _submit(client, headers, file_task)
-    if new_run:
-        assert again.status_code == 202, again.get_json()
-        assert again.get_json()["submission_id"] != refused.id
-    else:
-        assert (again.status_code, again.get_json()["submission_id"]) == (200, refused.id)
-    assert Submission.query.count() == (2 if new_run else 1)
+    _scored(_submit(client, headers, file_task))
+    # The same Parquet from a new run: its notebook may now pass, so it is scored again
+    _put_prepared(fake, workspace, data, run_id="fedcba9876543210fedcba9876543210")
+    again = _scored(_submit(client, headers, file_task))
+    _assert_refused(again, "invalid_file", "row_count")
+    assert enqueued.call_count == 2
 
 
 @pytest.mark.parametrize("case", sorted(HOSTILE))
@@ -642,7 +712,7 @@ def test_oversized_parquet_is_refused_from_its_footer(
         ("failed", "failed", False),
     ],
 )
-def test_a_second_press_replays_the_run_unless_it_failed_on_the_platform(
+def test_a_second_press_is_a_duplicate_unless_the_run_failed_on_the_platform(
     client,
     tokens,
     csrf_headers,
@@ -655,38 +725,19 @@ def test_a_second_press_replays_the_run_unless_it_failed_on_the_platform(
     accepted,
 ):
     headers = _student(tokens, csrf_headers)
-    first = _submit(client, headers, file_task)
-    assert first.status_code == 202
+    first = _submitted(client, headers, file_task)
     row = db_session.get(Submission, first.get_json()["submission_id"])
     row.status, row.detailed_status = status, detailed
     db_session.commit()
+    # The button names no run, so the fetch finds that latest.json names one already submitted
     second = _submit(client, headers, file_task)
+    assert second.status_code == 202, second.get_json()
+    fetched = _fetched(second.get_json()["submission_id"])
     if accepted:
-        assert second.status_code == 202, second.get_json()
-        assert Submission.query.count() == 2
+        assert (fetched.status, fetched.workspace_run_id) == ("queued", RUN_ID)
     else:
-        assert (second.status_code, second.headers["Idempotent-Replayed"]) == (200, "true")
-        assert second.get_json()["submission_id"] == str(row.id)
-        assert Submission.query.count() == 1
-
-
-def test_a_held_submit_lock_creates_no_second_row(
-    client,
-    tokens,
-    csrf_headers,
-    file_task,
-    workspace,
-    enqueued,
-    sample_competitor,
-    sample_challenge,
-):
-    key = f"submit_lock:user_{sample_competitor.id}"
-    with cache_lock(key, ttl=10) as got:
-        assert got
-        response = _submit(client, _student(tokens, csrf_headers), file_task)
-    assert response.status_code == 429
-    assert response.get_json()["code"] == "ERR_SUBMIT_LOCKED"
-    assert Submission.query.count() == 0
+        assert (fetched.detailed_status, fetched.failure_code) == ("refused", "duplicate")
+        assert quota_counted(Submission.query).count() == 1
 
 
 def test_the_window_gate_applies_before_any_export(
@@ -799,8 +850,7 @@ def test_file_tasks_go_to_the_score_queue_with_no_image_whatever_the_compute(
 ):
     gpu = ExecutionEnvironment(image="unused", cpu_cores=4, memory_gib=16, gpu_type="nvidia-l4")
     monkeypatch.setattr("services.submission_service.execution_environment", lambda task: gpu)
-    response = _submit(client, _student(tokens, csrf_headers), file_task)
-    assert response.status_code == 202, response.get_json()
+    response = _submitted(client, _student(tokens, csrf_headers), file_task)
     submission = db_session.get(Submission, response.get_json()["submission_id"])
     assert (submission.queue_name, submission.environment_digest) == ("score", None)
     assert enqueued.call_args.kwargs["queue"] == "score"
@@ -810,8 +860,7 @@ def test_file_tasks_still_run_without_a_notebook_runner(
     client, tokens, csrf_headers, file_task, workspace, enqueued, executed, monkeypatch
 ):
     monkeypatch.setattr(Config, "NOTEBOOK_RUNNER", "none")
-    response = _submit(client, _student(tokens, csrf_headers), file_task)
-    assert response.status_code == 202, response.get_json()
+    _submitted(client, _student(tokens, csrf_headers), file_task)
     assert enqueued.call_args.kwargs["queue"] == "score"
     executed.assert_not_called()
 
@@ -1026,7 +1075,7 @@ def test_a_file_task_notebook_over_the_cell_limits_submits_and_keeps_its_cells(
     headers = _student(tokens, csrf_headers)
     if way == "workspace":
         workspace = request.getfixturevalue("workspace")
-        fake.put_file(workspace, f"{SUBMITTED}/solution.ipynb", BIG_CYRILLIC)
+        _put_prepared(fake, workspace, GOOD, notebook=BIG_CYRILLIC)
         response = _submit(client, headers, file_task)
     else:
         response = _upload(client, headers, file_task, notebook=BIG_CYRILLIC)
@@ -1223,12 +1272,12 @@ def test_workspace_notebook_fills_the_cell_picker(
     notebook = prepared(
         GOOD, [{"cell_type": "code", "source": ["print(1)"], "metadata": {}, "outputs": []}]
     )
-    fake.put_file(workspace, f"{SUBMITTED}/solution.ipynb", json.dumps(notebook).encode())
+    _put_prepared(fake, workspace, GOOD, notebook=json.dumps(notebook).encode())
     url = f"/api/tasks/{file_task.id}/workspace-notebook"
     response = client.post(url, headers=_student(tokens, csrf_headers))
     assert response.status_code == 200, response.get_json()
     assert response.get_json()["cells"][0]["source"] == "print(1)"
-    del fake.files[(workspace, f"{SUBMITTED}/solution.ipynb")]
+    del fake.files[(workspace, f"{SUBMITTED}/latest.json")]
     missing = client.post(url, headers=_student(tokens, csrf_headers))
     assert missing.get_json()["code"] == "ERR_WORKSPACE_NOTEBOOK_MISSING"
     assert Submission.query.count() == 0
@@ -1251,7 +1300,7 @@ def test_jury_downloads_by_alias_while_double_blind(
 ):
     sample_competitor.set_demographics("Jane", "Doe", "12", "School", "City")
     db_session.commit()
-    created = _submit(client, _student(tokens, csrf_headers), file_task)
+    created = _submitted(client, _student(tokens, csrf_headers), file_task)
     submission_id = created.get_json()["submission_id"]
     jury = create_user(username="jury_dl", role="jury", jury_challenges=[sample_challenge])
     outsider = create_user(username="jury_out", role="jury")
@@ -1390,20 +1439,20 @@ def test_every_route_states_its_origin(
         )
 
 
-def test_a_duplicate_is_refused_from_metadata_before_any_content_moves(
+def test_a_duplicate_is_refused_from_latest_json_before_any_content_moves(
     client, tokens, csrf_headers, file_task, workspace, fake, enqueued, db_session
 ):
     headers = _student(tokens, csrf_headers)
-    assert _submit(client, headers, file_task).status_code == 202
+    _submitted(client, headers, file_task)
     # The same Parquet sent another way, as by the emergency upload, which has no run
     Submission.query.one().workspace_run_id = None
     db_session.commit()
     fake.export_requests.clear()
-    fake.calls.clear()
     second = _submit(client, headers, file_task)
-    assert second.get_json()["code"] == "ERR_SUBMISSION_DUPLICATE"
-    raw = ("POST", "/v1/workspaces/{workspace_id}/export/raw")
-    assert raw not in fake.calls
+    fetched = _fetched(second.get_json()["submission_id"])
+    assert (fetched.detailed_status, fetched.failure_code) == ("refused", "duplicate")
+    # Only latest.json is read: its committed hash is the duplicate
+    assert [body["path"] for _ws, body in fake.export_requests] == [f"{SUBMITTED}/latest.json"]
 
 
 def test_the_quota_is_checked_before_any_content_moves(
@@ -1422,32 +1471,6 @@ def test_the_quota_is_checked_before_any_content_moves(
     response = _submit(client, _student(tokens, csrf_headers), file_task)
     assert response.get_json()["code"] == "ERR_DAILY_LIMIT_REACHED"
     assert ("POST", "/v1/workspaces/{workspace_id}/export/raw") not in fake.calls
-
-
-def test_a_file_submission_in_progress_blocks_only_the_same_task(
-    client,
-    tokens,
-    csrf_headers,
-    file_task,
-    workspace,
-    enqueued,
-    sample_competitor,
-    sample_challenge,
-    db_session,
-):
-    other = Task(
-        challenge_id=sample_challenge.id, title="Other", folder_name="other", evaluation_mode="file"
-    )
-    db_session.add(other)
-    db_session.commit()
-    headers = _student(tokens, csrf_headers)
-    with cache_lock(f"submit:user_{sample_competitor.id}:task_{file_task.id}", 60) as got:
-        assert got
-        same = _submit(client, headers, file_task)
-        assert same.status_code == 429
-        assert same.headers["Retry-After"]
-        different = _submit(client, headers, other)
-        assert different.get_json()["code"] != "ERR_SUBMIT_LOCKED"
 
 
 def test_an_upload_checks_no_content_in_the_request(
@@ -1791,7 +1814,7 @@ def test_the_watchdog_spares_a_file_task_inside_its_scoring_budget(
 
     file_task.time_limit_sec = 10
     db_session.commit()
-    created = _submit(client, _student(tokens, csrf_headers), file_task)
+    created = _submitted(client, _student(tokens, csrf_headers), file_task)
     submission = db_session.get(Submission, created.get_json()["submission_id"])
     # Past 1.5 x the 10 s run limit plus the hand-off: a score job keeps its own limit
     started = utcnow() - timedelta(seconds=200)
@@ -1827,7 +1850,7 @@ def test_assigned_jury_reads_hidden_files_before_the_start(
 def test_deleting_a_task_removes_its_submission_files(
     client, tokens, csrf_headers, file_task, workspace, enqueued, db_session, environment
 ):
-    created = _submit(client, _student(tokens, csrf_headers), file_task)
+    created = _submitted(client, _student(tokens, csrf_headers), file_task)
     db_session.get(Environment, environment.id).published_at = None
     db_session.commit()
     folder = os.path.dirname(
@@ -1844,7 +1867,7 @@ def test_bulk_export_holds_the_notebook_and_parquet_of_file_tasks(
 ):
     import zipfile
 
-    created = _submit(client, _student(tokens, csrf_headers), file_task)
+    created = _submitted(client, _student(tokens, csrf_headers), file_task)
     submission = db_session.get(Submission, created.get_json()["submission_id"])
     submission.status = "completed"
     submission.public_score = 1.0
@@ -1874,7 +1897,7 @@ def test_the_best_submission_download_is_streamed(
     sample_challenge,
     sample_competitor,
 ):
-    created = _submit(client, _student(tokens, csrf_headers), file_task)
+    created = _submitted(client, _student(tokens, csrf_headers), file_task)
     db_session.get(Submission, created.get_json()["submission_id"]).status = "completed"
     db_session.commit()
     response = client.get(
@@ -1961,7 +1984,7 @@ def notebook_task(db_session, file_task, workspace, fake, sample_challenge):
     file_task.evaluation_mode = "notebook"
     sample_challenge.workspace_setting.enabled = True
     db_session.commit()
-    fake.put_file(workspace, f"{SUBMITTED}/solution.ipynb", NOTEBOOK_BYTES)
+    _put_prepared(fake, workspace, GOOD, notebook=NOTEBOOK_BYTES)
     return file_task
 
 
@@ -1998,7 +2021,7 @@ def test_a_notebook_not_prepared_by_run_and_submit_is_refused(
     client, tokens, csrf_headers, notebook_task, workspace, fake, enqueued, metadata
 ):
     hand_made = {**WORKSPACE_NOTEBOOK, "metadata": metadata}
-    fake.put_file(workspace, f"{SUBMITTED}/solution.ipynb", json.dumps(hand_made).encode())
+    _put_prepared(fake, workspace, GOOD, notebook=json.dumps(hand_made).encode())
     url = f"/api/tasks/{notebook_task.id}/workspace-notebook"
     response = _post(client, csrf_headers(tokens.competitor), url)
     assert (response.status_code, response.get_json()["code"]) == (
@@ -2020,14 +2043,22 @@ def test_submit_sends_every_code_cell_and_ignores_a_selection(
     assert sources == ["x = 1", "print(x)", "scratch()"]
 
 
-def test_a_notebook_changed_since_review_is_refused(
+def test_a_notebook_task_submits_only_a_named_prepared_run(
     client, tokens, csrf_headers, notebook_task, enqueued
 ):
     url = f"/api/tasks/{notebook_task.id}/submit-workspace"
-    for body in ({"run_id": "f" * 32}, {}):
-        response = _post(client, csrf_headers(tokens.competitor), url, body)
-        assert response.status_code == 409
-        assert response.get_json()["code"] == "ERR_WORKSPACE_NOTEBOOK_CHANGED"
+    # A notebook task submits only the run the student reviewed, by its id
+    named_none = _post(client, csrf_headers(tokens.competitor), url, {})
+    assert (named_none.status_code, named_none.get_json()["code"]) == (
+        409,
+        "ERR_WORKSPACE_NOTEBOOK_CHANGED",
+    )
+    # A run never prepared has no folder of its own
+    unknown = _post(client, csrf_headers(tokens.competitor), url, {"run_id": "f" * 32})
+    assert (unknown.status_code, unknown.get_json()["code"]) == (
+        404,
+        "ERR_WORKSPACE_NOTEBOOK_MISSING",
+    )
     assert Submission.query.count() == 0
 
 
@@ -2035,7 +2066,7 @@ def test_a_prepared_notebook_without_code_is_refused(
     client, tokens, csrf_headers, notebook_task, workspace, fake, enqueued
 ):
     empty = json.dumps(prepared(GOOD, cells=())).encode()
-    fake.put_file(workspace, f"{SUBMITTED}/solution.ipynb", empty)
+    _put_prepared(fake, workspace, GOOD, notebook=empty)
     url = f"/api/tasks/{notebook_task.id}/submit-workspace"
     body = {"run_id": RUN_ID}
     response = _post(client, csrf_headers(tokens.competitor), url, body)
@@ -2168,6 +2199,7 @@ def _body(task, user, **changes):
         "workspace_id": "ws-competitor",
         "folder": task.folder_name,
         "run_id": RUN_ID,
+        **commitment(GOOD, NOTEBOOK),
         **changes,
     }
 
@@ -2186,7 +2218,7 @@ def _call(client, body, secret=WEBHOOK_SECRET, age=0, sent=None):
 
 
 def test_a_signed_submit_is_queued_with_the_runs_left(
-    client, file_task, workspace, enqueued, secret_file, sample_competitor
+    client, file_task, workspace, fake, enqueued, fetch_jobs, secret_file, sample_competitor
 ):
     response = _call(client, _body(file_task, sample_competitor))
     assert response.status_code == 202, response.get_json()
@@ -2194,12 +2226,117 @@ def test_a_signed_submit_is_queued_with_the_runs_left(
     limit = file_task.challenge.max_eval_requests
     assert (body["runs_left"], body["runs_limit"]) == (limit - 1, limit)
     assert body["resets_at"] and "Idempotent-Replayed" not in response.headers
+    assert body["status"] == "received"
+    # The accept is one database transaction: the files are collected after it
+    assert fake.export_requests == []
     submission = Submission.query.one()
     assert (submission.origin, submission.workspace_run_id) == ("workspace", RUN_ID)
+    assert (submission.artifact_sha256, submission.artifact_size) == (
+        hashlib.sha256(GOOD).hexdigest(),
+        len(GOOD),
+    )
+    assert submission.notebook_sha256 == hashlib.sha256(NOTEBOOK).hexdigest()
+    assert fetch_jobs.call_args.kwargs["task_id"] == submission.celery_task_id
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"parquet_sha256": None},
+        {"notebook_sha256": None},
+        {"parquet_size": None},
+        {"notebook_size": None},
+        {"parquet_sha256": "A" * 64},
+        {"notebook_sha256": "a" * 63},
+        {"parquet_size": 0},
+        {"notebook_size": True},
+        {"parquet_size": 1.5},
+    ],
+    ids=lambda change: next(f"{key}={value}" for key, value in change.items()),
+)
+def test_the_commitment_is_required_and_checked(
+    client, file_task, workspace, enqueued, secret_file, sample_competitor, change
+):
+    body = _body(file_task, sample_competitor)
+    for key, value in change.items():
+        if value is None:
+            del body[key]
+        else:
+            body[key] = value
+    response = _call(client, body)
+    assert response.status_code == 422, response.get_json()
+    assert Submission.query.count() == 0
+
+
+def test_the_postmark_is_the_moment_the_call_arrived(
+    client,
+    file_task,
+    workspace,
+    enqueued,
+    secret_file,
+    sample_competitor,
+    sample_challenge,
+    db_session,
+    monkeypatch,
+):
+    sample_challenge.end_time = utcnow() - timedelta(minutes=10)
+    db_session.commit()
+    stamped = sample_challenge.end_time - timedelta(seconds=1)
+    monkeypatch.setattr("routes.nanocolab_hooks.utcnow", lambda: stamped)
+    response = _call(client, _body(file_task, sample_competitor))
+    assert response.status_code == 202, response.get_json()
+    row = db_session.get(Submission, response.get_json()["submission_id"])
+    assert row.created_at == stamped
+    # Collecting the files after the close changes nothing: the window was read at the postmark
+    assert _fetched(row.id).status == "queued"
+
+
+def test_a_run_inserted_concurrently_is_answered_as_a_replay(
+    client, file_task, workspace, enqueued, secret_file, sample_competitor, monkeypatch
+):
+    first = _call(client, _body(file_task, sample_competitor)).get_json()
+    # Both requests pass every check before either commits; the unique index decides
+    real = submission_service.run_submission
+    calls = []
+
+    def looked_up_before_the_insert(*args):
+        calls.append(args)
+        return None if len(calls) == 1 else real(*args)
+
+    monkeypatch.setattr("services.workspace_submit.stored_run", lambda *_args: None)
+    monkeypatch.setattr(submission_service, "_quota_refusal", lambda *_args, **_kw: None)
+    monkeypatch.setattr(submission_service, "run_submission", looked_up_before_the_insert)
+    again = _call(client, _body(file_task, sample_competitor))
+    assert (again.status_code, again.headers["Idempotent-Replayed"]) == (200, "true")
+    assert again.get_json()["submission_id"] == first["submission_id"]
+    assert Submission.query.count() == 1
+    # The second lookup is the one after the unique index refused the insert
+    assert len(calls) == 2
+
+
+def test_a_burst_over_the_limit_is_asked_to_resend_within_ten_seconds(
+    client, file_task, workspace, enqueued, secret_file, sample_competitor
+):
+    # JupyterLab resends once only when Retry-After is at most 10 s
+    for n in range(nanocolab_hooks.NEW_RUNS_PER_WINDOW):
+        _call(client, _body(file_task, sample_competitor, run_id=f"{n:032x}"))
+    limited = _call(client, _body(file_task, sample_competitor, run_id="e" * 32))
+    assert (limited.status_code, limited.get_json()["code"]) == (429, "ERR_RATE_LIMITED")
+    assert 1 <= int(limited.headers["Retry-After"]) <= 10
+
+
+def test_resends_of_a_stored_run_never_use_up_the_limit(
+    client, file_task, workspace, enqueued, secret_file, sample_competitor
+):
+    first = _call(client, _body(file_task, sample_competitor)).get_json()
+    for _ in range(12):
+        again = _call(client, _body(file_task, sample_competitor))
+        assert again.status_code == 200, again.get_json()
+        assert again.get_json()["submission_id"] == first["submission_id"]
 
 
 def test_a_repeated_run_is_replayed_without_a_second_run(
-    client, file_task, workspace, enqueued, secret_file, sample_competitor
+    client, file_task, workspace, enqueued, fetch_jobs, secret_file, sample_competitor
 ):
     first = _call(client, _body(file_task, sample_competitor)).get_json()
     again = _call(client, _body(file_task, sample_competitor))
@@ -2207,7 +2344,7 @@ def test_a_repeated_run_is_replayed_without_a_second_run(
     assert again.headers["Idempotent-Replayed"] == "true"
     assert again.get_json()["submission_id"] == first["submission_id"]
     assert Submission.query.count() == 1
-    assert enqueued.call_count == 1
+    assert fetch_jobs.call_count == 1
 
 
 def test_the_tighter_rolling_quota_sets_the_runs_left(
@@ -2235,16 +2372,17 @@ def test_lavbench_button_replays_a_run_jupyterlab_submitted(
     assert Submission.query.count() == 1
 
 
-def test_lavbench_button_replays_a_file_run_jupyterlab_submitted(
+def test_lavbench_button_after_jupyterlab_is_a_duplicate_that_does_not_count(
     client, tokens, csrf_headers, file_task, workspace, enqueued, secret_file, sample_competitor
 ):
     first = _call(client, _body(file_task, sample_competitor))
     assert first.status_code == 202, first.get_json()
+    # The button names no run: its fetch finds latest.json naming the run JupyterLab sent
     button = _submit(client, _student(tokens, csrf_headers), file_task)
-    assert button.status_code == 200, button.get_json()
-    assert button.headers["Idempotent-Replayed"] == "true"
-    assert button.get_json()["submission_id"] == first.get_json()["submission_id"]
-    assert Submission.query.count() == 1
+    assert button.status_code == 202, button.get_json()
+    fetched = _fetched(button.get_json()["submission_id"])
+    assert (fetched.detailed_status, fetched.failure_code) == ("refused", "duplicate")
+    assert quota_counted(Submission.query).one().id == first.get_json()["submission_id"]
 
 
 def test_an_accepted_run_is_replayed_after_the_window_closed(
@@ -2268,10 +2406,7 @@ def test_an_accepted_run_is_replayed_after_the_window_closed(
 def test_a_file_run_submitted_from_lavbench_is_not_counted_again(
     client, tokens, csrf_headers, file_task, workspace, enqueued, secret_file, sample_competitor
 ):
-    button = client.post(
-        f"/api/tasks/{file_task.id}/submit-workspace", headers=csrf_headers(tokens.competitor)
-    )
-    assert button.status_code == 202
+    _submitted(client, _student(tokens, csrf_headers), file_task)
     assert Submission.query.one().workspace_run_id == RUN_ID
     again = _call(client, _body(file_task, sample_competitor))
     assert (again.status_code, again.headers["Idempotent-Replayed"]) == (200, "true")
@@ -2283,13 +2418,14 @@ def test_a_platform_failure_frees_the_run_for_a_new_try(
 ):
     _call(client, _body(file_task, sample_competitor))
     failed = Submission.query.one()
-    failed.detailed_status = INFRA_FAILURE
+    failed.status, failed.detailed_status = "failed", INFRA_FAILURE
     db_session.commit()
     retry = _call(client, _body(file_task, sample_competitor))
     assert retry.status_code == 202, retry.get_json()
     assert "Idempotent-Replayed" not in retry.headers
-    assert db_session.get(Submission, failed.id).workspace_run_id is None
-    assert Submission.query.count() == 2
+    # The failed row keeps its record; the unique index skips platform failures
+    assert db_session.get(Submission, failed.id).workspace_run_id == RUN_ID
+    assert Submission.query.filter_by(workspace_run_id=RUN_ID).count() == 2
 
 
 @pytest.mark.parametrize("problem", ["wrong-secret", "stale", "changed-body", "unsigned"])
@@ -2372,14 +2508,17 @@ def test_staff_cannot_submit_from_jupyterlab(
 
 
 def test_a_newer_staged_run_is_not_submitted_for_an_older_one(
-    client, file_task, workspace, enqueued, secret_file, sample_competitor
+    client, file_task, workspace, fake, enqueued, secret_file, sample_competitor
 ):
-    response = _call(client, _body(file_task, sample_competitor, run_id="f" * 32))
-    assert (response.status_code, response.get_json()["code"]) == (
-        409,
-        "ERR_WORKSPACE_NOTEBOOK_CHANGED",
-    )
-    assert Submission.query.count() == 0
+    response = _call(client, _body(file_task, sample_competitor))
+    # Run and submit staged a newer run after JupyterLab sent the older one
+    newer = parquet(pd.DataFrame({"id": IDS, "prediction": [1, 1, 1, 1]}))
+    _put_prepared(fake, workspace, newer, run_id="f" * 32)
+    row = _fetched(response.get_json()["submission_id"])
+    assert (row.status, row.workspace_run_id) == ("queued", RUN_ID)
+    with open(row.artifact_path, "rb") as handle:
+        assert handle.read() == GOOD
+    assert all(body.get("run_id") == RUN_ID for _ws, body in fake.export_requests)
 
 
 def test_a_refusal_carries_lavbench_code_and_message(
@@ -2397,6 +2536,128 @@ def test_the_prepared_notebook_of_another_run_is_not_paired(
     client, file_task, workspace, fake, enqueued, secret_file, sample_competitor
 ):
     notebook = json.dumps(prepared(GOOD, run_id="e" * 32)).encode()
-    fake.put_file(workspace, f"{SUBMITTED}/solution.ipynb", notebook)
-    response = _call(client, _body(file_task, sample_competitor))
-    assert response.get_json()["code"] == "ERR_WORKSPACE_NOTEBOOK_CHANGED"
+    _put_prepared(fake, workspace, GOOD, notebook=notebook)
+    body = {**_body(file_task, sample_competitor), **commitment(GOOD, notebook)}
+    row = _scored(_call(client, body))
+    _assert_refused(row, "not_prepared")
+
+
+# ── The fetch queue ──
+
+RAW_EXPORT = "/v1/workspaces/{workspace_id}/export/raw"
+
+
+@pytest.fixture
+def fetch_worker(monkeypatch, app):
+    import tasks
+
+    monkeypatch.setattr(tasks, "app", app)
+    monkeypatch.setattr(tasks, "RUNS_FETCH", True)
+    return tasks
+
+
+def _received(client, tokens, csrf_headers, task):
+    response = _submit(client, _student(tokens, csrf_headers), task)
+    assert response.status_code == 202, response.get_json()
+    return db.session.get(Submission, response.get_json()["submission_id"])
+
+
+def _reloaded(row):
+    db.session.expire_all()
+    return db.session.get(Submission, row.id)
+
+
+def test_the_fetch_waits_at_least_the_retry_after_nanocolab_asks(
+    client, tokens, csrf_headers, file_task, workspace, fake, enqueued, fetch_worker, mocker
+):
+    row = _received(client, tokens, csrf_headers, file_task)
+    fake.fail("POST", RAW_EXPORT, "ARCHIVE_STORAGE_UNAVAILABLE", retry_after_seconds=30)
+    retry = mocker.spy(fetch_worker.fetch_submission, "retry")
+    fetch_worker.fetch_submission.apply(args=[str(row.id)], task_id=row.celery_task_id)
+    countdowns = [call.kwargs["countdown"] for call in retry.call_args_list]
+    # The last call only finds the retries used up
+    assert len(countdowns) == fetch_worker.FETCH_MAX_RETRIES + 1
+    assert min(countdowns) >= 30
+    # Out of retries the row waits, received, for the watchdog: never failed for the platform
+    assert _reloaded(row).status == "received"
+
+
+def test_a_fetch_only_an_operator_can_fix_flags_the_system_status(
+    client, tokens, csrf_headers, file_task, workspace, fake, enqueued, fetch_worker, mocker
+):
+    from utils.cache_utils import FETCH_PLATFORM_ERROR_KEY, get_coordination_client
+
+    row = _received(client, tokens, csrf_headers, file_task)
+    fake.fail("POST", RAW_EXPORT, "WORKSPACE_PURGED")
+    retry = mocker.spy(fetch_worker.fetch_submission, "retry")
+    fetch_worker.fetch_submission.apply(args=[str(row.id)], task_id=row.celery_task_id)
+    retry.assert_not_called()
+    flagged = json.loads(get_coordination_client().get(FETCH_PLATFORM_ERROR_KEY))
+    assert "WORKSPACE_PURGED" in flagged["reason"]
+    assert _reloaded(row).status == "received"
+
+
+def test_a_second_delivery_of_a_fetched_row_changes_nothing(
+    client, tokens, csrf_headers, file_task, workspace, fake, enqueued
+):
+    row = _received(client, tokens, csrf_headers, file_task)
+    attempt = row.celery_task_id
+    assert submission_fetch.run_fetch_step(str(row.id), attempt) == "queued"
+    assert submission_fetch.run_fetch_step(str(row.id), attempt) == "stale"
+    assert enqueued.call_count == 1
+
+
+def test_a_folder_without_latest_json_is_not_prepared(
+    client, tokens, csrf_headers, file_task, workspace, fake, enqueued
+):
+    del fake.files[(workspace, f"{SUBMITTED}/latest.json")]
+    row = _fetched(_received(client, tokens, csrf_headers, file_task).id)
+    _assert_refused(row, "not_prepared")
+    assert "Run and submit" in row.logs
+
+
+def test_an_invalid_latest_json_is_not_prepared(
+    client, tokens, csrf_headers, file_task, workspace, fake, enqueued
+):
+    fake.put_file(workspace, f"{SUBMITTED}/latest.json", json.dumps({"run_id": RUN_ID}).encode())
+    row = _fetched(_received(client, tokens, csrf_headers, file_task).id)
+    _assert_refused(row, "not_prepared")
+
+
+@pytest.mark.parametrize("claimed", [False, True])
+def test_the_watchdog_sends_a_stalled_fetch_again(
+    client,
+    tokens,
+    csrf_headers,
+    file_task,
+    workspace,
+    fake,
+    enqueued,
+    fetch_jobs,
+    fetch_worker,
+    db_session,
+    claimed,
+):
+    from utils.cache_utils import record_attempt_claimed
+
+    row = _received(client, tokens, csrf_headers, file_task)
+    sent = int((utcnow() - timedelta(minutes=20)).timestamp() * 1000)
+    old_attempt = f"fetch_{sent:016d}_{row.id}"
+    row.celery_task_id = old_attempt
+    db_session.commit()
+    if claimed:
+        # A fetch delivered moments ago is working, not lost
+        record_attempt_claimed(old_attempt)
+    fetch_jobs.reset_mock()
+    result = fetch_worker.watchdog_stuck_submissions()
+    if claimed:
+        assert result["refetched"] == 0
+        fetch_jobs.assert_not_called()
+        return
+    assert result["refetched"] == 1
+    resent = _reloaded(row)
+    assert resent.status == "received"
+    assert fetch_jobs.call_args.kwargs["task_id"] == resent.celery_task_id != old_attempt
+    # The lost attempt, should it still run, finds itself replaced
+    assert submission_fetch.run_fetch_step(str(row.id), old_attempt) == "stale"
+    assert submission_fetch.run_fetch_step(str(row.id), resent.celery_task_id) == "queued"

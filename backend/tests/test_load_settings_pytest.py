@@ -139,7 +139,8 @@ _TASKS = "tasks/__init__.py"
 _RUNNER = "tasks/task_modules/submission_runner.py"
 _SYSTEM = "tasks/task_modules/system.py"
 _SHORT, _LONG, _SCORE, _EVAL = "celery_worker", "celery_worker_long", "celery_score", "eval"
-_EVERY_WORKER = (_SHORT, _LONG, _SCORE, _EVAL)
+_FETCH = "celery_fetch"
+_EVERY_WORKER = (_SHORT, _LONG, _SCORE, _FETCH, _EVAL)
 # The modules a run dispatch goes through (debounced or fallback baselines)
 _DISPATCH = (
     "services/baseline_service.py",
@@ -176,12 +177,12 @@ _WORKER_ENTRIES = {
     f"{_TASKS}:_configure_worker_logging": (_EVERY_WORKER, ()),
     # The score worker has no workspace or Hugging Face cache, so both sweeps end at once there
     f"{_TASKS}:_stale_dir_sweep_on_start": (
-        (_SHORT, _LONG, _EVAL),
+        (_SHORT, _LONG, _FETCH, _EVAL),
         ("utils/worker_utils.py:run_stale_dir_sweep",),
     ),
     f"{_TASKS}:_start_sandbox_reaper": ((_EVAL,), ()),
     f"{_TASKS}:_hf_cache_sweep_on_ready": (
-        (_SHORT, _LONG, _EVAL),
+        (_SHORT, _LONG, _FETCH, _EVAL),
         ("utils/worker_utils.py:run_hf_cache_sweep",),
     ),
     f"{_RUNNER}:register_worker_specs": (_EVERY_WORKER, ()),
@@ -198,11 +199,23 @@ _WORKER_ENTRIES = {
             "services/file_submission.py",
         ),
     ),
+    f"{_TASKS}:fetch_submission": (
+        (_FETCH,),
+        (
+            *_NANOCOLAB,
+            *_DISPATCH,
+            "services/submission_fetch.py",
+            "services/submission_status.py",
+            "services/file_submission.py:incoming_dir",
+            "services/file_submission.py:parse_latest",
+            "services/file_submission.py:is_duplicate",
+        ),
+    ),
     f"{_TASKS}:run_backup": ((_LONG,), (_SYSTEM,)),
     f"{_TASKS}:check_and_backup": ((_SHORT,), (_SYSTEM,)),
     f"{_TASKS}:watchdog_stuck_submissions": (
         (_SHORT,),
-        (*_DISPATCH, _SYSTEM, "services/submission_status.py"),
+        (*_DISPATCH, _SYSTEM, "services/submission_status.py", "services/submission_fetch.py"),
     ),
     f"{_TASKS}:recalculate_dirty_leaderboards": (
         (_SHORT,),
@@ -651,7 +664,7 @@ class TestServerAndProxySettings:
             assert f"worker_processes {value};" in result.stdout
 
     def test_no_compose_worker_gets_a_server_secret(self):
-        for worker in (_SHORT, _LONG, _SCORE):
+        for worker in (_SHORT, _LONG, _SCORE, _FETCH):
             secrets = {"SECRET_KEY", "ENCRYPTION_KEY", "WORKER_CAPABILITY_SECRET"}
             if worker != _SCORE:
                 secrets.add("EVALUATION_SPLIT_SECRET")
@@ -659,6 +672,13 @@ class TestServerAndProxySettings:
         assert "EVALUATION_SPLIT_SECRET" in _compose_env(_SCORE)
         compose = yaml.safe_load(_read("docker-compose.yml"))
         assert "-Q score" in compose["services"][_SCORE]["command"]
+
+    def test_the_fetch_worker_consumes_only_the_fetch_queue(self):
+        fetch = yaml.safe_load(_read("docker-compose.yml"))["services"][_FETCH]
+        assert fetch["environment"]["WORKER_ROLE"] == "fetch"
+        assert "-Q fetch " in fetch["command"]
+        # A restart outlasts the fetch's hard limit, so no fetch is cut short
+        assert fetch["stop_grace_period"] == "330s"
 
     def test_nginx_streams_a_notebook_output_to_the_backend(self):
         site = _read("frontend", "nginx.site.conf.template")
@@ -669,6 +689,8 @@ class TestServerAndProxySettings:
     def test_proxy_buffers_and_the_dev_worker_queues(self):
         assert "proxy_buffers 16 16k;" in _read("frontend", "nginx.site.conf.template")
         assert "-Q celery,internal,internal_long" in _read("scripts", "deploy-debug.sh")
+        for script in ("deploy-debug.sh", "dev-nanocolab.sh"):
+            assert "-Q fetch" in _read("scripts", script), script
 
     def test_the_real_ip_block_is_documented_for_proxies(self):
         site = _read("frontend", "nginx.conf")
@@ -689,7 +711,7 @@ class TestSettingsReachEveryProcess:
     def test_every_celery_task_and_worker_hook_is_assigned_to_its_workers(self):
         assert _worker_hooks_and_tasks() == set(_WORKER_ENTRIES)
 
-    @pytest.mark.parametrize("worker", [_SHORT, _LONG, _SCORE])
+    @pytest.mark.parametrize("worker", [_SHORT, _LONG, _SCORE, _FETCH])
     def test_every_setting_a_worker_reads_is_in_its_allowlist(self, worker):
         """Compose workers get no env_file: a setting missing here keeps its default there."""
         sources = list(_BOOT)
@@ -699,7 +721,7 @@ class TestSettingsReachEveryProcess:
         missing = _settings_read(sources) - _NOT_FOR_WORKERS - set(_compose_env(worker))
         assert missing == set()
 
-    @pytest.mark.parametrize("worker", [_SHORT, _LONG, _SCORE, "frontend"])
+    @pytest.mark.parametrize("worker", [_SHORT, _LONG, _SCORE, _FETCH, "frontend"])
     def test_every_allowlisted_setting_is_one_the_code_reads(self, worker):
         config = "\n".join(_read("backend", "config", f) for f in ("__init__.py", "log_config.py"))
         known = _environ_reads(ast.parse(config)) | {"OMP_NUM_THREADS", "NGINX_WORKER_PROCESSES"}

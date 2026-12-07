@@ -944,6 +944,41 @@ class TestMarkers:
         assert alerts["SCHEDULER_STALE"]["severity"] == "error"
         assert body["components"]["scoring"] == "degraded_performance"
 
+    def test_uncollected_files_and_a_fetch_needing_an_operator_alert_the_staff(
+        self,
+        client,
+        status_env,
+        tokens,
+        auth_headers,
+        db_session,
+        sample_challenge,
+        sample_task,
+        sample_competitor,
+    ):
+        broker = _healthy()
+        broker.values["fetch:platform_error"] = json.dumps(
+            {"reason": "nanoColab refused the export: 410 WORKSPACE_PURGED", "at": "x"}
+        )
+        status_env["broker"] = broker
+        db_session.add(
+            Submission(
+                user_id=sample_competitor.id,
+                challenge_id=sample_challenge.id,
+                task_id=sample_task.id,
+                status="received",
+                detailed_status="received",
+                created_at=utcnow() - timedelta(minutes=20, seconds=5),
+            )
+        )
+        db_session.commit()
+        body = client.get("/api/admin/system-status", headers=auth_headers(tokens.admin)).get_json()
+        assert body["submissions"]["received"] == 1
+        assert body["submissions"]["oldest_received_seconds"] >= 20 * 60
+        alerts = {a["code"]: a for a in body["alerts"]}
+        assert alerts["FILES_NOT_COLLECTED"]["params"] == {"minutes": 20, "count": 1}
+        assert "WORKSPACE_PURGED" in alerts["FETCH_PLATFORM_ERROR"]["params"]["reason"]
+        assert body["components"]["scoring"] == "degraded_performance"
+
     def test_worker_problem_marker_reaches_the_worker_row(
         self, client, status_env, tokens, auth_headers
     ):

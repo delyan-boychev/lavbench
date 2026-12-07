@@ -67,7 +67,15 @@ from services.audit_service import challenge_audit_conditions
 from services.baseline_service import apply_baseline_outcome
 from services.challenge_service import generate_scores_csv
 from services.file_validation import validate_csv_content, validate_extension
-from services.submission_status import ACTIVE_STATUSES, COMPLETED, FAILED, KILLED, transition
+from services.submission_status import (
+    ACTIVE_STATUSES,
+    COMPLETED,
+    FAILED,
+    INFRA_FAILURE,
+    KILLED,
+    RECEIVED,
+    transition,
+)
 from utils.access import password_reset_refusal
 from utils.audit import log_audit
 from utils.auth_utils import (
@@ -1511,8 +1519,13 @@ def clear_submission_queue() -> MessageResponse | tuple[FlaskResponse, int]:
     candidates = Submission.query.filter(Submission.status.in_(ACTIVE_STATUSES)).all()
     subs = []
     for sub in candidates:
+        # A row whose files never arrived ends as the platform's failure, never counted
+        received = sub.status == RECEIVED
+        detail, from_statuses = (
+            (INFRA_FAILURE, (RECEIVED,)) if received else (KILLED, ACTIVE_STATUSES)
+        )
         # A run that ended since the query keeps its result
-        if not transition(sub.id, FAILED, from_statuses=ACTIVE_STATUSES, detailed_status=KILLED):
+        if not transition(sub.id, FAILED, from_statuses=from_statuses, detailed_status=detail):
             continue
         log_line = f"[{utcnow().isoformat()}] Submission killed by admin queue clear"
         existing_logs = sub.logs or ""

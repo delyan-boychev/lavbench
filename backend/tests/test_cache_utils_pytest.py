@@ -9,7 +9,6 @@ import pytest
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from tests.helpers.task_files import LABELLED
 from utils.cache_utils import (
     cache_lock,
     circuit_record,
@@ -192,36 +191,6 @@ class TestCacheLockStore:
         assert broker.set.call_args.args[0] == "submit_lock:user_1:challenge_1"
         assert broker.set.call_args.kwargs == {"nx": True, "ex": 10}
         cache.set.assert_not_called()
-
-    def test_submit_route_takes_its_lock_on_the_broker(
-        self, client, tokens, auth_headers, sample_task, monkeypatch
-    ):
-        from unittest.mock import MagicMock
-
-        broker = MagicMock()
-        broker.exists.return_value = 0
-        broker.eval.return_value = [1, 60]
-        broker.set.return_value = False  # Another request holds the submit lock
-        cache = MagicMock()
-        cache.get.return_value = None
-        monkeypatch.setattr("utils.cache_utils.get_coordination_client", lambda: broker)
-        monkeypatch.setattr("utils.cache_utils.get_redis_client", lambda: cache)
-        sample_task.files = LABELLED
-
-        res = client.post(
-            f"/api/tasks/{sample_task.id}/submit",
-            json={"selected_cells": [{"source": "print(1)"}]},
-            headers=auth_headers(tokens.competitor),
-        )
-
-        assert res.status_code == 429
-        assert res.get_json()["code"] == "ERR_SUBMIT_LOCKED"
-        assert any(
-            str(call.args[0]).startswith("submit_lock:") for call in broker.set.call_args_list
-        )
-        assert not any(
-            str(call.args[0]).startswith("submit_lock:") for call in cache.set.call_args_list
-        )
 
 
 class TestRenewingLock:

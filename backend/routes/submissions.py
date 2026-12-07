@@ -35,7 +35,9 @@ from services.submission_status import (
     ACTIVE_STATUSES,
     COMPLETED,
     FAILED,
+    INFRA_FAILURE,
     KILLED,
+    RECEIVED,
     TERMINAL_STATUSES,
     select_final,
     transition,
@@ -355,8 +357,13 @@ def kill_submission(submission_id: Any) -> MessageResponse | tuple[FlaskResponse
 
     if submission.status not in ACTIVE_STATUSES:
         return err("ERR_SUBMISSION_NOT_KILLABLE", 400)
+    # Staff ending a row whose files never arrived is the platform's failure, never counted
+    ends_received = submission.status == RECEIVED and user_role != "competitor"
+    detail, from_statuses = (
+        (INFRA_FAILURE, (RECEIVED,)) if ends_received else (KILLED, ACTIVE_STATUSES)
+    )
     # The run may have ended since it was read; a completed run is never overwritten
-    if not transition(submission.id, FAILED, from_statuses=ACTIVE_STATUSES, detailed_status=KILLED):
+    if not transition(submission.id, FAILED, from_statuses=from_statuses, detailed_status=detail):
         db.session.rollback()
         return err("ERR_SUBMISSION_NOT_KILLABLE", 400)
 

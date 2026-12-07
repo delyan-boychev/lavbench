@@ -6,6 +6,7 @@ module only decides, so every threshold is testable without Redis or a database.
 
 from __future__ import annotations
 
+import json
 import math
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -38,6 +39,7 @@ JURY_ALERT_CODES = frozenset(
         "SCORING_STUCK",
         "SCORING_DELAYED",
         "PLATFORM_FAILURES",
+        "FILES_NOT_COLLECTED",
     }
 )
 COMPETITION_ALERT_CODES = frozenset(
@@ -160,6 +162,8 @@ class Readings:
     server_version: str
     # Whether evaluation workers run notebooks here (NOTEBOOK_RUNNER=workers)
     uses_workers: bool = True
+    # The last fetch nanoColab refused for a reason only an operator can fix (JSON), if recent
+    fetch_error: str | None = None
     machines: list[MachineReading] = field(default_factory=list)
 
 
@@ -390,10 +394,46 @@ def _scoring(r: Readings, ev: Evaluation) -> str:
         reasons.append("platform_failures")
         status = worst_status(status, "degraded_performance")
 
+    _fetches(r, ev)
+    if {"files_not_collected", "fetch_platform_error"} & set(reasons):
+        status = worst_status(status, "degraded_performance")
+
     _scheduler(r, ev)
     if {"scheduler_stale", "internal_worker_down", "long_worker_down"} & set(reasons):
         status = worst_status(status, "degraded_performance")
     return status
+
+
+def _fetches(r: Readings, ev: Evaluation) -> None:
+    """A received submission waits for its files; past 15 minutes something is wrong.
+
+    The alert is on the age of the oldest received row, not the number waiting, because a
+    long queue that drains is normal at a deadline (AWS, "Avoiding insurmountable queue
+    backlogs").
+    """
+    reasons = ev.reasons["scoring"]
+    oldest = r.submissions.get("oldest_received_seconds")
+    if oldest is not None and oldest > STUCK_SECONDS:
+        ev.alerts.append(
+            _alert(
+                "FILES_NOT_COLLECTED",
+                "error",
+                "submission-queue",
+                params={"minutes": oldest // 60, "count": r.submissions.get("received", 0)},
+            )
+        )
+        reasons.append("files_not_collected")
+    if r.fetch_error:
+        try:
+            reason = str(json.loads(r.fetch_error).get("reason") or "")
+        except (ValueError, AttributeError):
+            reason = ""
+        ev.alerts.append(
+            _alert(
+                "FETCH_PLATFORM_ERROR", "error", "system-status", params={"reason": reason[:200]}
+            )
+        )
+        reasons.append("fetch_platform_error")
 
 
 # ── Workspaces ──

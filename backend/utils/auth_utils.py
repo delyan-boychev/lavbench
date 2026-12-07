@@ -305,6 +305,44 @@ def role_required(allowed_roles: list[str]) -> Callable[[Callable[..., Any]], Ca
 
 
 # ── Rate limiting ──
+def rate_limited(
+    key_identity: str, max_requests: int, window_seconds: int
+) -> tuple[Response, int] | None:
+    """Count one request for this identity and endpoint; the refusal once it is over the limit.
+
+    Fails closed (503) when Redis cannot count the request.
+    """
+    r = _redis_client()
+    if not r:
+        logger.warning("Rate limit refused %s: Redis is unavailable", request.endpoint)
+        return service_busy()
+    key = f"rate:{key_identity}:{request.endpoint}"
+    try:
+        lua_script = """
+        local current = redis.call('incr', KEYS[1])
+        if current == 1 then
+            redis.call('expire', KEYS[1], ARGV[1])
+        end
+        return {current, redis.call('pttl', KEYS[1])}
+        """
+        result = r.eval(lua_script, 1, key, window_seconds)
+        current, remaining_ms = (
+            (int(result[0]), int(result[1]))
+            if isinstance(result, (list, tuple))
+            else (int(result), -1)
+        )
+        if current > max_requests:
+            # Seconds until the window ends, rounded up: Retry-After is a minimum wait
+            # TTL rounded to the nearest second and sent clients back into another 429
+            # A key without a TTL falls back to the full window
+            retry_after = -(-remaining_ms // 1000) if remaining_ms > 0 else window_seconds
+            return with_retry_after(err("ERR_RATE_LIMITED", 429), retry_after)
+    except Exception as e:
+        logger.warning("Rate limit refused %s: Redis error %s", request.endpoint, e)
+        return service_busy()
+    return None
+
+
 def rate_limit(
     max_requests: int = 60,
     window_seconds: int = 60,
@@ -314,49 +352,20 @@ def rate_limit(
     """Decorator: per-user (or per-IP) rate limiting via Lua atomic counters.
 
     When identity is provided, it is invoked at request time and takes
-    precedence over per_user / per-IP key construction. Fails closed (503) when
-    Redis cannot count the request.
+    precedence over per_user / per-IP key construction.
     """
 
     def decorator(f: Callable[..., Any]) -> Callable[..., Any]:
         @wraps(f)
         def decorated(*args: Any, **kwargs: Any) -> Any:
-            r = _redis_client()
-            if not r:
-                logger.warning("Rate limit refused %s: Redis is unavailable", request.endpoint)
-                return service_busy()
-            # Build key: rate:user_id:endpoint or rate:ip:endpoint
             if identity is not None:
                 key_identity = identity()
             elif per_user and hasattr(request, "user") and request.user:
                 key_identity = str(request.user["user_id"])
             else:
                 key_identity = request.remote_addr or "127.0.0.1"
-            key = f"rate:{key_identity}:{request.endpoint}"
-            try:
-                lua_script = """
-                local current = redis.call('incr', KEYS[1])
-                if current == 1 then
-                    redis.call('expire', KEYS[1], ARGV[1])
-                end
-                return {current, redis.call('pttl', KEYS[1])}
-                """
-                result = r.eval(lua_script, 1, key, window_seconds)
-                current, remaining_ms = (
-                    (int(result[0]), int(result[1]))
-                    if isinstance(result, (list, tuple))
-                    else (int(result), -1)
-                )
-                if current > max_requests:
-                    # Seconds until the window ends, rounded up: Retry-After is a minimum wait
-                    # TTL rounded to the nearest second and sent clients back into another 429
-                    # A key without a TTL falls back to the full window
-                    retry_after = -(-remaining_ms // 1000) if remaining_ms > 0 else window_seconds
-                    return with_retry_after(err("ERR_RATE_LIMITED", 429), retry_after)
-            except Exception as e:
-                logger.warning("Rate limit refused %s: Redis error %s", request.endpoint, e)
-                return service_busy()
-            return f(*args, **kwargs)
+            refused = rate_limited(key_identity, max_requests, window_seconds)
+            return refused if refused else f(*args, **kwargs)
 
         return decorated
 

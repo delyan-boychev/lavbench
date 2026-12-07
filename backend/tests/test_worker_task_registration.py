@@ -137,9 +137,15 @@ def test_declared_queues_keep_every_existing_name():
     import tasks
 
     names = {queue.alias or queue.name for queue in tasks.celery.conf.task_queues}
-    assert names == {"celery", "internal", "internal_long", "cpu_queue", "gpu_queue", "score"} | {
-        tasks.HOST_MAINTENANCE_QUEUE
-    }
+    assert names == {
+        "celery",
+        "internal",
+        "internal_long",
+        "cpu_queue",
+        "gpu_queue",
+        "score",
+        "fetch",
+    } | {tasks.HOST_MAINTENANCE_QUEUE}
     options = tasks.celery.conf.broker_transport_options
     assert options["fanout_prefix"] is True
     assert options["fanout_patterns"] is True

@@ -101,6 +101,13 @@ class ExportIntegrityError(NanoColabError):
         super().__init__(502, message)
 
 
+class CommitmentMismatchError(NanoColabError):
+    """nanoColab announced another size or sha256 than the submission committed."""
+
+    def __init__(self) -> None:
+        super().__init__(409, "The file differs from the committed one")
+
+
 def repr_digest_sha256(header: str) -> str | None:
     """The hex sha-256 of an RFC 9530 ``Repr-Digest`` header, or None."""
     found = _SHA256_DIGEST.search(header or "")
@@ -648,13 +655,13 @@ class NanoColabClient:
         )
 
     def export_describe(
-        self, workspace_id: str, external_user_id: str, paths: list[str]
+        self, workspace_id: str, external_user_id: str, paths: list[str], run_id: str
     ) -> dict[str, Any]:
-        """Size and sha256 of declared files in one call, without their content."""
+        """Size and sha256 of a prepared run's declared files, without their content."""
         return self._request(
             "POST",
             f"/v1/workspaces/{workspace_id}/export/describe",
-            body={"external_user_id": external_user_id, "paths": paths},
+            body={"external_user_id": external_user_id, "paths": paths, "run_id": run_id},
             retry=True,
             circuit=EXPORT_CIRCUIT_KEY,
         )
@@ -666,10 +673,18 @@ class NanoColabClient:
         path: str,
         target: IO[bytes],
         max_bytes: int,
+        run_id: str | None = None,
+        committed: tuple[int, str] | None = None,
     ) -> dict[str, Any]:
-        """Stream one declared file into *target*, checked against its length and digest."""
+        """Stream one declared file into *target*, checked against its length and digest.
+
+        ``run_id`` reads the file from that prepared run's folder; ``committed`` (size,
+        sha256) refuses another file before its body is read.
+        """
         with _guarded(EXPORT_CIRCUIT_KEY):
-            return self._export_raw(workspace_id, external_user_id, path, target, max_bytes)
+            return self._export_raw(
+                workspace_id, external_user_id, path, target, max_bytes, run_id, committed
+            )
 
     def _export_raw(
         self,
@@ -678,11 +693,16 @@ class NanoColabClient:
         path: str,
         target: IO[bytes],
         max_bytes: int,
+        run_id: str | None,
+        committed: tuple[int, str] | None,
     ) -> dict[str, Any]:
+        body = {"external_user_id": external_user_id, "path": path}
+        if run_id is not None:
+            body["run_id"] = run_id
         try:
             response = self.session.post(
                 f"{self.base_url}/v1/workspaces/{workspace_id}/export/raw",
-                json={"external_user_id": external_user_id, "path": path},
+                json=body,
                 headers={"Authorization": f"Bearer {self.api_key}"},
                 timeout=(self.timeout, Config.NANOCOLAB_EXPORT_TIMEOUT_SECONDS),
                 allow_redirects=False,
@@ -703,6 +723,8 @@ class NanoColabClient:
             expected_size = int(length)
             if expected_size > max_bytes:
                 raise NanoColabError(413, "The file exceeds the limit", code="FILE_TOO_LARGE")
+            if committed is not None and committed != (expected_size, expected_sha):
+                raise CommitmentMismatchError
             digest = hashlib.sha256()
             received = 0
             try:

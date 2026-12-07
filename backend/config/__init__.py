@@ -26,9 +26,12 @@ def _worker_role() -> str:
                       runs only the execute step of notebook submissions.
       - ``score``     server-side scoring worker. Boots the app (DB); runs only the
                       score step of every submission, never student code.
+      - ``fetch``     collects workspace file submissions from nanoColab. Boots the app
+                      (DB); runs only the fetch step.
     """
     role = os.environ.get("WORKER_ROLE", "").strip().lower()
-    return role if role in ("server", "scheduler", "internal", "eval", "score") else "server"
+    roles = ("server", "scheduler", "internal", "eval", "score", "fetch")
+    return role if role in roles else "server"
 
 
 _WORKER_ROLE = _worker_role()
@@ -38,12 +41,13 @@ def _role_required_env(role: str) -> set[str]:
     """Env vars a role needs to boot (everything else is left empty).
 
     - server: full API server — all secrets + the database.
-    - internal / score: app boots for system or scoring tasks — the database only.
+    - internal / score / fetch: app boots for system, scoring or fetch tasks — the database
+      only.
     - scheduler / eval: no app — no server secrets.
     """
     if role == "server":
         return {"SECRET_KEY", "DATABASE_URL", "ENCRYPTION_KEY"}
-    if role in ("internal", "score"):
+    if role in ("internal", "score", "fetch"):
         return {"DATABASE_URL"}
     return set()
 
@@ -427,11 +431,12 @@ class Config:
 
     # Unified worker role + derived capabilities (see _worker_role)
     WORKER_ROLE = _WORKER_ROLE
-    HAS_APP = WORKER_ROLE in ("server", "internal", "score")
+    HAS_APP = WORKER_ROLE in ("server", "internal", "score", "fetch")
     IS_EVAL_WORKER = WORKER_ROLE == "eval"
     RUNS_EVALUATION = WORKER_ROLE in ("server", "eval")
     RUNS_INTERNAL = WORKER_ROLE in ("server", "internal")
     RUNS_SCORING = WORKER_ROLE in ("server", "score")
+    RUNS_FETCH = WORKER_ROLE in ("server", "fetch")
     CELERY_WORKER_CONCURRENCY = int(os.environ.get("CELERY_WORKER_CONCURRENCY", 2))
     WORKER_GPU_ID = os.environ.get("WORKER_GPU_ID", "")
     # The GPU type of this worker's devices, named as nanoColab's gpu_types name it

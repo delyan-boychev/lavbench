@@ -15,7 +15,9 @@ from models.submission import ORIGIN_WORKSPACE
 from schemas.responses import ErrorResponse, SubmitResponse
 from schemas.submission import WorkspaceSubmissionSchema
 from services import workspace_submit
-from utils.auth_utils import rate_limit
+from services.file_submission import Commitment
+from utils.auth_utils import rate_limited
+from utils.dates import utcnow
 from utils.error_utils import ErrorResult, err, with_retry_after
 from utils.request_helpers import logs_refusals
 from utils.spec import api
@@ -25,8 +27,11 @@ nanocolab_hooks_bp = Blueprint("nanocolab_hooks", __name__)
 
 # The body is a handful of ids; app.py refuses a larger one before it is read
 MAX_BODY_BYTES = 4096
-# A missing secret is the operator's to fix; JupyterLab falls back to LavBench's button meanwhile
+# A missing secret is the operator's to fix: over JupyterLab's 10 s resend bound, so it goes
+# straight to LavBench's button instead of resending
 UNCONFIGURED_RETRY_SECONDS = 60
+# New runs per student; a 10 s window keeps the Retry-After within JupyterLab's one resend
+NEW_RUNS_PER_WINDOW, NEW_RUNS_WINDOW_SECONDS = 3, 10
 
 
 def signed_by_nanocolab(view: Callable[..., Any]) -> Callable[..., Any]:
@@ -46,16 +51,9 @@ def signed_by_nanocolab(view: Callable[..., Any]) -> Callable[..., Any]:
     return wrapper
 
 
-def _signed_student() -> str:
-    # The body is verified by now, so its student id is nanoColab's word, not the caller's
-    body = request.get_json(silent=True)
-    return str(body.get("external_user_id") if isinstance(body, dict) else None)
-
-
 @nanocolab_hooks_bp.route("/nanocolab/workspace-submissions", methods=["POST"])
 @logs_refusals(ORIGIN_WORKSPACE)
 @signed_by_nanocolab
-@rate_limit(max_requests=10, window_seconds=60, identity=_signed_student)
 @api.validate(
     json=WorkspaceSubmissionSchema,
     resp=Response(
@@ -71,7 +69,8 @@ def _signed_student() -> str:
 def workspace_submission(
     json: WorkspaceSubmissionSchema,
 ) -> tuple[SubmitResponse, int, dict[str, str]] | ErrorResult:
-    """Submit the run a student staged with Run and submit; a repeated run is replayed."""
+    """Record the run a student staged with Run and submit; a repeated run is replayed."""
+    received_at = utcnow()
     student = workspace_submit.resolve(
         json.event_external_id, json.folder, json.external_user_id, json.workspace_id
     )
@@ -81,8 +80,20 @@ def workspace_submission(
     # The student acts from here on, as after a cookie login
     request.user = {"user_id": user.id, "role": user.role}
     g.submit_task_id = task.id
-    result = workspace_submit.submit_from_workspace(task, user.id, user.role, json.run_id)
-    if isinstance(result, tuple):
-        return result
-    body, status, headers = workspace_submit.answer(result, task, user.id, user.role)
+    # A resend of a stored run is answered as that run and never counts against the limit
+    accepted = workspace_submit.stored_run(task, user.id, json.run_id)
+    if accepted is None:
+        limited = rate_limited(str(user.id), NEW_RUNS_PER_WINDOW, NEW_RUNS_WINDOW_SECONDS)
+        if limited:
+            return limited
+        commitment = Commitment(
+            json.parquet_sha256, json.parquet_size, json.notebook_sha256, json.notebook_size
+        )
+        result = workspace_submit.submit_from_workspace(
+            task, user.id, user.role, json.run_id, commitment=commitment, received_at=received_at
+        )
+        if isinstance(result, tuple):
+            return result
+        accepted = result
+    body, status, headers = workspace_submit.answer(accepted, task, user.id, user.role)
     return SubmitResponse(**body), status, headers

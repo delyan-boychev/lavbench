@@ -27,6 +27,10 @@ ORIGIN_BASELINE = "baseline"
 ORIGINS = frozenset({ORIGIN_UPLOAD, ORIGIN_WORKSPACE, ORIGIN_EMERGENCY_UPLOAD, ORIGIN_BASELINE})
 
 
+# The rows that hold their run: every row with one, except a platform failure
+WORKSPACE_RUN_HELD = db.text("workspace_run_id IS NOT NULL AND detailed_status <> 'failed_infra'")
+
+
 def submission_files_dir(submission_id: Any) -> str:
     """Folder holding a submission's own Parquet and notebook."""
     from utils.files import path_under, upload_root
@@ -57,9 +61,16 @@ class Submission(db.Model):  # type: ignore[misc, name-defined]
         db.Index(
             "ix_submissions_queue_order", "status", "queue_name", "queue_priority", "created_at"
         ),
-        # A run Run and submit staged is submitted once, from JupyterLab or LavBench
-        db.UniqueConstraint(
-            "user_id", "task_id", "workspace_run_id", name="uq_submission_workspace_run"
+        # A run Run and submit staged is submitted once, from JupyterLab or LavBench; a
+        # platform failure gives the run back for a new try
+        db.Index(
+            "uq_submission_workspace_run",
+            "user_id",
+            "task_id",
+            "workspace_run_id",
+            unique=True,
+            postgresql_where=WORKSPACE_RUN_HELD,
+            sqlite_where=WORKSPACE_RUN_HELD,
         ),
     )
 

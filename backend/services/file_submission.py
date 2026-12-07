@@ -71,6 +71,36 @@ class SubmissionFiles:
             shutil.rmtree(self.directory, ignore_errors=True)
 
 
+@dataclass(frozen=True)
+class Commitment:
+    """The hashes and sizes of a prepared run's two files, which bind what the fetch collects."""
+
+    parquet_sha256: str
+    parquet_size: int
+    notebook_sha256: str
+    notebook_size: int
+
+
+@dataclass(frozen=True)
+class Pending:
+    """A workspace submission whose files the fetch collects after the accept.
+
+    JupyterLab's call commits the run's hashes; LavBench's button commits nothing, and the
+    fetch reads the run and its hashes from ``latest.json``.
+    """
+
+    commitment: Commitment | None = None
+
+    def record(self, submission: Submission) -> None:
+        """Store the commitment on the row; the paths stay empty until the fetch."""
+        if self.commitment is None:
+            return
+        submission.artifact_sha256 = self.commitment.parquet_sha256
+        submission.artifact_size = self.commitment.parquet_size
+        submission.notebook_sha256 = self.commitment.notebook_sha256
+        submission.workspace_meta = {"notebook_size": self.commitment.notebook_size}
+
+
 def incoming_dir() -> str:
     """A private folder on the upload volume, so files move into place without a copy."""
     parent = os.path.join(upload_root(), SUBMISSION_FILES_DIR, ".incoming")
@@ -520,16 +550,59 @@ def prepared_record(notebook: dict[str, Any]) -> Prepared | None:
     return Prepared(staged, recorded, str(record.get("prepared_at") or "") or None)
 
 
-def prepared_by_run(
-    notebook: dict[str, Any], parquet_sha256: str | None, run_id: str | None
-) -> Prepared | ErrorResult:
-    """The notebook's Run and submit record; refused if missing, for another Parquet or run."""
+def prepared_by_run(notebook: dict[str, Any], run_id: str) -> Prepared | ErrorResult:
+    """The notebook's Run and submit record; refused if missing or for another run."""
     prepared = prepared_record(notebook)
-    if prepared is None or parquet_sha256 not in (None, prepared.parquet_sha256):
+    if prepared is None:
         return err("ERR_SUBMISSION_NOT_PREPARED", 409)
-    if run_id not in (None, prepared.run_id):
+    if prepared.run_id != run_id:
         return err("ERR_WORKSPACE_NOTEBOOK_CHANGED", 409)
     return prepared
+
+
+# The add-on names its newest prepared run in <folder>/.submission/latest.json
+LATEST_JSON = "latest.json"
+# Well under 1 KiB by the contract; anything larger is not a record
+LATEST_MAX_BYTES = 4096
+_SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+_LATEST_MEMBERS = frozenset(
+    {"run_id", "parquet_sha256", "parquet_size", "notebook_sha256", "notebook_size", "prepared_at"}
+)
+# The smallest valid Parquet: the two "PAR1" magics and the footer length
+MIN_PARQUET_BYTES = 12
+
+
+@dataclass(frozen=True)
+class LatestRun:
+    """The newest run Run and submit prepared, as latest.json records it."""
+
+    run_id: str
+    commitment: Commitment
+    prepared_at: str
+
+
+def _size(value: Any, least: int) -> int | None:
+    # A JSON integer, never a boolean or a float
+    return value if type(value) is int and value >= least else None
+
+
+def parse_latest(raw: bytes) -> LatestRun | None:
+    """latest.json checked member by member against the contract; None when it is not one."""
+    record = safe_json_loads(raw.decode("utf-8", errors="replace"), None)
+    if not isinstance(record, dict) or set(record) != _LATEST_MEMBERS:
+        return None
+    run_id, prepared_at = record["run_id"], record["prepared_at"]
+    hashes = (record["parquet_sha256"], record["notebook_sha256"])
+    parquet_size = _size(record["parquet_size"], MIN_PARQUET_BYTES)
+    notebook_size = _size(record["notebook_size"], 1)
+    if not (isinstance(run_id, str) and RUN_ID.fullmatch(run_id)):
+        return None
+    if not all(isinstance(value, str) and _SHA256_HEX.fullmatch(value) for value in hashes):
+        return None
+    if parquet_size is None or notebook_size is None or not isinstance(prepared_at, str):
+        return None
+    commitment = Commitment(hashes[0], parquet_size, hashes[1], notebook_size)
+    return LatestRun(run_id, commitment, prepared_at)
 
 
 def is_duplicate(user_id: Any, task: Task, sha256: str) -> bool:

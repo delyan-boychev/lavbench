@@ -34,6 +34,10 @@ EVALUATION_PRIORITY_STEPS = (0, 1, 2, 3, 4)
 # Broker queues of the two steps: notebook runs on evaluation workers, score jobs on the server
 EVALUATION_QUEUES = ("cpu_queue", "gpu_queue")
 SCORE_QUEUE = "score"
+# Workspace file submissions wait here for their files; only celery_fetch consumes it
+FETCH_QUEUE = "fetch"
+# The last fetch nanoColab refused for a reason only an operator can fix, for system status
+FETCH_PLATFORM_ERROR_KEY = "fetch:platform_error"
 
 _DELETE_IF_VALUE_SCRIPT = """
 if redis.call('get', KEYS[1]) == ARGV[1] then

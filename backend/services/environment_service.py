@@ -4,6 +4,7 @@ launched."""
 from __future__ import annotations
 
 import hashlib
+import io
 import logging
 import math
 import os
@@ -12,12 +13,11 @@ import time
 import uuid
 from collections import Counter
 from collections.abc import Collection
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from flask import Response, current_app
+from flask import Response
 from sqlalchemy.exc import IntegrityError
 
 from config import Config
@@ -35,6 +35,7 @@ from services import environment_build as builds
 from services.audit_service import log_action
 from services.contest_rules import CLOSED, grace_period, window_state
 from services.environment_package import (
+    SOLUTION_NOTEBOOK,
     PackageError,
     build,
     content_version,
@@ -73,6 +74,9 @@ from services.nanocolab_problems import (
 from services.stage_service import stages_of
 from services.status_service import live_gpu_types
 from utils.cache_utils import cache_lock, get_cached, get_coordination_client, set_cached
+
+if TYPE_CHECKING:
+    from services.file_submission import LatestRun
 from utils.dates import parse_iso_utc, to_tz_iso, utcnow
 from utils.error_utils import err, with_retry_after
 from utils.request_helpers import end_db_transaction
@@ -1734,20 +1738,12 @@ class ExportedFile:
     modified_at: str | None
 
 
-def _missing(filename: str, folder: str) -> ErrorResult:
+def _missing(folder: str) -> ErrorResult:
     run_first = f"In JupyterLab, press Run and submit: {folder}, wait for Ready, then Submit again."
-    if filename == "solution.ipynb":
-        return err(
-            "ERR_WORKSPACE_NOTEBOOK_MISSING",
-            404,
-            message=f"solution.ipynb of {folder}/ is not ready to submit yet. {run_first}",
-            folder=folder,
-        )
     return err(
-        "ERR_WORKSPACE_FILE_MISSING",
+        "ERR_WORKSPACE_NOTEBOOK_MISSING",
         404,
-        message=f"{filename} of {folder}/ is not ready to submit yet. {run_first}",
-        file=filename,
+        message=f"solution.ipynb of {folder}/ is not ready to submit yet. {run_first}",
         folder=folder,
     )
 
@@ -1816,51 +1812,41 @@ def _client() -> NanoColabClient | ErrorResult:
     return client
 
 
-def export_describe(
-    source: WorkspaceSource, filenames: list[str]
-) -> list[ExportMeta] | ErrorResult:
-    """Size and sha256 of the task folder's files in one call, without moving their content."""
+def export_describe(source: WorkspaceSource, run_id: str) -> ExportMeta | ErrorResult:
+    """Size and sha256 of a prepared run's notebook, without moving its content."""
     client = _client()
     if not isinstance(client, NanoColabClient):
         return client
-    remotes = [export_path(source.folder, filename) for filename in filenames]
+    remote = export_path(source.folder, SOLUTION_NOTEBOOK)
     try:
-        described = client.export_describe(source.workspace_id, source.subject, remotes)
+        described = client.export_describe(source.workspace_id, source.subject, [remote], run_id)
     except NanoColabError as exc:
-        return nanocolab_error(exc, missing=_missing(filenames[0], source.folder))
+        return nanocolab_error(exc, missing=_missing(source.folder))
     files = {str(item.get("path")): item for item in described.get("files") or []}
-    metas = []
-    for filename, remote in zip(filenames, remotes, strict=True):
-        meta = files.get(remote) or {"status": "MISSING"}
-        size = meta.get("size")
-        if meta.get("status") == "MISSING":
-            return _missing(filename, source.folder)
-        if (
-            meta.get("status") == "TOO_LARGE"
-            or not isinstance(size, int)
-            or size > Config.NANOCOLAB_EXPORT_MAX_BYTES
-        ):
-            return file_too_large()
-        metas.append(
-            ExportMeta(
-                filename=filename,
-                remote=remote,
-                size=size,
-                sha256=str(meta.get("sha256") or ""),
-                source=str(described.get("source") or "") or None,
-                modified_at=str(meta.get("modified_at") or "") or None,
-            )
-        )
-    return metas
+    meta = files.get(remote) or {"status": "MISSING"}
+    size = meta.get("size")
+    if meta.get("status") == "MISSING":
+        return _missing(source.folder)
+    if (
+        meta.get("status") == "TOO_LARGE"
+        or not isinstance(size, int)
+        or size > Config.NANOCOLAB_EXPORT_MAX_BYTES
+    ):
+        return file_too_large()
+    return ExportMeta(
+        filename=SOLUTION_NOTEBOOK,
+        remote=remote,
+        size=size,
+        sha256=str(meta.get("sha256") or ""),
+        source=str(described.get("source") or "") or None,
+        modified_at=str(meta.get("modified_at") or "") or None,
+    )
 
 
 def fetch_export(
-    source: WorkspaceSource, meta: ExportMeta, directory: str
+    source: WorkspaceSource, meta: ExportMeta, directory: str, run_id: str
 ) -> ExportedFile | ErrorResult:
-    """Stream one file and require exactly the size and sha256 its metadata announced.
-
-    Touches no database, so several files can be fetched at once.
-    """
+    """Stream one file and require exactly the size and sha256 its metadata announced."""
     client = _client()
     if not isinstance(client, NanoColabClient):
         return client
@@ -1868,9 +1854,11 @@ def fetch_export(
     limit = Config.NANOCOLAB_EXPORT_MAX_BYTES
     try:
         with open(local, "wb") as target:
-            got = client.export_raw(source.workspace_id, source.subject, meta.remote, target, limit)
+            got = client.export_raw(
+                source.workspace_id, source.subject, meta.remote, target, limit, run_id
+            )
     except NanoColabError as exc:
-        return nanocolab_error(exc, missing=_missing(meta.filename, source.folder))
+        return nanocolab_error(exc, missing=_missing(source.folder))
     if got["sha256"] != meta.sha256 or got["size"] != meta.size:
         return err("ERR_WORKSPACE_EXPORT_INTEGRITY", 502)
     return ExportedFile(
@@ -1882,23 +1870,28 @@ def fetch_export(
     )
 
 
-def fetch_exports(
-    source: WorkspaceSource, metas: list[ExportMeta], directory: str
-) -> list[ExportedFile] | ErrorResult:
-    """Fetch the files concurrently; the first error wins."""
-    app = current_app._get_current_object()  # type: ignore[attr-defined]
+def read_latest(source: WorkspaceSource) -> LatestRun | ErrorResult:
+    """The newest prepared run of the task folder, from its latest.json."""
+    from services.file_submission import LATEST_JSON, LATEST_MAX_BYTES, LatestRun, parse_latest
 
-    def fetch(meta: ExportMeta) -> ExportedFile | ErrorResult:
-        # The thread needs the app only to build error responses; it never uses the database
-        with app.app_context():
-            return fetch_export(source, meta, directory)
-
-    with ThreadPoolExecutor(max_workers=len(metas)) as pool:
-        results = list(pool.map(fetch, metas))
-    for result in results:
-        if not isinstance(result, ExportedFile):
-            return result
-    return [result for result in results if isinstance(result, ExportedFile)]
+    client = _client()
+    if not isinstance(client, NanoColabClient):
+        return client
+    target = io.BytesIO()
+    try:
+        client.export_raw(
+            source.workspace_id,
+            source.subject,
+            export_path(source.folder, LATEST_JSON),
+            target,
+            LATEST_MAX_BYTES,
+        )
+    except NanoColabError as exc:
+        return nanocolab_error(exc, missing=_missing(source.folder))
+    latest = parse_latest(target.getvalue())
+    if not isinstance(latest, LatestRun):
+        return err("ERR_SUBMISSION_NOT_PREPARED", 409)
+    return latest
 
 
 def audit_exports(source: WorkspaceSource, files: list[ExportedFile]) -> None:

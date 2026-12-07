@@ -351,10 +351,17 @@ class TestSubmissionStatusGroups:
     """One definition of the status groups, shared by every module that needs them."""
 
     def test_groups_partition_the_known_statuses(self):
-        from services.submission_status import ACTIVE_STATUSES, STATUSES, TERMINAL_STATUSES
+        from services.submission_status import (
+            ACTIVE_STATUSES,
+            STATUSES,
+            TERMINAL_STATUSES,
+            WORKER_STATUSES,
+        )
 
-        assert STATUSES == ("queued", "running", "completed", "failed")
-        assert ACTIVE_STATUSES == ("queued", "running")
+        assert STATUSES == ("received", "queued", "running", "completed", "failed")
+        assert ACTIVE_STATUSES == ("received", "queued", "running")
+        # A received row waits for its files, never for a worker
+        assert WORKER_STATUSES == ("queued", "running")
         assert TERMINAL_STATUSES == ("completed", "failed")
         assert set(ACTIVE_STATUSES) | set(TERMINAL_STATUSES) == set(STATUSES)
         assert not set(ACTIVE_STATUSES) & set(TERMINAL_STATUSES)
@@ -380,7 +387,7 @@ class TestSubmissionStatusGroups:
             shared = services.submission_status.TERMINAL_STATUSES
             assert module.TERMINAL_STATUSES is shared, module.__name__
             assert not hasattr(module, "_TERMINAL_STATUSES"), module.__name__
-        assert tasks.ACTIVE_STATUSES is services.submission_status.ACTIVE_STATUSES
+        assert tasks.WORKER_STATUSES is services.submission_status.WORKER_STATUSES
         assert not hasattr(routes.tasks, "VALID_STATUSES")
 
 

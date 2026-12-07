@@ -98,14 +98,26 @@ class TestActiveRunLimit:
             _row(sample_admin, task, status="queued")
         assert _submit(client, auth_headers(tokens.admin), task).status_code == 202
 
-    def test_the_file_precheck_applies_the_same_limit(self, task, sample_competitor):
-        from services.submission_service import file_precheck
+    def test_file_submissions_neither_take_nor_need_a_run_slot(
+        self, client, auth_headers, tokens, task, sample_competitor, enqueued, redis_flush
+    ):
+        from services.submission_service import _quota_refusal
 
-        _row(sample_competitor, task, status="queued")
+        files = Task(
+            title="Files", challenge_id=task.challenge_id, evaluation_mode="file", folder_name="f"
+        )
+        db.session.add(files)
+        db.session.commit()
+        for status in ("received", "queued", "running"):
+            _row(sample_competitor, files, status=status, origin="workspace")
+        # Waiting files hold no slot of the execution workers
+        assert _submit(client, auth_headers(tokens.competitor), task).status_code == 202
         _row(sample_competitor, task, status="running")
-        refused = file_precheck(task, task.challenge, sample_competitor.id, "competitor", "0" * 64)
-        assert refused is not None
-        assert refused[0].get_json()["code"] == "ERR_TOO_MANY_ACTIVE_RUNS"
+        # And full notebook slots never refuse a file
+        refused = _quota_refusal(
+            files, files.challenge, sample_competitor.id, "competitor", None, "fetch", 0
+        )
+        assert refused is None
 
 
 class TestPriorityAtDispatch:
@@ -345,23 +357,6 @@ class TestNoRefusalForLoad:
         )
         assert response.status_code == 200
         assert get_coordination_client().exists(attempt_ended_key("attempt-kill"))
-
-
-class TestBusyRedis:
-    def test_a_lock_error_is_a_busy_503_not_a_held_lock(
-        self, client, auth_headers, tokens, task, enqueued, monkeypatch
-    ):
-        broker = MagicMock()
-        broker.exists.return_value = 0
-        broker.eval.return_value = [1, 60]
-        broker.set.side_effect = ConnectionError("No connection available.")
-        monkeypatch.setattr("utils.cache_utils.get_coordination_client", lambda: broker)
-        refused = _submit(client, auth_headers(tokens.competitor), task)
-        assert refused.status_code == 503
-        assert refused.get_json()["code"] == "ERR_SERVICE_BUSY"
-        assert refused.headers["Retry-After"] == "5"
-        assert Submission.query.count() == 0
-        enqueued.assert_not_called()
 
 
 class TestFinaliseWaitsForTheQueue:

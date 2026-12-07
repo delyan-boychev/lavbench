@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StrictInt, field_validator
 
 from config import Config
 from schemas.exceptions import SchemaError
@@ -58,6 +58,7 @@ class SelectedCellsSchema(BaseModel):
 
 
 RUN_ID_PATTERN = r"^[0-9a-f]{32}$"
+SHA256_PATTERN = r"^[0-9a-f]{64}$"
 
 
 class WorkspaceSubmitSchema(BaseModel):
@@ -74,3 +75,8 @@ class WorkspaceSubmissionSchema(BaseModel):
     workspace_id: str = Field(min_length=1, max_length=64)
     folder: str = Field(max_length=FOLDER_NAME_MAX_LENGTH, pattern=FOLDER_NAME_RE.pattern)
     run_id: str = Field(pattern=RUN_ID_PATTERN)
+    # The commitment: what the fetch must find in the run's folder, byte for byte
+    parquet_sha256: str = Field(pattern=SHA256_PATTERN)
+    parquet_size: StrictInt = Field(ge=1)
+    notebook_sha256: str = Field(pattern=SHA256_PATTERN)
+    notebook_size: StrictInt = Field(ge=1)
