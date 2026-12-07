@@ -2,9 +2,10 @@
 """Seed a running LavBench stack with realistic data for the UI visual check.
 
 Creates one challenge with a stage, a scorable task with files, a long-running "live log"
-task, two file-mode tasks (one with Hugging Face data, one with the emergency upload on and a
-file submission through it), three competitors (a 1.0 score, a lower score, a traceback), a
-platform-failure submission, a jury member, and an empty challenge with its own competitor.
+task, two file-mode tasks (one with Hugging Face data, one with a custom evaluator and a file
+submission uploaded to it, the normal path without workspaces), three competitors (a 1.0
+score, a lower score, a traceback), a platform-failure submission, a jury member, and an
+empty challenge with its own competitor.
 A small competition with a daily limit of two runs holds a competitor who used both and a
 second competitor tied with her, for the runs-left, final-choice and tie screens.
 Notebook tasks need nanoColab, so the stack's backend must reach one; the seed also adds two
@@ -40,7 +41,7 @@ CHALLENGE_TITLE = "National AI Olympiad 2027: qualifier"
 TASK_TITLE = "Binary classification warm-up"
 LIVE_TASK_TITLE = "Live log demo"
 FILE_TASK_TITLE = "Tabular file task"
-EMERGENCY_TASK_TITLE = "Emergency upload task"
+UPLOAD_TASK_TITLE = "Uploaded file task"
 STAGE_TITLE = "Round 1"
 # The default cap (CELERY_TASK_SOFT_TIME_LIMIT minus 60 s), so the live run outlasts its scenarios
 LIVE_TIME_LIMIT_SEC = 1140
@@ -636,11 +637,11 @@ def main() -> None:
     }
     file_tid = create_file_task(api, cid, stage_id, FILE_TASK_TITLE, file_task_files)
     hf_seeded = upload_hf_zip(api, file_tid, hf_zip())
-    emergency_tid = create_file_task(
+    upload_tid = create_file_task(
         api,
         cid,
         stage_id,
-        EMERGENCY_TASK_TITLE,
+        UPLOAD_TASK_TITLE,
         {
             **file_task_files,
             "baseline_notebook": ("solution.ipynb", baseline),
@@ -648,14 +649,6 @@ def main() -> None:
         },
         metric=EVALUATOR_METRIC,
     )
-    code, data = api.send(
-        "PUT",
-        f"/api/tasks/{emergency_tid}/emergency-upload",
-        {"enabled": True, "reason": "UI check: nanoColab outage drill"},
-    )
-    if code != 200:
-        raise SystemExit(f"emergency switch failed: HTTP {code} {data}")
-
     comps = [
         register(api, cid, *person)
         for person in (
@@ -688,15 +681,15 @@ def main() -> None:
         print(comp["user"], ok, sub.get("status"), sub.get("public_score"), flush=True)  # noqa: T201
         sub_ids.append(sub.get("id"))
 
-    # A file submission through the emergency upload, scored like a workspace one
-    wait_for_baseline(api, emergency_tid)
+    # Without workspaces a file task takes uploads, scored like a workspace submission
+    wait_for_baseline(api, upload_tid)
     capi = login(args.base, comps[0]["user"], comps[0]["password"])
     answer = pd.DataFrame({"id": list(range(1, 11)), "label": [0, 1, 0, 1, 0, 1, 1, 0, 0, 0]})
     answer_buf = io.BytesIO()
     answer.to_parquet(answer_buf, index=False)
     code, data = capi.multipart(
         "POST",
-        f"/api/tasks/{emergency_tid}/submit-file",
+        f"/api/tasks/{upload_tid}/submit-file",
         {},
         {
             "submission": ("submission.parquet", answer_buf.getvalue()),
@@ -704,7 +697,7 @@ def main() -> None:
         },
     )
     if code != 202:
-        raise SystemExit(f"emergency upload failed: HTTP {code} {data}")
+        raise SystemExit(f"file upload failed: HTTP {code} {data}")
     file_sub_id = data["submission_id"]
     poll(
         lambda: api.send("GET", f"/api/submissions/{file_sub_id}")[1],
@@ -821,8 +814,8 @@ def main() -> None:
         "live_task_title": LIVE_TASK_TITLE,
         "file_tid": file_tid,
         "file_task_title": FILE_TASK_TITLE,
-        "emergency_tid": emergency_tid,
-        "emergency_task_title": EMERGENCY_TASK_TITLE,
+        "upload_tid": upload_tid,
+        "upload_task_title": UPLOAD_TASK_TITLE,
         "file_submission": file_sub_id,
         "hf_task_title": FILE_TASK_TITLE if hf_seeded else None,
         "stage_title": STAGE_TITLE,

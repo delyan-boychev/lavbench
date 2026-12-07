@@ -17,7 +17,7 @@ import RunsLeft from './RunsLeft';
 const SUBMISSION_FILE = 'submission.parquet';
 const NOTEBOOK_FILE = 'solution.ipynb';
 
-/** One of the two files of the emergency upload. */
+/** One of the two files of the upload. */
 function FilePick({ name, accept, file, onPick, disabled }) {
   const { t } = useTranslation();
   return (
@@ -60,9 +60,10 @@ function FilePick({ name, accept, file, onPick, disabled }) {
 }
 
 /**
- * The student's submit card for a file task: Submit reads submission.parquet and
- * solution.ipynb from the workspace; while the admin allows it, the two files can be uploaded.
- * The server's `submit_paths` says which of the two are offered.
+ * The student's submit card for a file task. In a workspace round Submit reads
+ * submission.parquet and solution.ipynb from the workspace, and the two files can be uploaded
+ * only while the admin allows the emergency upload; without workspaces uploading them is the
+ * way to submit. The server's `submit_paths` says which of the two are offered.
  * @param {{ task: any, challenge: any, taskRow?: any }} props `taskRow` is the task's my-status
  */
 export default function FileSubmit({ task, challenge, taskRow = null }) {
@@ -85,7 +86,7 @@ export default function FileSubmit({ task, challenge, taskRow = null }) {
     wait(err);
   };
 
-  const fromWorkspace = useMutation({
+  const submitFromWorkspace = useMutation({
     mutationFn: async () => requireOk(await TaskService.submitWorkspace(task.id)),
     onSuccess,
     onError,
@@ -95,12 +96,12 @@ export default function FileSubmit({ task, challenge, taskRow = null }) {
     onSuccess,
     onError,
   });
-  const busy = fromWorkspace.isPending || upload.isPending;
+  const busy = submitFromWorkspace.isPending || upload.isPending;
   // The Notice in RunsLeft says why; any send now would be refused
   const blocked = taskRow?.can_submit === false;
   const paths = submitPaths(task, taskRow);
-  // Without workspaces there is nothing to read from; the emergency upload still works
-  const noWorkspaces = !paths.includes('workspace');
+  const fromWorkspace = paths.includes('workspace');
+  const canUpload = paths.includes('upload');
   const folder = task.folder_name;
 
   return (
@@ -125,48 +126,38 @@ export default function FileSubmit({ task, challenge, taskRow = null }) {
       <RunsLeft row={taskRow} timeZone={challenge.timezone} />
 
       <p style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>
-        {t('challenge.file_submit.explain', {
-          file: SUBMISSION_FILE,
-          notebook: NOTEBOOK_FILE,
-          folder,
-        })}
+        {t(
+          fromWorkspace ? 'challenge.file_submit.explain' : 'challenge.file_submit.upload_explain',
+          {
+            file: SUBMISSION_FILE,
+            notebook: NOTEBOOK_FILE,
+            folder,
+          },
+        )}
       </p>
 
-      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12 }}>
+      {fromWorkspace && (
         <Button
           variant="accent"
-          onClick={() => fromWorkspace.mutate()}
-          isLoading={fromWorkspace.isPending}
-          disabled={busy || waiting || noWorkspaces || blocked}
+          onClick={() => submitFromWorkspace.mutate()}
+          isLoading={submitFromWorkspace.isPending}
+          disabled={busy || waiting || blocked}
+          className="self-start"
         >
-          {fromWorkspace.isPending
+          {submitFromWorkspace.isPending
             ? t('challenge.file_submit.reading')
             : t('challenge.file_submit.submit')}
         </Button>
-        {noWorkspaces && (
-          <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-            {t('challenge.file_submit.no_workspaces')}
-          </span>
-        )}
-        {waiting && (
-          <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }} aria-live="polite">
-            {t('challenge.file_submit.retry_in', { count: secondsLeft })}
-          </span>
-        )}
-      </div>
-
-      {error && (
-        <Notice tone="error" role="alert">
-          {error}
-        </Notice>
       )}
 
-      {paths.includes('upload') && (
+      {canUpload && (
         <div
           style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
-          data-testid="emergency-upload-form"
+          data-testid="upload-form"
         >
-          <Notice tone="warning">{t('challenge.file_submit.emergency_notice')}</Notice>
+          {fromWorkspace && (
+            <Notice tone="warning">{t('challenge.file_submit.emergency_notice')}</Notice>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <FilePick
               name={SUBMISSION_FILE}
@@ -184,7 +175,7 @@ export default function FileSubmit({ task, challenge, taskRow = null }) {
             />
           </div>
           <Button
-            variant="secondary"
+            variant={fromWorkspace ? 'secondary' : 'accent'}
             onClick={() => upload.mutate()}
             isLoading={upload.isPending}
             disabled={!parquet || !notebook || busy || waiting || blocked}
@@ -192,6 +183,17 @@ export default function FileSubmit({ task, challenge, taskRow = null }) {
             {t('challenge.file_submit.upload')}
           </Button>
         </div>
+      )}
+
+      {waiting && (
+        <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }} aria-live="polite">
+          {t('challenge.file_submit.retry_in', { count: secondsLeft })}
+        </span>
+      )}
+      {error && (
+        <Notice tone="error" role="alert">
+          {error}
+        </Notice>
       )}
     </div>
   );

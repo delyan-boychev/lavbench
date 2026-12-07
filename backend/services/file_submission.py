@@ -27,6 +27,7 @@ from utils.files import (
     file_sha256,
     upload_root,
 )
+from utils.ipynb import preview_cells
 from utils.json_utils import safe_json_loads
 from utils.limited_process import Sandbox, run_limited
 from utils.threadpool import run_blocking
@@ -44,8 +45,6 @@ class SubmissionFiles:
     notebook_path: str | None = None
     notebook_sha256: str | None = None
     workspace_meta: dict[str, Any] | None = None
-    # Workspace submits: the prepared notebook's code cells and outputs, for the receipt
-    cells: list[dict[str, Any]] = field(default_factory=list)
     # False for a baseline, whose Parquet is the task's own hidden file
     owned: bool = True
     directory: str | None = field(default=None, repr=False)
@@ -68,8 +67,6 @@ class SubmissionFiles:
         submission.notebook_path = notebook
         submission.notebook_sha256 = self.notebook_sha256
         submission.workspace_meta = self.workspace_meta
-        if self.cells:
-            submission.code_cells = json.dumps(self.cells)
 
     def discard(self) -> None:
         if self.owned and self.directory:
@@ -601,16 +598,21 @@ def submit_files(
     user_id: Any,
     role: str,
     files: SubmissionFiles,
+    notebook: dict[str, Any],
     rules: ParquetRules,
     origin: str,
     run_id: str | None = None,
 ) -> Submission | ErrorResult:
-    """Check the Parquet with no transaction open, then queue through the one submission path."""
+    """Check the Parquet with no transaction open, then queue through the one submission path.
+
+    The notebook's code cells, with their saved outputs, are kept for the jury and the receipt.
+    """
     from services.submission_service import create_submission
 
     invalid = check_submission_parquet(files.artifact_path, rules)
     if invalid:
         return invalid
+    cells = preview_cells(notebook)
     return create_submission(
-        task, task.challenge, user_id, role, [], files=files, origin=origin, run_id=run_id
+        task, task.challenge, user_id, role, cells, files=files, origin=origin, run_id=run_id
     )

@@ -179,7 +179,7 @@ nanoColab builds every notebook environment, and evaluation workers run the note
 - **Evaluation mode** in the task editor offers only **File**, with "Notebook tasks need evaluation workers and nanoColab, and this platform lacks one of them, so tasks are file tasks: students submit the Parquet their notebook writes."
 - An existing notebook task shows the problem under **Task Problems** and takes no submissions.
 - A notebook submission, also to a notebook task created earlier, is refused with "Notebook tasks need nanoColab, which this platform does not use. Use file tasks." (`ERR_NOTEBOOK_MODE_UNAVAILABLE`).
-- There are no workspaces either, so students upload a file task's `submission.parquet` and `solution.ipynb` only while the task's **Allow the emergency upload (nanoColab outage)** is on ([section 11](#emergency-uploads-during-a-nanocolab-outage)).
+- There are no workspaces either, so students submit a file task by uploading its `submission.parquet` and `solution.ipynb` under **Submit Solution**. No switch is needed: the emergency upload exists only in competitions with workspaces ([section 11](#emergency-uploads-during-a-nanocolab-outage)).
 
 ### Setting Up the Competition's Environment and Compute
 
@@ -1027,13 +1027,13 @@ In a competition with workspaces, competitors submit from their workspace only: 
 3. Students then also see an upload area: `submission.parquet` and `solution.ipynb` for a file task, a notebook for a notebook task. The same checks and limits apply, and the submission is marked **Emergency upload**.
 4. When the outage is over, turn the switch off and confirm with **Stop uploads**.
 
-The switch applies to file tasks and to notebook tasks of competitions with workspaces. A notebook task in a competition without workspaces always takes uploads, so the switch is refused there ("Emergency upload does not apply to this task: it has no workspace to fall back from.", `ERR_EMERGENCY_NOT_APPLICABLE`).
+The switch exists only in competitions with workspaces, for file and notebook tasks alike. In a competition without workspaces (or on a platform without nanoColab) every task already takes uploads, so the task editor does not show the switch and turning it on is refused ("Emergency upload does not apply to this task: it has no workspace to fall back from.", `ERR_EMERGENCY_NOT_APPLICABLE`). Turning it off is always allowed.
 
 ### Reviewing Submissions
 
 In a submission's details, administrators and the jury see:
 
-- a badge with how it arrived: **Cells** (notebook task), **Workspace** or **Emergency upload**;
+- a badge with how it arrived: **Upload** (uploaded in a competition without workspaces, or by staff), **Workspace** or **Emergency upload**;
 - for a file submission, **Submitted files**: the time, the size of `submission.parquet`, when **Run and submit** prepared the files and the SHA-256 of both files, with **Download Parquet** and **Download notebook**. The files are named after the alias while the competition is double-blind;
 - for a notebook run, **Download executed notebook** next to the submitted code: the notebook as it ran, with each cell's output, also when the run failed. It holds the student's output, so it is only downloaded, never shown in the page. Outputs that would make it larger than 5 MiB (`EXECUTED_NOTEBOOK_MAX_BYTES`) are replaced by a note, largest first;
 - **Timing**: **Execution** (the sandbox run, for notebook tasks only) and **Evaluation** (the scoring). Competitors see only the execution time; neither time affects the ranking.

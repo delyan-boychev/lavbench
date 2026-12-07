@@ -116,6 +116,10 @@ DEFAULT_ERROR_MESSAGES = {
     "ERR_INVALID_METRIC_NAME": "Invalid metric name.",
     "ERR_INVALID_METRIC_CONFIG": "Invalid metrics configuration.",
     "ERR_INVALID_SELECTED_CELLS": "Each selected cell must be an object with id, type, and source.",
+    "ERR_NO_CODE_CELLS": (
+        "No code cells to submit: solution.ipynb must hold the code that made your result, "
+        "with at least one code cell selected."
+    ),
     "ERR_POINTS_INVALID": "Points must be a number with at most 2 decimal places.",
     "ERR_POINTS_OUT_OF_BOUNDS": "Points must be between 0 and 100.",
     "ERR_INVALID_STAGE_ID": "Invalid stage_id for this challenge.",

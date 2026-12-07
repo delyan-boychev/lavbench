@@ -406,7 +406,7 @@ describe('SubmissionViewer Component', () => {
     const notebookRun = {
       id: 50,
       status: 'completed',
-      origin: 'cells',
+      origin: 'upload',
       execution_time_ms: 125_000,
       evaluation_time_ms: 450,
       code_cells: '[]',
@@ -430,7 +430,7 @@ describe('SubmissionViewer Component', () => {
       const timing = screen.getByTestId('submission-timing');
       expect(timing).toHaveTextContent('Execution: 2 min');
       expect(timing).not.toHaveTextContent('Evaluation');
-      expect(screen.queryByText('Cells')).toBeNull();
+      expect(screen.queryByText('Upload')).toBeNull();
     });
 
     it('shows the jury both times, formatted', () => {
@@ -438,7 +438,7 @@ describe('SubmissionViewer Component', () => {
       const timing = screen.getByTestId('submission-timing');
       expect(timing).toHaveTextContent('Execution: 2 min');
       expect(timing).toHaveTextContent('Evaluation: 450 ms');
-      expect(screen.getByText('Cells')).toBeInTheDocument();
+      expect(screen.getByText('Upload')).toBeInTheDocument();
     });
 
     it('shows staff the evaluator a score came from, and nobody else', () => {

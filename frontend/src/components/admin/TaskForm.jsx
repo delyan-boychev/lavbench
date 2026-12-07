@@ -991,8 +991,8 @@ export default function TaskForm({
               />
             </div>
 
-            {/* File tasks always have the switch; notebook tasks only in workspace rounds */}
-            {editingTask && isAdmin && (editingTask.evaluation_mode === 'file' || workspacesOn) && (
+            {/* Without workspaces every task takes uploads, so the switch is for workspace rounds */}
+            {editingTask && isAdmin && workspacesOn && (
               <div
                 className="bg-slate-900/50 p-4 rounded-xl border border-white/5"
                 data-testid="emergency-upload"

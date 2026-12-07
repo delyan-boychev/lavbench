@@ -136,7 +136,7 @@ The platform enforces double-blind privacy controls during active competition:
    - The code cells executed in the container (**Submitted Code**).
    - The **Execution Log**: stdout and stderr streaming live from the worker sandbox while it runs, the stored log once it has finished.
    - **Timing**: **Execution**, the sandbox run of a notebook task, and **Evaluation**, the scoring of any task. Competitors see only the execution time; neither time affects the ranking.
-   - A badge with how the submission arrived: **Cells** (an uploaded notebook), **Workspace** or **Emergency upload**.
+   - A badge with how the submission arrived: **Upload** (uploaded in a competition without workspaces, or by staff), **Workspace** or **Emergency upload**.
    - For a task with a custom evaluator, under **Integrity & Execution Audit**: the SHA-256 of the evaluator that scored the run and of its environment, so scores from different evaluator versions can be told apart.
 
 ### System Status

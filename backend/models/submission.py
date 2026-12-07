@@ -19,11 +19,12 @@ logger = logging.getLogger(__name__)
 
 SUBMISSION_FILES_DIR = "submission_files"
 # How a submission arrived; every caller of create_submission states one
-ORIGIN_CELLS = "cells"
 ORIGIN_WORKSPACE = "workspace"
+# The normal upload; in a workspace round an upload is the emergency path
+ORIGIN_UPLOAD = "upload"
 ORIGIN_EMERGENCY_UPLOAD = "emergency_upload"
 ORIGIN_BASELINE = "baseline"
-ORIGINS = frozenset({ORIGIN_CELLS, ORIGIN_WORKSPACE, ORIGIN_EMERGENCY_UPLOAD, ORIGIN_BASELINE})
+ORIGINS = frozenset({ORIGIN_UPLOAD, ORIGIN_WORKSPACE, ORIGIN_EMERGENCY_UPLOAD, ORIGIN_BASELINE})
 
 
 def submission_files_dir(submission_id: Any) -> str:

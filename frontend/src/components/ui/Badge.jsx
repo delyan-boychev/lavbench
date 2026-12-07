@@ -24,7 +24,6 @@ import {
   Upload,
   Hourglass,
   CircleHelp,
-  Code,
   Laptop,
   Star,
 } from 'lucide-react';
@@ -63,7 +62,7 @@ const ICON = {
   build_ready: CircleCheck,
   build_failed: CircleX,
   build_unknown: CircleHelp,
-  origin_cells: Code,
+  origin_upload: Upload,
   origin_workspace: Laptop,
   origin_emergency_upload: Upload,
   upload_waiting: Clock,
@@ -216,9 +215,9 @@ const CONFIG = {
     key: 'badge.build_unknown',
   },
   // How a submission arrived; the emergency path stands out for the jury
-  origin_cells: {
+  origin_upload: {
     style: 'border-slate-500/40 bg-slate-800/60 text-slate-400',
-    key: 'badge.origin_cells',
+    key: 'badge.origin_upload',
   },
   origin_workspace: {
     style: 'border-sky-500/30 bg-sky-500/10 text-sky-400',

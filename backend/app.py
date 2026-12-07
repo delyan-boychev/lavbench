@@ -37,13 +37,27 @@ from config import Config  # noqa: E402
 from config.log_config import setup_logging  # noqa: E402
 from models import db  # noqa: E402
 from schemas.responses import HealthResponse  # noqa: E402
-from utils.error_utils import err  # noqa: E402
+from utils.error_utils import err, format_size  # noqa: E402
 from utils.migrations import verify_database_revision  # noqa: E402
 from utils.spec import api  # noqa: E402
 from utils.version import __version__  # noqa: E402
 
 # Multipart boundaries and part headers on top of the files themselves
 MULTIPART_FRAMING_BYTES = 1024 * 1024
+
+
+def _too_large() -> tuple[FlaskResponse, int]:
+    """413 for a body over its limit; an upload names the per-file limit a student can act on."""
+    if request.method == "POST" and request.path.endswith("/submit-file"):
+        # Its body limit is two files plus framing, so one of the files is over its own
+        limit = format_size(Config.NANOCOLAB_EXPORT_MAX_BYTES)
+        return err(
+            "ERR_WORKSPACE_FILE_TOO_LARGE",
+            413,
+            message=f"The file exceeds the {limit} limit.",
+            limit=limit,
+        )
+    return err("ERR_PAYLOAD_TOO_LARGE", 413)
 
 
 class _LavBenchJSONProvider(DefaultJSONProvider):
@@ -159,7 +173,7 @@ def create_app() -> Flask:
         request.max_content_length = limit
         content_length = request.content_length
         if content_length is not None and content_length > limit:
-            return err("ERR_PAYLOAD_TOO_LARGE", 413)
+            return _too_large()
         return None
 
     @app.route("/api/health", methods=["GET"])
@@ -230,7 +244,7 @@ def create_app() -> Flask:
 
     @app.errorhandler(413)
     def handle_payload_too_large(e: Exception) -> tuple[FlaskResponse, int]:
-        return err("ERR_PAYLOAD_TOO_LARGE", 413)
+        return _too_large()
 
     return app
 

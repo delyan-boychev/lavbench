@@ -260,11 +260,12 @@ describe('TaskForm', () => {
       challenge_id: 1,
       evaluation_mode: 'file',
       emergency_upload_enabled: false,
+      submit_paths: ['workspace', 'upload'],
       files: [],
     };
     const fileForm = { ...defaultTaskForm, evaluation_mode: 'file' };
 
-    it('is offered to the admin on a file task and reports the new value', () => {
+    it('is offered to the admin on a file task of a workspace round and reports the new value', () => {
       const onToggleEmergency = vi.fn();
       renderTaskForm({
         taskForm: fileForm,
@@ -290,14 +291,17 @@ describe('TaskForm', () => {
       expect(screen.getByTestId('emergency-upload')).toBeInTheDocument();
     });
 
-    it('is not offered on a notebook task without workspaces, where uploads are the way in', () => {
-      renderTaskForm({
-        editingTask: { ...fileTask, evaluation_mode: 'notebook', submit_paths: ['upload'] },
-        isCreatingTask: false,
-        isAdmin: true,
-      });
-      expect(screen.queryByTestId('emergency-upload')).not.toBeInTheDocument();
-    });
+    it.each(['notebook', 'file'])(
+      'is not offered on a %s task without workspaces, where uploads are the way in',
+      (mode) => {
+        renderTaskForm({
+          editingTask: { ...fileTask, evaluation_mode: mode, submit_paths: ['upload'] },
+          isCreatingTask: false,
+          isAdmin: true,
+        });
+        expect(screen.queryByTestId('emergency-upload')).not.toBeInTheDocument();
+      },
+    );
 
     it('is not shown to the jury', () => {
       renderTaskForm({ taskForm: fileForm, editingTask: fileTask, isCreatingTask: false });

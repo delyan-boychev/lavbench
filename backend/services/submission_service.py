@@ -396,7 +396,8 @@ def _add_queued_submission(
     )
     if files is not None:
         files.attach(submission)
-    else:
+    # A file task keeps its notebook's code cells too, for the jury to re-run
+    if cells:
         submission.code_cells = json.dumps(cells)
     db.session.add(submission)
     db.session.commit()
@@ -451,8 +452,10 @@ def create_submission(
     (Q21); only the broker's safety ceiling refuses for load. Baselines skip those checks
     and the ceiling: they are the system's own run that settles the task's readiness, so
     dropping one would leave the task blocked with no signal. ``infra_retry_count``
-    numbers a baseline rerun after a platform failure. File tasks take checked ``files``
-    instead of cells; a Parquet the user already submitted to the task is refused.
+    numbers a baseline rerun after a platform failure. File tasks also take checked
+    ``files``; a Parquet the user already submitted to the task is refused. Every
+    submission but a file task's baseline needs at least one code cell, and the AST rules
+    apply only to the cells a notebook task runs.
     ``origin`` (one of ``models.submission.ORIGINS``) records which route sent it, and
     ``run_id`` the Run and submit staging a workspace submission came from.
     """
@@ -469,13 +472,10 @@ def create_submission(
 
     if task.is_file_mode != (files is not None):
         return err("ERR_TASK_MODE_MISMATCH", 409)
-    # A run executes only the ticked cells, so a notebook submission needs at least one
-    if files is None and not cells:
-        return err(
-            "ERR_INVALID_SELECTED_CELLS",
-            400,
-            message="A notebook submission needs at least one code cell.",
-        )
+    # A run executes only its cells, and an upload keeps the code that made its file;
+    # only a file task's baseline is the hidden Parquet alone
+    if not cells and not (is_baseline and files is not None):
+        return err("ERR_NO_CODE_CELLS", 400)
     if not is_baseline:
         blocked = submission_gate(task, challenge, user_id, user_role)
         if blocked:
@@ -597,18 +597,16 @@ def submit_paths(task: Task, env: Environment | None, role: str) -> list[str]:
     """How the viewer may submit to the task, whose owner's environment is ``env``: from the
     workspace, by upload, or both.
 
-    In a workspace round a competitor submits from the workspace, and uploads only while
-    the organisers allow emergency uploads; file tasks always need one of the two.
+    Without workspaces everyone uploads. In a workspace round a competitor submits from the
+    workspace, and uploads only while the organisers allow the emergency upload.
     """
     from services.environment_service import workspaces_on
 
-    in_workspace = workspaces_on(env)
-    if role in ("admin", "jury"):
-        return [WORKSPACE_PATH, UPLOAD_PATH] if in_workspace else [UPLOAD_PATH]
-    if not (in_workspace or task.is_file_mode):
+    if not workspaces_on(env):
         return [UPLOAD_PATH]
-    paths = [WORKSPACE_PATH] if in_workspace else []
-    return paths + ([UPLOAD_PATH] if task.emergency_upload_enabled else [])
+    if role in ("admin", "jury") or task.emergency_upload_enabled:
+        return [WORKSPACE_PATH, UPLOAD_PATH]
+    return [WORKSPACE_PATH]
 
 
 # ── Queue positions ──

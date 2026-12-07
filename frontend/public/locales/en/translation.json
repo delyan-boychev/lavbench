@@ -36,7 +36,7 @@
     "build_ready": "Built",
     "build_failed": "Build failed",
     "build_unknown": "Unknown build state",
-    "origin_cells": "Cells",
+    "origin_upload": "Upload",
     "origin_workspace": "Workspace",
     "origin_emergency_upload": "Emergency upload",
     "upload_waiting": "Waiting",
@@ -185,6 +185,7 @@
     "ERR_INVALID_REQUEST_BODY": "Request must be JSON",
     "ERR_PAYLOAD_TOO_LARGE": "Request payload too large",
     "ERR_INVALID_SELECTED_CELLS": "Each selected cell must be an object with id, type, and source.",
+    "ERR_NO_CODE_CELLS": "No code cells to submit: solution.ipynb must hold the code that made your result, with at least one code cell selected.",
     "ERR_INVALID_STAGE_ID": "Invalid stage_id for this challenge.",
     "ERR_INVALID_STATUS": "Invalid status value.",
     "ERR_INVALID_UPLOAD_FORMAT": "Only ZIP files uploaded as multipart/form-data are supported.",
@@ -553,14 +554,14 @@
     "load_workspace_failed": "The notebook could not be read from your workspace.",
     "file_submit": {
       "explain": "Normally Run and submit: {{folder}} in JupyterLab submits for you. If JupyterLab says Prepared. Submit in LavBench, Submit here takes the {{notebook}} and {{file}} it last prepared.",
+      "upload_explain": "Upload {{file}} and {{notebook}} from your {{folder}}/ folder. Run your notebook first so that it saves {{file}}; only {{file}} is scored, and the code cells of {{notebook}} are kept with it.",
       "submit": "Submit from workspace",
       "reading": "Reading your workspace...",
       "retry_in": "Try again in {{count}} seconds.",
       "retry_in_one": "Try again in {{count}} second.",
       "retry_in_other": "Try again in {{count}} seconds.",
       "emergency_notice": "Workspaces are unavailable, so the organisers allow an emergency upload: choose your submission.parquet and solution.ipynb, then upload them.",
-      "upload": "Upload and submit",
-      "no_workspaces": "Workspaces are off for this competition, so there is no workspace to submit from."
+      "upload": "Upload and submit"
     },
     "hf": {
       "title": "Hugging Face data",

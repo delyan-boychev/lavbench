@@ -1448,7 +1448,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Emergency path: upload submission.parquet and solution.ipynb while the admin allows it. */
+        /** Upload submission.parquet and solution.ipynb: the normal path without workspaces, and in a workspace round the emergency path while the admin allows it. */
         post: operations["post__api_tasks_{task_id}_submit-file"];
         delete?: never;
         options?: never;
@@ -2445,7 +2445,7 @@ export interface components {
             notebook_sha256: string | null;
             /**
              * Origin
-             * @description How the submission arrived: cells, workspace, emergency_upload or baseline; null on rows created before origins were recorded.
+             * @description How the submission arrived: upload, workspace, emergency_upload or baseline; null on rows created before origins were recorded.
              * @default null
              */
             origin: string | null;
@@ -7181,7 +7181,7 @@ export interface components {
             notebook_sha256: string | null;
             /**
              * Origin
-             * @description How the submission arrived: cells, workspace, emergency_upload or baseline; null on rows created before origins were recorded.
+             * @description How the submission arrived: upload, workspace, emergency_upload or baseline; null on rows created before origins were recorded.
              * @default null
              */
             origin: string | null;
@@ -7848,7 +7848,7 @@ export interface components {
             notebook_sha256: string | null;
             /**
              * Origin
-             * @description How the submission arrived: cells, workspace, emergency_upload or baseline; null on rows created before origins were recorded.
+             * @description How the submission arrived: upload, workspace, emergency_upload or baseline; null on rows created before origins were recorded.
              * @default null
              */
             origin: string | null;
@@ -8186,7 +8186,7 @@ export interface components {
             notebook_sha256: string | null;
             /**
              * Origin
-             * @description How the submission arrived: cells, workspace, emergency_upload or baseline; null on rows created before origins were recorded.
+             * @description How the submission arrived: upload, workspace, emergency_upload or baseline; null on rows created before origins were recorded.
              * @default null
              */
             origin: string | null;
@@ -9246,7 +9246,7 @@ export interface components {
             notebook_sha256: string | null;
             /**
              * Origin
-             * @description How the submission arrived: cells, workspace, emergency_upload or baseline; null on rows created before origins were recorded.
+             * @description How the submission arrived: upload, workspace, emergency_upload or baseline; null on rows created before origins were recorded.
              * @default null
              */
             origin: string | null;

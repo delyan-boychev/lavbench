@@ -1,4 +1,4 @@
-"""Tests for workspace and emergency submissions, JupyterLab's signed submit, checks and quotas."""
+"""Tests for workspace and upload submissions, JupyterLab's signed submit, checks and quotas."""
 
 import hashlib
 import io
@@ -22,6 +22,7 @@ from models import (
     Workspace,
 )
 from services import environment_package, file_submission, nanocolab_client
+from services.environment_service import environment_for_task
 from services.notebook_mode import ExecutionEnvironment
 from services.submission_service import submit_paths
 from services.submission_status import INFRA_FAILURE, QUEUED, RUNNING, transition
@@ -37,6 +38,15 @@ from utils.webhook_signature import signature
 FOLDER = "image-classification"
 # Run and submit in JupyterLab copies the files it ran here; LavBench reads only these
 SUBMITTED = f"{FOLDER}/.submission"
+SOLUTION_CELLS = [
+    {"cell_type": "markdown", "source": ["# Solution"], "metadata": {}},
+    {
+        "cell_type": "code",
+        "source": ["import pandas as pd\n", "!ls"],
+        "metadata": {},
+        "outputs": [],
+    },
+]
 IDS = [1, 2, 3, 4]
 PREPARED_AT = "2026-12-07T14:05:00Z"
 
@@ -50,7 +60,7 @@ def parquet(frame: pd.DataFrame) -> bytes:
 RUN_ID = "0123456789abcdef0123456789abcdef"
 
 
-def prepared(data: bytes, cells=(), run_id: str = RUN_ID) -> dict:
+def prepared(data: bytes, cells=SOLUTION_CELLS, run_id: str = RUN_ID) -> dict:
     """A notebook as Run and submit leaves it next to the Parquet ``data``."""
     run = {
         "parquet_sha256": hashlib.sha256(data).hexdigest(),
@@ -223,6 +233,10 @@ def test_submit_workspace_uses_only_the_students_own_workspace(
     with open(submission.artifact_path, "rb") as handle:
         assert handle.read() == GOOD
     assert submission.notebook_path.endswith("solution.ipynb")
+    # The notebook's code cells are kept with it, unchecked by the AST rules: nothing runs them
+    assert json.loads(submission.code_cells) == [
+        {"id": 1, "type": "code", "source": "import pandas as pd\n!ls", "output": None}
+    ]
     assert {workspace_id for workspace_id, _body in fake.export_requests} == {"ws-competitor"}
     paths = [f"{SUBMITTED}/submission.parquet", f"{SUBMITTED}/solution.ipynb"]
     # One describe call for both files, then one raw read each
@@ -672,7 +686,7 @@ def test_file_tasks_still_run_without_a_notebook_runner(
     executed.assert_not_called()
 
 
-# ── Emergency upload ──
+# ── Upload ──
 
 
 def _upload(client, headers, task, data=GOOD):
@@ -691,8 +705,38 @@ def _switch(client, headers, task, **body):
     return client.put(f"/api/tasks/{task.id}/emergency-upload", headers=headers, json=body)
 
 
-def test_emergency_upload_is_off_by_default_and_admin_only(
-    client, tokens, csrf_headers, file_task, create_user, sample_challenge, db_session, enqueued
+def test_upload_is_the_way_in_without_workspaces(
+    client, tokens, csrf_headers, file_task, db_session, enqueued
+):
+    student = _student(tokens, csrf_headers)
+    assert submit_paths(file_task, environment_for_task(file_task), "competitor") == ["upload"]
+    accepted = _upload(client, student, file_task)
+    assert accepted.status_code == 202, accepted.get_json()
+    row = db_session.get(Submission, accepted.get_json()["submission_id"])
+    assert row.origin == "upload"
+    # Both the whole notebook and its code cells are stored with the Parquet
+    with open(row.notebook_path, "rb") as handle:
+        assert handle.read() == NOTEBOOK
+    assert row.notebook_sha256 == hashlib.sha256(NOTEBOOK).hexdigest()
+    assert [cell["source"] for cell in json.loads(row.code_cells)] == ["import pandas as pd\n!ls"]
+    # Without workspaces the switch means nothing, so it cannot be turned on
+    switched = _switch(client, csrf_headers(tokens.admin), file_task, enabled=True, reason="Outage")
+    assert (switched.status_code, switched.get_json()["code"]) == (
+        409,
+        "ERR_EMERGENCY_NOT_APPLICABLE",
+    )
+
+
+def test_emergency_upload_in_a_workspace_round_is_off_by_default_and_admin_only(
+    client,
+    tokens,
+    csrf_headers,
+    file_task,
+    environment,
+    create_user,
+    sample_challenge,
+    db_session,
+    enqueued,
 ):
     student = _student(tokens, csrf_headers)
     refused = _upload(client, student, file_task)
@@ -719,17 +763,42 @@ def test_emergency_upload_is_off_by_default_and_admin_only(
     assert accepted.status_code == 202, accepted.get_json()
     row = db_session.get(Submission, accepted.get_json()["submission_id"])
     assert row.origin == "emergency_upload"
+    assert row.notebook_path and json.loads(row.code_cells)
 
 
-def test_emergency_upload_is_capped(
-    client, tokens, csrf_headers, file_task, db_session, monkeypatch, enqueued
-):
-    file_task.emergency_upload_enabled = True
-    db_session.commit()
+def test_upload_is_capped(client, tokens, csrf_headers, file_task, monkeypatch, enqueued):
     monkeypatch.setattr(Config, "NANOCOLAB_EXPORT_MAX_BYTES", 100)
     response = _upload(client, _student(tokens, csrf_headers), file_task)
     assert response.status_code == 413
     assert response.get_json()["limit"]
+
+
+@pytest.mark.parametrize(
+    "cells",
+    [
+        [],
+        [{"cell_type": "markdown", "source": "Only notes", "metadata": {}}],
+    ],
+)
+def test_a_notebook_without_code_cells_is_refused_with_no_row_and_no_quota(
+    client, tokens, csrf_headers, file_task, sample_challenge, db_session, enqueued, cells
+):
+    sample_challenge.max_eval_requests = 1
+    db_session.commit()
+    empty = {"nbformat": 4, "nbformat_minor": 5, "metadata": {}, "cells": cells}
+    student = _student(tokens, csrf_headers)
+    response = client.post(
+        f"/api/tasks/{file_task.id}/submit-file",
+        headers=student,
+        data={
+            "submission": (io.BytesIO(GOOD), "submission.parquet"),
+            "notebook": (io.BytesIO(json.dumps(empty).encode()), "solution.ipynb"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert (response.status_code, response.get_json()["code"]) == (400, "ERR_NO_CODE_CELLS")
+    assert Submission.query.count() == 0
+    assert _upload(client, student, file_task).status_code == 202
 
 
 # ── Readiness: missing labels ──
@@ -787,7 +856,6 @@ def test_staff_runs_and_baselines_keep_their_gate_without_labels(
 def test_a_file_task_without_labels_refuses_at_the_gate_before_the_file_check(
     client, tokens, csrf_headers, file_task, db_session, enqueued
 ):
-    file_task.emergency_upload_enabled = True
     file_task.files = json.dumps(
         [e for e in json.loads(file_task.files) if e["filename"] != "labels.parquet"]
     )
@@ -802,7 +870,6 @@ def test_a_file_task_without_its_baseline_refuses_but_its_baseline_run_does_not(
 ):
     from services.submission_service import create_submission
 
-    file_task.emergency_upload_enabled = True
     entries = json.loads(file_task.files)
     baseline = next(e for e in entries if e["filename"] == "baseline_submission.parquet")
     file_task.files = json.dumps([e for e in entries if e is not baseline])
@@ -834,7 +901,6 @@ def test_a_file_task_without_its_baseline_refuses_but_its_baseline_run_does_not(
 def test_a_baseline_mismatch_refusal_carries_its_id_counts(
     client, tokens, csrf_headers, file_task, db_session, enqueued
 ):
-    file_task.emergency_upload_enabled = True
     counts = {"expected_ids": 4, "missing_ids": 2, "unexpected_ids": 1}
     detail = "2 of the 4 expected ids are missing and 1 ids are not in the task."
     file_task.problem_codes = ["ERR_BASELINE_SUBMISSION_MISMATCH"]
@@ -1017,12 +1083,12 @@ def test_every_route_states_its_origin(
         headers=csrf_headers(tokens.admin),
         json={"selected_cells": [{"source": "print(1)"}]},
     )
-    assert db_session.get(Submission, cells.get_json()["submission_id"]).origin == "cells"
+    assert db_session.get(Submission, cells.get_json()["submission_id"]).origin == "upload"
     with pytest.raises(TypeError):
         create_submission(notebook_task, sample_challenge, sample_admin.id, "admin", [])
     with pytest.raises(ValueError, match="origin"):
         create_submission(
-            notebook_task, sample_challenge, sample_admin.id, "admin", [], origin="upload"
+            notebook_task, sample_challenge, sample_admin.id, "admin", [], origin="cells"
         )
 
 
@@ -1676,7 +1742,7 @@ def test_a_notebook_changed_since_review_is_refused(
 def test_a_prepared_notebook_without_code_is_refused(
     client, tokens, csrf_headers, notebook_task, workspace, fake, enqueued
 ):
-    empty = json.dumps(prepared(GOOD)).encode()
+    empty = json.dumps(prepared(GOOD, cells=())).encode()
     fake.put_file(workspace, f"{SUBMITTED}/solution.ipynb", empty)
     url = f"/api/tasks/{notebook_task.id}/submit-workspace"
     body = {"run_id": RUN_ID}
@@ -1719,7 +1785,7 @@ def test_upload_in_a_workspace_round_needs_the_emergency_switch(
     )
     staff = _post(client, csrf_headers(tokens.admin), url, cells)
     assert staff.status_code == 202
-    assert db_session.get(Submission, staff.get_json()["submission_id"]).origin == "cells"
+    assert db_session.get(Submission, staff.get_json()["submission_id"]).origin == "upload"
 
     switch = client.put(
         f"/api/tasks/{notebook_task.id}/emergency-upload",
@@ -1733,20 +1799,25 @@ def test_upload_in_a_workspace_round_needs_the_emergency_switch(
     assert row.origin == "emergency_upload"
 
 
+@pytest.mark.parametrize("mode", ["notebook", "file"])
 def test_the_switch_does_not_apply_outside_a_workspace_round(
-    client, tokens, csrf_headers, notebook_task, environment, db_session
+    client, tokens, csrf_headers, notebook_task, environment, db_session, mode
 ):
+    notebook_task.evaluation_mode = mode
+    notebook_task.emergency_upload_enabled = True
     environment.enabled = False
     db_session.commit()
-    response = client.put(
-        f"/api/tasks/{notebook_task.id}/emergency-upload",
-        headers=csrf_headers(tokens.admin),
-        json={"enabled": True, "reason": "Outage"},
-    )
+    url = f"/api/tasks/{notebook_task.id}/emergency-upload"
+    admin = csrf_headers(tokens.admin)
+    response = client.put(url, headers=admin, json={"enabled": True, "reason": "Outage"})
     assert (response.status_code, response.get_json()["code"]) == (
         409,
         "ERR_EMERGENCY_NOT_APPLICABLE",
     )
+    # A switch left on from a workspace round can still be turned off
+    off = client.put(url, headers=admin, json={"enabled": False})
+    assert off.status_code == 200, off.get_json()
+    assert off.get_json()["emergency_upload_enabled"] is False
 
 
 def test_submit_paths_per_role(notebook_task, environment, db_session):
@@ -1756,16 +1827,16 @@ def test_submit_paths_per_role(notebook_task, environment, db_session):
     assert submit_paths(notebook_task, env, "jury") == ["workspace", "upload"]
     notebook_task.emergency_upload_enabled = True
     assert submit_paths(notebook_task, env, "competitor") == ["workspace", "upload"]
-    notebook_task.emergency_upload_enabled = False
-    # Without nanoColab, or for an owner whose environment is off or missing, students upload
+    # Without nanoColab, or for an owner whose environment is off or missing, everyone
+    # uploads, in both modes and whatever the switch says
     with patch.object(Config, "NANOCOLAB_API_URL", ""):
         assert submit_paths(notebook_task, env, "competitor") == ["upload"]
     env.enabled = False
-    for off in (env, None):
-        assert submit_paths(notebook_task, off, "competitor") == ["upload"]
-    notebook_task.evaluation_mode = "file"
-    assert submit_paths(notebook_task, env, "competitor") == []
-    assert submit_paths(notebook_task, env, "admin") == ["upload"]
+    for mode in ("notebook", "file"):
+        notebook_task.evaluation_mode = mode
+        for off in (env, None):
+            for role in ("competitor", "admin", "jury"):
+                assert submit_paths(notebook_task, off, role) == ["upload"]
 
 
 def test_task_payload_carries_the_viewers_submit_paths(client, tokens, csrf_headers, notebook_task):

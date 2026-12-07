@@ -1680,7 +1680,7 @@
               }
             ],
             "default": null,
-            "description": "How the submission arrived: cells, workspace, emergency_upload or baseline; null on rows created before origins were recorded.",
+            "description": "How the submission arrived: upload, workspace, emergency_upload or baseline; null on rows created before origins were recorded.",
             "title": "Origin"
           },
           "prepared_at": {
@@ -12100,7 +12100,7 @@
               }
             ],
             "default": null,
-            "description": "How the submission arrived: cells, workspace, emergency_upload or baseline; null on rows created before origins were recorded.",
+            "description": "How the submission arrived: upload, workspace, emergency_upload or baseline; null on rows created before origins were recorded.",
             "title": "Origin"
           },
           "prepared_at": {
@@ -13601,7 +13601,7 @@
               }
             ],
             "default": null,
-            "description": "How the submission arrived: cells, workspace, emergency_upload or baseline; null on rows created before origins were recorded.",
+            "description": "How the submission arrived: upload, workspace, emergency_upload or baseline; null on rows created before origins were recorded.",
             "title": "Origin"
           },
           "prepared_at": {
@@ -14361,7 +14361,7 @@
               }
             ],
             "default": null,
-            "description": "How the submission arrived: cells, workspace, emergency_upload or baseline; null on rows created before origins were recorded.",
+            "description": "How the submission arrived: upload, workspace, emergency_upload or baseline; null on rows created before origins were recorded.",
             "title": "Origin"
           },
           "prepared_at": {
@@ -16693,7 +16693,7 @@
               }
             ],
             "default": null,
-            "description": "How the submission arrived: cells, workspace, emergency_upload or baseline; null on rows created before origins were recorded.",
+            "description": "How the submission arrived: upload, workspace, emergency_upload or baseline; null on rows created before origins were recorded.",
             "title": "Origin"
           },
           "prepared_at": {
@@ -25831,7 +25831,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Emergency path: upload submission.parquet and solution.ipynb while the admin allows it.",
+        "summary": "Upload submission.parquet and solution.ipynb: the normal path without workspaces, and in a workspace round the emergency path while the admin allows it.",
         "tags": [
           "Tasks"
         ]

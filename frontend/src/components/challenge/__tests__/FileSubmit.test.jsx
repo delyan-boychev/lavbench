@@ -68,7 +68,7 @@ describe('FileSubmit', () => {
     expect(
       screen.getByText(/Run and submit: image-classification in JupyterLab submits for you/),
     ).toBeInTheDocument();
-    expect(screen.queryByTestId('emergency-upload-form')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('upload-form')).not.toBeInTheDocument();
   });
 
   it('submits from the workspace and opens the new submission', async () => {
@@ -163,12 +163,13 @@ describe('FileSubmit', () => {
   it('uploads both files while the emergency switch is on', async () => {
     TaskService.submitFile.mockResolvedValue(result(202, { submission_id: 's10' }));
     renderWithProviders(<FileSubmit task={withUpload} challenge={challenge} />);
+    expect(screen.getByText(/Workspaces are unavailable/)).toBeInTheDocument();
     const upload = screen.getByRole('button', { name: 'Upload and submit' });
     expect(upload).toBeDisabled();
 
     const parquet = new File(['p'], 'submission.parquet');
     const notebook = new File(['{}'], 'solution.ipynb');
-    const inputs = screen.getByTestId('emergency-upload-form').querySelectorAll('input[type=file]');
+    const inputs = screen.getByTestId('upload-form').querySelectorAll('input[type=file]');
     fireEvent.change(inputs[0], { target: { files: [parquet] } });
     fireEvent.change(inputs[1], { target: { files: [notebook] } });
     fireEvent.click(upload);
@@ -202,22 +203,52 @@ describe('FileSubmit', () => {
     expect(button).toBeDisabled();
   });
 
-  it('keeps the workspace submit off without workspaces, but still offers the upload', () => {
+  it('makes the upload the way to submit without workspaces, with no emergency warning', async () => {
+    TaskService.submitFile.mockResolvedValue(result(202, { submission_id: 's11' }));
     renderWithProviders(
       <FileSubmit task={{ ...task, submit_paths: ['upload'] }} challenge={challenge} />,
     );
-    expect(screen.getByRole('button', { name: 'Submit from workspace' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Submit from workspace' })).toBeNull();
+    expect(screen.queryByText(/Workspaces are unavailable/)).toBeNull();
     expect(
       screen.getByText(
-        'Workspaces are off for this competition, so there is no workspace to submit from.',
+        /Upload submission.parquet and solution.ipynb from your image-classification\/ folder/,
       ),
     ).toBeInTheDocument();
-    expect(screen.getByTestId('emergency-upload-form')).toBeInTheDocument();
+
+    const parquet = new File(['p'], 'submission.parquet');
+    const notebook = new File(['{}'], 'solution.ipynb');
+    const inputs = screen.getByTestId('upload-form').querySelectorAll('input[type=file]');
+    fireEvent.change(inputs[0], { target: { files: [parquet] } });
+    fireEvent.change(inputs[1], { target: { files: [notebook] } });
+    fireEvent.click(screen.getByRole('button', { name: 'Upload and submit' }));
+
+    await waitFor(() =>
+      expect(TaskService.submitFile).toHaveBeenCalledWith('t1', parquet, notebook),
+    );
+  });
+
+  it('shows an upload refusal under the upload button', async () => {
+    TaskService.submitFile.mockResolvedValue(
+      result(400, { code: 'ERR_NO_CODE_CELLS', error: 'No code cells to submit.' }),
+    );
+    renderWithProviders(
+      <FileSubmit task={{ ...task, submit_paths: ['upload'] }} challenge={challenge} />,
+    );
+    const inputs = screen.getByTestId('upload-form').querySelectorAll('input[type=file]');
+    fireEvent.change(inputs[0], { target: { files: [new File(['p'], 'submission.parquet')] } });
+    fireEvent.change(inputs[1], { target: { files: [new File(['{}'], 'solution.ipynb')] } });
+    fireEvent.click(screen.getByRole('button', { name: 'Upload and submit' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'No code cells to submit: solution.ipynb must hold the code that made your result',
+    );
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 
   it('takes the paths and the runs left from my-status', () => {
     renderWithProviders(<FileSubmit task={withUpload} challenge={challenge} taskRow={row} />);
-    expect(screen.queryByTestId('emergency-upload-form')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('upload-form')).not.toBeInTheDocument();
     expect(screen.getByTestId('runs-left')).toHaveTextContent(
       'You have used all 5 runs for this task today.',
     );
@@ -227,9 +258,7 @@ describe('FileSubmit', () => {
     const uploadRow = { ...row, submit_paths: ['workspace', 'upload'] };
     renderWithProviders(<FileSubmit task={withUpload} challenge={challenge} taskRow={uploadRow} />);
     expect(screen.getByRole('button', { name: 'Submit from workspace' })).toBeDisabled();
-    for (const input of screen
-      .getByTestId('emergency-upload-form')
-      .querySelectorAll('input[type="file"]')) {
+    for (const input of screen.getByTestId('upload-form').querySelectorAll('input[type="file"]')) {
       expect(input).toBeDisabled();
     }
   });

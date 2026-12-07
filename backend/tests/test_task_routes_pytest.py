@@ -1067,7 +1067,7 @@ class TestNotebookRunsNeedTheEnvironmentImage:
             origin="baseline",
         )
         assert isinstance(result, tuple)
-        assert (result[1], result[0].get_json()["code"]) == (400, "ERR_INVALID_SELECTED_CELLS")
+        assert (result[1], result[0].get_json()["code"]) == (400, "ERR_NO_CODE_CELLS")
         assert Submission.query.count() == 0
 
     def test_without_nanocolab_notebook_mode_is_unavailable(self, monkeypatch):

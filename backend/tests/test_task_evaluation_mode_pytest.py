@@ -555,7 +555,7 @@ def test_mode_locked_is_one_exists_probe(sample_task, sample_competitor, sample_
                 task_id=sample_task.id,
                 status="completed",
                 is_baseline=baseline,
-                origin="baseline" if baseline else "cells",
+                origin="baseline" if baseline else "upload",
             )
         )
         db_session.commit()
