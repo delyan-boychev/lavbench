@@ -79,8 +79,10 @@ logger = logging.getLogger(__name__)
 _ATTEMPT_RE = re.compile(r"^[a-z]+_(\d{16})_")
 # Re-sends of a lost score job before the run fails as a platform failure
 MAX_SCORE_RESENDS = 2
-# Labels kept per scoring process, keyed by their sha256, so a burst re-reads none
-_LABELS_CACHE_SIZE = 8
+# Label frames kept per scoring process, keyed by their sha256, so a burst re-reads none. Six
+# processes share SCORE_WORKER_MEMORY (6g); each needs about 240 MiB for its imports and 350 MiB
+# to score a 1M-row file, which leaves this much for the frames
+_LABELS_CACHE_BYTES = 256 * 2**20
 
 # Evaluator failures that are the evaluator's fault, never the student's
 _EVALUATOR_FAULTS = frozenset(
@@ -329,7 +331,7 @@ class _RefusedError(Exception):
 
 
 # The web process imports this module too, so pandas loads only when a score step runs
-_labels_cache: OrderedDict[str, Any] = OrderedDict()
+_labels_cache: OrderedDict[str, tuple[pd.DataFrame, int]] = OrderedDict()
 
 
 def _labels_frame(path: str, sha256: str | None) -> pd.DataFrame:
@@ -339,10 +341,13 @@ def _labels_frame(path: str, sha256: str | None) -> pd.DataFrame:
     cached = _labels_cache.get(key)
     if cached is not None:
         _labels_cache.move_to_end(key)
-        return cached
+        return cached[0]
     frame = read_parquet_bounded(path, **parquet_read_limits())
-    _labels_cache[key] = frame
-    while len(_labels_cache) > _LABELS_CACHE_SIZE:
+    _labels_cache[key] = (frame, int(frame.memory_usage(deep=True).sum()))
+    # The newest frame stays even when it alone is over the budget
+    while len(_labels_cache) > 1 and (
+        sum(size for _, size in _labels_cache.values()) > _LABELS_CACHE_BYTES
+    ):
         _labels_cache.popitem(last=False)
     return frame
 
