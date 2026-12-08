@@ -202,14 +202,14 @@ describe('AdminPanel - Column Config & Metrics', () => {
     fireEvent.click(addMetricSelect);
     fireEvent.click(await screen.findByRole('option', { name: 'chrF' }));
 
-    // Wait for beta parameter select to appear
+    // The beta select starts at the engine's default, chrF2
     await vi.waitFor(() => {
-      expect(screen.getByRole('combobox', { name: '1' })).toBeInTheDocument();
+      expect(screen.getByRole('combobox', { name: '2' })).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole('combobox', { name: '1' }));
-    fireEvent.click(screen.getByRole('option', { name: '2' }));
-    expect(screen.getByRole('combobox', { name: '2' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('combobox', { name: '2' }));
+    fireEvent.click(screen.getByRole('option', { name: '3' }));
+    expect(screen.getByRole('combobox', { name: '3' })).toBeInTheDocument();
   });
 
   it('enforces maximum of 10 metrics', async () => {
@@ -294,7 +294,7 @@ function formatMetricName(name) {
     bleu: 'BLEU',
     rouge: 'ROUGE',
     meteor: 'METEOR',
-    ter: 'TER',
+    wer: 'WER',
     mrr: 'MRR',
     ndcg: 'NDCG',
     map: 'mAP',

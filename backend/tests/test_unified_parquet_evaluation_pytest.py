@@ -559,11 +559,11 @@ class TestEvalPredictionsAllMetricPaths:
         res = evaluate_predictions(df_s, df_l, {"chrf": {"weight": 1.0}})
         assert "chrf" in res
 
-    def test_ter_metric(self):
+    def test_wer_metric(self):
         df_l = pd.DataFrame({"id": [1, 2], "label": ["hello world", "foo bar"]})
         df_s = pd.DataFrame({"id": [1, 2], "prediction": ["hello world", "foo baz"]})
-        res = evaluate_predictions(df_s, df_l, {"ter": {"weight": 1.0}})
-        assert "ter" in res
+        res = evaluate_predictions(df_s, df_l, {"wer": {"weight": 1.0}})
+        assert res["wer"] == 0.25
 
     # ── QA Extractive ─────────────────────────────────────────────────────────
 
@@ -1071,15 +1071,15 @@ class TestMetricsCalculationEdgeCases:
         assert "contains no prediction columns" in str(exc_info.value)
 
     def test_metrics_empty_nlp_inputs(self):
-        from services.evaluation import compute_rouge, compute_ter
+        from services.evaluation import compute_rouge, compute_wer
 
         assert compute_rouge("", "") == 0.0
         assert compute_rouge("hello", "") == 0.0
         assert compute_rouge("", "world") == 0.0
 
-        assert compute_ter("", "") == 0.0
-        assert compute_ter("hello", "") == 1.0
-        assert compute_ter("", "world") == 1.0
+        assert compute_wer("", "") == 0.0
+        assert compute_wer("hello", "") == 1.0
+        assert compute_wer("", "world") == 1.0
 
     def test_evaluate_predictions_nan_inputs(self):
         df_labels = pd.DataFrame({"id": [1, 2], "label": [1.0, 2.0]})

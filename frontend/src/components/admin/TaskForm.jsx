@@ -21,6 +21,7 @@ import {
 } from '../../utils/taskFiles';
 import { notebookModeOn } from '../../utils/notebookMode';
 import { submitPaths } from '../../utils/submitPaths';
+import { defaultMetricOption } from '../../utils/metrics';
 import { Pencil, BarChart3, Lock, Box, Folder, Plus, FileText, X, Trash2 } from 'lucide-react';
 import CodeHighlight from '../ui/CodeHighlight';
 
@@ -539,14 +540,15 @@ export default function TaskForm({
                   if (mName && !metricsOnly[mName]) {
                     let updatedObj = { ...metricsObj };
                     const schema = effectiveMetrics[mName] || {};
+                    const pick = (param) => defaultMetricOption(mName, param, schema[param]);
                     let defaultOpts = { column: columnNames[0] || '' };
-                    if (schema.average) defaultOpts.average = schema.average[0];
-                    if (schema.rouge_type) defaultOpts.rouge_type = schema.rouge_type[0];
-                    if (schema.k) defaultOpts.k = parseInt(schema.k[0]);
-                    if (schema.threshold) defaultOpts.threshold = parseFloat(schema.threshold[0]);
-                    if (schema.beta) defaultOpts.beta = parseInt(schema.beta[0]);
+                    if (schema.average) defaultOpts.average = pick('average');
+                    if (schema.rouge_type) defaultOpts.rouge_type = pick('rouge_type');
+                    if (schema.k) defaultOpts.k = parseInt(pick('k'));
+                    if (schema.threshold) defaultOpts.threshold = parseFloat(pick('threshold'));
+                    if (schema.beta) defaultOpts.beta = parseInt(pick('beta'));
                     if (schema.shape) defaultOpts.shape = '0';
-                    if (schema.multioutput) defaultOpts.multioutput = schema.multioutput[0];
+                    if (schema.multioutput) defaultOpts.multioutput = pick('multioutput');
                     updatedObj[mName] = { weight: 1.0, options: defaultOpts };
                     updateMetricsConfig(updatedObj);
                   }
@@ -672,7 +674,10 @@ export default function TaskForm({
                                           value: val.toString(),
                                           label: val.toString(),
                                         }))}
-                                        value={(opts[param] || schema[param][0]).toString()}
+                                        value={(
+                                          opts[param] ||
+                                          defaultMetricOption(mName, param, schema[param])
+                                        ).toString()}
                                         onChange={(val) => {
                                           let updatedObj = { ...metricsObj };
                                           updatedObj[mName].options = {

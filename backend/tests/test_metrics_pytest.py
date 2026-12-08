@@ -28,7 +28,7 @@ from services.evaluation import (
     compute_segmentation_dice,
     compute_segmentation_iou,
     compute_ssim,
-    compute_ter,
+    compute_wer,
     evaluate_predictions,
     validate_parquet_schema,
     validate_parquet_schema_columns,
@@ -158,27 +158,25 @@ class TestComputeChrf:
         assert score < 1.0
 
 
-class TestComputeTer:
+class TestComputeWer:
     def test_identical(self):
-        score = compute_ter("the cat sat", "the cat sat")
-        assert score == 0.0
+        assert compute_wer("the cat sat", "the cat sat") == 0.0
 
-    def test_completely_different(self):
-        score = compute_ter("the cat", "xyz abc")
-        assert score == 1.0
+    def test_substitutions(self):
+        assert compute_wer("the cat", "xyz abc") == 1.0
+
+    def test_longer_prediction_is_not_capped(self):
+        assert compute_wer("the cat", "a b c d e") == 2.5
 
     def test_empty_ref(self):
-        score = compute_ter("", "the cat")
-        assert score == 1.0
+        assert compute_wer("", "the cat") == 1.0
+        assert compute_wer("", "") == 0.0
 
     def test_empty_hyp(self):
-        score = compute_ter("the cat sat", "")
-        assert score == 1.0
+        assert compute_wer("the cat sat", "") == 1.0
 
     def test_partial_edit(self):
-        score = compute_ter("the cat sat", "the dog sat")
-        assert score > 0.0
-        assert score <= 1.0
+        assert compute_wer("the cat sat", "the dog sat") == pytest.approx(1 / 3)
 
 
 class TestCalculateBoxIou:
@@ -237,17 +235,18 @@ class TestComputeMapDetection:
                     }
                 ]
             ],
+            [0.5],
         )
         assert ap == 0.0
 
     def test_empty_pred(self):
         ap = compute_map_detection(
-            [[{"x_min": 0, "y_min": 0, "x_max": 10, "y_max": 10, "label": "cat"}]], [[]]
+            [[{"x_min": 0, "y_min": 0, "x_max": 10, "y_max": 10, "label": "cat"}]], [[]], [0.5]
         )
         assert ap == 0.0
 
     def test_both_empty(self):
-        ap = compute_map_detection([[]], [[]])
+        ap = compute_map_detection([[]], [[]], [0.5])
         assert ap == 1.0
 
     def test_perfect_match(self):
@@ -260,7 +259,7 @@ class TestComputeMapDetection:
             "score": 0.9,
             "label": "cat",
         }
-        ap = compute_map_detection([[true_box]], [[pred_box]])
+        ap = compute_map_detection([[true_box]], [[pred_box]], [0.5])
         assert ap > 0.0
 
     def test_wrong_label(self):
@@ -273,7 +272,7 @@ class TestComputeMapDetection:
             "score": 0.9,
             "label": "dog",
         }
-        ap = compute_map_detection([[true_box]], [[pred_box]])
+        ap = compute_map_detection([[true_box]], [[pred_box]], [0.5])
         assert ap == 0.0
 
 

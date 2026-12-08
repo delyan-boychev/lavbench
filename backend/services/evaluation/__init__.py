@@ -24,7 +24,7 @@ from services.evaluation.metrics import (
     compute_segmentation_iou,
     compute_si_sdr,
     compute_ssim,
-    compute_ter,
+    compute_wer,
     decode_mask_bytes,
 )
 from services.evaluation.split import derive_task_split_key, split_evaluation_frames
@@ -57,7 +57,7 @@ __all__ = [
     "compute_segmentation_iou",
     "compute_si_sdr",
     "compute_ssim",
-    "compute_ter",
+    "compute_wer",
     "decode_mask_bytes",
     "derive_task_split_key",
     "evaluate_predictions",

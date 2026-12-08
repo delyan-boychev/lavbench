@@ -94,7 +94,7 @@ METRIC_LOWER_IS_BETTER = {
     "mae": True,
     "mape": True,
     "median_ae": True,
-    "ter": True,
+    "wer": True,
     "mse": True,
     "fid": True,
     "lpips": True,

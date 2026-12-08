@@ -38,7 +38,9 @@ scikit-image>=0.26.0
 
 # ── NLP metrics (services/evaluation/metrics.py) ───────────
 nltk>=3.10.4
+rapidfuzz>=3.14.7
 rouge-score>=0.1.2
+sacrebleu>=2.6.0
 
 # ── System monitoring (tasks/task_modules/system.py) ─────────────────
 psutil>=5.9.0

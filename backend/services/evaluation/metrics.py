@@ -7,6 +7,7 @@ retrieval).
 
 from __future__ import annotations
 
+import functools
 import logging
 import math
 import os
@@ -110,7 +111,7 @@ AVAILABLE_METRICS = {
     "rouge": {"rouge_type": ["rouge1", "rouge2", "rougeL"]},
     "meteor": {},
     "chrf": {"beta": ["1", "2", "3"]},
-    "ter": {},
+    "wer": {},
     "exact_match": {},
     "map_50": {},
     "map_75": {},
@@ -138,56 +139,118 @@ AVAILABLE_METRICS = {
 # Text metrics call their libraries directly: a missing package or NLTK corpus raises and
 # fails the score step as a platform error instead of scoring a different metric
 
+# Distinct words whose stems and WordNet synsets a scoring process remembers
+_WORD_CACHE_SIZE = 1 << 16
+
+
+class _CachedStemmer:
+    """NLTK's Porter stemmer, as ROUGE and METEOR use it, remembering stems as words repeat."""
+
+    def __init__(self) -> None:
+        from nltk.stem.porter import PorterStemmer
+
+        self.stem = functools.lru_cache(maxsize=_WORD_CACHE_SIZE)(PorterStemmer().stem)
+
+
+class _CachedWordNet:
+    """The WordNet lookups METEOR makes, remembered per word."""
+
+    def __init__(self) -> None:
+        from nltk.corpus import wordnet
+
+        self.synsets = functools.lru_cache(maxsize=_WORD_CACHE_SIZE)(wordnet.synsets)
+
+
+@functools.cache
+def _stemmer() -> _CachedStemmer:
+    return _CachedStemmer()
+
+
+@functools.cache
+def _wordnet() -> _CachedWordNet:
+    return _CachedWordNet()
+
+
+class _RougeTokenizer:
+    """rouge-score's own tokenizer with the remembered stems."""
+
+    def tokenize(self, text: str) -> list[str]:
+        from rouge_score.tokenize import tokenize
+
+        return tokenize(text, _stemmer())
+
+
+@functools.cache
+def _bleu() -> Any:
+    from sacrebleu.metrics.bleu import BLEU
+
+    # The settings of sacrebleu.sentence_bleu
+    return BLEU(effective_order=True)
+
+
+@functools.cache
+def _chrf(beta: int) -> Any:
+    from sacrebleu.metrics.chrf import CHRF
+
+    return CHRF(beta=beta)
+
+
+@functools.cache
+def _rouge_scorer(rouge_type: str) -> Any:
+    from rouge_score import rouge_scorer
+
+    return rouge_scorer.RougeScorer([rouge_type], tokenizer=_RougeTokenizer())
+
 
 def compute_bleu(ref: str, hyp: str) -> float:
-    """Compute BLEU score for machine translation quality."""
-    from nltk.translate.bleu_score import SmoothingFunction, sentence_bleu
-
-    smoothing = SmoothingFunction().method1
-    return float(sentence_bleu([ref.split()], hyp.split(), smoothing_function=smoothing))
+    """Sentence BLEU (sacreBLEU, 13a tokenisation, exponential smoothing), from 0 to 1."""
+    return float(_bleu().sentence_score(hyp, [ref]).score / 100)
 
 
 def compute_rouge(ref: str, hyp: str, rouge_type: str = "rougeL") -> float:
-    """Compute ROUGE score for summarization evaluation."""
-    from rouge_score import rouge_scorer
+    """ROUGE F-measure as rouge-score computes it, with stemming."""
+    if rouge_type != "rougeL":
+        return float(_rouge_scorer(rouge_type).score(ref, hyp)[rouge_type].fmeasure)
+    from rapidfuzz.distance import LCSseq
+    from rouge_score.scoring import fmeasure
 
-    scorer = rouge_scorer.RougeScorer([rouge_type], use_stemmer=True)
-    return float(scorer.score(ref, hyp)[rouge_type].fmeasure)
+    tokenizer = _RougeTokenizer()
+    ref_tokens, hyp_tokens = tokenizer.tokenize(ref), tokenizer.tokenize(hyp)
+    if not ref_tokens or not hyp_tokens:
+        return 0.0
+    # The LCS table of rouge-score is pure Python and quadratic in the words
+    lcs = LCSseq.similarity(ref_tokens, hyp_tokens)
+    return float(fmeasure(lcs / len(hyp_tokens), lcs / len(ref_tokens)))
 
 
 def compute_meteor(ref: str, hyp: str) -> float:
     """Compute METEOR score for machine translation evaluation; needs NLTK's WordNet."""
     from nltk.translate.meteor_score import meteor_score
 
-    return float(meteor_score([ref.split()], hyp.split()))
+    return float(meteor_score([ref.split()], hyp.split(), stemmer=_stemmer(), wordnet=_wordnet()))
 
 
-def compute_chrf(ref: str, hyp: str, beta: int = 3) -> float:
-    """Compute chrF (character n-gram F-score) for translation quality."""
-    from nltk.translate.chrf_score import sentence_chrf
-
-    return float(sentence_chrf(ref, hyp, beta=beta))
+# The standard chrF of sacreBLEU weighs recall twice as much as precision (Popović, 2016)
+CHRF_BETA = 2
 
 
-def compute_ter(ref: str, hyp: str) -> float:
-    """Compute Translation Edit Rate (TER) — higher is worse, 0 = perfect."""
-    ref_words = ref.split()
-    hyp_words = hyp.split()
-    m, n = len(ref_words), len(hyp_words)
-    if m == 0:
-        return 1.0 if n > 0 else 0.0
-    dp = [[0] * (n + 1) for _ in range(m + 1)]
-    for i in range(m + 1):
-        dp[i][0] = i
-    for j in range(n + 1):
-        dp[0][j] = j
-    for i in range(1, m + 1):
-        for j in range(1, n + 1):
-            if ref_words[i - 1] == hyp_words[j - 1]:
-                dp[i][j] = dp[i - 1][j - 1]
-            else:
-                dp[i][j] = min(dp[i - 1][j], dp[i][j - 1], dp[i - 1][j - 1]) + 1
-    return min(1.0, dp[m][n] / m)
+def compute_chrf(ref: str, hyp: str, beta: int = CHRF_BETA) -> float:
+    """chrF (sacreBLEU, character 6-grams, whitespace ignored), from 0 to 1."""
+    return float(_chrf(int(beta)).sentence_score(hyp, [ref]).score / 100)
+
+
+def compute_wer(ref: str, hyp: str) -> float:
+    """Word error rate: word substitutions, deletions and insertions per reference word.
+
+    It is not capped, so a prediction longer than its reference can score above 1. An empty
+    reference scores 0 against an empty prediction and 1 against any other.
+    """
+    from rapidfuzz.distance import Levenshtein
+
+    ref_words, hyp_words = ref.split(), hyp.split()
+    if not ref_words:
+        return 0.0 if not hyp_words else 1.0
+    return Levenshtein.distance(ref_words, hyp_words) / len(ref_words)
 
 
 # Object Detection IoU Matcher
@@ -212,54 +275,69 @@ def calculate_box_iou(box1: dict[str, Any], box2: dict[str, Any]) -> float:
     return float(inter_area / union_area)
 
 
+_BOX_KEYS = ("x_min", "y_min", "x_max", "y_max")
+
+
+def _python_max(a: np.ndarray[Any, Any], b: np.ndarray[Any, Any]) -> np.ndarray[Any, Any]:
+    """Element-wise ``max(a, b)`` with Python's choice, also when a value is NaN."""
+    return np.where(b > a, b, a)
+
+
+def _python_min(a: np.ndarray[Any, Any], b: np.ndarray[Any, Any]) -> np.ndarray[Any, Any]:
+    return np.where(b < a, b, a)
+
+
+def _true_positives(
+    true_boxes: list[dict[str, Any]], pred_boxes: list[dict[str, Any]], thresholds: Any
+) -> list[int]:
+    """Per threshold, the boxes found: each prediction claims its best same-label box (the
+    first of the highest IoU above 0, as ``calculate_box_iou`` pairs them), and a box counts
+    once when some claim reaches the threshold; the order of the claims never matters."""
+    t = np.array([[box.get(key, 0) for key in _BOX_KEYS] for box in true_boxes], dtype=float)
+    p = np.array([[box.get(key, 0) for key in _BOX_KEYS] for box in pred_boxes], dtype=float)
+    width = _python_min(p[:, None, 2], t[None, :, 2]) - _python_max(p[:, None, 0], t[None, :, 0])
+    height = _python_min(p[:, None, 3], t[None, :, 3]) - _python_max(p[:, None, 1], t[None, :, 1])
+    inter = np.where(width > 0, width, 0.0) * np.where(height > 0, height, 0.0)
+    union = ((p[:, 2] - p[:, 0]) * (p[:, 3] - p[:, 1]))[:, None]
+    union = union + ((t[:, 2] - t[:, 0]) * (t[:, 3] - t[:, 1]))[None, :] - inter
+    with np.errstate(divide="ignore", invalid="ignore"):
+        iou = np.where(union == 0, 0.0, inter / np.where(union == 0, 1.0, union))
+    true_labels = np.empty(len(true_boxes), dtype=object)
+    true_labels[:] = [box.get("label") for box in true_boxes]
+    pred_labels = np.empty(len(pred_boxes), dtype=object)
+    pred_labels[:] = [box.get("label") for box in pred_boxes]
+    same_label = (pred_labels[:, None] == true_labels[None, :]).astype(bool)
+    iou = np.where(same_label & (iou > 0), iou, 0.0)
+    best = iou.argmax(axis=1)
+    claimed = np.zeros(len(true_boxes))
+    np.maximum.at(claimed, best, iou[np.arange(len(pred_boxes)), best])
+    found: list[int] = (claimed[None, :] >= thresholds[:, None]).sum(axis=1).tolist()
+    return found
+
+
 def compute_map_detection(
     y_true: list[list[dict[str, Any]]],
     y_pred: list[list[dict[str, Any]]],
-    iou_threshold: float = 0.5,
+    iou_thresholds: list[float],
 ) -> float:
-    """
-    Computes Average Precision (AP) at IoU threshold.
-    y_true: list of list of boxes (ground truth)
-    y_pred: list of list of boxes (predictions with confidence score)
-    """
-    all_ap = []
-    # Loop over class labels if present, otherwise treat as class-agnostic
-    # Simplified class-agnostic mAP calculation
+    """Class-agnostic AP per image (precision times recall of greedy IoU matching), averaged
+    over the images at each threshold and then over the thresholds."""
+    thresholds = np.asarray(iou_thresholds, dtype=float)
+    all_ap: list[list[float]] = [[] for _ in iou_thresholds]
     for true_boxes, pred_boxes in zip(y_true, y_pred, strict=False):
         if not true_boxes:
-            all_ap.append(1.0 if not pred_boxes else 0.0)
+            empty = 1.0 if not pred_boxes else 0.0
+            for ap in all_ap:
+                ap.append(empty)
             continue
         if not pred_boxes:
-            all_ap.append(0.0)
+            for ap in all_ap:
+                ap.append(0.0)
             continue
-
-        # Sort predictions by confidence
-        sorted_preds = sorted(pred_boxes, key=lambda x: x.get("score", 1.0), reverse=True)
-        detected = [False] * len(true_boxes)
-        tp, fp = 0, 0
-
-        for p in sorted_preds:
-            best_iou = 0.0
-            best_idx = -1
-            for idx, t in enumerate(true_boxes):
-                if p.get("label") != t.get("label"):
-                    continue
-                iou = calculate_box_iou(p, t)
-                if iou > best_iou:
-                    best_iou = iou
-                    best_idx = idx
-
-            if best_iou >= iou_threshold and best_idx != -1 and not detected[best_idx]:
-                tp += 1
-                detected[best_idx] = True
-            else:
-                fp += 1
-
-        precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
-        recall = tp / len(true_boxes)
-        all_ap.append(precision * recall)  # Simple approximation
-
-    return float(np.mean(all_ap))
+        found = _true_positives(true_boxes, pred_boxes, thresholds)
+        for ap, tp in zip(all_ap, found, strict=True):
+            ap.append((tp / len(pred_boxes)) * (tp / len(true_boxes)))
+    return float(np.mean([float(np.mean(ap)) for ap in all_ap]))
 
 
 # CV Signal Quality / Image & Audio Quality Metrics
@@ -465,8 +543,27 @@ def compute_segmentation_dice(y_true: list[bytes], y_pred: list[bytes]) -> float
 
 
 # Keypoints / OKS
+def _pose_arrays(y_true: list[Any], y_pred: list[Any]) -> tuple[Any, Any] | None:
+    """All poses as (rows, keypoints, 2) arrays, or None unless every row has the same even
+    number of coordinates; the others are scored row by row."""
+    try:
+        truth = np.array(y_true, dtype=np.float32)
+        pred = np.array(y_pred, dtype=np.float32)
+    except (TypeError, ValueError):
+        return None
+    if truth.ndim != 2 or truth.shape != pred.shape or not truth.shape[1] or truth.shape[1] % 2:
+        return None
+    return truth.reshape(len(truth), -1, 2), pred.reshape(len(pred), -1, 2)
+
+
 def compute_oks(y_true: list[Any], y_pred: list[Any]) -> float:
     """Compute Object Keypoint Similarity for pose estimation."""
+    # Normalised keypoints (scale 1) and the standard constant sigma 0.05
+    scale, sigmas = 1.0, 0.05
+    poses = _pose_arrays(y_true, y_pred)
+    if poses is not None:
+        dists_sq = np.sum((poses[0] - poses[1]) ** 2, axis=2)
+        return float(np.mean(np.mean(np.exp(-dists_sq / (2 * (scale**2) * (sigmas**2))), axis=1)))
     oks_scores = []
     for t, p in zip(y_true, y_pred, strict=False):
         try:
@@ -478,9 +575,6 @@ def compute_oks(y_true: list[Any], y_pred: list[Any]) -> float:
                 continue
 
             dists_sq = np.sum((arr_t - arr_p) ** 2, axis=1)
-            # Scale estimation (box area)
-            scale = 1.0  # Assume normalized keypoints
-            sigmas = 0.05  # Standard constant
             oks = np.mean(np.exp(-dists_sq / (2 * (scale**2) * (sigmas**2))))
             oks_scores.append(oks)
         except Exception:
@@ -490,6 +584,10 @@ def compute_oks(y_true: list[Any], y_pred: list[Any]) -> float:
 
 def compute_pck(y_true: list[Any], y_pred: list[Any], threshold: float = 0.05) -> float:
     """Compute Percentage of Correct Keypoints for pose estimation."""
+    poses = _pose_arrays(y_true, y_pred) if isinstance(threshold, (int, float)) else None
+    if poses is not None:
+        dists = np.sqrt(np.sum((poses[0] - poses[1]) ** 2, axis=2))
+        return float(np.mean(np.sum(dists <= threshold, axis=1) / poses[0].shape[1]))
     pck_scores = []
     for t, p in zip(y_true, y_pred, strict=False):
         try:
@@ -532,15 +630,18 @@ def compute_retrieval_metrics(
     df_true: Columns query_id, doc_id
     df_pred: Columns query_id, doc_id, score
     """
-    # Group by query_id
     queries = df_true["query_id"].unique()
+    # One pass groups the rows of every query; a group keeps the rows in file order
+    true_groups = df_true.groupby("query_id", sort=False)["doc_id"]
+    true_docs_by_query = {query: set(docs) for query, docs in true_groups}
+    pred_by_query = dict(iter(df_pred.groupby("query_id", sort=False)))
     ndcg_list = []
     mrr_list = []
     recall_list = []
 
     for q in queries:
-        true_docs = set(df_true[df_true["query_id"] == q]["doc_id"])
-        pred_df = df_pred[df_pred["query_id"] == q].sort_values("score", ascending=False)
+        true_docs = true_docs_by_query[q]
+        pred_df = pred_by_query.get(q, df_pred.iloc[:0]).sort_values("score", ascending=False)
         pred_docs = list(pred_df["doc_id"])
 
         # 1. NDCG@K
