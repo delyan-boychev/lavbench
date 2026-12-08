@@ -471,3 +471,22 @@ def test_an_oversized_output_of_a_stale_attempt_changes_nothing(executing):
     assert scoring.end_as_too_large(sub.id, "older-attempt") is False
     db.session.expire_all()
     assert db.session.get(Submission, sub.id).status == RUNNING
+
+
+def test_labels_cache_keeps_frames_within_its_byte_budget(tmp_path, monkeypatch):
+    frame = pd.DataFrame({"id": range(1000), "label": range(1000)})
+    size = int(frame.memory_usage(deep=True).sum())
+    monkeypatch.setattr(scoring, "_LABELS_CACHE_BYTES", 2 * size)
+    monkeypatch.setattr(scoring, "_labels_cache", scoring.OrderedDict())
+    paths = []
+    for index in range(3):
+        path = tmp_path / f"labels_{index}.parquet"
+        frame.to_parquet(path, index=False)
+        paths.append(str(path))
+        scoring._labels_frame(str(path), f"sha{index}")
+    assert list(scoring._labels_cache) == ["sha1", "sha2"]
+
+    # A frame over the whole budget still stays, alone, so the next score reuses it
+    monkeypatch.setattr(scoring, "_LABELS_CACHE_BYTES", size // 2)
+    scoring._labels_frame(paths[0], "sha0")
+    assert list(scoring._labels_cache) == ["sha0"]
