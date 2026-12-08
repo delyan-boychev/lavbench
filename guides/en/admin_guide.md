@@ -467,6 +467,8 @@ LavBench includes 44 evaluation metrics covering 12 problem domains:
 
 The text metrics score each row and average the rows. `bleu` and `chrf` are computed with sacreBLEU, the standard for machine translation, so on text with punctuation they differ from NLTK's values. `chrf` defaults to chrF2 (β = 2, the sacreBLEU standard), which the form preselects; choose another `beta` to change it. chrF scores computed before this change used NLTK with β = 3, so they change slightly when rescored. `wer` counts the word substitutions, deletions and insertions per reference word and can exceed 1 when a prediction is longer than its reference.
 
+The segmentation metrics read each mask (a PNG or JPEG, or raw bytes) as a grid of class labels, with 0 as the background, so a prediction must use the same pixel values as the labels: a label marked 255 and a prediction marked 1 are different classes. `pixel_accuracy` is the share of pixels whose value matches the label. `mean_iou` and `dice` take the IoU or Dice of each foreground class found in the label or the prediction and average them; on binary masks that is the overlap of the foreground. Each metric is then averaged over the masks. A missing mask scores 0, and so does a pair without any foreground for `mean_iou` and `dice`. Earlier, `pixel_accuracy` counted only the rows of a mask that matched entirely and failed on masks with more than two values, and `mean_iou` and `dice` merged every foreground value into one class, so scores on such masks change when rescored.
+
 ---
 
 ## 5. Custom Evaluator Scripts Logic and Baseline Verification

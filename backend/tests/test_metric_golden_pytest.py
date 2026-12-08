@@ -14,8 +14,11 @@ from services.evaluation import (
     compute_meteor,
     compute_oks,
     compute_pck,
+    compute_pixel_accuracy,
     compute_retrieval_metrics,
     compute_rouge,
+    compute_segmentation_dice,
+    compute_segmentation_iou,
     compute_wer,
     evaluate_predictions,
 )
@@ -225,21 +228,66 @@ def test_meteor_matches_nltk() -> None:
     )
 
 
-def test_pixel_accuracy_matches_sklearn() -> None:
+def test_binary_masks_keep_their_overlap_scores() -> None:
     truth, pred = masks(4, 60)
-    ids = list(range(len(truth)))
-    result = evaluate_predictions(
-        pd.DataFrame({"id": ids, "prediction": pred}),
-        pd.DataFrame({"id": ids, "label": truth}),
-        {"pixel_accuracy": {"weight": 1.0}},
+    assert compute_segmentation_iou(truth, pred) == 0.523884394835264
+    assert compute_segmentation_dice(truth, pred) == 0.6320543275132079
+    assert compute_pixel_accuracy(truth, pred) == 0.6329482674896237
+
+
+# Hand-computed 3x4 masks: pixel values are class labels and 0 is the background
+BINARY_TRUTH = [[0, 0, 1, 1], [0, 0, 1, 1], [0, 0, 0, 0]]
+BINARY_PRED = [[0, 1, 1, 1], [0, 0, 1, 0], [0, 0, 0, 0]]
+CLASS_TRUTH = [[0, 1, 2, 2], [0, 1, 2, 2], [3, 3, 0, 0]]
+CLASS_PRED = [[0, 1, 1, 2], [0, 2, 2, 2], [3, 0, 0, 0]]
+
+
+def _scores(truth: list[list[int]], pred: list[list[int]], scale: int = 1) -> tuple[float, ...]:
+    t = [_png((np.array(truth) * scale).astype(np.uint8))]
+    p = [_png(np.array(pred, dtype=np.uint8))]
+    return (
+        compute_pixel_accuracy(t, p),
+        compute_segmentation_iou(t, p),
+        compute_segmentation_dice(t, p),
     )
-    assert result["pixel_accuracy"] == 0.33858993280292987
 
 
-def test_pixel_accuracy_still_refuses_a_longer_prediction() -> None:
+def test_two_dimensional_binary_masks_score_pixels() -> None:
+    # 10 of 12 pixels agree; the foreground shares 3 pixels of 5, and 4 + 4 are marked
+    assert _scores(BINARY_TRUTH, BINARY_PRED) == pytest.approx((10 / 12, 3 / 5, 6 / 8))
+
+
+def test_multi_level_masks_score_each_class() -> None:
+    # Classes 1, 2 and 3 share 1 of 3, 3 of 5 and 1 of 2 pixels; 9 of 12 pixels agree
+    iou = (1 / 3 + 3 / 5 + 1 / 2) / 3
+    dice = (2 / 4 + 6 / 8 + 2 / 3) / 3
+    assert _scores(CLASS_TRUTH, CLASS_PRED) == pytest.approx((9 / 12, iou, dice))
+
+
+def test_a_prediction_must_use_the_labels_values() -> None:
+    # Labels marked 255 and a prediction marked 1 are different classes; 7 background pixels agree
+    assert _scores(BINARY_TRUTH, BINARY_PRED, scale=255) == pytest.approx((7 / 12, 0.0, 0.0))
+
+
+def test_masks_without_foreground() -> None:
+    empty = [[0] * 4] * 3
+    assert _scores(empty, empty) == (1.0, 0.0, 0.0)
+
+
+def test_a_missing_mask_scores_zero() -> None:
+    truth = [_png(np.array(BINARY_TRUTH, dtype=np.uint8))]
+    for metric in (compute_pixel_accuracy, compute_segmentation_iou, compute_segmentation_dice):
+        assert metric(truth, [b""]) == 0.0
+
+
+def test_a_mask_of_another_shape_is_refused() -> None:
+    truth = [_png(np.zeros((3, 4), dtype=np.uint8))]
+    pred = [_png(np.zeros((3, 5), dtype=np.uint8))]
+    with pytest.raises(ValueError, match="shape"):
+        compute_pixel_accuracy(truth, pred)
     labels = pd.DataFrame({"id": [1], "label": [bytes([0, 255])]})
     submission = pd.DataFrame({"id": [1], "prediction": [bytes([0, 255, 0])]})
-    with pytest.raises(ValueError, match="inconsistent numbers of samples"):
+    with pytest.raises(ValueError, match="shape"):
         evaluate_predictions(submission, labels, {"pixel_accuracy": {"weight": 1.0}})
 
 
