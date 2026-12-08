@@ -465,7 +465,7 @@ LavBench includes 44 evaluation metrics covering 12 problem domains:
 | **Clustering** | `adjusted_rand_index`, `normalized_mutual_info`, `adjusted_mutual_info`, `v_measure` | Unsupervised cluster grouping similarity. |
 | **Retrieval** | `ndcg_k`, `recall_k`, `mrr` | Information retrieval and ranking metrics. |
 
-The text metrics score each row and average the rows. `bleu` and `chrf` are computed with sacreBLEU, the standard for machine translation, so on text with punctuation they differ from NLTK's values; `chrf` uses β = 2 unless you choose another `beta`. `wer` counts the word substitutions, deletions and insertions per reference word and can exceed 1 when a prediction is longer than its reference.
+The text metrics score each row and average the rows. `bleu` and `chrf` are computed with sacreBLEU, the standard for machine translation, so on text with punctuation they differ from NLTK's values. `chrf` defaults to chrF2 (β = 2, the sacreBLEU standard), which the form preselects; choose another `beta` to change it. chrF scores computed before this change used NLTK with β = 3, so they change slightly when rescored. `wer` counts the word substitutions, deletions and insertions per reference word and can exceed 1 when a prediction is longer than its reference.
 
 ---
 

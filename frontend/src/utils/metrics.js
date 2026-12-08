@@ -53,3 +53,13 @@ export const formatMetricName = (name) => {
     })
     .join(' ');
 };
+
+// The engine's defaults where they are not the first choice the backend lists
+const OPTION_DEFAULTS = {
+  chrf: { beta: '2' },
+  rouge: { rouge_type: 'rougeL' },
+  pck: { threshold: '0.05' },
+};
+
+export const defaultMetricOption = (metric, param, choices) =>
+  OPTION_DEFAULTS[metric]?.[param] ?? choices[0];

@@ -549,6 +549,38 @@ describe('TaskForm', () => {
       const metricCells = screen.getAllByText('f1 score');
       expect(metricCells.length).toBeGreaterThanOrEqual(1);
     });
+
+    it('adds chrF with the default beta of 2, not the first choice', () => {
+      const setTaskForm = vi.fn();
+      const taskForm = {
+        ...defaultTaskForm,
+        metrics_config: JSON.stringify({ _columns: [{ name: 'text', type: 'string' }] }),
+      };
+      renderTaskForm({
+        taskForm,
+        setTaskForm,
+        availableMetrics: { chrf: { beta: ['1', '2', '3'] } },
+      });
+      fireEvent.click(screen.getByText('Evaluation'));
+      fireEvent.click(screen.getByRole('combobox', { name: 'Add Evaluation Metric...' }));
+      fireEvent.click(screen.getByRole('option', { name: 'chrf' }));
+      const parsed = JSON.parse(setTaskForm.mock.calls[0][0].metrics_config);
+      expect(parsed.chrf.options.beta).toBe(2);
+    });
+
+    it('shows the default beta of 2 for a chrF metric stored without one', () => {
+      const taskForm = {
+        ...defaultTaskForm,
+        metrics_config: JSON.stringify({
+          _columns: [{ name: 'text', type: 'string' }],
+          chrf: { weight: 1.0, options: { column: 'text' } },
+        }),
+      };
+      renderTaskForm({ taskForm, availableMetrics: { chrf: { beta: ['1', '2', '3'] } } });
+      fireEvent.click(screen.getByText('Evaluation'));
+      expect(screen.getByRole('combobox', { name: '2' })).toBeInTheDocument();
+      expect(screen.queryByRole('combobox', { name: '1' })).toBeNull();
+    });
   });
 
   describe('Sandbox Tab', () => {
