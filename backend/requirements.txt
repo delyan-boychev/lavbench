@@ -1530,7 +1530,6 @@ pydantic==2.14.3 \
     # via
     #   -r requirements.in
     #   pydantic-extra-types
-    #   spectree
 pydantic-core==2.50.4 \
     --hash=sha256:0001d6920e3a5d92758cda460d6dc9f918a78ad6d5d092f1c8b5395e6b775356 \
     --hash=sha256:0574866e05f6adeecc520d87e87dd06210c0a51706341f6ef8421572f5a64444 \
@@ -2116,9 +2115,9 @@ six==1.17.0 \
     # via
     #   python-dateutil
     #   rouge-score
-spectree==2.0.1 \
-    --hash=sha256:280dd6beb10a9c5f023254650d3d8f4494077d556f7de92c1fbebd1203efe39c \
-    --hash=sha256:fd30dadca93afdd82573d886365ae27f0b3eea4ed43a9daf6f6616483520b673
+spectree==3.0.0 \
+    --hash=sha256:5d8db610f1f0adfddf9200c8b022f49e587b72b117e1958b9939b29258910452 \
+    --hash=sha256:6fe5f6beb6fe26dd57cc206f4ada5af01aeff20d67398664eda9dd01564236d2
     # via -r requirements.in
 sqlalchemy==2.0.51 \
     --hash=sha256:0378d055e9e8cd6ce4d8dff683bdd3d7d413533c4ee51d67a2b1e0f9eacc0f23 \
