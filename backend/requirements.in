@@ -27,7 +27,7 @@ argon2-cffi>=25.1.0
 
 # ── Data science / ML ─────────────────────────────────────────────
 numpy>=2.5.4
-pandas>=2.0.0
+pandas>=3.1.2
 pyarrow>=23.0.1
 scipy>=1.18.1
 scikit-learn>=1.9.1
