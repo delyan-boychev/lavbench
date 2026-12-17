@@ -40,8 +40,6 @@ def kind(arrow_type: Any) -> str | None:
         return "number"
     if pa.types.is_string(arrow_type) or pa.types.is_large_string(arrow_type):
         return "string"
-    if pa.types.is_boolean(arrow_type):
-        return "bool"
     if pa.types.is_timestamp(arrow_type) or pa.types.is_date(arrow_type):
         return "time"
     return None

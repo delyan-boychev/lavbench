@@ -1013,7 +1013,7 @@ LavBench reads a student's files only from `<folder>/.submission/`, which the **
 ### Files and the Workspace Folder
 
 - Public file names must be plain names that a workspace accepts; a name nanoColab would refuse is rejected at upload ("Invalid filename").
-- `labels.parquet` is checked when it arrives (the row shows **Checking**). Labels with more ids than a submission can be checked against within `SUBMISSION_CHECK_MAX_MEMORY_MB` (4096 by default) are refused with "labels.parquet holds more ids than a submission can be checked against (4096 MB)." (`ERR_LABELS_TOO_LARGE`), and labels with repeated ids or wrong columns with "Invalid labels.parquet schema." (`ERR_INVALID_LABELS_SCHEMA`). Both appear in the file's row of the upload list, and the stored labels stay in use.
+- `labels.parquet` is checked when it arrives (the row shows **Checking**). Labels with more ids than a submission can be checked against within `SUBMISSION_CHECK_MAX_MEMORY_MB` (4096 by default) are refused with "labels.parquet holds more ids than a submission can be checked against (4096 MB)." (`ERR_LABELS_TOO_LARGE`), and labels with repeated ids, ids that are not numbers, text, dates or times (true/false values included), or wrong columns with "Invalid labels.parquet schema." (`ERR_INVALID_LABELS_SCHEMA`). Both appear in the file's row of the upload list, and the stored labels stay in use.
 - The **Workspace folder** follows the title until you type a name or the workspaces are published. Use lowercase letters, digits and hyphens, at most 40 characters, not `models` or `datasets`. Empty it to go back to the name made from the title.
 
 ### Changing Files After Publish

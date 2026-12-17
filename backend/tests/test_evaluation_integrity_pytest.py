@@ -161,6 +161,20 @@ def test_each_identifier_rejection_keeps_its_code_and_message(
     assert (exc_info.value.code, str(exc_info.value)) == (code, message)
 
 
+@pytest.mark.parametrize("ids", [[True, False], pd.array([True, False], dtype="boolean")])
+def test_true_false_ids_are_refused_before_the_split(ids) -> None:
+    labels = pd.DataFrame({"id": ids, "label": [0, 1]})
+    submission = pd.DataFrame({"id": ids, "prediction": [0, 1]})
+
+    with pytest.raises(EvaluationError) as exc_info:
+        split_evaluation_frames(submission, labels, 50, derive_task_split_key("s", "task-1"))
+
+    assert exc_info.value.code == "EVALUATION_INVALID_ID"
+    assert str(exc_info.value) == (
+        "Submission parquet holds true/false values in 'id', which cannot be ids."
+    )
+
+
 @pytest.mark.parametrize(
     ("percentage", "split_key", "code"),
     [

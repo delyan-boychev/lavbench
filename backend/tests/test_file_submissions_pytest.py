@@ -1679,6 +1679,15 @@ def test_an_honest_file_passes(tmp_path):
     assert _check(tmp_path, rules, honest) is None
 
 
+def test_true_false_ids_are_refused_in_labels_and_submissions(tmp_path):
+    flags = pd.DataFrame({"id": [True, False], "label": [0, 1]})
+    problem = _check(tmp_path, _rules(tmp_path, flags), flags)
+    assert problem is not None and problem[1] == {"reason": "labels_not_ids", "column": "id"}
+    labels = pd.DataFrame({"id": [1, 0], "label": [0, 1]})
+    problem = _check(tmp_path, _rules(tmp_path, labels), flags)
+    assert problem is not None and problem[1] == {"reason": "not_ids", "column": "id"}
+
+
 def test_delta_encoded_labels_accept_an_honest_file(tmp_path):
     labels = pd.DataFrame({"id": list(range(1000)), "label": [0, 1] * 500})
     rules = _rules(
