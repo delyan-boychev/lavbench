@@ -161,17 +161,27 @@ def test_each_identifier_rejection_keeps_its_code_and_message(
     assert (exc_info.value.code, str(exc_info.value)) == (code, message)
 
 
-@pytest.mark.parametrize("ids", [[True, False], pd.array([True, False], dtype="boolean")])
-def test_true_false_ids_are_refused_before_the_split(ids) -> None:
-    labels = pd.DataFrame({"id": ids, "label": [0, 1]})
-    submission = pd.DataFrame({"id": ids, "prediction": [0, 1]})
+FLAGS = [[True, False], pd.array([True, False], dtype="boolean")]
+
+
+@pytest.mark.parametrize(
+    ("sub_ids", "label_ids", "role"),
+    [
+        *[(flags, flags, "Submission") for flags in FLAGS],
+        *[([1, 0], flags, "Labels") for flags in FLAGS],
+        *[(flags, [1, 0], "Submission") for flags in FLAGS],
+    ],
+)
+def test_true_false_ids_are_refused_before_the_split(tmp_path, sub_ids, label_ids, role) -> None:
+    labels = pd.DataFrame({"id": label_ids, "label": [0, 1]})
+    submission = pd.DataFrame({"id": sub_ids, "prediction": [0, 1]})
 
     with pytest.raises(EvaluationError) as exc_info:
-        split_evaluation_frames(submission, labels, 50, derive_task_split_key("s", "task-1"))
+        _split(tmp_path, submission, labels, 50, derive_task_split_key("s", "task-1"))
 
     assert exc_info.value.code == "EVALUATION_INVALID_ID"
     assert str(exc_info.value) == (
-        "Submission parquet holds true/false values in 'id', which cannot be ids."
+        f"{role} parquet holds true/false values in 'id', which cannot be ids."
     )
 
 
