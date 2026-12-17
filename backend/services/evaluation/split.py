@@ -2,19 +2,33 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac
 import json
-from collections import OrderedDict
+import logging
+import os
+import tempfile
+from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
 
 import numpy as np
 import pandas as pd
+from pandas.api.types import infer_dtype
 
 from services.evaluation.exceptions import EvaluationError
-from services.evaluation.validation import validate_evaluation_frames
+from services.evaluation.validation import (
+    matched_order,
+    validate_evaluation_frames,
+    validate_label_ids,
+)
 from utils.split_key import derive_task_split_key as derive_task_split_key
+
+logger = logging.getLogger(__name__)
+
+# What json.dumps with these options builds on every call, built once
+_JSON = json.JSONEncoder(sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
 def _identifier_bytes(value: Any) -> bytes:
@@ -28,7 +42,7 @@ def _identifier_bytes(value: Any) -> bytes:
         canonical = pd.Timestamp(value).isoformat()
         return f"datetime:{canonical}".encode()
     try:
-        serialized = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        serialized = _JSON.encode(value)
     except (TypeError, ValueError) as exc:
         raise EvaluationError(
             "EVALUATION_INVALID_ID",
@@ -37,13 +51,8 @@ def _identifier_bytes(value: Any) -> bytes:
     return f"{type(value).__name__}:{serialized}".encode()
 
 
-def _public_mask(values: list[Any], percentage: int, task_split_key: str) -> np.ndarray[Any, Any]:
-    """Which identifiers are public: the first *percentage* of them in HMAC order."""
-    if not 0 <= percentage <= 100:
-        raise EvaluationError(
-            "EVALUATION_INVALID_SPLIT",
-            "Public evaluation percentage must be between 0 and 100.",
-        )
+def split_ranks(values: list[Any], task_split_key: str) -> np.ndarray[Any, Any]:
+    """Each identifier's place in the HMAC order of all of them."""
     try:
         key = bytes.fromhex(task_split_key)
     except ValueError as exc:
@@ -56,64 +65,119 @@ def _public_mask(values: list[Any], percentage: int, task_split_key: str) -> np.
             "EVALUATION_INVALID_SPLIT_KEY",
             "Task evaluation split key is invalid.",
         )
-
-    digests = [hmac.new(key, _identifier_bytes(value), hashlib.sha256).digest() for value in values]
+    digests = [hmac.digest(key, _identifier_bytes(value), "sha256") for value in values]
     ordered = sorted(range(len(values)), key=digests.__getitem__)
-    count = int(len(ordered) * (percentage / 100.0))
-    count = max(0, min(count, len(ordered)))
-    if count == 0 and ordered and percentage > 0:
+    ranks = np.empty(len(values), dtype=np.min_scalar_type(len(values)))
+    ranks[ordered] = np.arange(len(values))
+    return ranks
+
+
+def public_mask(ranks: np.ndarray[Any, Any], percentage: int) -> np.ndarray[Any, Any]:
+    """Which identifiers are public: the first *percentage* of them in HMAC order."""
+    if not 0 <= percentage <= 100:
+        raise EvaluationError(
+            "EVALUATION_INVALID_SPLIT",
+            "Public evaluation percentage must be between 0 and 100.",
+        )
+    count = int(len(ranks) * (percentage / 100.0))
+    count = max(0, min(count, len(ranks)))
+    if count == 0 and len(ranks) and percentage > 0:
         count = 1
-    public = np.zeros(len(values), dtype=bool)
-    public[ordered[:count]] = True
-    return public
+    return np.asarray(ranks < count)
 
 
-# The split depends only on the label ids, the key and the percentage, so each task's
-# HMAC ordering (most of the scoring time) is computed once per scoring process; a mask
-# takes a byte per identifier, so every task of a contest fits
-_PUBLIC_MASK_CACHE: OrderedDict[tuple[str, int, str], np.ndarray[Any, Any]] = OrderedDict()
-_PUBLIC_MASK_CACHE_SIZE = 32
+def _stored_ranks(values: list[Any], task_split_key: str, path: str) -> np.ndarray[Any, Any]:
+    """The ranks any scoring process saved at *path*, else computed and saved there."""
+    with contextlib.suppress(OSError, ValueError):
+        stored: np.ndarray[Any, Any] = np.load(path, allow_pickle=False)
+        if stored.shape == (len(values),) and stored.dtype.kind == "u":
+            return stored
+    ranks = split_ranks(values, task_split_key)
+    staged = None
+    try:
+        handle, staged = tempfile.mkstemp(
+            prefix=f"{os.path.basename(path)}.", suffix=".part", dir=os.path.dirname(path)
+        )
+        with os.fdopen(handle, "wb") as target:
+            np.save(target, ranks, allow_pickle=False)
+        os.replace(staged, path)
+    except OSError as exc:
+        # The ranks still serve this process; the next one computes them again
+        logger.warning("Could not save the split ranks to %s: %s", path, exc)
+        if staged is not None:
+            with contextlib.suppress(OSError):
+                os.remove(staged)
+    return ranks
 
 
-def _ids_digest(identifiers: pd.Series) -> str:
-    hashed = pd.util.hash_pandas_object(identifiers, index=False).to_numpy().tobytes()
-    kind = f"{identifiers.dtype}:{pd.api.types.infer_dtype(identifiers, skipna=True)}"
-    return hashlib.sha256(kind.encode() + hashed).hexdigest()
+@dataclass(frozen=True)
+class PreparedLabels:
+    """A labels frame with what every score of it under one split key reuses."""
+
+    frame: pd.DataFrame
+    # The unique split ids (query ids for retrieval) in label order, and their HMAC ranks
+    ids: pd.Series
+    ranks: np.ndarray[Any, Any]
+    # The id lookup and id kind of the one-to-one match; None sends every score to validation
+    index: pd.Index | None
+    kind: str
+    # Why the labels cannot be split, raised once the submission passed validation
+    problem: EvaluationError | None
+
+    def nbytes(self) -> int:
+        """The memory the entry holds, the id lookup's hash table included."""
+        index = self.index.memory_usage() if self.index is not None else 0
+        return int(self.frame.memory_usage(deep=True).sum()) + index + self.ranks.nbytes
 
 
-def _cached_public_mask(
-    identifiers: pd.Series, percentage: int, task_split_key: str
-) -> np.ndarray[Any, Any]:
-    cache_key = (task_split_key, percentage, _ids_digest(identifiers))
-    cached = _PUBLIC_MASK_CACHE.get(cache_key)
-    if cached is not None:
-        _PUBLIC_MASK_CACHE.move_to_end(cache_key)
-        return cached
-    public = _public_mask(identifiers.tolist(), percentage, task_split_key)
-    _PUBLIC_MASK_CACHE[cache_key] = public
-    while len(_PUBLIC_MASK_CACHE) > _PUBLIC_MASK_CACHE_SIZE:
-        _PUBLIC_MASK_CACHE.popitem(last=False)
-    return public
+def prepare_labels(frame: pd.DataFrame, task_split_key: str, ranks_path: str) -> PreparedLabels:
+    """Validate the labels' own ids once and rank them, keeping the ranks at *ranks_path*."""
+    no_ranks = np.zeros(0, dtype=np.uint8)
+    try:
+        validate_label_ids(frame)
+    except EvaluationError as exc:
+        return PreparedLabels(frame, pd.Series(dtype=object), no_ranks, None, "", exc)
+    index = None
+    if "query_id" in frame.columns:
+        ids = frame["query_id"].drop_duplicates()
+    else:
+        # Validation hands out the labels on a fresh RangeIndex; so does the match
+        if not frame.index.equals(pd.RangeIndex(len(frame))):
+            frame = frame.reset_index(drop=True)
+        ids = frame["id"]
+        # A float16 id column has no pandas index, so its scores take the full validation
+        with contextlib.suppress(NotImplementedError):
+            index = pd.Index(ids)
+            # Builds the hash table now, so the cache counts its memory
+            index.get_indexer(index[:0])
+    try:
+        ranks = _stored_ranks(ids.tolist(), task_split_key, ranks_path)
+    except EvaluationError as exc:
+        return PreparedLabels(frame, ids, no_ranks, None, "", exc)
+    return PreparedLabels(frame, ids, ranks, index, infer_dtype(ids, skipna=True), None)
 
 
 def split_evaluation_frames(
-    df_sub: pd.DataFrame,
-    df_labels: pd.DataFrame,
-    public_percentage: int,
-    task_split_key: str,
+    df_sub: pd.DataFrame, labels: PreparedLabels, public_percentage: int
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Validate and align inputs once, and split them using an unpredictable stable ordering."""
-    df_sub, df_labels = validate_evaluation_frames(df_sub, df_labels)
-    retrieval = "query_id" in df_labels.columns
-    split_column = "query_id" if retrieval else "id"
-    identifiers = df_labels[split_column].drop_duplicates()
-    public = _cached_public_mask(identifiers, public_percentage, task_split_key)
-    if retrieval:
-        public_ids = set(identifiers[public].tolist())
-        labels_public = df_labels[split_column].isin(public_ids).to_numpy()
-        sub_public = df_sub[split_column].isin(public_ids).to_numpy()
+    order = None
+    if labels.index is not None:
+        order = matched_order(df_sub, labels.index, labels.kind)
+    if order is None:
+        df_sub, df_labels = validate_evaluation_frames(df_sub, labels.frame)
     else:
-        # Validation aligned the frames row for row, on unique ids in the labels' order
+        df_sub, df_labels = df_sub.take(order), labels.frame
+        df_sub.index = pd.RangeIndex(len(df_sub))
+    if labels.problem is not None:
+        raise labels.problem
+    public = public_mask(labels.ranks, public_percentage)
+    if "query_id" in df_labels.columns:
+        public_ids = labels.ids[public].tolist()
+        labels_public = df_labels["query_id"].isin(public_ids).to_numpy()
+        sub_public = df_sub["query_id"].isin(public_ids).to_numpy()
+    else:
+        # The frames are aligned row for row, on unique ids in the labels' order
         labels_public = sub_public = public
     return (
         df_sub[sub_public],

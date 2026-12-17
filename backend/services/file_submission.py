@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import contextlib
+import glob
+import hashlib
 import json
 import logging
 import math
@@ -202,6 +204,12 @@ def label_cache_path(rules: ParquetRules) -> str:
     return os.path.join(label_cache_dir(), f"{digest}.arrow")
 
 
+def split_ranks_path(labels_digest: str, split_key: str) -> str:
+    """Where the split ranks of a labels file under one task's split key are kept."""
+    key_id = hashlib.sha256(split_key.encode()).hexdigest()[:32]
+    return os.path.join(label_cache_dir(), f"{labels_digest}.split-{key_id}.npy")
+
+
 def labels_sha256(files: Any) -> str | None:
     """The sha256 recorded for the labels in a ``Task.files`` value."""
     for entry in safe_json_loads(files, []):
@@ -211,12 +219,12 @@ def labels_sha256(files: Any) -> str | None:
 
 
 def prune_label_cache(sha256: str | None) -> None:
-    """Drop the cached ids of a labels file no task uses any more."""
+    """Drop the cached ids and split ranks of a labels file no task uses any more."""
     if not sha256 or Task.query.filter(Task.files.contains(sha256)).first() is not None:
         return
-    for suffix in (".arrow", ".json"):
+    for path in glob.glob(os.path.join(label_cache_dir(), f"{glob.escape(sha256)}.*")):
         with contextlib.suppress(OSError):
-            os.remove(os.path.join(label_cache_dir(), f"{sha256}{suffix}"))
+            os.remove(path)
 
 
 def _stats_path(cache_path: str) -> str:

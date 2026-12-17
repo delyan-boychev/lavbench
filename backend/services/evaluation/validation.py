@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -272,3 +273,44 @@ def validate_evaluation_frames(
     labels_aligned = df_labels.set_index("id", drop=False)
     submission_aligned = df_sub.set_index("id", drop=False).loc[labels_aligned.index]
     return submission_aligned.reset_index(drop=True), labels_aligned.reset_index(drop=True)
+
+
+def validate_label_ids(df_labels: pd.DataFrame) -> None:
+    """The checks ``validate_evaluation_frames`` runs on the labels' own identifiers."""
+    columns = ["query_id", "doc_id"] if "query_id" in df_labels.columns else ["id"]
+    for column in columns:
+        _validate_identifier_column(df_labels, column, "Labels")
+    _validate_unique(df_labels, columns, "Labels")
+
+
+def matched_order(
+    df_sub: pd.DataFrame, label_ids: pd.Index, label_kind: str
+) -> np.ndarray[Any, Any] | None:
+    """The submission row of each label id when the ids match one to one, with the labels'
+    dtype and kind; None leaves the frames to ``validate_evaluation_frames``.
+
+    *label_ids* are the validated, unique ids of the labels and *label_kind* their
+    ``infer_dtype``. A match here is one that validation accepts too.
+    """
+    if (
+        len(label_ids) == 0
+        or len(df_sub) != len(label_ids)
+        or not df_sub.columns.is_unique
+        or "id" not in df_sub.columns
+    ):
+        return None
+    ids = df_sub["id"]
+    if ids.dtype != label_ids.dtype:
+        return None
+    # Equal NumPy dtypes are compatible scalars; any other dtype needs the labels' scalar kind
+    numpy_scalar = isinstance(ids.dtype, np.dtype) and ids.dtype.kind in "biufcmM"
+    if not numpy_scalar and (
+        label_kind not in _SCALAR_KINDS or infer_dtype(ids, skipna=True) != label_kind
+    ):
+        return None
+    positions = label_ids.get_indexer(ids)
+    if (positions < 0).any() or np.bincount(positions, minlength=len(label_ids)).max() > 1:
+        return None
+    order = np.empty(len(positions), dtype=np.intp)
+    order[positions] = np.arange(len(positions))
+    return order
