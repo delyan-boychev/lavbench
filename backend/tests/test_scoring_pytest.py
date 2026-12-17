@@ -17,6 +17,7 @@ from services import file_submission, scoring, status_service
 from services.evaluation import (
     derive_task_split_key,
     evaluate_predictions,
+    prepare_labels,
     split_evaluation_frames,
 )
 from services.submission_service import quota_counted
@@ -163,9 +164,8 @@ def test_a_file_submission_is_scored_on_both_splits(make_task, make_row):
     assert outcome == COMPLETED
     assert (sub.status, sub.detailed_status, sub.failure_code) == (COMPLETED, COMPLETED, None)
     key = derive_task_split_key(Config.EVALUATION_SPLIT_SECRET, task.id)
-    sub_pub, labels_pub, sub_priv, labels_priv = split_evaluation_frames(
-        PREDICTIONS, LABELS, 50, key
-    )
+    labels = prepare_labels(LABELS, key, os.path.join(Config.UPLOAD_FOLDER, "ranks.npy"))
+    sub_pub, labels_pub, sub_priv, labels_priv = split_evaluation_frames(PREDICTIONS, labels, 50)
     expected_pub = evaluate_predictions(sub_pub, labels_pub, {"accuracy": {"weight": 1.0}})
     expected_priv = evaluate_predictions(sub_priv, labels_priv, {"accuracy": {"weight": 1.0}})
     assert sub.metrics_payload_public == pytest.approx(expected_pub)
@@ -475,18 +475,46 @@ def test_an_oversized_output_of_a_stale_attempt_changes_nothing(executing):
 
 def test_labels_cache_keeps_frames_within_its_byte_budget(tmp_path, monkeypatch):
     frame = pd.DataFrame({"id": range(1000), "label": range(1000)})
-    size = int(frame.memory_usage(deep=True).sum())
-    monkeypatch.setattr(scoring, "_LABELS_CACHE_BYTES", 2 * size)
+    key = derive_task_split_key("secret", "task")
     monkeypatch.setattr(scoring, "_labels_cache", scoring.OrderedDict())
     paths = []
     for index in range(3):
         path = tmp_path / f"labels_{index}.parquet"
         frame.to_parquet(path, index=False)
         paths.append(str(path))
-        scoring._labels_frame(str(path), f"sha{index}")
-    assert list(scoring._labels_cache) == ["sha1", "sha2"]
+        size = scoring._prepared_labels(str(path), f"sha{index}", key).nbytes()
+        monkeypatch.setattr(scoring, "_LABELS_CACHE_BYTES", 2 * size)
+    assert [sha for sha, _ in scoring._labels_cache] == ["sha1", "sha2"]
 
-    # A frame over the whole budget still stays, alone, so the next score reuses it
+    # An entry over the whole budget still stays, alone, so the next score reuses it
     monkeypatch.setattr(scoring, "_LABELS_CACHE_BYTES", size // 2)
-    scoring._labels_frame(paths[0], "sha0")
-    assert list(scoring._labels_cache) == ["sha0"]
+    scoring._prepared_labels(paths[0], "sha0", key)
+    assert [sha for sha, _ in scoring._labels_cache] == ["sha0"]
+
+
+def test_a_new_scoring_process_reuses_the_saved_split(make_task, make_row, monkeypatch):
+    task = make_task()
+    outcome, first = _score(make_row(task))
+    assert outcome == COMPLETED
+    # A fresh process has an empty cache; the ranks the first score saved spare it the HMACs
+    monkeypatch.setattr(scoring, "_labels_cache", scoring.OrderedDict())
+    with patch("services.evaluation.split.split_ranks", side_effect=AssertionError("HMAC ran")):
+        outcome, second = _score(make_row(task))
+    assert outcome == COMPLETED
+    assert second.metrics_payload_public == first.metrics_payload_public
+    assert second.metrics_payload_private == first.metrics_payload_private
+
+
+def test_pruned_labels_take_their_split_ranks_along(make_task, make_row):
+    task = make_task()
+    assert _score(make_row(task))[0] == COMPLETED
+    sha256 = file_submission.labels_sha256(task.files)
+    key = derive_task_split_key(Config.EVALUATION_SPLIT_SECRET, task.id)
+    ranks = file_submission.split_ranks_path(sha256, key)
+    assert os.path.isfile(ranks)
+    # Another task's key keeps its own ranks
+    assert ranks != file_submission.split_ranks_path(sha256, derive_task_split_key("x", task.id))
+    task.files = "[]"
+    db.session.commit()
+    file_submission.prune_label_cache(sha256)
+    assert not os.path.exists(ranks)

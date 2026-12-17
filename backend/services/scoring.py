@@ -37,6 +37,7 @@ from services.file_submission import (
     parquet_rules,
     prepared_record,
     read_notebook,
+    split_ranks_path,
     task_file_path,
 )
 from services.submission_status import (
@@ -65,23 +66,26 @@ from utils.cache_utils import (
 )
 from utils.dates import utcnow
 from utils.error_utils import format_size
-from utils.files import LABELS_FILE, copy_with_digest
+from utils.files import LABELS_FILE, copy_with_digest, file_sha256
 from utils.ipynb import preview_cells
 from utils.json_utils import compact_json, safe_json_loads
 from utils.metadata import scoring_time_budget
+from utils.split_key import derive_task_split_key
 from utils.sse_utils import clear_submission_logs, publish_queue_update, publish_submission_status
 
 if TYPE_CHECKING:
     import pandas as pd  # type: ignore[import-untyped]
+
+    from services.evaluation.split import PreparedLabels
 
 logger = logging.getLogger(__name__)
 
 _ATTEMPT_RE = re.compile(r"^[a-z]+_(\d{16})_")
 # Re-sends of a lost score job before the run fails as a platform failure
 MAX_SCORE_RESENDS = 2
-# Label frames kept per scoring process, keyed by their sha256, so a burst re-reads none. Six
-# processes share SCORE_WORKER_MEMORY (6g); each needs about 240 MiB for its imports and 350 MiB
-# to score a 1M-row file, which leaves this much for the frames
+# Prepared labels kept per scoring process, keyed by their sha256 and the task's split key, so a
+# burst re-reads none. Six processes share SCORE_WORKER_MEMORY (6g); each needs about 240 MiB for
+# its imports and 350 MiB to score a 1M-row file, which leaves this much for the labels
 _LABELS_CACHE_BYTES = 256 * 2**20
 
 # Evaluator failures that are the evaluator's fault, never the student's
@@ -331,25 +335,27 @@ class _RefusedError(Exception):
 
 
 # The web process imports this module too, so pandas loads only when a score step runs
-_labels_cache: OrderedDict[str, tuple[pd.DataFrame, int]] = OrderedDict()
+_labels_cache: OrderedDict[tuple[str, str], tuple[PreparedLabels, int]] = OrderedDict()
 
 
-def _labels_frame(path: str, sha256: str | None) -> pd.DataFrame:
-    from services.evaluation import read_parquet_bounded
+def _prepared_labels(path: str, sha256: str | None, split_key: str) -> PreparedLabels:
+    from services.evaluation import prepare_labels, read_parquet_bounded
 
-    key = sha256 or f"{path}:{os.path.getmtime(path)}"
+    key = (sha256 or f"{path}:{os.path.getmtime(path)}", split_key)
     cached = _labels_cache.get(key)
     if cached is not None:
         _labels_cache.move_to_end(key)
         return cached[0]
     frame = read_parquet_bounded(path, **parquet_read_limits())
-    _labels_cache[key] = (frame, int(frame.memory_usage(deep=True).sum()))
-    # The newest frame stays even when it alone is over the budget
+    ranks_path = split_ranks_path(sha256 or file_sha256(path), split_key)
+    labels = prepare_labels(frame, split_key, ranks_path)
+    _labels_cache[key] = (labels, labels.nbytes())
+    # The newest entry stays even when it alone is over the budget
     while len(_labels_cache) > 1 and (
         sum(size for _, size in _labels_cache.values()) > _LABELS_CACHE_BYTES
     ):
         _labels_cache.popitem(last=False)
-    return frame
+    return labels
 
 
 def _metrics_config(task: Task) -> dict[str, Any] | None:
@@ -412,19 +418,14 @@ def _checked_cells(submission: Submission, task: Task) -> list[dict[str, Any]]:
 
 
 def score_frames(
-    task: Task, df_sub: pd.DataFrame, df_labels: pd.DataFrame
+    task: Task, df_sub: pd.DataFrame, labels: PreparedLabels
 ) -> tuple[dict[str, Any], dict[str, Any], float | None, float | None, bool]:
     """Split, score both halves and weigh them: (public, private, scores, evaluator ran)."""
-    from services.evaluation import (
-        derive_task_split_key,
-        evaluate_splits,
-        split_evaluation_frames,
-    )
+    from services.evaluation import evaluate_splits, split_evaluation_frames
 
     metrics_cfg = _metrics_config(task)
-    split_key = derive_task_split_key(Config.EVALUATION_SPLIT_SECRET, task.id)
     sub_pub, labels_pub, sub_priv, labels_priv = split_evaluation_frames(
-        df_sub, df_labels, task.public_eval_percentage, split_key
+        df_sub, labels, task.public_eval_percentage
     )
     splits = [(sub_pub, labels_pub), (sub_priv, labels_priv)]
     scored = [index for index, split in enumerate(splits) if len(split[1]) > 0]
@@ -459,12 +460,13 @@ def _score(submission: Submission, task: Task) -> ScoreOutcome:
     valid, problem = validate_parquet_schema(df_sub, is_submission=True)
     if not valid:
         raise _InvalidSubmissionError(f"Submission schema validation failed: {problem}")
+    split_key = derive_task_split_key(Config.EVALUATION_SPLIT_SECRET, task.id)
     try:
-        df_labels = _labels_frame(labels_path, labels_sha256(task.files))
+        labels = _prepared_labels(labels_path, labels_sha256(task.files), split_key)
     except Exception as exc:
         logger.exception("Labels of task %s could not be read", task.id)
         raise _PlatformFailureError("The task's labels.parquet could not be read.") from exc
-    m_pub, m_priv, public, private, custom_ran = score_frames(task, df_sub, df_labels)
+    m_pub, m_priv, public, private, custom_ran = score_frames(task, df_sub, labels)
     fields: dict[str, Any] = {
         "public_score": public,
         "final_weighted_score_public": public,

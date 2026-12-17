@@ -28,7 +28,12 @@ from services.evaluation.metrics import (
     compute_wer,
     decode_mask_bytes,
 )
-from services.evaluation.split import derive_task_split_key, split_evaluation_frames
+from services.evaluation.split import (
+    PreparedLabels,
+    derive_task_split_key,
+    prepare_labels,
+    split_evaluation_frames,
+)
 from services.evaluation.validation import (
     read_parquet_bounded,
     validate_evaluation_frames,
@@ -41,6 +46,7 @@ __all__ = [
     "MAX_MASK_IMAGE_DIM",
     "MAX_MASK_IMAGE_PIXELS",
     "EvaluationError",
+    "PreparedLabels",
     "calculate_box_iou",
     "compute_audio_snr",
     "compute_bleu",
@@ -65,6 +71,7 @@ __all__ = [
     "evaluate_predictions",
     "evaluate_splits",
     "evaluator_env_sha256",
+    "prepare_labels",
     "read_parquet_bounded",
     "split_evaluation_frames",
     "validate_evaluation_frames",

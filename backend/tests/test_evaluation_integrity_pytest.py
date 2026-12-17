@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import uuid
+from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
@@ -13,10 +15,18 @@ from services.evaluation import (
     derive_task_split_key,
     evaluate_predictions,
     evaluator_env_sha256,
+    prepare_labels,
     read_parquet_bounded,
     split_evaluation_frames,
 )
 from services.scoring import calculate_weighted_score
+
+
+def _split(
+    tmp_path: Path, submission: pd.DataFrame, labels: pd.DataFrame, percentage: int, key: str
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    prepared = prepare_labels(labels, key, str(tmp_path / f"{uuid.uuid4().hex}.npy"))
+    return split_evaluation_frames(submission, prepared, percentage)
 
 
 def _classification_frames() -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -159,16 +169,18 @@ def test_each_identifier_rejection_keeps_its_code_and_message(
         (50, "ab" * 8, "EVALUATION_INVALID_SPLIT_KEY"),
     ],
 )
-def test_invalid_split_settings_fail_evaluation(percentage: int, split_key: str, code: str) -> None:
+def test_invalid_split_settings_fail_evaluation(
+    tmp_path: Path, percentage: int, split_key: str, code: str
+) -> None:
     submission, labels = _classification_frames()
 
     with pytest.raises(EvaluationError) as exc_info:
-        split_evaluation_frames(submission, labels, percentage, split_key)
+        _split(tmp_path, submission, labels, percentage, split_key)
 
     assert exc_info.value.code == code
 
 
-def test_split_membership_is_unchanged() -> None:
+def test_split_membership_is_unchanged(tmp_path: Path) -> None:
     # Pinned from the set-based split this mask-based one replaced
     rng = np.random.default_rng(8)
     ids = [f"row-{i}" for i in rng.permutation(1000)]
@@ -176,8 +188,8 @@ def test_split_membership_is_unchanged() -> None:
     submission = labels.sample(frac=1, random_state=3).rename(columns={"label": "prediction"})
     key = derive_task_split_key("golden-secret", "golden-task")
 
-    sub_public, labels_public, sub_private, labels_private = split_evaluation_frames(
-        submission, labels, 30, key
+    sub_public, labels_public, sub_private, labels_private = _split(
+        tmp_path, submission, labels, 30, key
     )
 
     assert len(labels_public) == 300
@@ -194,7 +206,7 @@ def test_split_membership_is_unchanged() -> None:
 
     queries = pd.DataFrame({"query_id": np.repeat(np.arange(50), 3), "doc_id": [1, 2, 3] * 50})
     ranked = queries.assign(score=rng.random(150)).sample(frac=1, random_state=4)
-    sub_public, labels_public, sub_private, _ = split_evaluation_frames(ranked, queries, 40, key)
+    sub_public, labels_public, sub_private, _ = _split(tmp_path, ranked, queries, 40, key)
     public = [0, 1, 2, 5, 6, 9, 11, 13, 15, 16, 18, 21, 22, 23, 26, 28, 29, 31, 34, 38]
     assert sorted(set(labels_public["query_id"])) == public
     assert sorted(set(sub_public["query_id"])) == public
@@ -221,15 +233,13 @@ def test_retrieval_query_sets_must_match() -> None:
     assert exc_info.value.code == "EVALUATION_QUERY_SET_MISMATCH"
 
 
-def test_secret_split_is_stable_and_keeps_query_groups_whole() -> None:
+def test_secret_split_is_stable_and_keeps_query_groups_whole(tmp_path: Path) -> None:
     labels = pd.DataFrame({"query_id": [1, 1, 2, 2, 3, 3, 4, 4], "doc_id": list("abcdefgh")})
     submission = labels.assign(score=list(range(8, 0, -1)))
     split_key = derive_task_split_key("test-secret", "task-1")
 
-    first = split_evaluation_frames(submission, labels, 50, split_key)
-    second = split_evaluation_frames(
-        submission.sample(frac=1), labels.sample(frac=1), 50, split_key
-    )
+    first = _split(tmp_path, submission, labels, 50, split_key)
+    second = _split(tmp_path, submission.sample(frac=1), labels.sample(frac=1), 50, split_key)
 
     first_public_queries = set(first[1]["query_id"])
     assert first_public_queries == set(second[1]["query_id"])
@@ -237,27 +247,24 @@ def test_secret_split_is_stable_and_keeps_query_groups_whole() -> None:
     assert set(first[2]["query_id"]).isdisjoint(first_public_queries)
 
 
-def test_different_split_secrets_change_membership() -> None:
+def test_different_split_secrets_change_membership(tmp_path: Path) -> None:
     submission, labels = _classification_frames()
     first_key = derive_task_split_key("first-secret", "task-1")
     second_key = derive_task_split_key("second-secret", "task-1")
 
-    first = split_evaluation_frames(submission, labels, 34, first_key)
-    second = split_evaluation_frames(submission, labels, 34, second_key)
+    first = _split(tmp_path, submission, labels, 34, first_key)
+    second = _split(tmp_path, submission, labels, 34, second_key)
 
     assert set(first[1]["id"]) != set(second[1]["id"])
 
 
-def test_datetime_identifiers_can_be_split() -> None:
+def test_datetime_identifiers_can_be_split(tmp_path: Path) -> None:
     identifiers = pd.date_range("2026-01-01", periods=4, tz="UTC")
     labels = pd.DataFrame({"id": identifiers, "label": [0, 1, 0, 1]})
     submission = pd.DataFrame({"id": identifiers, "prediction": [0, 1, 0, 1]})
 
-    split = split_evaluation_frames(
-        submission,
-        labels,
-        50,
-        derive_task_split_key("test-secret", "datetime-task"),
+    split = _split(
+        tmp_path, submission, labels, 50, derive_task_split_key("test-secret", "datetime-task")
     )
 
     assert len(split[1]) == 2
