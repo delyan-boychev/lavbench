@@ -10,6 +10,7 @@ import pytest
 from PIL import Image
 
 from services.evaluation import (
+    EvaluationError,
     compute_map_detection,
     compute_meteor,
     compute_oks,
@@ -22,6 +23,7 @@ from services.evaluation import (
     compute_wer,
     evaluate_predictions,
 )
+from services.scoring import classify
 
 MAP_50_95 = [float(x) for x in np.arange(0.5, 0.951, 0.05)]
 _TEXT = (
@@ -280,15 +282,21 @@ def test_a_missing_mask_scores_zero() -> None:
         assert metric(truth, [b""]) == 0.0
 
 
-def test_a_mask_of_another_shape_is_refused() -> None:
-    truth = [_png(np.zeros((3, 4), dtype=np.uint8))]
-    pred = [_png(np.zeros((3, 5), dtype=np.uint8))]
-    with pytest.raises(ValueError, match="shape"):
-        compute_pixel_accuracy(truth, pred)
-    labels = pd.DataFrame({"id": [1], "label": [bytes([0, 255])]})
-    submission = pd.DataFrame({"id": [1], "prediction": [bytes([0, 255, 0])]})
-    with pytest.raises(ValueError, match="shape"):
-        evaluate_predictions(submission, labels, {"pixel_accuracy": {"weight": 1.0}})
+@pytest.mark.parametrize("metric", ["pixel_accuracy", "mean_iou", "dice"])
+def test_a_mask_of_another_shape_fails_as_the_students_file(metric: str) -> None:
+    labels = pd.DataFrame({"id": [1], "label": [_png(np.zeros((3, 4), dtype=np.uint8))]})
+    submission = pd.DataFrame({"id": [1], "prediction": [_png(np.zeros((3, 5), dtype=np.uint8))]})
+    with pytest.raises(EvaluationError) as exc_info:
+        evaluate_predictions(submission, labels, {metric: {"weight": 1.0}})
+    assert exc_info.value.code == "EVALUATION_MASK_SHAPE_MISMATCH"
+    assert str(exc_info.value) == "A predicted mask has shape (3, 5), its label (3, 4)."
+    # The student's run fails and counts, as every other defect scoring finds in a file
+    outcome = classify(exc_info.value)
+    assert (outcome.status, outcome.detailed_status, outcome.fields) == (
+        "failed",
+        "failed",
+        {"failure_code": "invalid_output"},
+    )
 
 
 def test_keypoints_match_the_replaced_loop() -> None:

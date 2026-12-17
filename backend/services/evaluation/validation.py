@@ -144,8 +144,6 @@ def _compatible_identifier_types(left: pd.Series, right: pd.Series) -> bool:
     """Return whether two identifier columns have compatible scalar types."""
     left_dtype = left.dtype
     right_dtype = right.dtype
-    if is_bool_dtype(left_dtype) or is_bool_dtype(right_dtype):
-        return is_bool_dtype(left_dtype) and is_bool_dtype(right_dtype)
     if is_numeric_dtype(left_dtype) or is_numeric_dtype(right_dtype):
         return is_numeric_dtype(left_dtype) and is_numeric_dtype(right_dtype)
     if is_datetime64_any_dtype(left_dtype) or is_datetime64_any_dtype(right_dtype):
@@ -197,6 +195,12 @@ def _validate_identifier_column(df: pd.DataFrame, column: str, role: str) -> Non
         raise EvaluationError(
             "EVALUATION_NULL_ID",
             f"{role} parquet contains null values in '{column}'.",
+        )
+    if is_bool_dtype(df[column].dtype):
+        # Pandas aligns on a boolean index as a mask, and two values cannot identify rows
+        raise EvaluationError(
+            "EVALUATION_INVALID_ID",
+            f"{role} parquet holds true/false values in '{column}', which cannot be ids.",
         )
     if holds_only_scalars(df[column]):
         return

@@ -16,6 +16,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from services.evaluation.exceptions import EvaluationError
+
 logger = logging.getLogger(__name__)
 
 # Caps for every image decoded host-side (masks, psnr, ssim). PIL's own default
@@ -519,7 +521,10 @@ def _mask_pair(truth: bytes, pred: bytes) -> tuple[Any, Any] | None:
     if not arr_t.size or not arr_p.size:
         return None
     if arr_t.shape != arr_p.shape:
-        raise ValueError(f"A predicted mask has shape {arr_p.shape}, its label {arr_t.shape}.")
+        raise EvaluationError(
+            "EVALUATION_MASK_SHAPE_MISMATCH",
+            f"A predicted mask has shape {arr_p.shape}, its label {arr_t.shape}.",
+        )
     return arr_t, arr_p
 
 

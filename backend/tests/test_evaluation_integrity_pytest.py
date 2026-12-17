@@ -161,6 +161,30 @@ def test_each_identifier_rejection_keeps_its_code_and_message(
     assert (exc_info.value.code, str(exc_info.value)) == (code, message)
 
 
+FLAGS = [[True, False], pd.array([True, False], dtype="boolean")]
+
+
+@pytest.mark.parametrize(
+    ("sub_ids", "label_ids", "role"),
+    [
+        *[(flags, flags, "Submission") for flags in FLAGS],
+        *[([1, 0], flags, "Labels") for flags in FLAGS],
+        *[(flags, [1, 0], "Submission") for flags in FLAGS],
+    ],
+)
+def test_true_false_ids_are_refused_before_the_split(tmp_path, sub_ids, label_ids, role) -> None:
+    labels = pd.DataFrame({"id": label_ids, "label": [0, 1]})
+    submission = pd.DataFrame({"id": sub_ids, "prediction": [0, 1]})
+
+    with pytest.raises(EvaluationError) as exc_info:
+        _split(tmp_path, submission, labels, 50, derive_task_split_key("s", "task-1"))
+
+    assert exc_info.value.code == "EVALUATION_INVALID_ID"
+    assert str(exc_info.value) == (
+        f"{role} parquet holds true/false values in 'id', which cannot be ids."
+    )
+
+
 @pytest.mark.parametrize(
     ("percentage", "split_key", "code"),
     [
@@ -314,6 +338,16 @@ def test_a_participant_visible_error_carries_its_message() -> None:
     assert exc_info.value.code == "EVALUATOR_PARTICIPANT_ERROR"
     # The student sees the message on one line
     assert str(exc_info.value) == "bad ids in row 3"
+
+
+def test_a_custom_metric_named_like_no_built_in_one_keeps_its_value() -> None:
+    labels = pd.DataFrame({"id": [1, 2], "label": ["the cat sat", "hello world"]})
+    submission = pd.DataFrame({"id": [1, 2], "prediction": ["the cat sat", "hello world"]})
+    code = "def evaluate(df_sub, df_labels, options):\n    return {'rouge_l': 0.25}\n"
+
+    result = evaluate_predictions(submission, labels, {"rouge_l": {"weight": 1.0}}, code)
+
+    assert result == {"rouge_l": 0.25}
 
 
 def test_custom_evaluator_never_falls_back_to_the_server_interpreter(tmp_path) -> None:

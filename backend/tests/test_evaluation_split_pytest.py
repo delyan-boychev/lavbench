@@ -127,18 +127,6 @@ def test_membership_and_aligned_frames_match_the_reference(tmp_path: Path, kind:
         _assert_same(got, _reference_split(submission, labels, percentage, KEY))
 
 
-def test_boolean_ids_align(tmp_path: Path) -> None:
-    # The reference's .loc read boolean ids as a row mask and failed on them
-    labels = pd.DataFrame({"id": [True, False], "label": [1, 0]})
-    submission = pd.DataFrame({"id": [False, True], "prediction": [0, 1]})
-    sub_public, labels_public, sub_private, labels_private = split_evaluation_frames(
-        submission, _prepared(tmp_path, labels), 50
-    )
-    assert sub_public["id"].tolist() == labels_public["id"].tolist()
-    assert sub_private["prediction"].tolist() == labels_private["label"].tolist()
-    assert len(labels_public) == len(labels_private) == 1
-
-
 def test_retrieval_membership_matches_the_reference(tmp_path: Path) -> None:
     rng = np.random.default_rng(5)
     for queries in (np.arange(80), np.array([f"q-{i}" for i in range(80)], dtype=object)):
