@@ -45,6 +45,7 @@ from services.evaluation.metrics import (
     compute_meteor,
     compute_oks,
     compute_pck,
+    compute_pixel_accuracy,
     compute_psnr,
     compute_retrieval_metrics,
     compute_rouge,
@@ -53,7 +54,6 @@ from services.evaluation.metrics import (
     compute_si_sdr,
     compute_ssim,
     compute_wer,
-    decode_mask_bytes,
 )
 from services.evaluation.validation import holds_only_scalars, validate_evaluation_frames
 
@@ -497,21 +497,7 @@ def _evaluate_aligned(
         elif m_name_clean == "dice":
             val = compute_segmentation_dice(y_true, y_pred)
         elif m_name_clean == "pixel_accuracy":
-            accs = []
-            for t, p in zip(y_true, y_pred, strict=False):
-                if not t or not p:
-                    accs.append(0.0)
-                    continue
-                arr_t = decode_mask_bytes(t)
-                arr_p = decode_mask_bytes(p)
-                if len(arr_p) < len(arr_t):
-                    arr_t = arr_t[: len(arr_p)]
-                if arr_t.ndim == arr_p.ndim == 1 and len(arr_t) == len(arr_p) > 0:
-                    # What accuracy_score computes for flat masks, without its checks per mask
-                    accs.append(float(np.mean(arr_t == arr_p)))
-                else:
-                    accs.append(accuracy_score(arr_t, arr_p))
-            val = np.mean(accs)
+            val = compute_pixel_accuracy(y_true, y_pred)
 
         # 9. Keypoints
         elif m_name_clean == "oks":

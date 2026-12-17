@@ -508,38 +508,68 @@ def compute_mel_lsd(ref_bytes_list: list[bytes], hyp_bytes_list: list[bytes]) ->
 
 
 # Segmentation Helpers
-def compute_segmentation_iou(y_true: list[bytes], y_pred: list[bytes]) -> float:
-    """Compute Intersection over Union for image segmentation."""
-    iou_scores = []
+def _mask_pair(truth: bytes, pred: bytes) -> tuple[Any, Any] | None:
+    """Both masks decoded, or None when either is missing or over the pixel caps."""
+    if not truth or not pred:
+        return None
+    arr_t = decode_mask_bytes(truth)
+    arr_p = decode_mask_bytes(pred)
+    if len(arr_p) < len(arr_t):
+        arr_t = arr_t[: len(arr_p)]
+    if not arr_t.size or not arr_p.size:
+        return None
+    if arr_t.shape != arr_p.shape:
+        raise ValueError(f"A predicted mask has shape {arr_p.shape}, its label {arr_t.shape}.")
+    return arr_t, arr_p
+
+
+def _class_counts(arr_t: Any, arr_p: Any) -> tuple[Any, Any, Any]:
+    """Per foreground class in either mask: shared pixels, label pixels and predicted pixels."""
+    # Pixel values are class labels and 0 is the background; masks decode to uint8
+    joint = np.bincount(
+        arr_t.ravel().astype(np.intp) * 256 + arr_p.ravel(), minlength=256 * 256
+    ).reshape(256, 256)
+    shared, in_truth, in_pred = np.diagonal(joint), joint.sum(axis=1), joint.sum(axis=0)
+    present = (in_truth + in_pred) > 0
+    present[0] = False
+    return shared[present], in_truth[present], in_pred[present]
+
+
+def compute_pixel_accuracy(y_true: list[bytes], y_pred: list[bytes]) -> float:
+    """The share of pixels whose predicted value equals the label's, averaged over masks."""
+    scores = []
     for t, p in zip(y_true, y_pred, strict=False):
-        if not t or not p:
-            iou_scores.append(0.0)
+        pair = _mask_pair(t, p)
+        scores.append(0.0 if pair is None else float(np.mean(pair[0] == pair[1])))
+    return float(np.mean(scores))
+
+
+def compute_segmentation_iou(y_true: list[bytes], y_pred: list[bytes]) -> float:
+    """The IoU of each foreground class, averaged over the classes and then over masks."""
+    scores = []
+    for t, p in zip(y_true, y_pred, strict=False):
+        pair = _mask_pair(t, p)
+        if pair is None:
+            scores.append(0.0)
             continue
-        arr_t = decode_mask_bytes(t)
-        arr_p = decode_mask_bytes(p)
-        if len(arr_p) < len(arr_t):
-            arr_t = arr_t[: len(arr_p)]
-        intersection = np.logical_and(arr_t > 0, arr_p > 0).sum()
-        union = np.logical_or(arr_t > 0, arr_p > 0).sum()
-        iou_scores.append(intersection / union if union > 0 else 0.0)
-    return float(np.mean(iou_scores))
+        shared, in_truth, in_pred = _class_counts(*pair)
+        iou = shared / (in_truth + in_pred - shared)
+        scores.append(float(np.mean(iou)) if len(iou) else 0.0)
+    return float(np.mean(scores))
 
 
 def compute_segmentation_dice(y_true: list[bytes], y_pred: list[bytes]) -> float:
-    """Compute Dice coefficient for image segmentation overlap."""
-    dice_scores = []
+    """The Dice of each foreground class, averaged over the classes and then over masks."""
+    scores = []
     for t, p in zip(y_true, y_pred, strict=False):
-        if not t or not p:
-            dice_scores.append(0.0)
+        pair = _mask_pair(t, p)
+        if pair is None:
+            scores.append(0.0)
             continue
-        arr_t = decode_mask_bytes(t)
-        arr_p = decode_mask_bytes(p)
-        if len(arr_p) < len(arr_t):
-            arr_t = arr_t[: len(arr_p)]
-        intersection = np.logical_and(arr_t > 0, arr_p > 0).sum()
-        total = (arr_t > 0).sum() + (arr_p > 0).sum()
-        dice_scores.append((2 * intersection) / total if total > 0 else 0.0)
-    return float(np.mean(dice_scores))
+        shared, in_truth, in_pred = _class_counts(*pair)
+        dice = 2 * shared / (in_truth + in_pred)
+        scores.append(float(np.mean(dice)) if len(dice) else 0.0)
+    return float(np.mean(scores))
 
 
 # Keypoints / OKS
