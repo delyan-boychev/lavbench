@@ -316,6 +316,16 @@ def test_a_participant_visible_error_carries_its_message() -> None:
     assert str(exc_info.value) == "bad ids in row 3"
 
 
+def test_a_custom_metric_named_like_no_built_in_one_keeps_its_value() -> None:
+    labels = pd.DataFrame({"id": [1, 2], "label": ["the cat sat", "hello world"]})
+    submission = pd.DataFrame({"id": [1, 2], "prediction": ["the cat sat", "hello world"]})
+    code = "def evaluate(df_sub, df_labels, options):\n    return {'rouge_l': 0.25}\n"
+
+    result = evaluate_predictions(submission, labels, {"rouge_l": {"weight": 1.0}}, code)
+
+    assert result == {"rouge_l": 0.25}
+
+
 def test_custom_evaluator_never_falls_back_to_the_server_interpreter(tmp_path) -> None:
     submission, labels = _classification_frames()
     code = "def evaluate(df_sub, df_labels, options):\n    return {'required': 1.0}\n"

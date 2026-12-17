@@ -462,8 +462,6 @@ def _evaluate_aligned(
             rouge_type = str(m_opts.get("rouge_type", "rougeL"))
             pairs = zip(y_true, y_pred, strict=False)
             val = np.mean([compute_rouge(t, p, rouge_type=rouge_type) for t, p in pairs])
-        elif m_name_clean == "rouge_l":
-            val = np.mean([compute_rouge(t, p) for t, p in zip(y_true, y_pred, strict=False)])
         elif m_name_clean == "meteor":
             val = np.mean([compute_meteor(t, p) for t, p in zip(y_true, y_pred, strict=False)])
         elif m_name_clean == "chrf":

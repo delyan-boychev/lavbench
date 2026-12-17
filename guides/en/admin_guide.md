@@ -455,7 +455,7 @@ LavBench includes 44 evaluation metrics covering 12 problem domains:
 | **Probabilistic** | `auc_roc`, `logloss`, `brier_score` | Calibrated continuous confidence scores. |
 | **Regression** | `rmse`, `mse`, `mae`, `r_squared`, `mape`, `median_ae` | Continuous target error measurement. |
 | **Seq-Labeling (NER)** | `seqeval_f1`, `seqeval_precision`, `seqeval_recall` | Entity extraction and token classification. |
-| **Generative NLP** | `bleu`, `rouge`, `rouge_l`, `meteor`, `chrf`, `wer` | Translation, summarization, and text generation. `wer` is the word error rate (lower is better). |
+| **Generative NLP** | `bleu`, `rouge`, `meteor`, `chrf`, `wer` | Translation, summarization, and text generation. `rouge` scores ROUGE-L unless its `rouge_type` option picks `rouge1` or `rouge2`. `wer` is the word error rate (lower is better). |
 | **QA Extractive** | `exact_match`, `f1` (word-overlap) | Reading comprehension token overlap. |
 | **Object Detection** | `map_50`, `map_75`, `map_50_95`, `recall` (box recall) | Bounding box IoU and mAP evaluation. |
 | **Segmentation** | `mean_iou`, `dice`, `pixel_accuracy` | Semantic and instance mask evaluation. |

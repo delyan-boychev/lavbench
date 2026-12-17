@@ -541,12 +541,6 @@ class TestEvalPredictionsAllMetricPaths:
         res = evaluate_predictions(df_s, df_l, {"rouge": {"weight": 1.0}})
         assert "rouge" in res
 
-    def test_rouge_l_metric(self):
-        df_l = pd.DataFrame({"id": [1, 2], "label": ["the cat sat on the mat", "hello world"]})
-        df_s = pd.DataFrame({"id": [1, 2], "prediction": ["the cat sat on the mat", "hello earth"]})
-        res = evaluate_predictions(df_s, df_l, {"rouge_l": {"weight": 1.0}})
-        assert "rouge_l" in res
-
     def test_meteor_metric(self):
         df_l = pd.DataFrame({"id": [1, 2], "label": ["the cat sat on the mat", "hello world"]})
         df_s = pd.DataFrame({"id": [1, 2], "prediction": ["the cat sat on the mat", "hello earth"]})
