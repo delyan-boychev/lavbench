@@ -141,7 +141,7 @@ WorkspaceState = Literal[
     "not_opened",
     "unknown",
 ]
-WorkspaceAction = Literal["open", "restart", "stop", "end_access", "release"]
+WorkspaceAction = Literal["open", "restart", "restore", "stop", "end_access", "release"]
 
 
 class WorkspaceProblemResponse(BaseModel):
@@ -213,10 +213,18 @@ class WorkspaceRowResponse(WorkspaceLiveResponse):
     last_submission_status: str | None = None
 
 
+class WorkspaceTaskResponse(BaseModel):
+    id: UUID
+    title: str
+
+
 class WorkspaceListResponse(BaseModel):
     updated_at: str | None = Field(None, description="When nanoColab built the live list")
     stale: bool = Field(
         False, description="nanoColab did not answer, so these are the last known values"
+    )
+    tasks: list[WorkspaceTaskResponse] = Field(
+        default_factory=list, description="The environment's tasks, for a restore of their files"
     )
     workspaces: list[WorkspaceRowResponse]
 
@@ -230,7 +238,7 @@ class StudentStaffAccessResponse(BaseModel):
 
 class StudentWorkspaceResponse(BaseModel):
     state: WorkspaceState
-    actions: list[Literal["restart"]] = Field(default_factory=list)
+    actions: list[Literal["restart", "restore"]] = Field(default_factory=list)
     staff_access: StudentStaffAccessResponse | None = Field(
         None, description="Set while an organiser can open the student's workspace"
     )

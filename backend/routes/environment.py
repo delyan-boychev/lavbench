@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
 from flask import Blueprint, abort, request
@@ -14,6 +15,7 @@ from routes.tasks import check_task_started
 from schemas.environment import (
     BulkWorkspaceSchema,
     EndStaffAccessSchema,
+    RestoreWorkspaceSchema,
     StaffAccessSchema,
     StopWorkspaceSchema,
     WorkspaceReasonSchema,
@@ -251,8 +253,35 @@ def restart_workspace(
     if not isinstance(item, ws.Target):
         return item
     admin_id = request.user["user_id"]
-    key = ws.restart_key(admin_id, request.headers.get("Idempotency-Key"), item.workspace_id)
+    key = ws.operation_key(admin_id, request.headers.get("Idempotency-Key"), item.workspace_id)
     result = ws.restart(item, admin_id, STAFF, key, json.reason)
+    return result if isinstance(result, tuple) else (result, 202)
+
+
+@environment_bp.route(f"{WORKSPACE_URL}/restore", methods=["POST"])
+@role_required(["admin"])
+@rate_limit(max_requests=30, window_seconds=60)
+@api.validate(
+    json=RestoreWorkspaceSchema,
+    resp=Response(HTTP_202=WorkspaceLiveResponse, **WORKSPACE_ERRORS),
+    tags=["Environment"],
+    security=[{"cookieAuth": []}],
+)
+def restore_workspace(
+    challenge_id: Any, environment_id: Any, user_id: Any, json: RestoreWorkspaceSchema
+) -> tuple[dict[str, Any], int] | ErrorResult:
+    """Write all of a task's original files back into the student's workspace, replacing their
+    versions; their own files and prepared runs stay, and a running server keeps running."""
+    env, owner = _environment(challenge_id, environment_id)
+    task = next((t for t in owner.tasks() if str(t.id) == str(json.task_id)), None)
+    if task is None:
+        return err("ERR_TASK_NOT_FOUND", 404)
+    item = ws.target(env, owner, user_id)
+    if not isinstance(item, ws.Target):
+        return item
+    admin_id = request.user["user_id"]
+    key = ws.operation_key(admin_id, request.headers.get("Idempotency-Key"), item.workspace_id)
+    result = ws.restore(item, admin_id, STAFF, key, task, json.reason)
     return result if isinstance(result, tuple) else (result, 202)
 
 
@@ -366,6 +395,30 @@ def _student_task(task_id: Any) -> Task | ErrorResult:
     return task
 
 
+@dataclass(frozen=True)
+class OwnWorkspace:
+    """A student's task and their workspace for it, while they may open it."""
+
+    task: Task
+    item: ws.Target
+
+
+def _own_workspace(task_id: Any) -> OwnWorkspace | ErrorResult:
+    task = _student_task(task_id)
+    if not isinstance(task, Task):
+        return task
+    owner = envs.owner_of_task(task)
+    env = owner.environment()
+    if env is None or not envs.workspaces_on(env):
+        return err("ERR_ENVIRONMENT_NOT_ENABLED", 409)
+    if envs.student_status(env, owner) in ("not_open", "closed"):
+        return err("ERR_ENVIRONMENT_NOT_OPEN", 409)
+    item = ws.target(env, owner, request.user["user_id"])
+    if not isinstance(item, ws.Target):
+        return item
+    return OwnWorkspace(task=task, item=item)
+
+
 @environment_bp.route("/tasks/<uuid:task_id>/environment", methods=["GET"])
 @login_required
 @role_required(["competitor"])
@@ -448,19 +501,38 @@ def launch_task_environment(
 def restart_task_environment(task_id: Any) -> tuple[dict[str, Any], int] | ErrorResult:
     """Restart the student's own running workspace: running code stops, saved files stay.
     An ``Idempotency-Key`` header makes a retry of the same click restart only once."""
-    task = _student_task(task_id)
-    if not isinstance(task, Task):
-        return task
-    owner = envs.owner_of_task(task)
-    env = owner.environment()
-    if env is None or not envs.workspaces_on(env):
-        return err("ERR_ENVIRONMENT_NOT_ENABLED", 409)
-    if envs.student_status(env, owner) in ("not_open", "closed"):
-        return err("ERR_ENVIRONMENT_NOT_OPEN", 409)
+    own = _own_workspace(task_id)
+    if not isinstance(own, OwnWorkspace):
+        return own
     user_id = request.user["user_id"]
-    item = ws.target(env, owner, user_id)
-    if not isinstance(item, ws.Target):
-        return item
-    key = ws.restart_key(user_id, request.headers.get("Idempotency-Key"), item.workspace_id)
-    result = ws.restart(item, user_id, STUDENT, key, None)
+    key = ws.operation_key(user_id, request.headers.get("Idempotency-Key"), own.item.workspace_id)
+    result = ws.restart(own.item, user_id, STUDENT, key, None)
+    return result if isinstance(result, tuple) else (result, 202)
+
+
+@environment_bp.route("/tasks/<uuid:task_id>/environment/restore", methods=["POST"])
+@login_required
+@role_required(["competitor"])
+@rate_limit(max_requests=5, window_seconds=600)
+@api.validate(
+    resp=Response(
+        HTTP_202=StudentWorkspaceResponse,
+        HTTP_403=ErrorResponse,
+        HTTP_404=ErrorResponse,
+        HTTP_409=ErrorResponse,
+        HTTP_503=ErrorResponse,
+    ),
+    tags=["Environment"],
+    security=[{"cookieAuth": []}],
+)
+def restore_task_files(task_id: Any) -> tuple[dict[str, Any], int] | ErrorResult:
+    """Write all of this task's original files back into the student's own workspace, replacing
+    their versions; files they added and their prepared runs stay, and the server keeps running.
+    An ``Idempotency-Key`` header makes a retry of the same click restore only once."""
+    own = _own_workspace(task_id)
+    if not isinstance(own, OwnWorkspace):
+        return own
+    user_id = request.user["user_id"]
+    key = ws.operation_key(user_id, request.headers.get("Idempotency-Key"), own.item.workspace_id)
+    result = ws.restore(own.item, user_id, STUDENT, key, own.task, None)
     return result if isinstance(result, tuple) else (result, 202)

@@ -86,6 +86,12 @@ class WorkspaceReasonSchema(BaseModel):
         return _reason(v, required=False)
 
 
+class RestoreWorkspaceSchema(WorkspaceReasonSchema):
+    """The task whose original files come back into the student's workspace."""
+
+    task_id: UUID
+
+
 class StopWorkspaceSchema(WorkspaceReasonSchema):
     """Keeping a workspace closed needs a reason; a plain stop does not."""
 

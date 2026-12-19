@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ExternalLink, Laptop } from 'lucide-react';
+import { ExternalLink, Laptop, RotateCcw } from 'lucide-react';
 import Badge from '../ui/Badge';
 import Button from '../ui/Button';
 import Notice from '../ui/Notice';
+import { useNotifications } from '../../context/NotificationsContext';
 import { useApiError } from '../../hooks/useApiError';
 import { useRetryAfter } from '../../hooks/useRetryAfter';
 import {
@@ -11,7 +12,7 @@ import {
   useEnvironmentLiveSubscription,
 } from '../../context/EnvironmentLiveContext';
 import { isEnvironmentHidden, useTaskEnvironmentQuery } from '../../hooks/useEnvironmentQuery';
-import { useLaunchWorkspace } from '../../hooks/useEnvironmentMutations';
+import { useLaunchWorkspace, useRestoreTaskFiles } from '../../hooks/useEnvironmentMutations';
 import { useServerClock } from '../../hooks/useServerClock';
 import { formatDateTime } from '../../utils/formatDate';
 import { openWorkspaceWindow, postLaunchForm } from '../../utils/workspaceLaunch';
@@ -58,7 +59,9 @@ function stateLine(env, t, timezone) {
 function LiveWorkspaceCard({ task, env, refetch, timezone }) {
   const { t } = useTranslation();
   const { showApiError } = useApiError();
+  const { confirm, showToast } = useNotifications();
   const launch = useLaunchWorkspace();
+  const restore = useRestoreTaskFiles(task.challenge_id, task.id);
   const { serverNow } = useServerClock();
   const { waiting, wait } = useRetryAfter();
   const [popupBlocked, setPopupBlocked] = useState(false);
@@ -69,6 +72,8 @@ function LiveWorkspaceCard({ task, env, refetch, timezone }) {
   const line = stateLine(env, t, timezone);
   // An emergency freeze pauses submissions only; the workspace stays open through it
   const paused = status !== 'closed' && task.window?.state === 'frozen';
+  const restorable = status !== 'closed' && Boolean(env.workspace?.actions?.includes('restore'));
+  const restoring = env.workspace?.state === 'restoring';
 
   // The close is not signalled by the stream, so the card re-checks until the server says closed
   useEffect(() => {
@@ -100,6 +105,23 @@ function LiveWorkspaceCard({ task, env, refetch, timezone }) {
       showApiError(error, 'environment.card.launch_failed');
       wait(error);
       if (error?.status === 409 || error?.status === 503) refetch();
+    }
+  };
+
+  const handleRestore = async () => {
+    const ok = await confirm({
+      title: t('environment.card.restore_title'),
+      message: t('environment.card.restore_confirm', { folder: env.folder_name }),
+      confirmText: t('environment.card.restore_button'),
+      focusCancel: true,
+    });
+    if (!ok) return;
+    try {
+      await restore.mutateAsync();
+      showToast(t('environment.card.restore_started'));
+    } catch (error) {
+      showApiError(error, 'environment.card.restore_failed');
+      wait(error);
     }
   };
 
@@ -157,6 +179,14 @@ function LiveWorkspaceCard({ task, env, refetch, timezone }) {
                 {t('environment.card.submissions_paused')}
               </p>
             )}
+            {restoring && (
+              <p
+                style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 4 }}
+                data-testid="workspace-restoring"
+              >
+                {t('environment.card.restoring')}
+              </p>
+            )}
             {waiting && (
               <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 4 }}>
                 {t('environment.card.retry_wait')}
@@ -169,18 +199,31 @@ function LiveWorkspaceCard({ task, env, refetch, timezone }) {
             )}
           </div>
         </div>
-        {status !== 'closed' && (
-          <Button
-            variant="accent"
-            onClick={handleOpen}
-            isLoading={launch.isPending}
-            disabled={!OPENABLE.has(status) || waiting}
-            aria-label={t('environment.card.open_new_tab')}
-          >
-            {t('environment.card.open')}
-            <ExternalLink size={14} aria-hidden="true" />
-          </Button>
-        )}
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+          {restorable && (
+            <Button
+              variant="secondary"
+              onClick={handleRestore}
+              isLoading={restore.isPending}
+              disabled={waiting}
+            >
+              <RotateCcw size={14} aria-hidden="true" />
+              {t('environment.card.restore')}
+            </Button>
+          )}
+          {status !== 'closed' && (
+            <Button
+              variant="accent"
+              onClick={handleOpen}
+              isLoading={launch.isPending}
+              disabled={!OPENABLE.has(status) || waiting}
+              aria-label={t('environment.card.open_new_tab')}
+            >
+              {t('environment.card.open')}
+              <ExternalLink size={14} aria-hidden="true" />
+            </Button>
+          )}
+        </div>
       </div>
     </div>
   );

@@ -43,9 +43,9 @@ from tests.helpers.nanocolab_fake import (
 )
 from utils import cache_utils
 
-# docs/api/nanocolab-v1.openapi.json of nano-colab PR #29 (one-click Run and submit)
-PINNED_COMMIT = "64886e436f8b58789115c9def58d3862ddd9bd9d"
-PINNED_SHA256 = "e4da0288209581d317d5e9e19f73e1aadda49b167ccf468fc769809de11c2e28"
+# docs/api/nanocolab-v1.openapi.json of nano-colab PR #41 (restore a task's files)
+PINNED_COMMIT = "675886129550b3f77ada4d04917ec35ebd90386c"
+PINNED_SHA256 = "51d8291b206991138adaa58c20ac3ef4744b70b2747cf66cc9e5c9a660fff749"
 USER = "0192aaaa-bbbb-7ccc-8ddd-eeeeffff0000"
 READINESS = "/v1/events/{external_id}/readiness"
 LAUNCH = "/v1/workspaces/{workspace_id}/launch"
@@ -66,7 +66,7 @@ def client(fake):
 
 def test_vendored_spec_is_the_pinned_file():
     assert hashlib.sha256(SPEC_PATH.read_bytes()).hexdigest() == PINNED_SHA256
-    assert SPEC["info"]["version"] == "2.3.3"
+    assert SPEC["info"]["version"] == "2.4.0"
 
 
 def test_every_route_the_fake_serves_is_in_the_spec_and_current():
@@ -148,6 +148,12 @@ def test_full_client_flow_matches_the_spec(fake, client, tmp_path):
     assert ended["end_cause"] == "END"
     restarted = client.restart_workspace(workspace_id, USER, "lavbench:user:a", "STAFF", "k-1")
     assert restarted["operation"]["kind"] == "RESTART"
+    fake.workspaces[workspace_id]["operation"]["state"] = "SUCCEEDED"
+    restored = client.restore_workspace(
+        workspace_id, USER, "lavbench:user:a", "STUDENT", "k-2", "image-classification"
+    )
+    assert (restored["operation"]["kind"], restored["operation"]["restarts"]) == ("RESTORE", False)
+    assert fake.requests[-1][3]["folder"] == "image-classification"
     # A run's files are read from its own folder; the path names the file, run_id the folder
     run_id = "0123456789abcdef0123456789abcdef"
     path = "image-classification/.submission/solution.ipynb"
