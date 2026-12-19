@@ -417,6 +417,17 @@ The countdown in the navbar shows how long the stage stays open.
 - Each folder holds the task's public files and `solution.ipynb`, the starter notebook. Work in that folder and keep relative paths, so your notebook finds its data. A submission runs in the same folder layout (see [How Your Notebook Runs](#how-your-notebook-runs)).
 - JupyterLab saves your notebook automatically every few minutes; save it yourself (**Ctrl+S**) before the end.
 
+### Restoring the Task Files
+
+If you changed or deleted a task file by mistake, you can bring back the originals:
+
+1. On the task page, click **Restore task files** on the **Workspace** card. The button appears after you have opened the workspace once, while it is open.
+2. The dialog **Restore this task's files?** explains what happens; it starts on **Cancel**. Click **Restore files** to confirm.
+3. All of this task's original files, in every subfolder, are written back into the task folder: your versions of them are replaced and files you deleted come back. Files you added yourself stay, and so do your prepared submissions in `.submission/`.
+4. Your workspace keeps running. The card says "Restoring the task files..." for about a minute. Then reload any notebook you have open in JupyterLab, because saving the open copy would replace the restored file.
+
+Restoring cannot be undone: copy any of your own changes you want to keep into a new file first. Only one restore or restart runs at a time; if one is already running, try again when it ends.
+
 ### Hugging Face Models and Datasets
 
 Some tasks come with Hugging Face models or datasets. The task page then shows **Hugging Face data** with one line per folder, for example `../models/demo-org/tiny-model`.
@@ -435,7 +446,7 @@ LavBench never reads the notebook you are editing. It reads the copy that the gr
 3. If every cell succeeds and the notebook wrote `submission.parquet` in this run, the button copies `solution.ipynb` and `submission.parquet` into the hidden folder `<folder>/.submission/` and submits them to LavBench. JupyterLab shows "Submitted (N runs left today)", or LavBench's reason for a refusal; your score appears in LavBench.
 4. If JupyterLab says "Prepared. Submit in LavBench", it could not reach LavBench: submit on the task page in LavBench as below. The same run never counts twice.
 
-A run that fails, that you stop or that loses its kernel changes nothing: the files of the last successful run stay in `.submission/`. Do not edit `.submission/` by hand: LavBench checks that its notebook and its Parquet come from the same run and otherwise refuses them, without using a run.
+A run that fails, that you stop or that loses its kernel changes nothing: the files of the last successful run stay in `.submission/`. JupyterLab does not show `.submission/` and cannot open, change or delete it. Do not change it from the terminal or from code either: LavBench checks that its notebook and its Parquet come from the same run and otherwise refuses them, without using a run.
 
 How you submit depends on the task:
 

@@ -45,6 +45,7 @@ Jury members possess specialized operational privileges to manage competitors, r
 | Trigger database backups or configure worker nodes | **No** | **Yes** |
 | View student workspaces (nanoColab): status, details and the workspace list | **Yes** | **Yes** |
 | Set up or publish student workspaces | **No** | **Yes** |
+| Restore a student's task files in their workspace | **No** | **Yes** |
 | Move a started stage's end later (**Extend** in the stage form, with a reason) | **Yes** | **Yes** |
 | Move a started competition's end later | **No** | **Yes** |
 

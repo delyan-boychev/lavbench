@@ -159,6 +159,7 @@ ROUTES = [
     ("POST", "/v1/workspaces/{workspace_id}/stop"),
     ("POST", "/v1/workspaces/{workspace_id}/release"),
     ("POST", "/v1/workspaces/{workspace_id}/restart"),
+    ("POST", "/v1/workspaces/{workspace_id}/restore"),
     ("POST", "/v1/workspaces/{workspace_id}/staff-sessions"),
     ("POST", "/v1/workspaces/{workspace_id}/staff-sessions/{session_id}/end"),
     ("GET", "/v1/events"),
@@ -740,7 +741,12 @@ class FakeNanoColab(requests.adapters.BaseAdapter):
             "operation": workspace.get("operation"),
             "activity": workspace.get("activity"),
             "usage": workspace.get("usage"),
-            "disk": {"generation": 1, "state": "PENDING", "created_at": None, "zone": None},
+            "disk": {
+                "generation": 1,
+                "state": "READY" if workspace.get("disk_ready") else "PENDING",
+                "created_at": None,
+                "zone": None,
+            },
             "block": workspace.get("block"),
             "staff_sessions": workspace.get("staff_sessions", []),
             "resets": {"count": 0, "last_at": None, "last_actor_role": None},
@@ -792,6 +798,8 @@ class FakeNanoColab(requests.adapters.BaseAdapter):
             return 200, {"workspace_id": workspace_id, "block": None}, {}
         if action == "restart":
             return self._restart(workspace_id, workspace, body, headers)
+        if action == "restore":
+            return self._restore(workspace_id, workspace, body, headers)
         if action == "staff-sessions":
             return self._staff_session(workspace_id, workspace, body)
         session_id = params["session_id"]
@@ -812,6 +820,7 @@ class FakeNanoColab(requests.adapters.BaseAdapter):
         if not _parse(event["starts_at"]) <= now < _parse(event["ends_at"]):
             raise ProblemError("OUTSIDE_WINDOW", "Outside the event window")
         self.set_server(workspace_id, "RUNNING")
+        workspace["disk_ready"] = True
         return {
             "launch_url": "https://hub.nanocolab.test/hub/launch",
             "launch_token": uuid.uuid4().hex,
@@ -850,12 +859,48 @@ class FakeNanoColab(requests.adapters.BaseAdapter):
         body: dict[str, Any],
         headers: dict[str, str],
     ) -> tuple[int, Any, dict[str, str]]:
+        def check() -> None:
+            if (workspace.get("server") or {}).get("state") not in ("RUNNING", "FAILED"):
+                raise ProblemError("SERVER_NOT_RUNNING", "Not running", retry_after_seconds=30)
+
+        return self._queue("RESTART", workspace_id, workspace, body, headers, check)
+
+    def _restore(
+        self,
+        workspace_id: str,
+        workspace: dict[str, Any],
+        body: dict[str, Any],
+        headers: dict[str, str],
+    ) -> tuple[int, Any, dict[str, str]]:
+        event = self.events[workspace["external_id"]]
+
+        def check() -> None:
+            folders = {path.split("/", 1)[0] for path in event.get("export_paths", [])}
+            if body["folder"] not in folders:
+                raise ProblemError("NOT_A_TASK_FOLDER", "The folder is not a task of this event")
+            if not workspace.get("disk_ready"):
+                raise ProblemError("DISK_NOT_READY", "The workspace has no disk yet")
+            if not _parse(event["starts_at"]) <= datetime.now(UTC) < _parse(event["ends_at"]):
+                raise ProblemError("OUTSIDE_WINDOW", "Outside the event window")
+
+        return self._queue("RESTORE", workspace_id, workspace, body, headers, check)
+
+    def _queue(
+        self,
+        kind: str,
+        workspace_id: str,
+        workspace: dict[str, Any],
+        body: dict[str, Any],
+        headers: dict[str, str],
+        check: Any,
+    ) -> tuple[int, Any, dict[str, str]]:
+        """One operation per workspace, made safe to repeat by its Idempotency-Key."""
         key = headers.get("Idempotency-Key", "")
         if not key:
             raise ProblemError("IDEMPOTENCY_KEY_MISSING", "Idempotency-Key header required")
         if not re.fullmatch(r'"[\x20-\x7e]{1,255}"', key):
             raise ProblemError("IDEMPOTENCY_KEY_INVALID", "Idempotency-Key is not an sf-string")
-        fingerprint = json.dumps([workspace_id, body], sort_keys=True)
+        fingerprint = json.dumps([workspace_id, kind, body], sort_keys=True)
         if key in self.idempotency:
             stored, answer = self.idempotency[key]
             if stored != fingerprint:
@@ -872,17 +917,16 @@ class FakeNanoColab(requests.adapters.BaseAdapter):
                 kind=operation["kind"],
                 retry_after_seconds=5,
             )
-        if (workspace.get("server") or {}).get("state") not in ("RUNNING", "FAILED"):
-            raise ProblemError("SERVER_NOT_RUNNING", "Not running", retry_after_seconds=30)
+        check()
         workspace["operation"] = {
             "operation_id": str(uuid.uuid4()),
-            "kind": "RESTART",
+            "kind": kind,
             "state": "QUEUED",
             "actor_role": body["actor_role"],
             "requested_at": _now(),
             "started_at": None,
             "finished_at": None,
-            "restarts": True,
+            "restarts": kind == "RESTART",
             "queue_position": None,
             "result": None,
             "error": None,

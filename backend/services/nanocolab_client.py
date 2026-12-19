@@ -597,6 +597,31 @@ class NanoColabClient:
             retry=True,
         )
 
+    def restore_workspace(
+        self,
+        workspace_id: str,
+        external_user_id: str,
+        actor: str,
+        actor_role: str,
+        idempotency_key: str,
+        folder: str,
+        reason: str | None = None,
+    ) -> dict[str, Any]:
+        """Queue a restore of one task folder's original files; the server keeps running."""
+        return self._request(
+            "POST",
+            f"/v1/workspaces/{workspace_id}/restore",
+            body={
+                "external_user_id": external_user_id,
+                "actor": actor,
+                "actor_role": actor_role,
+                "reason": reason,
+                "folder": folder,
+            },
+            headers={"Idempotency-Key": idempotency_header(idempotency_key)},
+            retry=True,
+        )
+
     def start_staff_session(
         self,
         workspace_id: str,
