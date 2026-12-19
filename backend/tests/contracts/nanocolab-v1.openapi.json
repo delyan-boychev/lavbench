@@ -1704,6 +1704,7 @@
                 "type": "null"
               }
             ],
+            "description": "RESTORE, once SUCCEEDED: restored (files written back: changed, deleted or missing) and unchanged (files already identical to the package, left as they were).",
             "title": "Result"
           },
           "started_at": {

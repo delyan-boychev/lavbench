@@ -44,8 +44,8 @@ from tests.helpers.nanocolab_fake import (
 from utils import cache_utils
 
 # docs/api/nanocolab-v1.openapi.json of nano-colab PR #41 (restore a task's files)
-PINNED_COMMIT = "8ca986cc5c0716c9980cedfaff250918a6d1daf1"
-PINNED_SHA256 = "cab14a6b4672e381dbf5e3bc8bf8a026ca49dbe3fcaa8aca41d6220c1027364d"
+PINNED_COMMIT = "675886129550b3f77ada4d04917ec35ebd90386c"
+PINNED_SHA256 = "51d8291b206991138adaa58c20ac3ef4744b70b2747cf66cc9e5c9a660fff749"
 USER = "0192aaaa-bbbb-7ccc-8ddd-eeeeffff0000"
 READINESS = "/v1/events/{external_id}/readiness"
 LAUNCH = "/v1/workspaces/{workspace_id}/launch"
