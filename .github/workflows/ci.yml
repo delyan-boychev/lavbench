@@ -122,7 +122,12 @@ jobs:
       # NLTK PYSEC-2026-3740 has no patched release; LavBench uses only BLEU,
       # METEOR, and chrF, not the affected model-artifact file APIs.
       # Remove this exception when NLTK publishes a confirmed fix.
-      - run: pip-audit -r backend/requirements.txt --ignore-vuln PYSEC-2026-3740
+      # Pillow CVE-2026-137940 has no patched release; it is in ImageMath, which
+      # LavBench never uses. Remove this exception when Pillow publishes a fix.
+      - run: >-
+          pip-audit -r backend/requirements.txt
+          --ignore-vuln PYSEC-2026-3740
+          --ignore-vuln CVE-2026-137940
       - run: pip-audit -r backend/evaluator-requirements.txt
       - run: pip-audit -r backend/dev-requirements.txt
       - run: npm ci
