@@ -59,21 +59,21 @@ def test_state_follows_the_precedence(row, opened, ended, fresh, state):
 @pytest.mark.parametrize(
     ("state", "row", "role", "actions"),
     [
-        ("running", _row(), "admin", ["open", "restart", "stop"]),
-        ("stopped", _row("STOPPED"), "admin", ["stop"]),
+        ("running", _row(), "admin", ["open", "restart", "restore", "stop"]),
+        ("stopped", _row("STOPPED"), "admin", ["restore", "stop"]),
         ("kept_closed", _row("STOPPED", block=BLOCK), "admin", ["release"]),
         ("kept_closed", _row(block=BLOCK), "admin", ["release", "stop"]),
         (
             "running",
             _row(staff_sessions=[{"session_id": "s"}]),
             "admin",
-            ["open", "restart", "stop", "end_access"],
+            ["open", "restart", "restore", "stop", "end_access"],
         ),
         ("closed", _row(staff_sessions=[{"session_id": "s"}]), "admin", []),
         ("not_opened", None, "admin", []),
         ("running", _row(), "jury", []),
-        ("running", _row(), "competitor", ["restart"]),
-        ("stopped", _row("STOPPED"), "competitor", []),
+        ("running", _row(), "competitor", ["restart", "restore"]),
+        ("stopped", _row("STOPPED"), "competitor", ["restore"]),
         ("kept_closed", _row(block=BLOCK), "competitor", []),
     ],
 )
@@ -241,8 +241,8 @@ def test_rows_are_unknown_once_the_controller_is_silent(app, fake):
     assert state == "unknown"
 
 
-def test_a_restart_key_repeats_for_one_click_only():
-    first = ws.restart_key("admin", "click-1", "w1")
-    assert first == ws.restart_key("admin", "click-1", "w1")
-    assert first != ws.restart_key("admin", "click-1", "w2")
-    assert ws.restart_key("admin", None, "w1") != ws.restart_key("admin", None, "w1")
+def test_an_operation_key_repeats_for_one_click_only():
+    first = ws.operation_key("admin", "click-1", "w1")
+    assert first == ws.operation_key("admin", "click-1", "w1")
+    assert first != ws.operation_key("admin", "click-1", "w2")
+    assert ws.operation_key("admin", None, "w1") != ws.operation_key("admin", None, "w1")

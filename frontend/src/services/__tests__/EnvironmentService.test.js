@@ -24,11 +24,17 @@ describe('EnvironmentService', () => {
     EnvironmentService.getWorkspaces('c1', 'e1');
     EnvironmentService.getForTask('t1');
     EnvironmentService.launch('t1');
+    EnvironmentService.restore('t1');
+    EnvironmentService.restoreWorkspace('c1', 'e1', 'u1', 't1');
     expect(api.post).toHaveBeenCalledWith('/challenges/c1/environments/e1/publish');
     expect(api.post).toHaveBeenCalledWith('/challenges/c1/environments/e1/build');
     expect(api.get).toHaveBeenCalledWith('/challenges/c1/environments/e1/workspaces');
     expect(api.get).toHaveBeenCalledWith('/tasks/t1/environment');
     expect(api.post).toHaveBeenCalledWith('/tasks/t1/environment/launch');
+    expect(api.post).toHaveBeenCalledWith('/tasks/t1/environment/restore');
+    expect(api.post).toHaveBeenCalledWith('/challenges/c1/environments/e1/workspaces/u1/restore', {
+      task_id: 't1',
+    });
     expect(EnvironmentService.liveUrl('c1')).toBe('/api/challenges/c1/environment/live');
   });
 });

@@ -14,6 +14,7 @@ vi.mock('../../../services/EnvironmentService', () => ({
   default: {
     getForTask: vi.fn(),
     launch: vi.fn(),
+    restore: vi.fn(),
     liveUrl: (id) => `/api/challenges/${id}/environment/live`,
   },
 }));
@@ -35,9 +36,10 @@ vi.mock('../../../hooks/useSSEInvalidation', async (importOriginal) => ({
 }));
 
 const mockShowToast = vi.fn();
+const mockConfirm = vi.fn();
 vi.mock('../../../context/NotificationsContext', async (importOriginal) => ({
   ...(await importOriginal()),
-  useNotifications: () => ({ showToast: mockShowToast, confirm: vi.fn() }),
+  useNotifications: () => ({ showToast: mockShowToast, confirm: mockConfirm }),
 }));
 
 const TASK = { id: 't1', challenge_id: 'c1' };
@@ -340,5 +342,48 @@ describe('WorkspaceCard', () => {
       useSSEInvalidation.mock.calls.some(([url]) => url === '/api/challenges/c1/environment/live');
     await waitFor(() => expect(listening()).toBe(listens));
     expect(container).toBeEmptyDOMElement();
+  });
+
+  it('offers Restore task files only when the API allows it', async () => {
+    EnvironmentService.getForTask.mockResolvedValue({ ok: true, data: environment('ready') });
+    renderCard();
+    await screen.findByRole('button', { name: 'Open workspace (opens in a new tab)' });
+    expect(screen.queryByRole('button', { name: 'Restore task files' })).not.toBeInTheDocument();
+  });
+
+  it('restores every original file of the task after the student confirms', async () => {
+    const workspace = { state: 'running', actions: ['restart', 'restore'], staff_access: null };
+    EnvironmentService.getForTask.mockResolvedValue({
+      ok: true,
+      data: environment('ready', { workspace }),
+    });
+    EnvironmentService.restore.mockResolvedValue({
+      ok: true,
+      status: 202,
+      data: { state: 'restoring', actions: [], staff_access: null },
+    });
+    mockConfirm.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    renderCard();
+    const button = await screen.findByRole('button', { name: 'Restore task files' });
+    fireEvent.click(button);
+    await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(1));
+    expect(mockConfirm.mock.calls[0][0]).toMatchObject({
+      title: "Restore this task's files?",
+      confirmText: 'Restore files',
+      focusCancel: true,
+    });
+    expect(mockConfirm.mock.calls[0][0].message).toContain(
+      "All of this task's original files are written back into image-classification/",
+    );
+    expect(EnvironmentService.restore).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    await waitFor(() => expect(EnvironmentService.restore).toHaveBeenCalledWith('t1'));
+    expect(mockShowToast).toHaveBeenCalledWith(
+      'Restoring the task files. This takes about a minute.',
+    );
+    expect(await screen.findByTestId('workspace-restoring')).toHaveTextContent(
+      'Restoring the task files...',
+    );
+    expect(screen.queryByRole('button', { name: 'Restore task files' })).not.toBeInTheDocument();
   });
 });

@@ -660,6 +660,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/challenges/{challenge_id}/environments/{environment_id}/workspaces/{user_id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Write all of a task's original files back into the student's workspace, replacing their versions; their own files and prepared runs stay, and a running server keeps running. */
+        post: operations["post__api_challenges_{challenge_id}_environments_{environment_id}_workspaces_{user_id}_restore"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/challenges/{challenge_id}/environments/{environment_id}/workspaces/{user_id}/staff-access": {
         parameters: {
             query?: never;
@@ -1363,6 +1380,23 @@ export interface paths {
         put?: never;
         /** Restart the student's own running workspace: running code stops, saved files stay. An ``Idempotency-Key`` header makes a retry of the same click restart only once. */
         post: operations["post__api_tasks_{task_id}_environment_restart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/{task_id}/environment/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Write all of this task's original files back into the student's own workspace, replacing their versions; files they added and their prepared runs stay, and the server keeps running. An ``Idempotency-Key`` header makes a retry of the same click restore only once. */
+        post: operations["post__api_tasks_{task_id}_environment_restore"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6559,6 +6593,22 @@ export interface components {
             /** Username */
             username: string;
         };
+        /**
+         * RestoreWorkspaceSchema
+         * @description The task whose original files come back into the student's workspace.
+         */
+        "RestoreWorkspaceSchema.7706a86": {
+            /**
+             * Reason
+             * @default null
+             */
+            reason: string | null;
+            /**
+             * Task Id
+             * Format: uuid
+             */
+            task_id: string;
+        };
         /** RevealResultsResponse */
         "RevealResultsResponse.7ed3705": {
             challenge: components["schemas"]["RevealResultsResponse.7ed3705.ChallengeResponse"];
@@ -7479,7 +7529,7 @@ export interface components {
              * Actions
              * @description What this viewer may do now; empty for the jury
              */
-            actions?: ("open" | "restart" | "stop" | "end_access" | "release")[];
+            actions?: ("open" | "restart" | "restore" | "stop" | "end_access" | "release")[];
             /**
              * @description For admins only
              * @default null
@@ -7701,7 +7751,7 @@ export interface components {
         /** StudentWorkspaceResponse */
         "StudentWorkspaceResponse.0a78ff8": {
             /** Actions */
-            actions?: "restart"[];
+            actions?: ("restart" | "restore")[];
             /**
              * @description Set while an organiser can open the student's workspace
              * @default null
@@ -9071,7 +9121,7 @@ export interface components {
         /** StudentWorkspaceResponse */
         "TaskEnvironmentResponse.0a78ff8.StudentWorkspaceResponse": {
             /** Actions */
-            actions?: "restart"[];
+            actions?: ("restart" | "restore")[];
             /**
              * @description Set while an organiser can open the student's workspace
              * @default null
@@ -10005,6 +10055,11 @@ export interface components {
              */
             stale: boolean;
             /**
+             * Tasks
+             * @description The environment's tasks, for a restore of their files
+             */
+            tasks?: components["schemas"]["WorkspaceListResponse.0a78ff8.WorkspaceTaskResponse"][];
+            /**
              * Updated At
              * @description When nanoColab built the live list
              * @default null
@@ -10091,7 +10146,7 @@ export interface components {
              * Actions
              * @description What this viewer may do now; empty for the jury
              */
-            actions?: ("open" | "restart" | "stop" | "end_access" | "release")[];
+            actions?: ("open" | "restart" | "restore" | "stop" | "end_access" | "release")[];
             /**
              * Alias
              * @description Null for the jury before a blind start
@@ -10178,6 +10233,16 @@ export interface components {
              */
             waiting_for_capacity: boolean;
         };
+        /** WorkspaceTaskResponse */
+        "WorkspaceListResponse.0a78ff8.WorkspaceTaskResponse": {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Title */
+            title: string;
+        };
         /** WorkspaceUsageResponse */
         "WorkspaceListResponse.0a78ff8.WorkspaceUsageResponse": {
             /**
@@ -10226,7 +10291,7 @@ export interface components {
              * Actions
              * @description What this viewer may do now; empty for the jury
              */
-            actions?: ("open" | "restart" | "stop" | "end_access" | "release")[];
+            actions?: ("open" | "restart" | "restore" | "stop" | "end_access" | "release")[];
             /**
              * @description For admins only
              * @default null
@@ -12067,6 +12132,70 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["WorkspaceReasonSchema.7706a86"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceLiveResponse.0a78ff8"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+        };
+    };
+    "post__api_challenges_{challenge_id}_environments_{environment_id}_workspaces_{user_id}_restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                challenge_id: string;
+                environment_id: string;
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RestoreWorkspaceSchema.7706a86"];
             };
         };
         responses: {
@@ -14275,6 +14404,73 @@ export interface operations {
         };
     };
     "post__api_tasks_{task_id}_environment_restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudentWorkspaceResponse.0a78ff8"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse.c6e31f5"];
+                };
+            };
+        };
+    };
+    "post__api_tasks_{task_id}_environment_restore": {
         parameters: {
             query?: never;
             header?: never;

@@ -1690,7 +1690,7 @@
             "type": "string"
           },
           "restarts": {
-            "description": "True: the kernel and running processes are lost.",
+            "description": "True: the kernel and running processes are lost (RESTART). False for RESTORE: the server keeps running.",
             "title": "Restarts",
             "type": "boolean"
           },
@@ -1704,6 +1704,7 @@
                 "type": "null"
               }
             ],
+            "description": "RESTORE, once SUCCEEDED: restored (files written back: changed, deleted or missing) and unchanged (files already identical to the package, left as they were).",
             "title": "Result"
           },
           "started_at": {
@@ -1743,7 +1744,7 @@
       "OperationError": {
         "properties": {
           "code": {
-            "description": "A code from the catalogue, for example SPAWN_FAILED or SPAWN_TIMEOUT.",
+            "description": "A code from the catalogue, for example SPAWN_FAILED, SPAWN_TIMEOUT or RESTORE_FAILED.",
             "title": "Code",
             "type": "string"
           },
@@ -1880,6 +1881,7 @@
           "ASSET_VERSION_PREFIX",
           "ATTENDANCE_LIMIT_REACHED",
           "CONCURRENT_UPDATE",
+          "DISK_NOT_READY",
           "EVENT_CANCELLED",
           "EVENT_CANCEL_INCOMPLETE",
           "EVENT_ENDED",
@@ -1920,6 +1922,7 @@
           "METHOD_NOT_ALLOWED",
           "NOTEBOOK_SERVICE_PREPARING",
           "NOTEBOOK_SERVICE_UNAVAILABLE",
+          "NOT_A_TASK_FOLDER",
           "OPERATIONS_BUSY",
           "OPERATION_IN_PROGRESS",
           "OUTSIDE_WINDOW",
@@ -3146,6 +3149,62 @@
         "title": "WorkspaceRestartRequest",
         "type": "object"
       },
+      "WorkspaceRestoreRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "actor": {
+            "description": "Opaque identifier of the person or job acting, for the audit log, for example lavbench:user:<uuid>.",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$",
+            "title": "Actor",
+            "type": "string"
+          },
+          "actor_role": {
+            "description": "Who acted: STAFF, STUDENT or SYSTEM. Recorded in the audit log; it grants nothing.",
+            "enum": [
+              "STAFF",
+              "STUDENT"
+            ],
+            "title": "Actor Role",
+            "type": "string"
+          },
+          "external_user_id": {
+            "description": "Must match the workspace owner; any other value gets 404.",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+            "title": "External User Id",
+            "type": "string"
+          },
+          "folder": {
+            "description": "The task whose files come back: a top folder of the event's export_paths, such as task1.",
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "^[^/]+$",
+            "title": "Folder",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why, for the audit log.",
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "external_user_id",
+          "actor",
+          "actor_role",
+          "folder"
+        ],
+        "title": "WorkspaceRestoreRequest",
+        "type": "object"
+      },
       "WorkspaceRow": {
         "properties": {
           "activity": {
@@ -3552,7 +3611,7 @@
   "info": {
     "description": "Server-to-server API that LavBench uses to run competition workspaces on nano-colab.\n\n## Authentication\nEvery call except the signed storage links sends `Authorization: Bearer <api key>`. Keys look like\n`ncak_<key id>_<secret>`, are issued per client and live only in the LavBench backend. nano-colab stores\nonly their SHA-256. Each operation lists the scope it needs in `x-required-scope`. A missing or unknown key\ngets 401 `UNAUTHENTICATED`; a key without the scope gets 403 `INSUFFICIENT_SCOPE`. Both send the RFC 6750\n`WWW-Authenticate: Bearer` challenge. Browsers never call this API.\n\n## Typical flow\n0. `GET /v1/limits` for the bounds every later call is checked against; cache it by its `ETag`.\n1. `GET /v1/images` to choose an `image_id`. For a competition's own environment, take a `kind=python` base,\n   resolve the requirements plus its `required_packages` into a hashed lock, `POST /v1/images` with the base\n   and the lock, then poll `GET /v1/images/{image_id}` until `READY`.\n2. Upload the task package: `POST /v1/assets/{version}/uploads`, PUT the ZIP to the returned URL,\n   `POST /v1/assets/{version}/complete`, then poll `GET /v1/assets/{version}` until `READY`.\n3. `PUT /v1/events/{external_id}` with the stage's schedule and profile. Repeat it with `published: true` to\n   publish, and repeat it again whenever LavBench changes the stage. LavBench timing is the source of truth.\n4. Poll `GET /v1/events/{external_id}/readiness` until `READY`.\n5. Before the start, `POST /v1/events/{external_id}/workspaces` creates the registered competitors'\n   workspace records in batches of up to `limits.roster.users_per_request_max`; repeat it for late\n   registrations. When a competitor opens their environment: `PUT /v1/events/{external_id}/workspaces/{external_user_id}`,\n   then `POST /v1/workspaces/{workspace_id}/launch`, and hand the token to that competitor's browser.\n6. To collect submissions: `POST /v1/workspaces/{workspace_id}/export/describe` gives the declared files'\n   sizes and SHA-256 in one call, and `POST /v1/workspaces/{workspace_id}/export/raw` streams one of them.\n   With `run_id`, both read a Run and submit run's own read-only folder `<folder>/.submission/<run_id>/`.\n7. `GET /v1/events/{external_id}/workspaces` lists every workspace with its server state, last exit,\n   problem, usage, disk, block and staff sessions; poll it, its sources are at most seconds old.\n8. `POST /v1/workspaces/{workspace_id}/stop` stops a competitor's notebook server and keeps the disk; with\n   `block` (scope `workspaces:manage`) it also keeps the workspace closed until\n   `POST /v1/workspaces/{workspace_id}/release`. `POST /v1/workspaces/{workspace_id}/restart` restarts a\n   running server as an operation and needs an `Idempotency-Key`.\n9. `POST /v1/workspaces/{workspace_id}/staff-sessions` gives staff a time-limited launch into a running\n   workspace (scope `workspaces:staff-access`); `.../staff-sessions/{session_id}/end` ends it early.\n10. `POST /v1/events/{external_id}/cancel` stops every server of an event and blocks new launches;\n   `GET /v1/events` lists the client's own events, for finding events to cancel.\n\n## Conventions\n- IDs are deterministic. Every PUT and the roster call are idempotent, so a timed-out request can be\n  repeated as-is. Other actions that are not naturally idempotent take an `Idempotency-Key` header (an\n  RFC 9651 sf-string); the first final response is replayed with `Idempotent-Replayed: true`.\n- Operations that accept several scopes list them in `x-accepted-scopes`.\n- Times are ISO 8601 and must include a timezone.\n- Every refusal is an RFC 9457 problem (`application/problem+json`) with a stable `code`; switch on `code`,\n  never on `detail`, which is English for people. Each operation lists its codes in `x-problem-codes` per\n  status, and `ProblemCode` lists them all. Retryable problems send `Retry-After` and `retry_after_seconds`;\n  wait at least that long. Other refusals will not succeed if repeated unchanged. Any operation can answer\n  503 `SERVICE_UNAVAILABLE` while nano-colab's database is unreachable, and a request body above the\n  deployment's limit gets 413 `REQUEST_TOO_LARGE` before it is read.\n- Launch tokens, upload URLs and exported file contents are secrets or student data: do not log them.\n\n## Workspace submissions: the one call nano-colab makes to LavBench\nLavBench calls nano-colab, with this single exception. When a student presses Run and submit in JupyterLab and\nthe run prepares the task's files, nano-colab sends `webhooks.workspaceSubmission` to the client's configured\n`workspace_submissions.url`: a JSON body that names the event, the student, the workspace, the task folder, the\n`run_id` and the SHA-256 and size of the run's two files, signed with Standard Webhooks v1. The signature is HMAC-SHA256 over `webhook-id`, `.`,\n`webhook-timestamp`, `.` and the raw body, with the base64-decoded `whsec_` secret. `webhook-signature` holds\n`v1,<base64>` for each configured secret, separated by spaces, so a secret can be rotated without downtime.\n`webhook-id` is `msg_<run_id>`.\n- Verify the signature over the raw body before parsing it, in constant time, and refuse a `webhook-timestamp`\n  more than 5 minutes from your clock.\n- `run_id` is the idempotency key: answer a repeated `run_id` with the first submission, using no second run.\n  nano-colab sends each submit once; the student's browser resends the same body once if it was not\n  delivered, at random 5 to 10 seconds later (not before your `Retry-After`; none after one above 10 seconds).\n- The run's files stay read-only in `<folder>/.submission/<run_id>/` for at least 24 hours, so record the\n  commitment and answer at once; fetch the files later with `POST .../export/raw` and `run_id`.\n- Answer 202 (200 for a replay) with `WorkspaceSubmissionAccepted`, or a 4xx with\n  `WorkspaceSubmissionRefused`, whose `error` JupyterLab shows the student unchanged; a 429 too, such as a\n  quota, unless its `Retry-After` is at most 10 seconds. A 401, a 429 with such a `Retry-After`, a 5xx, a\n  timeout or no answer is not delivered: after the resend, JupyterLab tells the student to submit in\n  LavBench. nano-colab gives the whole call 10 seconds by default and never more, so answer well within it;\n  it follows no redirects and needs https, except to a cluster Service or localhost.\n- A client without `workspace_submissions` gets no call; its students submit from LavBench.\n- nano-colab audits every forward with its outcome: your status, `timeout`, `unreachable`, `unavailable` (its own\n  reads failed), or `refused:<code>`\n  when nano-colab itself refused it before calling you.\n\n## Versioning\n`info.version` follows semantic versioning: a minor release only adds paths, optional request fields,\nresponse members, enum values and problem codes, so ignore members you do not know. Operations and fields\nthat 3.0 removes are marked `deprecated`; deprecated operations also send `Deprecation` and `Sunset` headers.\nIn 1.1 these are the base64 JSON export, `.../export/metadata` (use `.../export/describe`),\n`GET /v1/workspaces/{workspace_id}`, `profiles` in `GET /v1/images` (use `GET /v1/limits`) and\n`capacity` in readiness (always null).\n",
     "title": "nano-colab compute API (v1)",
-    "version": "2.3.3"
+    "version": "2.4.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -6884,6 +6943,196 @@
           }
         ],
         "summary": "Restart a running workspace's notebook server",
+        "tags": [
+          "Workspaces"
+        ],
+        "x-required-scope": "workspaces:manage"
+      }
+    },
+    "/v1/workspaces/{workspace_id}/restore": {
+      "post": {
+        "description": "Queues a RESTORE operation: every file the task package holds under folder is written back into the workspace, replacing the student's version and recreating deleted ones. Files the package does not hold, such as the student's own, and the folder's .submission are never changed or deleted. The server keeps running and is not restarted (restarts: false); JupyterLab shows open files as changed on disk. A stopped workspace is restored without starting it. Each file is replaced in one step, so a reader never sees half of one. Answers 202 with the operation; follow it in the workspace list's operation member. Needs an Idempotency-Key header, like restart. Allowed while the student may open the workspace and once its disk exists; one operation runs per workspace. Audited.",
+        "operationId": "restore_workspace_v1_workspaces__workspace_id__restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{64}$",
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "An RFC 9651 sf-string, for example \"8e03978e-40d5-43e8-bc93-6894a57f9324\": 1 to 255 printable ASCII characters in double quotes. Reuse it to retry the same request safely; the first final response is kept for limits.idempotency.key_ttl_seconds.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 512,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceRestoreRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceOperationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "IDEMPOTENCY_KEY_MISSING: Idempotency-Key header required; IDEMPOTENCY_KEY_INVALID: Idempotency-Key is not a valid string",
+            "x-problem-codes": [
+              "IDEMPOTENCY_KEY_MISSING",
+              "IDEMPOTENCY_KEY_INVALID"
+            ]
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "UNAUTHENTICATED: Authentication required",
+            "x-problem-codes": [
+              "UNAUTHENTICATED"
+            ]
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "INSUFFICIENT_SCOPE: API key lacks the required scope",
+            "x-problem-codes": [
+              "INSUFFICIENT_SCOPE"
+            ]
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "WORKSPACE_NOT_FOUND: Workspace not found; NOT_A_TASK_FOLDER: Folder is not a task of this event",
+            "x-problem-codes": [
+              "WORKSPACE_NOT_FOUND",
+              "NOT_A_TASK_FOLDER"
+            ]
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "EVENT_CANCELLED: Event is cancelled; OUTSIDE_WINDOW: Outside the event window; WORKSPACE_CLOSED: Workspace is closed; WORKSPACE_BLOCKED: Workspace kept closed by staff; DISK_NOT_READY: Workspace has no disk yet; OPERATION_IN_PROGRESS: Another operation is in progress; IDEMPOTENCY_REQUEST_IN_PROGRESS: Request with this key is still being processed",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the same request.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "x-problem-codes": [
+              "EVENT_CANCELLED",
+              "OUTSIDE_WINDOW",
+              "WORKSPACE_CLOSED",
+              "WORKSPACE_BLOCKED",
+              "DISK_NOT_READY",
+              "OPERATION_IN_PROGRESS",
+              "IDEMPOTENCY_REQUEST_IN_PROGRESS"
+            ]
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "REQUEST_TOO_LARGE: Request body too large",
+            "x-problem-codes": [
+              "REQUEST_TOO_LARGE"
+            ]
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "IDEMPOTENCY_KEY_REUSED: Idempotency-Key reused with another request; VALIDATION_FAILED: Request validation failed",
+            "x-problem-codes": [
+              "IDEMPOTENCY_KEY_REUSED",
+              "VALIDATION_FAILED"
+            ]
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "OPERATIONS_BUSY: Operation queue full; SERVICE_UNAVAILABLE: Temporarily unavailable; retry",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying the same request.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "x-problem-codes": [
+              "OPERATIONS_BUSY",
+              "SERVICE_UNAVAILABLE"
+            ]
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ],
+        "summary": "Restore one task's original files in a workspace",
         "tags": [
           "Workspaces"
         ],

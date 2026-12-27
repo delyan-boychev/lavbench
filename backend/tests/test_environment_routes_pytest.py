@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import threading
+import uuid
 import zipfile
 from datetime import UTC, datetime, timedelta
 
@@ -2513,7 +2514,8 @@ def test_workspace_list_shows_live_state_and_actions_per_viewer(
     body = client.get(_ws_url(sample_challenge, env_id), headers=admin).get_json()
     assert (body["stale"], bool(body["updated_at"])) == (False, True)
     mine = _row_of(body, sample_competitor.username)
-    assert (mine["state"], mine["actions"]) == ("running", ["open", "restart", "stop"])
+    assert (mine["state"], mine["actions"]) == ("running", ["open", "restart", "restore", "stop"])
+    assert body["tasks"] == [{"id": str(task.id), "title": task.title}]
     assert mine["name"] == sample_competitor.username
     other = _row_of(body, sample_other_competitor.username)
     assert (other["state"], other["actions"]) == ("not_opened", [])
@@ -2614,6 +2616,100 @@ def test_restart_by_staff_repeats_one_key_and_the_student_waits_for_it(
     assert mine.get_json() == {"state": "restarting", "actions": [], "staff_access": None}
     by_student = AuditLog.query.filter_by(action_type="workspace_restart", admin_id=None).one()
     assert str(by_student.target_user_id) == str(sample_competitor.id)
+
+
+RESTORE_CALL = "/v1/workspaces/{workspace_id}/restore"
+
+
+def _restores(fake):
+    return [body for _, template, _, body in fake.requests if template == RESTORE_CALL]
+
+
+def test_a_student_restores_their_tasks_files_once_per_click_and_it_is_audited(
+    client, fake, queued, sample_challenge, stage, task, sample_competitor, tokens, auth_headers
+):
+    admin = auth_headers(tokens.admin)
+    student = auth_headers(tokens.competitor)
+    _opened(client, admin, student, sample_challenge, stage, task)
+    url = f"/api/tasks/{task.id}/environment/restore"
+    card = client.get(f"/api/tasks/{task.id}/environment", headers=student).get_json()
+    assert card["workspace"]["actions"] == ["restart", "restore"]
+    first = client.post(url, headers={**student, "Idempotency-Key": "click-1"})
+    assert first.status_code == 202, first.get_json()
+    assert first.get_json() == {"state": "restoring", "actions": [], "staff_access": None}
+    assert client.post(url, headers={**student, "Idempotency-Key": "click-1"}).status_code == 202
+    [sent] = {json.dumps(body, sort_keys=True) for body in _restores(fake)}
+    assert json.loads(sent) == {
+        "external_user_id": str(sample_competitor.id).lower(),
+        "actor": f"lavbench:user:{str(sample_competitor.id).lower()}",
+        "actor_role": "STUDENT",
+        "reason": None,
+        "folder": task.folder_name,
+    }
+    # One operation per workspace: a restart, or another restore, waits for this one
+    busy = client.post(url, headers={**student, "Idempotency-Key": "click-2"})
+    assert (busy.status_code, busy.get_json()["code"]) == (409, "ERR_WORKSPACE_BUSY")
+    restart = client.post(f"/api/tasks/{task.id}/environment/restart", headers=student)
+    assert restart.get_json()["code"] == "ERR_WORKSPACE_BUSY"
+    audit = AuditLog.query.filter_by(action_type="workspace_restore").first()
+    assert (audit.admin_id, str(audit.target_user_id)) == (None, str(sample_competitor.id))
+    assert (audit.details["task_id"], audit.details["folder"]) == (str(task.id), task.folder_name)
+
+
+def test_a_student_restores_only_while_they_may_open_the_workspace(
+    client, fake, queued, db_session, sample_challenge, stage, task, tokens, auth_headers
+):
+    admin = auth_headers(tokens.admin)
+    student = auth_headers(tokens.competitor)
+    url = f"/api/tasks/{task.id}/environment/restore"
+    env_id = _ready_environment(client, admin, sample_challenge, stage)
+    early = client.post(url, headers=student)
+    assert (early.status_code, early.get_json()["code"]) == (409, "ERR_ENVIRONMENT_NOT_OPEN")
+    _publish(client, admin, sample_challenge, env_id)
+    environment_service.sync_environment(env_id)
+    # A workspace never opened has no disk to restore into
+    unopened = client.post(url, headers=student)
+    assert (unopened.status_code, unopened.get_json()["code"]) == (409, "ERR_WORKSPACE_NOT_OPENED")
+    stage.end_time = utcnow() - timedelta(days=1)
+    db_session.commit()
+    late = client.post(url, headers=student)
+    assert (late.status_code, late.get_json()["code"]) == (409, "ERR_ENVIRONMENT_NOT_OPEN")
+    assert _restores(fake) == []
+
+
+def test_staff_restore_a_named_task_for_a_student(
+    client,
+    fake,
+    queued,
+    sample_challenge,
+    stage,
+    task,
+    sample_competitor,
+    tokens,
+    auth_headers,
+    jury_token,
+):
+    admin = auth_headers(tokens.admin)
+    env_id = _opened(client, admin, auth_headers(tokens.competitor), sample_challenge, stage, task)
+    url = _ws_url(sample_challenge, env_id, sample_competitor, "restore")
+    unknown = client.post(url, json={"task_id": str(uuid.uuid4())}, headers=admin)
+    assert (unknown.status_code, unknown.get_json()["code"]) == (404, "ERR_TASK_NOT_FOUND")
+    jury = client.post(url, json={"task_id": str(task.id)}, headers=auth_headers(jury_token))
+    assert jury.status_code == 403
+    restored = client.post(
+        url, json={"task_id": str(task.id), "reason": "Deleted the data"}, headers=admin
+    )
+    assert restored.status_code == 202, restored.get_json()
+    assert (restored.get_json()["state"], restored.get_json()["actions"]) == ("restoring", ["stop"])
+    [sent] = _restores(fake)
+    assert (sent["actor_role"], sent["folder"], sent["reason"]) == (
+        "STAFF",
+        task.folder_name,
+        "Deleted the data",
+    )
+    audit = AuditLog.query.filter_by(action_type="workspace_restore").one()
+    assert (audit.reason, audit.details["task_id"]) == ("Deleted the data", str(task.id))
+    assert str(audit.admin_id) == str(User.query.filter_by(role="admin").first().id)
 
 
 def test_staff_access_names_the_alias_and_the_student_is_told(

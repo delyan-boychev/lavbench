@@ -90,6 +90,10 @@ def _busy_workspace(exc: NanoColabError) -> ErrorResult:
     return with_retry_after(err("ERR_WORKSPACE_BUSY", 409), seconds)
 
 
+def _not_opened(_exc: NanoColabError) -> ErrorResult:
+    return err("ERR_WORKSPACE_NOT_OPENED", 409)
+
+
 def _staff_access_missing(_exc: NanoColabError) -> ErrorResult:
     return err("ERR_STAFF_ACCESS_NOT_FOUND", 404)
 
@@ -164,6 +168,9 @@ PROBLEM_TO_ERR: dict[str, Builder] = {
     "SERVER_OTHER_WORKSPACE": _export_unavailable,
     "OPERATION_IN_PROGRESS": _busy_workspace,
     "OPERATIONS_BUSY": unavailable,
+    # The sync sends the task folders; nanoColab not knowing one yet is a sync not yet run
+    "NOT_A_TASK_FOLDER": unavailable,
+    "DISK_NOT_READY": _not_opened,
     "NOTEBOOK_SERVICE_PREPARING": _preparing,
     "NOTEBOOK_SERVICE_UNAVAILABLE": unavailable,
     "STAFF_SESSION_NOT_FOUND": _staff_access_missing,

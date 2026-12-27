@@ -16,7 +16,7 @@ from typing import Any
 from flask import Response, current_app
 
 from config import Config
-from models import Environment, Submission, User, Workspace, db
+from models import Environment, Submission, Task, User, Workspace, db
 from models.base import decrypt_field
 from services.audit_service import log_action
 from services.environment_service import Owner, closes_at, student_window, user_actor
@@ -55,21 +55,23 @@ SERVER_STATES = {
 }
 WAITING_PHASES = frozenset({"ADDING_CAPACITY", "WAITING_FOR_CAPACITY"})
 ADMIN_ACTIONS: dict[str, tuple[str, ...]] = {
-    "running": ("open", "restart", "stop"),
+    "running": ("open", "restart", "restore", "stop"),
     "starting": ("stop",),
     "restarting": ("stop",),
     "restoring": ("stop",),
-    "problem": ("restart", "stop"),
-    "unknown": ("restart", "stop"),
+    "problem": ("restart", "restore", "stop"),
+    "unknown": ("restart", "restore", "stop"),
     # The server is off, so a stop here only keeps the workspace closed
-    "stopped": ("stop",),
+    "stopped": ("restore", "stop"),
     "kept_closed": ("release",),
 }
-# nanoColab restarts only a running or failed server; a stopped one is opened again instead
+# nanoColab restarts only a running or failed server; a stopped one is opened again instead.
+# A restore needs only the disk, so it works on a stopped workspace too
 STUDENT_ACTIONS: dict[str, tuple[str, ...]] = {
-    "running": ("restart",),
-    "problem": ("restart",),
-    "unknown": ("restart",),
+    "running": ("restart", "restore"),
+    "problem": ("restart", "restore"),
+    "unknown": ("restart", "restore"),
+    "stopped": ("restore",),
 }
 ACTOR_PREFIX = "lavbench:user:"
 
@@ -426,7 +428,8 @@ def workspace_list(env: Environment, owner: Owner, viewer_role: str) -> dict[str
         .all()
     )
     workspaces = {str(w.user_id): w for w in Workspace.query.filter_by(environment_id=env.id)}
-    latest = _latest_submissions([task.id for task in owner.tasks()])
+    tasks = owner.tasks()
+    latest = _latest_submissions([task.id for task in tasks])
     rows: list[dict[str, Any]] = []
     subjects: list[str] = []
     for user in students:
@@ -469,6 +472,8 @@ def workspace_list(env: Environment, owner: Owner, viewer_role: str) -> dict[str
     return {
         "updated_at": _local(live.updated_at, timezone),
         "stale": live.stale,
+        # The tasks whose files a restore can bring back
+        "tasks": [{"id": task.id, "title": task.title} for task in tasks],
         "workspaces": rows,
     }
 
@@ -552,7 +557,7 @@ def target(env: Environment, owner: Owner, user_id: Any) -> Target | ErrorResult
     return found if isinstance(found, tuple) else found[str(user_id)]
 
 
-def restart_key(user_id: Any, header: str | None, workspace_id: str) -> str:
+def operation_key(user_id: Any, header: str | None, workspace_id: str) -> str:
     """The Idempotency-Key for nanoColab: a browser's retry of one click repeats it."""
     if not header:
         return uuid.uuid4().hex
@@ -634,6 +639,36 @@ def _restart(
         action="workspace_restart",
         patch=patch,
         details={"operation_id": operation.get("operation_id")},
+    )
+
+
+def _restore(
+    client: NanoColabClient,
+    item: Target,
+    actor_id: Any,
+    role: str,
+    key: str,
+    task: Task,
+    reason: str | None,
+) -> Done:
+    answer = client.restore_workspace(
+        item.workspace_id,
+        item.subject,
+        user_actor(actor_id),
+        role,
+        key,
+        task.folder_name,
+        reason=reason or None,
+    )
+    operation = answer.get("operation") or {}
+    return Done(
+        action="workspace_restore",
+        patch=lambda row: row.update(operation=operation),
+        details={
+            "operation_id": operation.get("operation_id"),
+            "task_id": str(task.id),
+            "folder": task.folder_name,
+        },
     )
 
 
@@ -729,6 +764,24 @@ def restart(
         actor_id,
         reason,
         lambda c: _restart(c, item, actor_id, role, key, reason),
+        by_student=by_student,
+    )
+    if not isinstance(acted, Acted):
+        return acted
+    return student_card(acted.row) if by_student else acted.row
+
+
+def restore(
+    item: Target, actor_id: Any, role: str, key: str, task: Task, reason: str | None
+) -> dict[str, Any] | ErrorResult:
+    """Queue a restore of the task's original files: the server keeps running, the student's own
+    files and prepared runs stay."""
+    by_student = role == STUDENT
+    acted = _act(
+        item,
+        actor_id,
+        reason,
+        lambda c: _restore(c, item, actor_id, role, key, task, reason),
         by_student=by_student,
     )
     if not isinstance(acted, Acted):
@@ -837,7 +890,7 @@ def bulk(
             try:
                 if action == "stop":
                     return _stop(client, item, actor_id, False, reason)
-                restart_id = restart_key(actor_id, key, item.workspace_id)
+                restart_id = operation_key(actor_id, key, item.workspace_id)
                 return _restart(client, item, actor_id, STAFF, restart_id, reason)
             except NanoColabError as exc:
                 return exc

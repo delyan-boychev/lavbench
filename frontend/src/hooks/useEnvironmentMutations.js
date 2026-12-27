@@ -43,3 +43,41 @@ export function useLaunchWorkspace() {
       ),
   });
 }
+
+/** A restore answers with the student's card, which replaces the cached one until the signal refetches it. */
+export function useRestoreTaskFiles(challengeId, taskId) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => /** @type {Promise<any>} */ (dataOf(EnvironmentService.restore(taskId))),
+    onSuccess: (workspace) => {
+      qc.setQueryData(environmentKeys.task(challengeId, taskId), (/** @type {any} */ env) =>
+        env ? { ...env, workspace } : env,
+      );
+    },
+  });
+}
+
+/** Staff restore one task's files for a student; the answer is that student's row. */
+export function useRestoreWorkspaceFiles(challengeId, environmentId) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (/** @type {{ userId: string, taskId: string }} */ { userId, taskId }) =>
+      /** @type {Promise<any>} */ (
+        dataOf(EnvironmentService.restoreWorkspace(challengeId, environmentId, userId, taskId))
+      ),
+    onSuccess: (row, { userId }) => {
+      qc.setQueryData(
+        environmentKeys.workspaces(challengeId, environmentId),
+        (/** @type {any} */ list) =>
+          list
+            ? {
+                ...list,
+                workspaces: list.workspaces.map((r) =>
+                  r.user_id === userId ? { ...r, ...row } : r,
+                ),
+              }
+            : list,
+      );
+    },
+  });
+}

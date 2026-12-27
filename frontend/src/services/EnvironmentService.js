@@ -13,9 +13,14 @@ const EnvironmentService = {
     api.post(`${environmentPath(challengeId, environmentId)}/build`),
   getWorkspaces: (challengeId, environmentId) =>
     api.get(`${environmentPath(challengeId, environmentId)}/workspaces`),
+  restoreWorkspace: (challengeId, environmentId, userId, taskId) =>
+    api.post(`${environmentPath(challengeId, environmentId)}/workspaces/${userId}/restore`, {
+      task_id: taskId,
+    }),
   liveUrl: (challengeId) => `/api/challenges/${challengeId}/environment/live`,
   getForTask: (taskId) => api.get(`/tasks/${taskId}/environment`),
   launch: (taskId) => api.post(`/tasks/${taskId}/environment/launch`),
+  restore: (taskId) => api.post(`/tasks/${taskId}/environment/restore`),
 };
 
 export default EnvironmentService;

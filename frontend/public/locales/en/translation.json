@@ -1328,7 +1328,18 @@
       "last_open": "Last opened",
       "latest_submission": "Latest submission",
       "not_opened": "Not opened",
-      "times_in": "Times in {{timezone}}"
+      "times_in": "Times in {{timezone}}",
+      "actions": "Actions",
+      "restore": "Restore task files",
+      "restore_label": "Restore task files for {{student}}",
+      "restore_title": "Restore task files for {{student}}?",
+      "restore_task": "Task",
+      "restore_task_placeholder": "Choose a task",
+      "restore_confirm": "All of this task's original files are written back into the student's workspace: their versions are replaced and any they deleted come back. Files they added and their prepared submissions stay. A running workspace keeps running.",
+      "restore_button": "Restore files",
+      "restore_started": "Restoring the task files for {{student}}.",
+      "restore_failed": "The task files could not be restored.",
+      "restoring": "Restoring files"
     },
     "card": {
       "title": "Workspace",
@@ -1344,7 +1355,14 @@
       "retry_wait": "Try again in a few seconds.",
       "popup_blocked": "Your browser blocked the new tab. Allow pop-ups for this site, then click Open workspace again.",
       "open_new_tab": "Open workspace (opens in a new tab)",
-      "submissions_paused": "Submissions paused"
+      "submissions_paused": "Submissions paused",
+      "restore": "Restore task files",
+      "restore_title": "Restore this task's files?",
+      "restore_confirm": "All of this task's original files are written back into {{folder}}/: your versions of them are replaced and any you deleted come back. Files you added and your prepared submissions stay. Your workspace keeps running; reload an open notebook afterwards, because saving it would replace the restored file.",
+      "restore_button": "Restore files",
+      "restore_started": "Restoring the task files. This takes about a minute.",
+      "restore_failed": "The task files could not be restored.",
+      "restoring": "Restoring the task files..."
     },
     "setting": {
       "title": "Student workspaces",

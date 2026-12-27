@@ -91,9 +91,10 @@ export function useWorkspacesQuery(challengeId, environmentId, options = {}) {
   return useQuery({
     queryKey: environmentKeys.workspaces(challengeId, environmentId),
     queryFn: () =>
-      dataOf(EnvironmentService.getWorkspaces(challengeId, environmentId)).then(
-        (data) => data.workspaces || [],
-      ),
+      dataOf(EnvironmentService.getWorkspaces(challengeId, environmentId)).then((data) => ({
+        tasks: data.tasks || [],
+        workspaces: data.workspaces || [],
+      })),
     enabled: enabled && !!challengeId && !!environmentId,
     retry: retryUnlessClientError,
     ...LIVE_QUERY_OPTIONS,

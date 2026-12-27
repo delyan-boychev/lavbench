@@ -1,15 +1,21 @@
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import Badge from '../ui/Badge';
+import Button from '../ui/Button';
 import Disclosure from '../ui/Disclosure';
 import EmptyState from '../ui/EmptyState';
 import LoadingIndicator from '../ui/LoadingIndicator';
 import QueryErrorState from '../ui/QueryErrorState';
+import RestoreFilesDialog from './RestoreFilesDialog';
+import { useNotifications } from '../../context/NotificationsContext';
+import { useApiError } from '../../hooks/useApiError';
 import { useWorkspacesQuery } from '../../hooks/useEnvironmentQuery';
+import { useRestoreWorkspaceFiles } from '../../hooks/useEnvironmentMutations';
 import { formatLocalizedDate } from '../../utils/formatDate';
 
 /**
- * Read-only list of every registered student with their workspace and latest submission.
+ * Every registered student with their workspace and latest submission; admins can restore a
+ * task's files from a row the API offers it on.
  * @param {{ challengeId: string, environmentId: string, timezone: string, refetchInterval?: number | false }} props
  */
 export default function WorkspaceList({ challengeId, environmentId, timezone, refetchInterval }) {
@@ -19,7 +25,24 @@ export default function WorkspaceList({ challengeId, environmentId, timezone, re
     enabled: open,
     refetchInterval,
   });
-  const rows = data || [];
+  const { showToast } = useNotifications();
+  const { showApiError } = useApiError();
+  const restore = useRestoreWorkspaceFiles(challengeId, environmentId);
+  const [restoreFor, setRestoreFor] = useState(/** @type {any} */ (null));
+  const rows = data?.workspaces || [];
+  const withActions = rows.some((row) => row.actions?.length > 0);
+  const studentName = (row) => row?.alias || row?.username || null;
+
+  const handleRestore = async (taskId) => {
+    const row = restoreFor;
+    try {
+      await restore.mutateAsync({ userId: row.user_id, taskId });
+      showToast(t('environment.workspaces.restore_started', { student: studentName(row) }));
+      setRestoreFor(null);
+    } catch (error) {
+      showApiError(error, 'environment.workspaces.restore_failed');
+    }
+  };
   const opened = rows.filter((row) => row.opened).length;
   const formatTime = (iso) =>
     iso ? formatLocalizedDate(iso, { timeZone: timezone, year: undefined }) : '—';
@@ -56,6 +79,11 @@ export default function WorkspaceList({ challengeId, environmentId, timezone, re
                     <th scope="col">{t('environment.workspaces.first_open')}</th>
                     <th scope="col">{t('environment.workspaces.last_open')}</th>
                     <th scope="col">{t('environment.workspaces.latest_submission')}</th>
+                    {withActions && (
+                      <th scope="col">
+                        <span className="sr-only">{t('environment.workspaces.actions')}</span>
+                      </th>
+                    )}
                   </tr>
                 </thead>
                 <tbody>
@@ -88,6 +116,28 @@ export default function WorkspaceList({ challengeId, environmentId, timezone, re
                           '—'
                         )}
                       </td>
+                      {withActions && (
+                        <td className="whitespace-nowrap text-right">
+                          {row.state === 'restoring' ? (
+                            <span className="text-xs text-slate-400">
+                              {t('environment.workspaces.restoring')}
+                            </span>
+                          ) : (
+                            row.actions?.includes('restore') && (
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => setRestoreFor(row)}
+                                aria-label={t('environment.workspaces.restore_label', {
+                                  student: studentName(row),
+                                })}
+                              >
+                                {t('environment.workspaces.restore')}
+                              </Button>
+                            )
+                          )}
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -99,6 +149,14 @@ export default function WorkspaceList({ challengeId, environmentId, timezone, re
           </div>
         )}
       </Disclosure>
+      <RestoreFilesDialog
+        key={restoreFor?.user_id ?? 'closed'}
+        student={studentName(restoreFor)}
+        tasks={data?.tasks || []}
+        isPending={restore.isPending}
+        onConfirm={handleRestore}
+        onClose={() => setRestoreFor(null)}
+      />
     </div>
   );
 }

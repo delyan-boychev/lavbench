@@ -10759,6 +10759,34 @@
         "title": "ResetPasswordResponse",
         "type": "object"
       },
+      "RestoreWorkspaceSchema.7706a86": {
+        "additionalProperties": false,
+        "description": "The task whose original files come back into the student's workspace.",
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reason"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id"
+        ],
+        "title": "RestoreWorkspaceSchema",
+        "type": "object"
+      },
       "RevealResultsResponse.7ed3705": {
         "properties": {
           "challenge": {
@@ -12759,6 +12787,7 @@
               "enum": [
                 "open",
                 "restart",
+                "restore",
                 "stop",
                 "end_access",
                 "release"
@@ -13271,7 +13300,10 @@
         "properties": {
           "actions": {
             "items": {
-              "const": "restart",
+              "enum": [
+                "restart",
+                "restore"
+              ],
               "type": "string"
             },
             "title": "Actions",
@@ -16303,7 +16335,10 @@
         "properties": {
           "actions": {
             "items": {
-              "const": "restart",
+              "enum": [
+                "restart",
+                "restore"
+              ],
               "type": "string"
             },
             "title": "Actions",
@@ -18429,6 +18464,14 @@
             "title": "Stale",
             "type": "boolean"
           },
+          "tasks": {
+            "description": "The environment's tasks, for a restore of their files",
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceListResponse.0a78ff8.WorkspaceTaskResponse"
+            },
+            "title": "Tasks",
+            "type": "array"
+          },
           "updated_at": {
             "anyOf": [
               {
@@ -18626,6 +18669,7 @@
               "enum": [
                 "open",
                 "restart",
+                "restore",
                 "stop",
                 "end_access",
                 "release"
@@ -18849,6 +18893,25 @@
         "title": "WorkspaceRowResponse",
         "type": "object"
       },
+      "WorkspaceListResponse.0a78ff8.WorkspaceTaskResponse": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "WorkspaceTaskResponse",
+        "type": "object"
+      },
       "WorkspaceListResponse.0a78ff8.WorkspaceUsageResponse": {
         "properties": {
           "cpu_cores": {
@@ -18949,6 +19012,7 @@
               "enum": [
                 "open",
                 "restart",
+                "restore",
                 "stop",
                 "end_access",
                 "release"
@@ -21811,6 +21875,115 @@
           }
         ],
         "summary": "Restart a running student server: running code stops, saved files stay. An ``Idempotency-Key`` header makes a retry of the same click restart only once.",
+        "tags": [
+          "Environment"
+        ]
+      }
+    },
+    "/api/challenges/{challenge_id}/environments/{environment_id}/workspaces/{user_id}/restore": {
+      "post": {
+        "description": "",
+        "operationId": "post__api_challenges_{challenge_id}_environments_{environment_id}_workspaces_{user_id}_restore",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "challenge_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "environment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreWorkspaceSchema.7706a86"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceLiveResponse.0a78ff8"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Write all of a task's original files back into the student's workspace, replacing their versions; their own files and prepared runs stay, and a running server keeps running.",
         "tags": [
           "Environment"
         ]
@@ -25020,6 +25193,95 @@
           }
         ],
         "summary": "Restart the student's own running workspace: running code stops, saved files stay. An ``Idempotency-Key`` header makes a retry of the same click restart only once.",
+        "tags": [
+          "Environment"
+        ]
+      }
+    },
+    "/api/tasks/{task_id}/environment/restore": {
+      "post": {
+        "description": "",
+        "operationId": "post__api_tasks_{task_id}_environment_restore",
+        "parameters": [
+          {
+            "description": "",
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudentWorkspaceResponse.0a78ff8"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse.c6e31f5"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Write all of this task's original files back into the student's own workspace, replacing their versions; files they added and their prepared runs stay, and the server keeps running. An ``Idempotency-Key`` header makes a retry of the same click restore only once.",
         "tags": [
           "Environment"
         ]
